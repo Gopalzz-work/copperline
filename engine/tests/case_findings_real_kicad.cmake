@@ -25,13 +25,20 @@ endfunction()
 
 # In this project, KiCad takes a pin of each symbol off the grid and the second
 # name of each net at random: visible, hidden and mixed pins, two pins with one
-# number, a part with two units, and nets with three labels. The files have no
-# UUID for a pin. The preview must be equal in each run.
+# number, texts that are no part number, a part with two units, and nets with three
+# labels. The files have a UUID only for the two pins of R16, which have one number.
+# One of them is off the grid, and the other one is an output on a net with another
+# output. The preview must be equal in each run.
 file(COPY "${FIXTURES}/random-findings/" DESTINATION "${project}")
 foreach(sheet IN ITEMS random-findings child names)
   file(READ "${project}/${sheet}.kicad_sch" text)
-  if(text MATCHES "\\(pin \"")
-    cp_fail("the fixture has a pin with a UUID: ${sheet}")
+  string(REGEX MATCHALL "\\(pin \"[^\"]*\" \\(uuid \"f" uuids "${text}")
+  string(REGEX MATCHALL "\\(pin \"" entries "${text}")
+  list(LENGTH uuids known)
+  list(LENGTH entries count)
+  if(NOT count EQUAL known OR (count GREATER 0 AND NOT (count EQUAL 2
+      AND sheet STREQUAL "child")))
+    cp_fail("the fixture has another pin with a UUID: ${sheet}")
   endif()
 endforeach()
 set(first "")
@@ -49,9 +56,14 @@ cp_json_assert_eq("${out}" "applied" "apply" state)
 file(REMOVE_RECURSE "${project}")
 file(COPY "${FIXTURES}/random-findings/" DESTINATION "${project}")
 
-# The accepted findings of this project. Each later change shows as it is.
-copperline("random: accept" 0 generate expectation --project "${project}"
-  --output "${base}/random.json")
+# The accepted findings of this project. The file is equal in each run, and each
+# later change shows as it is.
+foreach(name IN ITEMS random again more)
+  copperline("random: accept" 0 generate expectation --project "${project}"
+    --output "${base}/${name}.json")
+  cp_assert_file_equal("${base}/${name}.json" "${base}/random.json"
+    "random: ${name}")
+endforeach()
 copperline("random: check" 0 check schematic "${project}" --expect
   "${base}/random.json")
 same_findings("random: check")

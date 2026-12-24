@@ -246,6 +246,48 @@ review("backslash and another name" 3)
 cp_json_assert_eq("${out}" "drawing_name_shared" "backslash" drawing problem
   reason)
 
+# The rules check gets a sheet with all pins, because KiCad adds an absent pin in
+# a random order. The next command gets the sheet of the user again, also after a
+# failure and after the end of the time limit.
+foreach(item IN ITEMS "none=erc_ok" "erc-fail=kicad_exit"
+    "erc-sleep=kicad_timeout")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 marker)
+  list(GET item 1 reason)
+  fresh()
+  cp_schem_read("${root_sheet}" text style)
+  string(REGEX REPLACE
+    "\\(pin \"[0-9]+\"[ \t\r\n]*\\(uuid \"[^\"]*\"\\)[ \t\r\n]*\\)" "" less
+    "${text}")
+  if(less STREQUAL text)
+    cp_fail("${marker}: the sheet has no pin with a UUID")
+  endif()
+  cp_schem_write("${root_sheet}" "${less}" "${style}")
+  file(GLOB inputs "${base}/stub/bin/input-*")
+  if(inputs)
+    file(REMOVE ${inputs})
+  endif()
+  file(TOUCH "${base}/stub/bin/stub-input" "${base}/stub/bin/stub-${marker}")
+  if(marker STREQUAL "erc-sleep")
+    set(timeout 1000)
+  endif()
+  review("sheet after ${marker}" 3)
+  set(timeout "")
+  if(marker STREQUAL "none")
+    results("sheet after none" errors errors no_findings TRUE)
+  else()
+    cp_json_assert_eq("${out}" "${reason}" "sheet after ${marker}" electrical
+      problem reason)
+  endif()
+  file(SHA256 "${root_sheet}" own)
+  file(SHA256 "${base}/stub/bin/input-erc.kicad_sch" checked)
+  file(SHA256 "${base}/stub/bin/input-svg.kicad_sch" drawn)
+  if(checked STREQUAL own)
+    cp_fail("sheet after ${marker}: the rules check got an absent pin")
+  endif()
+  cp_assert_eq("${drawn}" "${own}" "sheet after ${marker}: drawings")
+endforeach()
+
 # A stale report of another project is not a result.
 fresh()
 edit_answer(rules.json "\"source\": \"dual-follower.kicad_sch\""

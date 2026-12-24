@@ -192,29 +192,36 @@ static void find_items(CpCheck *c, const CpSnapshot *s)
     }
 }
 
-static void settle_place(const CpCheck *c, CpSnapshot *s, CpSnapItem *item)
+/* KiCad reports a symbol that is off the grid at one of its pins. If this pin
+ * is not certain, the UUID and the place of the symbol identify the finding.
+ * Each unit of a part is a symbol with its own UUID. In another finding, the
+ * place of the pin is certain, but the UUID can be that of the other pin with
+ * the same number. */
+static void settle_place(CpCheck *c, CpSnapshot *s, CpSnapItem *item,
+                         bool off_grid)
 {
     const CpPinPlace *place = cp_pins_place(&c->pins,
                                             cp_snap_text(s, item->uuid));
-    if (place != NULL) {
+    if (place == NULL) {
+        return;
+    }
+    if (off_grid) {
         item->uuid = cp_snap_store(s, place->symbol);
         item->x = place->x;
         item->y = place->y;
+    } else if (place->twice) {
+        item->uuid = 0U;
     }
 }
 
-/* KiCad reports a symbol that is off the grid at one of its pins. If the file
- * has no UUID for the pin, the UUID and the place of the symbol identify the
- * finding. Each unit of a part is a symbol with its own UUID. */
-static void settle_places(const CpCheck *c, CpSnapshot *s)
+static void settle_places(CpCheck *c, CpSnapshot *s)
 {
     for (size_t i = 0U; i < s->finding_count; ++i) {
         const CpSnapFinding *finding = &s->findings[i];
-        if (!cp_text_is(cp_snap_text(s, finding->rule), "endpoint_off_grid")) {
-            continue;
-        }
+        const bool off_grid = cp_text_is(cp_snap_text(s, finding->rule),
+                                         "endpoint_off_grid");
         for (size_t k = 0U; k < finding->items.count; ++k) {
-            settle_place(c, s, &s->items[finding->items.start + k]);
+            settle_place(c, s, &s->items[finding->items.start + k], off_grid);
         }
     }
 }
@@ -244,9 +251,14 @@ static bool settle_items(CpCheck *c, CpCheckSide *side)
 
 bool cp_side_rules(CpCheck *c, CpCheckSide *side, const char *output)
 {
-    return (bool)(read_settings(c, side) && run_rules(c, side, output)
-                  && settle_names(c, side) && settle_items(c, side)
-                  && (!side->snapshot.overflow
-                      || refuse(c, CP_STATUS_INPUT, "limit_exceeded",
-                                "The findings of the rules check exceed a documented budget.")));
+    if (!read_settings(c, side) || !run_rules(c, side, output)
+        || !settle_names(c, side) || !settle_items(c, side)) {
+        return false;
+    }
+    if (side->snapshot.overflow) {
+        return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
+                      "The findings of the rules check exceed a documented budget.");
+    }
+    cp_order_findings(&side->snapshot, &c->compare_work);
+    return true;
 }

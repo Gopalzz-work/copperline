@@ -53,6 +53,9 @@ static int order_item(const void *context, size_t left, size_t right) // NOLINT(
                                   cp_snap_text(o->s, b->uuid));
     }
     order = order != 0 ? order : compare_position(a, b);
+    order = order != 0 ? order
+        : cp_string_compare(cp_snap_text(o->s, a->text),
+                            cp_snap_text(o->s, b->text));
     return order != 0 ? order : by_coordinate((int64_t)left, (int64_t)right);
 }
 
@@ -134,8 +137,36 @@ static int order_finding(const void *context, size_t left, size_t right) // NOLI
     const CpSnapshot *s = context;
     const Side a = {s, &s->findings[left]};
     const Side b = {s, &s->findings[right]};
-    const int order = compare_full(&a, &b);
+    int order = compare_full(&a, &b);
+    order = order != 0 ? order
+                       : compare_store(&a, a.finding->text, &b, b.finding->text);
     return order != 0 ? order : by_coordinate((int64_t)left, (int64_t)right);
+}
+
+void cp_order_findings(CpSnapshot *snapshot, CpCompareWork *work)
+{
+    if (snapshot == NULL || work == NULL) {
+        return;
+    }
+    settle_items(snapshot, work);
+    cp_index_order(work->left_list, snapshot->finding_count, order_finding,
+                   snapshot);
+    size_t used = 0U;
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+        CpSnapFinding *finding = &work->findings[i];
+        *finding = snapshot->findings[work->left_list[i]];
+        for (size_t k = 0U; k < finding->items.count; ++k) {
+            work->items[used + k] = snapshot->items[finding->items.start + k];
+        }
+        finding->items.start = used;
+        used += finding->items.count;
+    }
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+        snapshot->findings[i] = work->findings[i];
+    }
+    for (size_t i = 0U; i < used; ++i) {
+        snapshot->items[i] = work->items[i];
+    }
 }
 
 /* An item without a UUID is known by its position only. */

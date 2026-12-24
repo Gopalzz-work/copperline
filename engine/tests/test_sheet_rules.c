@@ -1,5 +1,7 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "../src/net_names.h"
 #include "../src/sheet_pins.h"
 #include "../src/snapshot_compare.h"
@@ -8,7 +10,7 @@
 /* KiCad takes the pin of a symbol and the second name of a net at random. These
  * tests give each choice of KiCad to the readers, and the result must be equal.
  * The case installed_findings_real_kicad has the same rules with KiCad. */
-enum { TEXT_CAP = 65536, LINE_CAP = 8192 };
+enum { TEXT_CAP = 524288, LINE_CAP = 8192, MANY_NAMES = 4000 };
 
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpPinWork pins; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -44,13 +46,21 @@ static void check(bool condition, const char *label, const char *detail)
 #define THIRD "f0000000-0000-4000-8000-000000000003"
 
 /* R has the pins 2 and 10 in unit 1 and 1 in unit 2. T has 5 two times, and a
- * pin of the second body style. S has one pin for two numbers. */
+ * pin of the second body style. S has one pin for two numbers. N has texts that
+ * are no part number: a long one, damaged and long ranges, and no number. The
+ * pin X is outside the units. D has 5 two times, and 6. */
 static const char definitions[] = "(kicad_sch (version 20260306) (lib_symbols "
     "(symbol \"L:R\" (symbol \"R_1_1\" " PIN("passive", "2")
     PIN("passive", "10") ") (symbol \"R_2_1\" " PIN("passive", "1") "))"
     "(symbol \"T\" (symbol \"T_1_1\" " PIN("passive", "5")
     PIN("passive", "5") ") (symbol \"T_1_2\" " PIN("passive", "9") "))"
-    "(symbol \"L:S\" (symbol \"S_1_1\" " PIN("passive", "[3,4]") ")))";
+    "(symbol \"L:S\" (symbol \"S_1_1\" " PIN("passive", "[3,4]") "))"
+    "(symbol \"L:N\" " PIN("passive", "X") " (symbol \"N_1_1\" "
+    PIN("passive", "EXPOSED_THERMAL_PAD") PIN("passive", "[1,2")
+    PIN("passive", "[1-300]") PIN("passive", "[A-3]")
+    "(pin passive line (at 0 0 0))))"
+    "(symbol \"L:D\" (symbol \"D_1_1\" " PIN("passive", "5")
+    PIN("passive", "6") PIN("passive", "5") ")))";
 
 static size_t make_sheet(const char *library, const char *body, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *rest)
@@ -134,6 +144,32 @@ static void test_pin_lists(void)
     expect_pins("T", "(lib_name \"T\") (pin \"5\" (uuid \"" FIRST "\"))",
                 "5 +5 ");
     expect_pins("S", "", "+[3,4] ");
+    expect_pins("N", "",
+                "+ +EXPOSED_THERMAL_PAD +X +[1,2 +[1-300] +[A-3] ");
+}
+
+/* KiCad gives the two pins 5 to the two entries at random, so the UUID of the
+ * file does not say which pin has a finding. */
+static void test_pin_twice(void)
+{
+    static const struct {
+        const char *uuid;
+        bool twice;
+    } cases[] = {{FIRST, true}, {SECOND, true}, {THIRD, false}};
+    (void)make_sheet("D", "(pin \"5\" (uuid \"" FIRST "\"))"
+        "(pin \"6\" (uuid \"" THIRD "\"))(pin \"5\" (uuid \"" SECOND "\"))", "");
+    check((bool)(complete(NULL, sizeof out, CP_KLIB_OK, "twice") == 0U),
+          "twice", "complete");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const CpPinPlace *place = cp_pins_place(&pins, cases[i].uuid);
+        check((bool)(place != NULL && cp_text_is(place->symbol, SYMBOL)
+                     && place->twice == cases[i].twice), "twice",
+              cases[i].uuid);
+    }
+    (void)make_sheet("R", "(pin \"1\" (uuid \"" FIRST "\"))"
+        "(pin \"2\" (uuid \"" THIRD "\"))(pin \"10\" (uuid \"" SECOND "\"))", "");
+    (void)complete(NULL, sizeof out, CP_KLIB_OK, "one time");
+    check((bool)(cp_pins_place(&pins, FIRST) == NULL), "twice", "one time");
 }
 
 /* A save by KiCad writes the pins in a random order with random UUIDs. The
@@ -208,6 +244,17 @@ static void test_pin_refusals(void)
     size_t written = 1U;
     (void)make_sheet("R", "", "");
     (void)complete(NULL, strlen(sheet), CP_KLIB_LIMIT, "small output");
+    /* No other pin is made after the output is full. */
+    check((bool)(pins.place_count == 0U), "refusals", "small output");
+    static const char *const bad[] = {"U_x_1", "U_1", "U_1_", "U", "7"};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        const int length = snprintf(sheet, sizeof sheet,
+            "(kicad_sch (lib_symbols (symbol \"U\" (symbol \"%s\" "
+            PIN("passive", "1") "))))", bad[i]);
+        check((bool)(length > 0), "fixture", bad[i]);
+        check((bool)(complete(NULL, sizeof out, CP_KLIB_MALFORMED, bad[i])
+                     == 0U), "refusals", bad[i]);
+    }
     (void)make_sheet("Unknown", "", "");
     check((bool)(complete(NULL, sizeof out, CP_KLIB_OK, "no definition")
                  == 0U), "refusals", "no definition");
@@ -459,16 +506,133 @@ static void test_names_compared(void)
     }
 }
 
+/* One net with thousands of names, of which a person excluded some. The time of
+ * an earlier version grew with the cube of the number of names. */
+static void test_many_names(void)
+{
+    enum { EXCLUDED = 1000, SECONDS = 20 };
+    static char texts[MANY_NAMES][8];
+    static Label labels[MANY_NAMES];
+    static bool seen[MANY_NAMES];
+    for (size_t i = 0U; i < (size_t)MANY_NAMES; ++i) {
+        (void)snprintf(texts[i], sizeof texts[i], "N%04zu", i);
+        labels[i] = (Label){"label", texts[i], (int)(i % 51U), 0};
+        seen[i] = false;
+    }
+    read_names("wire", labels, (size_t)MANY_NAMES);
+    report(&left, labels, 0U, (size_t)MANY_NAMES - 1U);
+    for (size_t i = 0U; i < (size_t)EXCLUDED; ++i) {
+        CpSnapFinding *finding = add_finding(&left, "multiple_net_names");
+        add_item(&left, labels, 0U);
+        add_item(&left, labels, (2U * i) + 1U);
+        finding->excluded = true;
+    }
+    const clock_t start = clock();
+    cp_net_names_settle(&names, &left, "/r");
+    const double used = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
+    check((bool)(used < (double)SECONDS), "many names", "time");
+    size_t excluded = 0U;
+    size_t open = 0U;
+    for (size_t i = 0U; i < left.finding_count; ++i) {
+        const CpSnapFinding *f = &left.findings[i];
+        if (!cp_text_is(cp_snap_text(&left, f->rule), "multiple_net_names")) {
+            continue;
+        }
+        const char *uuid = cp_snap_text(&left,
+                                        left.items[f->items.start + 1U].uuid);
+        const size_t at = (size_t)strtoul(&uuid[1], NULL, 10);
+        const bool listed = (bool)(at % 2U == 1U && at < 2U * (size_t)EXCLUDED);
+        check((bool)(at > 0U && at < (size_t)MANY_NAMES && !seen[at]
+                     && f->excluded == listed), "many names", uuid);
+        seen[at < (size_t)MANY_NAMES ? at : 0U] = true;
+        excluded += f->excluded ? 1U : 0U;
+        open += f->excluded ? 0U : 1U;
+    }
+    check((bool)(excluded == (size_t)EXCLUDED && !left.overflow
+                 && open == (size_t)(MANY_NAMES - EXCLUDED - 1)), "many names",
+          "one finding for each name");
+}
+
+/* A power symbol has no UUID here, so its place identifies it. KiCad writes a
+ * place with the resolution of 100 nm. */
+static void test_name_places(void)
+{
+    static const Label labels[] = {{"label", "A", 5, 0}, {"power", "P", 0, 0},
+        {"power", "Q", 50, 0}, {"label", "Z", 40, 40}};
+    static const struct {
+        int64_t x;
+        int64_t y;
+        bool close;
+    } cases[] = {{0, 0, true}, {99, -99, true}, {-99, 99, true},
+                 {100, 0, false}, {-100, 0, false}, {0, 100, false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        read_names("wire", labels, 4U);
+        report(&left, labels, 0U, 2U);
+        left.items[2].x += cases[i].x;
+        left.items[2].y += cases[i].y;
+        cp_net_names_settle(&names, &left, "/r");
+        check((bool)((left.finding_count == 4U) == cases[i].close), "places",
+              cases[i].close ? "near" : "far");
+    }
+}
+
+/* KiCad gives the findings and their items in a random order. */
+static void test_finding_order(void)
+{
+    static const Label labels[] = {{"label", "A", 5, 0}, {"label", "B", 10, 0},
+                                   {"label", "C", 15, 0}, {"power", "P", 20, 0}};
+    static const char *const rules[] = {"wire_dangling", "label_dangling",
+                                        "label_dangling", "pin_not_driven"};
+    static const size_t items[] = {3U, 1U, 0U, 2U};
+    for (size_t shift = 0U; shift < 4U; ++shift) {
+        cp_snap_reset(&left);
+        for (size_t i = 0U; i < 4U; ++i) {
+            const size_t at = (i + shift) % 4U;
+            CpSnapFinding *finding = add_finding(&left, rules[at]);
+            finding->text = cp_snap_store(&left, rules[at]);
+            for (size_t k = 0U; k < at; ++k) {
+                add_item(&left, labels,
+                         (items[at] + (shift % 2U == 0U ? k : at - 1U - k))
+                             % 4U);
+            }
+        }
+        cp_order_findings(&left, &work);
+        if (shift == 0U) {
+            right = left;
+        }
+        bool equal = (bool)(left.item_count == 6U && right.item_count == 6U);
+        for (size_t i = 0U; i < 4U && equal; ++i) {
+            const CpSnapFinding *a = &left.findings[i];
+            const CpSnapFinding *b = &right.findings[i];
+            equal = (bool)(cp_text_is(cp_snap_text(&left, a->rule),
+                                      cp_snap_text(&right, b->rule))
+                           && a->items.start == b->items.start
+                           && a->items.count == b->items.count);
+        }
+        for (size_t i = 0U; i < 6U && equal; ++i) {
+            equal = (bool)(left.items[i].x == right.items[i].x
+                && cp_text_is(cp_snap_text(&left, left.items[i].uuid),
+                              cp_snap_text(&right, right.items[i].uuid)));
+        }
+        check(equal, "finding order", "equal");
+    }
+    cp_order_findings(NULL, &work);
+}
+
 int main(void)
 {
     test_pin_lists();
     test_pin_orders();
     test_pin_uuids();
+    test_pin_twice();
     test_pin_refusals();
     test_names();
     test_names_unchanged();
     test_names_excluded();
     test_names_compared();
+    test_many_names();
+    test_name_places();
+    test_finding_order();
     if (failures == 0) {
         return puts("PASS sheet rules") < 0 ? 1 : 0;
     }

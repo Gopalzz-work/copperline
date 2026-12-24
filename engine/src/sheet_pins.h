@@ -41,24 +41,27 @@ typedef struct {
  * function, or empty. known is false for a UUID that KiCad made or that is
  * absent. */
 typedef struct {
+    char uuid[CP_UUID_CAP];
     CpPinWord group;
     CpPinWord number;
     CpPinWord alternate;
     bool known;
 } CpPinEntry;
 
-/* An added pin, with the UUID and the place of its symbol. Two pins of a symbol
- * can have one number, and KiCad then gives them to the entries of the file in a
- * random order. So only the symbol is certain. */
+/* A pin of a finding that is certain only with the UUID and the place of its
+ * symbol: each added pin, and each pin of a symbol that has two pins with one
+ * number. KiCad gives such pins to the entries of the file in a random order.
+ * twice says that the number of this pin is not the only one, so its UUID can
+ * be at another pin in the next run. */
 typedef struct {
-    char uuid[CP_UUID_TEXT_CAP];
+    char uuid[CP_UUID_CAP];
     char symbol[CP_UUID_CAP];
     int64_t x;
     int64_t y;
+    bool twice;
 } CpPinPlace;
 
 typedef struct {
-    CpKlibSymbol symbol;
     CpPinDefinition definitions[CP_PINS_MAX_DEFINITIONS];
     size_t definition_count;
     CpPinDefined pins[CP_PINS_MAX];
@@ -67,10 +70,12 @@ typedef struct {
     size_t entry_count;
     size_t pin_order[CP_PINS_MAX];
     size_t entry_order[CP_PINS_MAX];
-    /* The added pins of all files since the last cp_pins_reset. The list has
-     * no pin after its limit, and none of a symbol without a UUID. */
+    /* The pins of all files since the last cp_pins_reset, without those of a
+     * symbol that has no UUID. */
     CpPinPlace places[CP_PINS_MAX];
     size_t place_count;
+    size_t place_order[CP_PINS_MAX];
+    size_t sorted_count;
 } CpPinWork;
 
 typedef struct {
@@ -87,10 +92,11 @@ typedef struct {
 void cp_pins_reset(CpPinWork *work);
 /* Write the sheet with a complete list of pins in each placed symbol. written
  * is 0 when each symbol already has it, and the output is then not valid. The
- * result depends only on the texts and the file name. */
+ * result depends only on the texts and the file name. A definition that this
+ * reader cannot read is an error, because its pins would stay random. */
 CpKlibStatus cp_pins_complete(CpPinWork *work, const CpPinSheet *sheet,
                               char *out, size_t cap, size_t *written);
-/* The symbol of an added pin with this UUID, or NULL. */
-const CpPinPlace *cp_pins_place(const CpPinWork *work, const char *uuid);
+/* The place of the pin with this UUID, or NULL when the pin is certain. */
+const CpPinPlace *cp_pins_place(CpPinWork *work, const char *uuid);
 
 #endif

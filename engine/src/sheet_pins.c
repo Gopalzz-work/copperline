@@ -88,35 +88,89 @@ static CpKlibStatus leave(CpSexprReader *r, unsigned depth, CpKlibStatus status)
 
 /* Definitions */
 
-/* KiCad has one pin for the notation [1,2], and the library reader has one for
- * each number. The numbers of one pin have the same place in the text. */
-static CpKlibStatus keep_pins(CpPinWork *w, CpPinDefinition *definition,
-                              size_t start)
+/* Take the last number from the name of a unit, which is BASE_UNIT_STYLE. */
+static bool read_last(const char *text, CpPinWord *name, unsigned *out)
 {
-    const CpKlibSymbol *symbol = &w->symbol;
-    for (size_t i = 0U; i < symbol->pin_count; ++i) {
-        const CpKlibPin *pin = &symbol->pins[i];
-        if (i > 0U && pin->identity_start == symbol->pins[i - 1U].identity_start) {
-            continue;
+    size_t digits = 0U;
+    unsigned value = 0U;
+    unsigned scale = 1U;
+    while (digits < name->length && digits < 9U) {
+        const char c = text[name->start + name->length - 1U - digits];
+        if (c < '0' || c > '9') {
+            break;
         }
-        if (w->pin_count >= (size_t)CP_PINS_MAX) {
-            return CP_KLIB_LIMIT;
-        }
-        const CpPinDefined kept = {
-            {start + pin->identity_start, pin->identity_length}, pin->style};
-        w->pins[w->pin_count] = kept;
-        w->pin_count++;
-        definition->count++;
+        value += scale * (unsigned)(c - '0');
+        scale *= 10U;
+        digits++;
     }
-    return CP_KLIB_OK;
+    if (digits == 0U || digits >= name->length
+        || text[name->start + name->length - 1U - digits] != '_') {
+        return false;
+    }
+    name->length -= digits + 1U;
+    *out = value;
+    return true;
 }
 
-/* A definition that the library reader refuses gives no pin. KiCad then keeps
- * its own order for the symbols that use it. */
-static CpKlibStatus take_definition(Pins *p, unsigned depth)
+/* Only the number and the body style count here. So the limits of the library
+ * reader for a part number and for the notation [1-9] have no effect. KiCad
+ * keeps such a text as it is. */
+static CpKlibStatus take_pin(Pins *p, unsigned style)
 {
+    char word[CP_WALK_WORD_CAP];
     CpPinWork *w = p->w;
-    const size_t start = group_start(&p->reader);
+    const unsigned depth = p->reader.depth;
+    if (w->pin_count >= (size_t)CP_PINS_MAX) {
+        return CP_KLIB_LIMIT;
+    }
+    CpPinDefined *pin = &w->pins[w->pin_count];
+    cp_zero_bytes(pin, sizeof *pin);
+    pin->style = style;
+    CpKlibStatus status = CP_KLIB_OK;
+    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_TOKENS
+                        && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&p->reader, word);
+        if (status == CP_KLIB_OK && cp_text_is(word, "number")) {
+            status = take_word(&p->reader, &pin->number);
+        }
+        status = leave(&p->reader, depth, status);
+    }
+    w->pin_count++;
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
+}
+
+/* KiCad reads no object of a sheet that has another name of a unit, and it
+ * gives no error. So such a sheet is malformed here. */
+static CpKlibStatus take_unit(Pins *p)
+{
+    char word[CP_WALK_WORD_CAP];
+    const unsigned depth = p->reader.depth;
+    unsigned style = 0U;
+    unsigned unit = 0U;
+    CpPinWord name = {0U, 0U};
+    CpKlibStatus status = take_word(&p->reader, &name);
+    if (status == CP_KLIB_OK
+        && (!read_last(p->sheet->text, &name, &style)
+            || !read_last(p->sheet->text, &name, &unit))) {
+        return CP_KLIB_MALFORMED;
+    }
+    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_TOKENS
+                        && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&p->reader, word);
+        if (status == CP_KLIB_OK && cp_text_is(word, "pin")) {
+            status = take_pin(p, style);
+        }
+        status = leave(&p->reader, depth, status);
+    }
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
+}
+
+/* A pin outside the units is in each unit and each body style. */
+static CpKlibStatus take_definition(Pins *p)
+{
+    char word[CP_WALK_WORD_CAP];
+    CpPinWork *w = p->w;
+    const unsigned depth = p->reader.depth;
     if (w->definition_count >= (size_t)CP_PINS_MAX_DEFINITIONS) {
         return CP_KLIB_LIMIT;
     }
@@ -124,13 +178,19 @@ static CpKlibStatus take_definition(Pins *p, unsigned depth)
     cp_zero_bytes(definition, sizeof *definition);
     definition->start = w->pin_count;
     CpKlibStatus status = take_word(&p->reader, &definition->name);
-    status = leave(&p->reader, depth, status);
-    if (status != CP_KLIB_OK) {
-        return status;
+    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_TOKENS
+                        && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&p->reader, word);
+        if (status == CP_KLIB_OK && cp_text_is(word, "symbol")) {
+            status = take_unit(p);
+        } else if (status == CP_KLIB_OK && cp_text_is(word, "pin")) {
+            status = take_pin(p, 0U);
+        }
+        status = leave(&p->reader, depth, status);
     }
     w->definition_count++;
-    return cp_klib_symbol_at(p->sheet->text, p->reader.pos, start, &w->symbol)
-            == CP_KLIB_OK ? keep_pins(w, definition, start) : CP_KLIB_OK;
+    definition->count = w->pin_count - definition->start;
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
 
 static CpKlibStatus take_definitions(Pins *p)
@@ -142,7 +202,7 @@ static CpKlibStatus take_definitions(Pins *p)
                         && status == CP_KLIB_OK; ++i) {
         status = cp_walk_child(&p->reader, word);
         if (status == CP_KLIB_OK && cp_text_is(word, "symbol")) {
-            status = take_definition(p, depth);
+            status = take_definition(p);
         }
         status = leave(&p->reader, depth, status);
     }
@@ -151,14 +211,16 @@ static CpKlibStatus take_definitions(Pins *p)
 
 /* Placed symbols */
 
-static CpKlibStatus take_known(Pins *p, bool *known)
+static CpKlibStatus take_uuid(Pins *p, CpPinEntry *entry)
 {
-    char uuid[CP_UUID_CAP];
-    const CpKlibStatus status = cp_walk_text(&p->reader, uuid, sizeof uuid);
-    *known = (bool)(status == CP_KLIB_OK
-                    && cp_marks_has_id(p->sheet->known, uuid));
-    return status == CP_KLIB_LIMIT && p->reader.error == CP_SEXPR_OK
-        ? CP_KLIB_OK : status;
+    const CpKlibStatus status = cp_walk_text(&p->reader, entry->uuid,
+                                             sizeof entry->uuid);
+    entry->known = (bool)(status == CP_KLIB_OK
+                          && cp_marks_has_id(p->sheet->known, entry->uuid));
+    if (status == CP_KLIB_LIMIT && p->reader.error == CP_SEXPR_OK) {
+        return CP_KLIB_OK;
+    }
+    return status;
 }
 
 static CpKlibStatus take_entry(Pins *p)
@@ -180,7 +242,7 @@ static CpKlibStatus take_entry(Pins *p)
         const size_t child = group_start(r);
         const bool alternate = cp_text_is(word, "alternate");
         if (status == CP_KLIB_OK && cp_text_is(word, "uuid")) {
-            status = take_known(p, &entry->known);
+            status = take_uuid(p, entry);
         }
         status = leave(r, depth, status);
         if (status == CP_KLIB_OK && alternate) {
@@ -368,13 +430,18 @@ static bool make_uuid(const Pins *p, size_t pin, char out[CP_UUID_TEXT_CAP])
     return false;
 }
 
-static void keep_place(const Pins *p, const char *uuid, const Placed *placed)
+/* Without a UUID, the symbol has a random one in each run, and its place
+ * identifies the finding. */
+static CpKlibStatus keep_place(const Pins *p, const char *uuid,
+                               const Placed *placed, bool twice)
 {
     CpPinWork *w = p->w;
     const size_t length = placed->uuid.length;
-    if (w->place_count >= (size_t)CP_PINS_MAX || length == 0U
-        || length >= (size_t)CP_UUID_CAP) {
-        return;
+    if (length == 0U || length >= (size_t)CP_UUID_CAP) {
+        return CP_KLIB_OK;
+    }
+    if (w->place_count >= (size_t)CP_PINS_MAX) {
+        return CP_KLIB_LIMIT;
     }
     CpPinPlace *place = &w->places[w->place_count];
     (void)cp_copy(place->uuid, sizeof place->uuid, uuid);
@@ -382,7 +449,39 @@ static void keep_place(const Pins *p, const char *uuid, const Placed *placed)
     place->symbol[length] = '\0';
     place->x = placed->x;
     place->y = placed->y;
+    place->twice = twice;
     w->place_count++;
+    return CP_KLIB_OK;
+}
+
+/* KiCad gives two pins with one number to the entries of the file at random. */
+static bool is_random(const Group *g)
+{
+    return (bool)(g->known > 0U && (g->pins > 1U || g->known > 1U));
+}
+
+/* The first pin off the grid can then be each pin of the symbol. */
+static CpKlibStatus keep_known(const Pins *p, size_t pin_count,
+                               const Placed *placed)
+{
+    const CpPinWork *w = p->w;
+    bool found = false;
+    Group g = {0U, 0U, 0U, 0U, 0U};
+    for (next_group(p, pin_count, &g); g.pins > 0U;
+         next_group(p, pin_count, &g)) {
+        found = (bool)(found || is_random(&g));
+    }
+    g = (Group){0U, 0U, 0U, 0U, 0U};
+    CpKlibStatus status = CP_KLIB_OK;
+    for (next_group(p, pin_count, &g);
+         found && g.pins > 0U && status == CP_KLIB_OK;
+         next_group(p, pin_count, &g)) {
+        for (size_t i = 0U; i < g.known && status == CP_KLIB_OK; ++i) {
+            status = keep_place(p, w->entries[w->entry_order[g.entry + i]].uuid,
+                                placed, is_random(&g));
+        }
+    }
+    return status;
 }
 
 /* Add the absent pins of one number. An entry without a known UUID keeps the
@@ -405,7 +504,12 @@ static CpKlibStatus add_group(Pins *p, const Group *g, const Placed *placed)
             copy_word(p, &w->entries[w->entry_order[g->entry + i]].alternate);
         }
         cp_sink_text(&p->out, ")\n");
-        keep_place(p, uuid, placed);
+        /* A full output needs no more pins. */
+        const CpKlibStatus status = cp_sink_overflowed(&p->out)
+            ? CP_KLIB_LIMIT : keep_place(p, uuid, placed, false);
+        if (status != CP_KLIB_OK) {
+            return status;
+        }
     }
     return CP_KLIB_OK;
 }
@@ -432,8 +536,9 @@ static CpKlibStatus complete_symbol(Pins *p, const Placed *placed)
     const size_t count = list_pins(p, definition,
                                    placed->style == 0U ? 1U : placed->style);
     cp_index_order(w->entry_order, w->entry_count, order_entry, p);
-    if (is_complete(p, count)) {
-        return CP_KLIB_OK;
+    const CpKlibStatus status = keep_known(p, count, placed);
+    if (status != CP_KLIB_OK || is_complete(p, count)) {
+        return status;
     }
     p->changed = true;
     for (size_t i = 0U; i < w->entry_count; ++i) {
@@ -496,6 +601,7 @@ void cp_pins_reset(CpPinWork *work)
 {
     if (work != NULL) {
         work->place_count = 0U;
+        work->sorted_count = 0U;
     }
 }
 
@@ -528,13 +634,34 @@ CpKlibStatus cp_pins_complete(CpPinWork *work, const CpPinSheet *sheet,
     return CP_KLIB_OK;
 }
 
-const CpPinPlace *cp_pins_place(const CpPinWork *work, const char *uuid)
+static int order_place(const void *context, size_t left, size_t right)
 {
-    for (size_t i = 0U; work != NULL && uuid != NULL && i < work->place_count;
-         ++i) {
-        if (cp_text_is(work->places[i].uuid, uuid)) {
-            return &work->places[i];
+    const CpPinWork *w = context;
+    const int order = cp_string_compare(w->places[left].uuid,
+                                        w->places[right].uuid);
+    return order != 0 ? order : (left < right ? -1 : (int)(left > right));
+}
+
+const CpPinPlace *cp_pins_place(CpPinWork *work, const char *uuid)
+{
+    if (work == NULL || uuid == NULL) {
+        return NULL;
+    }
+    if (work->sorted_count != work->place_count) {
+        cp_index_order(work->place_order, work->place_count, order_place, work);
+        work->sorted_count = work->place_count;
+    }
+    size_t low = 0U;
+    size_t high = work->place_count;
+    while (low < high) {
+        const size_t middle = low + ((high - low) / 2U);
+        const CpPinPlace *place = &work->places[work->place_order[middle]];
+        const int order = cp_string_compare(place->uuid, uuid);
+        if (order == 0) {
+            return place;
         }
+        low = order < 0 ? middle + 1U : low;
+        high = order < 0 ? high : middle;
     }
     return NULL;
 }

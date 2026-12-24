@@ -541,8 +541,8 @@ This section records the additions of ticket #27. It does not claim approval.
 This section records the additions of ticket #158. It does not claim approval.
 
 - **New sources:** `check_rules.c` (the rules check of a side, from `check_side.c`), `sheet_pins.c` and `net_names.c`, with the headers `sheet_pins.h` and `net_names.h`.
-- **Private copy:** `check_rules.c` gives an old sheet another name, writes the sheet with all pins, runs KiCad, and puts the old sheet back, also after a failure of KiCad. The other steps read the files as the user gave them. An error stops the check with `copy_failed`.
-- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. Each loop over a file has the token limit of the reader. The two work areas are members of `CpCheck`, so each command that has a `CpCheck` needs more static storage.
+- **Private copy:** `check_rules.c` gives an old sheet another name, writes the sheet with all pins, runs KiCad, and puts the old sheet back, also after a failure or a timeout of KiCad. The other steps read the files as the user gave them. An error stops the check with `copy_failed`.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. Each loop over a file has the token limit of the reader. `net_names.c` sorts the names and the findings of KiCad and finds them with a binary search. It does not read a finding again that it added, so the time is that of the sorts and of the result. The output of `sheet_pins.c` ends at the first pin that does not fit. The two work areas are members of `CpCheck`, so each command that has a `CpCheck` needs more static storage.
 - **OS calls:** the new sources contain no OS call.
 - **Fuzzing:** the modes `sheet-marks` and `drawings-sheet` also read the pins and the names. The number of modes is the same.
 - **Accepted risk:** a net that the reader of the drawings follows in another way than KiCad keeps the finding of KiCad, and its second name can change.

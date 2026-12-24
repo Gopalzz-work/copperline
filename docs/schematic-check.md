@@ -86,6 +86,7 @@ An expectation is one JSON file with the schema `copperline.expectation.v1`. It 
 - The file has one line for each sheet, part and pin, so a version control system shows each change.
 - `digest` is the FNV-1a hash of `content`. A changed file gives `expectation_changed`. The digest finds accidents. It is not a signature, and it does not show who reviewed the file.
 - A command never replaces an expectation, and a check never writes one. After an intended change of the design, make a new file and compare the two.
+- **Generate an expectation again if it is from a version without the correction of [issue #158](https://github.com/Gopalzz-work/copperline/issues/158).** Such a file has the pin and the second name that KiCad took at random. This version identifies the same findings by the symbol and has one finding for each name. So the check shows them as `new` and `fixed`, although the design did not change. This applies to a project with a symbol off the grid or a net with more than two names, and also to a file for `--evidence`. Compare the old and the new file before you accept the new one.
 - Keep the file outside the project directory. In it, it is one more input file of the project.
 
 ## What the check compares
@@ -146,8 +147,13 @@ Each other difference of a part, field, fitted state, sheet or file blocks. In a
 
 KiCad takes some items of a finding at random. Copperline makes these findings depend on the files only:
 
-- **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding.
+- **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding. The text of a pin number has no limit here, for example `EXPOSED_THERMAL_PAD` or `[1-300]`.
+- **Two pins with one number:** KiCad gives them to the UUIDs of the file at random. So a symbol with such pins is off the grid by its own UUID and position too. In each other finding, the position identifies such a pin, and its UUID does not count.
 - **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad.
+
+If Copperline cannot read the pins of a symbol definition in a sheet, the check stops with `malformed_sheet`, because these findings would stay random. An example is a unit whose name does not end with the numbers of the unit and the body style. KiCad 10 reads such a sheet as empty and gives no error, so the check can also stop before that with `netlist_parts_differ`. More than 65,536 such pins give `limit_exceeded`.
+
+The finding `bus_to_net_conflict` can still name another pair of items in the next run.
 
 #### Settings of the rules check
 
@@ -183,7 +189,7 @@ These errors are about the input or the computer:
 | `error.reason` | Cause |
 | --- | --- |
 | `unreadable_expectation`, `invalid_expectation`, `expectation_changed` | The expectation cannot be read, has another form, or has another digest |
-| `unreadable_project`, `unreadable_sheet`, `malformed_sheet` | A file of the project cannot be read |
+| `unreadable_project`, `unreadable_sheet`, `malformed_sheet` | A file of the project, or [the pins of a symbol definition](#findings-of-kicad) in it, cannot be read |
 | `rule_settings_malformed` | A setting of the rules check that Copperline cannot compare |
 | `duplicate_reference`, `unannotated_reference` | Two parts have one reference, or a part has none. Annotate the schematic in KiCad. |
 | `rule_area_units` | The check cannot find [which units a rule area contains](#parts-with-more-units) |
@@ -206,7 +212,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
 - KiCad gives a random UUID to each object without one, at each read. The position then identifies the item of a finding, except for [a symbol off the grid](#findings-of-kicad). The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
-- The order of the findings in the report of KiCad is not the same in each run. The order in an expectation and thus its digest can also change. The comparison does not use the order.
+- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order, so the same files give the same digest.
 - KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
 - KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
 - There is no limit for the number of findings of one rule. A test had 4,000.
@@ -231,8 +237,9 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | --- | --- |
 | `unit_kicad_readers` | The readers of the netlist and the rules report, with a change of each part of a report, and the settings of the rules check |
 | `unit_snapshot_compare` | Each kind of difference, and a new annotation without one |
-| `unit_sheet_rules` | Each choice that KiCad can make for the pins of a symbol and for the names of a net gives the same findings |
-| `installed_findings_real_kicad` | KiCad 10.0.9: the same preview in each run, and a new finding for another unit off the grid and for another name on a net |
+| `unit_sheet_rules` | Each choice that KiCad can make for the pins of a symbol, for the names of a net and for the order of the findings gives the same findings. Also a net with 4,000 names in a limited time |
+| `installed_drawings` | After a failure or a timeout of the rules check, the next command of KiCad gets the sheet of the user |
+| `installed_findings_real_kicad` | KiCad 10.0.9: the same preview and the same expectation in each run, and a new finding for another unit off the grid and for another name on a net |
 | `unit_expectation` | The file, its digest and its limits |
 | `unit_schematic_random` | The expectation of random designs has the nets of the circuit, in each order of the input |
 | `installed_schematic_check` | The command with recorded answers: each failure of a tool, each kind of incomplete result, a German report, settings that hide a finding, units that differ by a symbol, a sheet or a rule area, a directory for temporary files in the project, and a signal |

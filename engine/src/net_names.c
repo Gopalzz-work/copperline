@@ -9,15 +9,6 @@ typedef struct {
     const char *sheet;
 } Names;
 
-/* The names of one net are next to each other in the order. first is the name
- * that KiCad uses for the net. */
-typedef struct {
-    size_t start;
-    size_t end;
-    size_t first;
-    size_t other;
-} Net;
-
 static int by_number(int64_t left, int64_t right) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (left == right) {
@@ -58,27 +49,120 @@ static unsigned rank(CpRvKind kind)
     return at;
 }
 
-/* KiCad writes a position with the resolution of 100 nm. */
-static bool is_at(const CpRvDriver *driver, const CpSnapItem *item)
+/* Lists */
+
+static int order_uuid(const void *context, size_t left, size_t right)
 {
-    const int64_t dx = driver->x - item->x;
-    const int64_t dy = driver->y - item->y;
-    return (bool)(dx > -100 && dx < 100 && dy > -100 && dy < 100);
+    const Names *n = context;
+    const int order = cp_string_compare(driver_at(n, left).uuid,
+                                        driver_at(n, right).uuid);
+    return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
+}
+
+static int order_place(const void *context, size_t left, size_t right)
+{
+    const Names *n = context;
+    const CpRvDriver a = driver_at(n, left);
+    const CpRvDriver b = driver_at(n, right);
+    int order = by_number(a.x, b.x);
+    order = order != 0 ? order : by_number(a.y, b.y);
+    order = order != 0 ? order : by_number((int64_t)rank(a.kind),
+                                           (int64_t)rank(b.kind));
+    return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
+}
+
+static void list_names(const Names *n)
+{
+    CpNetNames *w = n->w;
+    for (size_t i = 0U; i < w->count; ++i) {
+        const bool net = (bool)(i > 0U && driver_at(n, i - 1U).group
+                                              == driver_at(n, i).group);
+        const bool name = (bool)(net
+            && cp_string_compare(driver_at(n, i - 1U).name,
+                                 driver_at(n, i).name) == 0);
+        w->names[i].start = net ? w->names[i - 1U].start : i;
+        w->names[i].first = name ? w->names[i - 1U].first : i;
+    }
+    for (size_t i = w->count; i > 0U; --i) {
+        CpNetName *own = &w->names[i - 1U];
+        const CpNetName *after = i < w->count ? &w->names[i] : NULL;
+        own->end = after != NULL && after->start == own->start ? after->end : i;
+        own->next = after != NULL && after->first == own->first ? after->next
+                                                                : i;
+    }
+}
+
+static void list_places(const Names *n)
+{
+    CpNetNames *w = n->w;
+    cp_index_order(w->by_uuid, w->count, order_uuid, n);
+    w->place_count = 0U;
+    /* The empty text is the first one. */
+    while (w->place_count < w->count
+           && driver_at(n, w->by_uuid[w->place_count]).uuid[0] == '\0') {
+        w->by_place[w->place_count] = w->by_uuid[w->place_count];
+        w->place_count++;
+    }
+    cp_index_sort(w->by_place, w->place_count, order_place, n);
+}
+
+/* The first entry of by_place that is not before this place. */
+static size_t place_from(const Names *n, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t low = 0U;
+    size_t high = n->w->place_count;
+    while (low < high) {
+        const size_t middle = low + ((high - low) / 2U);
+        const CpRvDriver driver = driver_at(n, n->w->by_place[middle]);
+        const bool before = (bool)(driver.x < x
+                                   || (driver.x == x && driver.y < y));
+        low = before ? middle + 1U : low;
+        high = before ? high : middle;
+    }
+    return low;
+}
+
+/* The first entry at or after this one that is near the item. KiCad writes a
+ * position with the resolution of 100 nm. Each step goes to a later entry. */
+static size_t next_near(const Names *n, const CpSnapItem *item, size_t start)
+{
+    enum { DISTANCE = 99 };
+    size_t at = start;
+    while (at < n->w->place_count) {
+        const CpRvDriver driver = driver_at(n, n->w->by_place[at]);
+        if (driver.x > item->x + DISTANCE) {
+            return n->w->place_count;
+        }
+        if (driver.x < item->x - DISTANCE) {
+            at = place_from(n, item->x - DISTANCE, item->y - DISTANCE);
+        } else if (driver.y < item->y - DISTANCE) {
+            at = place_from(n, driver.x, item->y - DISTANCE);
+        } else if (driver.y > item->y + DISTANCE) {
+            at = place_from(n, driver.x + 1, item->y - DISTANCE);
+        } else {
+            return at;
+        }
+    }
+    return at;
 }
 
 /* A pin of a power symbol and a label without a UUID are known by their
- * position only. */
+ * position only. The first of the objects at one position is sufficient. */
 static size_t find_place(const Names *n, const CpSnapItem *item)
 {
-    size_t found = n->w->count;
+    const CpNetNames *w = n->w;
+    size_t found = w->count;
     unsigned best = 0U;
-    for (size_t i = 0U; i < n->w->count; ++i) {
-        const CpRvDriver driver = driver_at(n, i);
-        if (driver.uuid[0] == '\0' && is_at(&driver, item)
-            && (found == n->w->count || rank(driver.kind) < best)) {
-            found = i;
-            best = rank(driver.kind);
+    for (size_t at = next_near(n, item, 0U); at < w->place_count;
+         at = next_near(n, item, at)) {
+        const size_t place = w->by_place[at];
+        const CpRvDriver driver = driver_at(n, place);
+        const unsigned own = rank(driver.kind);
+        if (found == w->count || own < best || (own == best && place < found)) {
+            found = place;
+            best = own;
         }
+        at = place_from(n, driver.x, driver.y + 1);
     }
     return found;
 }
@@ -88,29 +172,20 @@ static size_t find_place(const Names *n, const CpSnapItem *item)
 static size_t find_item(const Names *n, const CpSnapItem *item)
 {
     const char *uuid = cp_snap_text(n->s, item->uuid);
-    for (size_t i = 0U; i < n->w->count && uuid[0] != '\0'; ++i) {
-        if (cp_text_is(driver_at(n, i).uuid, uuid)) {
-            return i;
-        }
+    size_t low = 0U;
+    size_t high = n->w->count;
+    while (low < high) {
+        const size_t middle = low + ((high - low) / 2U);
+        const bool before = (bool)(cp_string_compare(
+            driver_at(n, n->w->by_uuid[middle]).uuid, uuid) < 0);
+        low = before ? middle + 1U : low;
+        high = before ? high : middle;
+    }
+    if (uuid[0] != '\0' && low < n->w->count
+        && cp_text_is(driver_at(n, n->w->by_uuid[low]).uuid, uuid)) {
+        return n->w->by_uuid[low];
     }
     return find_place(n, item);
-}
-
-/* True for the first object of the net with this name. */
-static bool is_first(const Names *n, const Net *net, size_t at)
-{
-    return (bool)(at == net->start
-                  || cp_string_compare(driver_at(n, at - 1U).name,
-                                       driver_at(n, at).name) != 0);
-}
-
-static size_t first_of(const Names *n, const Net *net, size_t at)
-{
-    size_t first = at;
-    while (!is_first(n, net, first)) {
-        first--;
-    }
-    return first;
 }
 
 static bool is_here(const CpSnapshot *s, const CpSnapFinding *finding,
@@ -124,28 +199,22 @@ static bool is_here(const CpSnapshot *s, const CpSnapFinding *finding,
 
 /* False when KiCad has only one finding for the net: it has two names, and each
  * one is there one time. */
-static bool read_net(const Names *n, const CpSnapFinding *finding, Net *net)
+static bool read_pair(const Names *n, const CpSnapFinding *finding,
+                      CpNetPair *pair)
 {
-    const size_t count = n->w->count;
+    const CpNetNames *w = n->w;
     const CpSnapItem *items = &n->s->items[finding->items.start];
     const size_t first = find_item(n, &items[0]);
     const size_t other = find_item(n, &items[1]);
-    if (first >= count || other >= count
-        || driver_at(n, first).group != driver_at(n, other).group) {
+    if (first >= w->count || other >= w->count
+        || w->names[first].start != w->names[other].start) {
         return false;
     }
-    const size_t group = driver_at(n, first).group;
-    net->start = first;
-    net->end = first;
-    while (net->start > 0U && driver_at(n, net->start - 1U).group == group) {
-        net->start--;
-    }
-    while (net->end < count && driver_at(n, net->end).group == group) {
-        net->end++;
-    }
-    net->first = first_of(n, net, first);
-    net->other = first_of(n, net, other);
-    return (bool)(net->first != net->other && net->end - net->start > 2U);
+    pair->first = w->names[first].first;
+    pair->other = w->names[other].first;
+    pair->excluded = finding->excluded;
+    return (bool)(pair->first != pair->other
+                  && w->names[first].end - w->names[first].start > 2U);
 }
 
 /* Findings */
@@ -191,27 +260,6 @@ static void set_finding(const Names *n, size_t index, size_t first, // NOLINT(bu
     set_item(n, &n->s->items[finding->items.start + 1U], other);
 }
 
-static bool is_item(const Names *n, const CpSnapItem *item, size_t at)
-{
-    const CpRvDriver driver = driver_at(n, at);
-    return (bool)(item->x == driver.x && item->y == driver.y
-                  && cp_text_is(cp_snap_text(n->s, item->uuid), driver.uuid));
-}
-
-/* True when another finding has this pair. */
-static bool has_pair(const Names *n, size_t index, size_t first, size_t other) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    for (size_t i = 0U; i < n->s->finding_count; ++i) {
-        const CpSnapFinding *finding = &n->s->findings[i];
-        const CpSnapItem *items = &n->s->items[finding->items.start];
-        if (i != index && is_here(n->s, finding, n->sheet)
-            && is_item(n, &items[0], first) && is_item(n, &items[1], other)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* The items of a new finding are at the end of the list, as the reader of the
  * report puts them. */
 static bool add_finding(const Names *n, size_t from, size_t first, // NOLINT(bugprone-easily-swappable-parameters)
@@ -230,65 +278,124 @@ static bool add_finding(const Names *n, size_t from, size_t first, // NOLINT(bug
 }
 
 /* The items stay without a gap, in the order of the findings. */
-static void remove_finding(CpSnapshot *s, size_t index)
-{
-    const CpSnapRange gone = s->findings[index].items;
-    for (size_t i = gone.start + gone.count; i < s->item_count; ++i) {
-        s->items[i - gone.count] = s->items[i];
-    }
-    s->item_count -= gone.count;
-    for (size_t i = index + 1U; i < s->finding_count; ++i) {
-        s->findings[i - 1U] = s->findings[i];
-        s->findings[i - 1U].items.start -= gone.count;
-    }
-    s->finding_count--;
-}
-
-/* One finding for each other name. An excluded finding keeps its pair. The
- * result is false when the finding is no longer there, because others have all
- * names. */
-static bool settle_net(const Names *n, size_t index, const Net *net)
-{
-    bool placed = n->s->findings[index].excluded;
-    for (size_t at = net->start; at < net->end; ++at) {
-        if (!is_first(n, net, at) || at == net->first
-            || has_pair(n, index, net->first, at)) {
-            continue;
-        }
-        if (!placed) {
-            set_finding(n, index, net->first, at);
-            placed = true;
-        } else if (!add_finding(n, index, net->first, at)) {
-            return true;
-        }
-    }
-    if (!placed) {
-        remove_finding(n->s, index);
-    }
-    return placed;
-}
-
-/* KiCad reports each pair that a person excluded, and another pair of the net
- * only in some runs. So the excluded pairs come first, and each other name of
- * the net gets a finding that is not excluded. */
-static void settle_lines(const Names *n, CpRvKind line)
+static void remove_findings(const Names *n)
 {
     CpSnapshot *s = n->s;
-    Net net;
-    n->w->count = cp_rv_follow(&n->w->map, line);
-    cp_index_order(n->w->order, n->w->count, order_driver, NULL);
+    size_t findings = 0U;
+    size_t items = 0U;
     for (size_t i = 0U; i < s->finding_count; ++i) {
-        if (s->findings[i].excluded && is_here(s, &s->findings[i], n->sheet)
-            && read_net(n, &s->findings[i], &net)) {
-            set_finding(n, i, net.first, net.other);
+        CpSnapFinding finding = s->findings[i];
+        if (n->w->gone[i]) {
+            continue;
+        }
+        for (size_t k = 0U; k < finding.items.count; ++k) {
+            s->items[items + k] = s->items[finding.items.start + k];
+        }
+        finding.items.start = items;
+        items += finding.items.count;
+        s->findings[findings] = finding;
+        findings++;
+    }
+    s->finding_count = findings;
+    s->item_count = items;
+}
+
+/* The pairs with one first name are next to each other, and the excluded ones
+ * come first. */
+static int order_pair(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpNetNames *w = context;
+    const CpNetPair *a = &w->pairs[left];
+    const CpNetPair *b = &w->pairs[right];
+    int order = by_number((int64_t)a->first, (int64_t)b->first);
+    if (order == 0 && a->excluded != b->excluded) {
+        order = a->excluded ? -1 : 1;
+    }
+    order = order != 0 ? order : by_number((int64_t)a->other, (int64_t)b->other);
+    return order != 0 ? order : by_number((int64_t)a->finding,
+                                          (int64_t)b->finding);
+}
+
+static CpNetPair pair_at(const Names *n, size_t at)
+{
+    return n->w->pairs[n->w->pair_order[at]];
+}
+
+/* One finding for each other name of the net. KiCad reports each pair that a
+ * person excluded, and another pair of the net only in some runs. So an excluded
+ * finding keeps its pair, and each other name gets a finding that is not
+ * excluded. A finding that is then not necessary goes away. */
+static void settle_net(const Names *n, size_t start, size_t end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpNetNames *w = n->w;
+    const CpNetPair own = pair_at(n, start);
+    const CpNetName *net = &w->names[own.first];
+    size_t excluded = start;
+    size_t next = start;
+    while (next < end && pair_at(n, next).excluded) {
+        next++;
+    }
+    const size_t excluded_end = next;
+    for (size_t at = net->start; at < net->end; at = w->names[at].next) {
+        while (excluded < excluded_end && pair_at(n, excluded).other < at) {
+            excluded++;
+        }
+        if (at == own.first || (excluded < excluded_end
+                                && pair_at(n, excluded).other == at)) {
+            continue;
+        }
+        if (next < end) {
+            set_finding(n, pair_at(n, next).finding, own.first, at);
+            next++;
+        } else if (!add_finding(n, own.finding, own.first, at)) {
+            return;
         }
     }
-    for (size_t i = 0U; i < s->finding_count && !s->overflow;) {
-        const bool stays = (bool)(!is_here(s, &s->findings[i], n->sheet)
-            || !read_net(n, &s->findings[i], &net)
-            || settle_net(n, i, &net));
-        i += stays ? 1U : 0U;
+    for (; next < end; ++next) {
+        n->w->gone[pair_at(n, next).finding] = true;
     }
+}
+
+static void read_pairs(const Names *n)
+{
+    CpNetNames *w = n->w;
+    const CpSnapshot *s = n->s;
+    w->pair_count = 0U;
+    for (size_t i = 0U; i < s->finding_count; ++i) {
+        CpNetPair *pair = &w->pairs[w->pair_count];
+        if (!is_here(s, &s->findings[i], n->sheet)
+            || !read_pair(n, &s->findings[i], pair)) {
+            continue;
+        }
+        pair->finding = i;
+        w->pair_count++;
+        if (pair->excluded) {
+            set_finding(n, i, pair->first, pair->other);
+        }
+    }
+    cp_index_order(w->pair_order, w->pair_count, order_pair, w);
+}
+
+/* Only the findings of KiCad are read. An added finding needs no other step. */
+static void settle_lines(const Names *n, CpRvKind line)
+{
+    CpNetNames *w = n->w;
+    w->count = cp_rv_follow(&w->map, line);
+    cp_index_order(w->order, w->count, order_driver, NULL);
+    list_names(n);
+    list_places(n);
+    read_pairs(n);
+    cp_zero_bytes(w->gone, sizeof w->gone);
+    for (size_t at = 0U; at < w->pair_count && !n->s->overflow;) {
+        size_t end = at + 1U;
+        while (end < w->pair_count
+               && pair_at(n, end).first == pair_at(n, at).first) {
+            end++;
+        }
+        settle_net(n, at, end);
+        at = end;
+    }
+    remove_findings(n);
 }
 
 bool cp_net_names_has(const CpSnapshot *snapshot, const char *sheet)
