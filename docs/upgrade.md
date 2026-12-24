@@ -82,7 +82,7 @@ If the project has a board with its own name, the old KiCad does the [board chec
 | --- | --- |
 | `before`, `after` | The verdict of the board check with each KiCad, or `null` if there is none. A `fail` in both does not stop the upgrade, because it is not from the upgrade. |
 | `compared` | Both KiCad builds examined the board. |
-| `complete` | `false`: at least one KiCad cut a list, did not do a check, did not examine all objects of a check, or did not apply the custom rules. A difference can then be missing. `differences` has each reason, also one that both builds have. |
+| `complete` | `false`: at least one KiCad cut a list, did not do a check, did not examine all objects or texts of a check, or did not apply the custom rules, or Copperline cannot prove the strictest limit of a check. This also counts for a check that is not mandatory, for example with a silkscreen clearance below 0. A difference can then be missing. `differences` has each reason, also one that both builds have. |
 | `findings` | The numbers of `same`, `changed`, `new`, `resolved` and `unknown` findings. A finding is the same if its check, its objects, its text and its severity are equal, and if both builds show it or both hide it. |
 | `new_problems` | The reasons against a proof that only the new KiCad has, for example a check that did not run. |
 | `differences` | The first 16 reasons and findings: the check, the text of KiCad and the UUIDs of the first two objects. A text with 512 bytes or more is left out. `change` is `same` for a reason that makes the comparison incomplete in both builds, and `not_compared` if only the new KiCad examined the board. `severity_before` and `severity_after` are `hidden` if a weaker rule or a local value hides the finding in this build only. |
@@ -100,7 +100,7 @@ If the project has a board with its own name, the old KiCad does the [board chec
 
 A finding that is gone also needs a look, because a rule can have no effect in the new KiCad.
 
-A check that is not mandatory can be off in one build only, for example because its default changed. It then finds nothing there. `differences` has it with the `kind` `check_ignored`: `change` is `new` if only the new KiCad ignores it, and `resolved` if only the old one did. If both builds ignore such a check, it has no effect here.
+A check that is not mandatory can be off in one build only, for example because its default changed. It then finds nothing there. `differences` has it with the `kind` `check_ignored`: `change` is `new` if only the new KiCad ignores it, and `resolved` if only the old one did. If both builds ignore such a check because of its severity, it has no effect here.
 
 A board with another name has no project settings, so it is only copied, and `not_checked` has the code `board`. The report of `--adopt` also has this code, because the adoption does not examine the board again. The board check with two builds needs more time. For a large board, set `COPPERLINE_KICAD_TIMEOUT_MS`.
 

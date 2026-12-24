@@ -158,16 +158,62 @@ static void add_problem(const CpProofProblem *problem, const char *change,
     }
 }
 
-/* A part of the board that KiCad did not examine, or a list that it cut. Nobody
- * knows if the two builds agree there, also when both have the reason. */
+/* CODE_GAP: KiCad did not examine something, cut a list, or Copperline cannot
+ * prove that a check has its strictest limit. Nobody knows if the two builds
+ * agree there, also when both have the reason. CODE_RESULT: a finding of an
+ * examined part, or a state that hides no difference between the two builds. */
+typedef enum {
+    CODE_NEW = 0,
+    CODE_GAP = 1,
+    CODE_RESULT = 2
+} CodeClass;
+
+/* Each code needs a class. installed_versions_upgrade compares this list with
+ * CpProofCode. */
+static const CodeClass code_classes[] = {
+    [CP_PROOF_RULES_NOT_LOADED] = CODE_GAP,
+    [CP_PROOF_MANDATORY_IGNORED] = CODE_GAP,
+    [CP_PROOF_VIOLATIONS] = CODE_RESULT,
+    [CP_PROOF_EXCLUDED] = CODE_RESULT,
+    [CP_PROOF_HIDDEN] = CODE_RESULT,
+    [CP_PROOF_LIST_CUT] = CODE_GAP,
+    /* The board has no copper, so nothing is left out. */
+    [CP_PROOF_NOTHING_TO_CHECK] = CODE_RESULT,
+    [CP_PROOF_PARITY_NOT_RUN] = CODE_GAP,
+    [CP_PROOF_RULES_NOT_UNDERSTOOD] = CODE_GAP,
+    [CP_PROOF_RULE_ORDER] = CODE_GAP,
+    [CP_PROOF_STRICTER_NOT_RUN] = CODE_GAP,
+    [CP_PROOF_STRICTER_NOT_LOADED] = CODE_GAP,
+    [CP_PROOF_FILLS_NOT_COPIED] = CODE_GAP,
+    [CP_PROOF_ZONE_RULES] = CODE_GAP,
+    [CP_PROOF_ZERO_CLEARANCE] = CODE_GAP,
+    [CP_PROOF_TUNING_PROFILE] = CODE_GAP,
+    [CP_PROOF_CLASS_PRIORITY] = CODE_GAP,
+    [CP_PROOF_MICROVIA_SIZE] = CODE_GAP,
+    [CP_PROOF_PAIR_CLEARANCE] = CODE_GAP,
+    [CP_PROOF_NEGATIVE_CLEARANCE] = CODE_GAP,
+    [CP_PROOF_NOT_EXAMINED] = CODE_GAP,
+    /* KiCad examined another text than that of the project. */
+    [CP_PROOF_PLACE_TEXT] = CODE_GAP,
+    /* Both builds examined the text with the fonts of this computer. */
+    [CP_PROOF_FONT_TEXT] = CODE_RESULT,
+    /* KiCad examined only the default variant. */
+    [CP_PROOF_VARIANT_TEXT] = CODE_GAP,
+    /* KiCad gives no finding for this variable. */
+    [CP_PROOF_ENVIRONMENT_VARIABLE] = CODE_GAP,
+    /* KiCad did not compare a footprint with its library. */
+    [CP_PROOF_LIBRARY_MISSING] = CODE_GAP,
+    /* The limit of its list and the effect of rules on it are not known. */
+    [CP_PROOF_UNKNOWN_CHECK] = CODE_GAP};
+
+_Static_assert(sizeof code_classes / sizeof code_classes[0]
+                   == (size_t)CP_PROOF_UNKNOWN_CHECK + 1U,
+               "each code needs a class");
+
+/* A code without a class counts as a gap. */
 static bool is_gap(const CpProofProblem *problem)
 {
-    return (bool)(problem->code == CP_PROOF_RULES_NOT_LOADED
-                  || problem->code == CP_PROOF_MANDATORY_IGNORED
-                  || problem->code == CP_PROOF_LIST_CUT
-                  || problem->code == CP_PROOF_PARITY_NOT_RUN
-                  || problem->code == CP_PROOF_STRICTER_NOT_RUN
-                  || problem->code == CP_PROOF_STRICTER_NOT_LOADED);
+    return (bool)(code_classes[problem->code] != CODE_RESULT);
 }
 
 static bool has_gap(const CpProofResult *result)
@@ -179,23 +225,6 @@ static bool has_gap(const CpProofResult *result)
     return found;
 }
 
-/* A reason why a check has no complete result. Each new code is one, so that it
- * is not left out. The codes in the list say what a complete check found, or
- * they are about something else than the examined objects. */
-static bool opens_check(const CpProofProblem *problem)
-{
-    static const CpProofCode others[] = {
-        CP_PROOF_VIOLATIONS, CP_PROOF_EXCLUDED, CP_PROOF_HIDDEN,
-        CP_PROOF_NOTHING_TO_CHECK, CP_PROOF_PLACE_TEXT, CP_PROOF_FONT_TEXT,
-        CP_PROOF_VARIANT_TEXT, CP_PROOF_ENVIRONMENT_VARIABLE,
-        CP_PROOF_LIBRARY_MISSING, CP_PROOF_UNKNOWN_CHECK};
-    bool open = true;
-    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
-        open = (bool)(open && problem->code != others[i]);
-    }
-    return open;
-}
-
 /* Each reason of one proof for a comparison that is not complete. The other proof
  * has it too, or it does not. */
 static void add_reasons(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
@@ -203,7 +232,7 @@ static void add_reasons(const CpProofResult *from, const CpProofResult *other, /
 {
     for (size_t i = 0U; i < from->problem_count; ++i) {
         const CpProofProblem *problem = &from->problems[i];
-        if (opens_check(problem)
+        if (is_gap(problem)
             && has_problem(other, problem->code, problem->subject) == shared) {
             add_problem(problem, change, board);
         }

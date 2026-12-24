@@ -9,8 +9,9 @@ set(old_commit e432beac2668303194ba2040274f9e5efe773fc0)
 set(new_version 10.0.9)
 set(new_commit dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3)
 include("${SCRIPTS}/upgrade_helpers.cmake" NO_POLICY_SCOPE)
-# Windows gives each program its own value of ProgramFiles, so the KiCad of the
-# host can be in the list, with the version and the commit of the new stub.
+# Windows gives a new program the value of ProgramW6432 as ProgramFiles, so the
+# KiCad of the host can be in the list, with the version and the commit of the new
+# stub.
 set(selected "${base}/new/bin/kicad-cli${EXE_SUFFIX}")
 set(name dual-follower)
 
@@ -192,8 +193,13 @@ cp_json_assert_eq("${out}" "mandatory_ignored" "check off" board differences 0 k
 cp_json_assert_eq("${out}" "npth_inside_courtyard" "check off" board differences 0 check)
 
 # KiCad does not examine a part of the board, for the same reason in both builds.
-# The comparison is not complete, and the report names each reason.
+# The comparison is not complete, and the report names each reason. The last
+# argument is another value of "change".
 function(same_reason label kind check)
+  set(change same)
+  if(ARGN)
+    set(change "${ARGN}")
+  endif()
   command("${label}" 3 needs_review amp)
   cp_json_assert_off("${out}" "${label}" board complete)
   cp_json_assert_eq("${out}" "0" "${label}" board new_problems)
@@ -210,7 +216,7 @@ function(same_reason label kind check)
       list(APPEND found "${kind_got}|${check_got}|${change_got}")
     endforeach()
   endif()
-  if(NOT "${kind}|${check}|same" IN_LIST found)
+  if(NOT "${kind}|${check}|${change}" IN_LIST found)
     cp_fail("${label}: the reason is not in '${found}'")
   endif()
 endfunction()
@@ -238,6 +244,64 @@ foreach(build IN ITEMS old new)
     "\"violations\": [{\"description\": \"Assertion failure (rule 'copperline_canary_classes')\", \"items\": [{\"description\": \"Track\", \"pos\": {\"x\": 1.0, \"y\": 2.0}, \"uuid\": \"44444444-0000-4000-8000-000000000301\"}], \"severity\": \"error\", \"type\": \"assertion_failure\"}, ")
 endforeach()
 same_reason("two net classes" class_priority clearance)
+# Only the old build has the reason.
+file(REMOVE "${base}/new/bin/answers/limits-board.json")
+same_reason("two net classes in the old build" class_priority clearance resolved)
+# These reasons are about checks that are not mandatory.
+fresh_board()
+cp_schem_edit("${amp}/${name}.kicad_pro" "\"board\": {}"
+  "\"board\": {\"design_settings\": {\"rules\": {\"min_silk_clearance\": -0.1}}}")
+same_reason("silkscreen clearance below 0" negative_clearance silk_clearance)
+fresh_board()
+file(APPEND "${amp}/${name}.kicad_dru" "(rule silk\n\t(constraint silk_clearance (min 1mm)))\n")
+same_reason("silkscreen rule above the edge clearance" rule_order silk_clearance)
+fresh_board()
+cp_schem_edit("${amp}/${name}.kicad_pro" "\"board\": {}"
+  "\"board\": {\"design_settings\": {\"rule_severities\": {\"lib_footprint_mismatch\": \"error\"}}}")
+same_reason("no footprint library" library_missing lib_footprint_mismatch)
+# A text that KiCad does not examine as it is in the project.
+function(add_text text font)
+  cp_schem_edit("${amp}/${name}.kicad_pcb" "\t(embedded_fonts no)\n"
+    "\t(gr_text \"${text}\" (at 1 1) (layer \"F.SilkS\") (uuid \"44444444-0000-4000-8000-000000000901\") (effects (font ${font}(size 1 1) (thickness 0.15))))\n\t(embedded_fonts no)\n")
+endfunction()
+fresh_board()
+add_text("\${FILEPATH}" "")
+same_reason("the path in a text" place_text "${name}.kicad_pcb")
+fresh_board()
+add_text("\${TEMP}" "")
+same_reason("a variable of the environment" environment_variable TEMP)
+# Both builds examined this text with the same font of this computer.
+fresh_board()
+add_text("A" "(face \"Arial\") ")
+make_preview("a font of the computer")
+cp_json_assert_on("${out}" "a font of the computer" board complete)
+
+# Each code of the board check has a class: it is a reason for an incomplete
+# comparison, or it is a result. Return the first code without one.
+function(find_code_without_class header source out_var)
+  set(${out_var} "" PARENT_SCOPE)
+  string(REGEX MATCH "CP_PROOF_RULES_NOT_LOADED = 0,[^}]*} CpProofCode;" body "${header}")
+  string(REGEX MATCHALL "CP_PROOF_[A-Z_]+" codes "${body}")
+  list(LENGTH codes count)
+  if(count LESS 27)
+    cp_fail("only ${count} codes of the board check were found")
+  endif()
+  foreach(code IN LISTS codes)
+    string(REGEX MATCHALL "\\[${code}\\] = CODE_(GAP|RESULT)" classes "${source}")
+    list(LENGTH classes count)
+    if(NOT count EQUAL 1)
+      set(${out_var} "${code}" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+endfunction()
+file(READ "${SOURCE_DIR}/engine/src/board_proof.h" header)
+file(READ "${SOURCE_DIR}/engine/src/upgrade_board.c" class_text)
+find_code_without_class("${header}" "${class_text}" missing)
+cp_assert_eq("${missing}" "" "a code without a class")
+string(REPLACE "CP_PROOF_LIST_CUT," "CP_PROOF_LIST_CUT, CP_PROOF_NEW_CODE," more "${header}")
+find_code_without_class("${more}" "${class_text}" missing)
+cp_assert_eq("${missing}" "CP_PROOF_NEW_CODE" "a new code")
 
 # A check that is not mandatory is off in one build only. Its missing findings can
 # look like the same result. If it is off in both, no build loses a finding.
