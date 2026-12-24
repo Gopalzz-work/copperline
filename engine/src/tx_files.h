@@ -42,6 +42,10 @@ bool cp_tx_spot_close(CpTxSpot *spot);
 bool cp_tx_dir_make(const CpDirRef *parent, const char *name);
 CpTxFileState cp_tx_file_state(const CpDirRef *dir, const char *name,
                                const char *hash);
+/* CP_TX_FILE_SAME: hash gets the hash of the file. It is empty for each other
+ * result. */
+CpTxFileState cp_tx_file_read(const CpDirRef *dir, const char *name,
+                              char hash[CP_SHA256_CAP]);
 /* Copy one file to a new name, and flush it. The bytes that were written must
  * have the hash. mode is NULL, or the file that gives the permission bits. */
 bool cp_tx_file_copy(const CpTxSpot *from, const CpDirRef *to,

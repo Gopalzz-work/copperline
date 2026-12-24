@@ -115,6 +115,7 @@ The preview is refused if a file on the disk is not the file that the batch was 
 | `limit_exceeded` | The project has more than 64 MiB, or another limit of the project files. |
 | `batch_not_applied`, `no_change` | The board in memory is not the result of the batch, or the batch changes nothing. |
 | `transaction_pending` | An earlier change of the project was interrupted. |
+| `transaction_busy` | Another Copperline command changes the project now. Try again when it is complete. |
 | `temporary_in_project`, `invalid_preview` | The directory for temporary files is in the project, or the preview would be in the project, in the KiCad libraries or in another preview. |
 | `preview_in_use`, `preview_exists` | The earlier preview was changed or is open in KiCad, or the named directory exists. |
 

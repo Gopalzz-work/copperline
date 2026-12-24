@@ -1158,6 +1158,19 @@ static int answer_drawings(const char *directory, const char *output) // NOLINT(
     return fclose(in) == 0 ? status : 2;
 }
 
+/* The sheet that this command gets, for one test. */
+static bool record_input(const char *directory, const char *command, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *sheet)
+{
+    char name[CP_NAME_CAP] = "input-";
+    char path[CP_PATH_CAP];
+    return (bool)(!marker_present(directory, "stub-input")
+                  || (cp_append(name, sizeof name, command)
+                      && cp_append(name, sizeof name, ".kicad_sch")
+                      && cp_path_join(path, directory, name)
+                      && copy_answer(sheet, path, "@SOURCE@")));
+}
+
 /* The settings that KiCad gets, for one test. */
 static bool record_settings(const char *directory)
 {
@@ -1194,6 +1207,10 @@ static bool run_check_command(const char *directory, int argc, char **argv,
     const bool export_file = cp_text_is(argv[2], "export");
     const char *command = export_file ? argv[3] : argv[2];
     const char *file = argv[argc - 1];
+    if (!record_input(directory, command, file)) {
+        *status = 2;
+        return true;
+    }
     if (answer_failure(directory, command, status)) {
         return true;
     }
