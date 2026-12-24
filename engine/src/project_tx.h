@@ -75,6 +75,10 @@ typedef struct {
     char digest[CP_SHA256_CAP];
     /* The directory, which keeps its identity when it gets another name. */
     CpDirIdentity directory;
+    /* The digest of all that was read for the places. One view without the lock
+     * can have files from different moments. Two views one after the other with
+     * the same digest and the same facts are the state of one moment. */
+    char facts[CP_SHA256_CAP];
 } CpTxView;
 
 /* One finished transaction. state is "damaged" when its journal is not good. */
@@ -146,11 +150,12 @@ bool cp_tx_recover(const char *project, const char *name, const char *digest,
  * ends at the stop. */
 void cp_tx_test_faults(unsigned stop, unsigned fail);
 unsigned cp_tx_test_steps(void);
-/* Call the hook at each moment of a read at which another process can rename the
- * transaction. NULL is no hook. Without a hook, the command line waits at the
+/* Call names at each moment of a read at which another process can rename the
+ * transaction, and files between two reads for the place of one file. NULL is no
+ * hook. Without the hook names, the command line waits at the
  * moment with the number COPPERLINE_TEST_TX_LOOK. It makes the file
  * COPPERLINE_TEST_TX_GO, and goes on when "pending" appears or goes away. */
-void cp_tx_test_look(void (*hook)(void));
+void cp_tx_test_look(void (*names)(void), void (*files)(void));
 #endif
 
 #endif

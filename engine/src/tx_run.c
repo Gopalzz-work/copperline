@@ -31,6 +31,8 @@ typedef struct {
 static TxFaults faults; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*look_hook)(void);
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static void (*file_hook)(void);
 static unsigned looks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static unsigned fault_number(const char *key)
@@ -99,9 +101,17 @@ bool cp_tx_step(void)
     return (bool)(faults.count != faults.fail);
 }
 
-void cp_tx_test_look(void (*hook)(void))
+void cp_tx_test_look(void (*names)(void), void (*files)(void)) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    look_hook = hook;
+    look_hook = names;
+    file_hook = files;
+}
+
+static void look_at_file(void)
+{
+    if (file_hook != NULL) {
+        file_hook();
+    }
 }
 
 static bool has_pending(const CpTxRun *run)
@@ -153,6 +163,10 @@ bool cp_tx_stopped(void)
 void cp_tx_look(const CpTxRun *run)
 {
     (void)run;
+}
+
+static void look_at_file(void)
+{
 }
 #endif
 
@@ -432,25 +446,67 @@ static CpTxPlace place_of_new(const CpTxEntry *entry, CpTxFileState project, // 
                                                    : CP_TX_AT_UNKNOWN;
 }
 
+/* One file that was read. hash is empty when there is no readable file. */
+typedef struct {
+    CpTxFileState state;
+    char hash[CP_SHA256_CAP];
+} FoundFile;
+
+static CpTxFileState compare_found(const FoundFile *file, const char *hash)
+{
+    return file->state == CP_TX_FILE_SAME && !cp_text_is(file->hash, hash)
+        ? CP_TX_FILE_OTHER : file->state;
+}
+
+static void read_file(const CpDirRef *dir, const char *name, FoundFile *file)
+{
+    file->state = cp_tx_file_read(dir, name, file->hash);
+}
+
+static void add_fact(CpSha256 *facts, const FoundFile *file)
+{
+    static const char *const states[] = {"0", "1", "2"};
+    cp_sha256_line(facts, states[(size_t)file->state]);
+    cp_sha256_line(facts, file->hash);
+}
+
 CpTxPlace cp_tx_run_place(const CpTxRun *run, size_t index)
+{
+    return cp_tx_run_place_facts(run, index, NULL);
+}
+
+CpTxPlace cp_tx_run_place_facts(const CpTxRun *run, size_t index,
+                                CpSha256 *facts)
 {
     const CpTxEntry *entry = &run->journal.plan.entries[index];
     char name[CP_TX_NAME_CAP];
     CpTxSpot spot;
-    CpTxFileState old = CP_TX_FILE_ABSENT;
-    CpTxFileState project = CP_TX_FILE_ABSENT;
-    CpTxFileState before = CP_TX_FILE_ABSENT;
-    CpTxFileState after = CP_TX_FILE_ABSENT;
+    FoundFile inside = {CP_TX_FILE_ABSENT, ""};
+    FoundFile stored = {CP_TX_FILE_ABSENT, ""};
+    FoundFile next = {CP_TX_FILE_ABSENT, ""};
     const CpTxSpotResult found = cp_tx_spot_open(&run->project, entry->path,
                                                  false, &spot);
     if (found == CP_TX_SPOT_OK) {
-        old = cp_tx_file_state(spot.dir, spot.name, entry->before);
-        project = cp_tx_file_state(spot.dir, spot.name, entry->after);
+        read_file(spot.dir, spot.name, &inside);
     }
     (void)cp_tx_spot_close(&spot);
     cp_tx_entry_name(index, name);
-    before = cp_tx_file_state(&run->before, name, entry->before);
-    after = cp_tx_file_state(&run->after, name, entry->after);
+    if (facts != NULL) {
+        look_at_file();
+    }
+    read_file(&run->before, name, &stored);
+    if (facts != NULL) {
+        look_at_file();
+    }
+    read_file(&run->after, name, &next);
+    if (facts != NULL) {
+        cp_sha256_line(facts, found == CP_TX_SPOT_REFUSED ? "refused" : "");
+        add_fact(facts, &inside);
+        add_fact(facts, &stored);
+        add_fact(facts, &next);
+    }
+    const CpTxFileState old = compare_found(&inside, entry->before);
+    const CpTxFileState before = compare_found(&stored, entry->before);
     if (found == CP_TX_SPOT_REFUSED) {
         return CP_TX_AT_UNKNOWN;
     }
@@ -458,7 +514,8 @@ CpTxPlace cp_tx_run_place(const CpTxRun *run, size_t index)
         return CP_TX_AT_BEFORE;
     }
     if (entry->action != CP_TX_DELETE) {
-        return place_of_new(entry, project, before, after);
+        return place_of_new(entry, compare_found(&inside, entry->after),
+                            before, compare_found(&next, entry->after));
     }
     return old == CP_TX_FILE_ABSENT && before == CP_TX_FILE_SAME
         ? CP_TX_AT_AFTER : CP_TX_AT_UNKNOWN;

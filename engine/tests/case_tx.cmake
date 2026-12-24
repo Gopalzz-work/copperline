@@ -676,10 +676,10 @@ foreach(look IN ITEMS look1 look2 look3 look4)
 endforeach()
 # The undo of a checkpoint starts during the report. It waits before the rename to
 # "pending", and it stops before the first move. The checkpoint is in the list or
-# it is the open transaction, never both or none of them. The moments: 1 is in the
-# first list, 5 is in the first list of the report, 9 is after the look for
-# "pending", 10 is in the second list, and 14 is after the last read.
-foreach(look IN ITEMS 1 5 9 10 14)
+# it is the open transaction, never both or none of them. The moments: 1 is before
+# the first list, 6 is in the first list of the report, 10 is after the look for
+# "pending", 11 is in the second list, and 15 is after the last read.
+foreach(look IN ITEMS 1 6 10 11 15)
   tx_start()
   tx_apply(result 0)
   tx_show(json --checkpoint 0001)
@@ -693,7 +693,7 @@ foreach(look IN ITEMS 1 5 9 10 14)
     WORKING_DIRECTORY "${base}" RESULTS_VARIABLE results
     OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
   cp_assert_eq("${results}" "${STOPPED};0" "undo at ${look}: ${json}${error}")
-  if(look EQUAL 14)
+  if(look EQUAL 15)
     cp_json_assert_type("${json}" "NULL" "undo at ${look}" "transaction")
     cp_json_assert_eq("${json}" "0001" "undo at ${look}" "checkpoints" 0 "name")
   else()

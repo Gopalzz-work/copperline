@@ -67,9 +67,8 @@ endfunction()
 
 # Ask for the report. The answer is "transaction" or "nothing_to_show" with the
 # completed checkpoint. Each other result is a failure, also "no_transaction" and
-# "transaction_busy", because the report looks again when the transaction
-# completes, and "damaged_transaction", because the journal is good at each
-# moment.
+# "transaction_busy", because this change has fewer steps than the report has
+# attempts, and "damaged_transaction", because the journal is good at each moment.
 function(show_transaction answer_var digest_var)
   set(program "${CLI}")
   if("${FINISH}" MATCHES "^look([1-4])$")

@@ -14,11 +14,11 @@ copperline tx <project> --checkpoint <name> --recover <digest>
 1. The first form shows the open transaction and all checkpoints. It changes nothing. For each file, it shows its place and what a recovery does with it.
 2. `next` in the report is the exact next command. It contains the digest of the state that the report shows. If the state changes, the digest is refused (`stale_digest`, exit code 4).
 3. `--checkpoint` shows the undo of a finished change.
-4. The report does not take the lock. It reads the list of the checkpoints and the open transaction, and then both again. If another process changed them, it starts again, at most 8 times. Thus the report is the state of one moment, and a transaction is in the list or open, never both. After 8 times, the report gives `transaction_busy` (exit code 3).
+4. The report does not take the lock. It reads the list of the checkpoints, the open transaction, its state and the place of each file, and then all of this again. If one of them changed, it starts again, at most 8 times. Thus the report is the state of one moment between the changes of other Copperline commands. A transaction is in the list or open, never both, and a file that Copperline moves at that time is not `unknown`. After 8 times, for example while a large change moves its files, the report gives `transaction_busy` (exit code 3). For the changes of other programs, the report shows what the two reads found.
 
 `<project>` is the project directory, its `.kicad_pro` file or its root `.kicad_sch` file. The command also finds a project when the interruption took the named file.
 
-The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. `checkpoints` is `null` when the list could not be read. After a complete recovery, this is not an error: `ok` stays `true`, and `summary` says that the recovery is complete. The exit code is 3 when a file needs a review, when an open transaction stops the command, or when an undo does not start because of [a review](#reviews).
+The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. `checkpoints` is `null` when the list could not be read. After a complete recovery, this is not an error: `ok` stays `true`, and `summary` says that the recovery is complete. The exit code is 3 when a file needs a review, when an open transaction stops the command, when another command changes the project (`transaction_busy`), or when an undo does not start because of [a review](#reviews).
 
 A recovery does not restore an approval. `approvals_restored` is always `false`. Review and confirm the project again.
 
@@ -118,6 +118,6 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 | Test | Proof |
 | --- | --- |
 | `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo, and the work before the first move |
-| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, 400 random projects with random interruptions and work of a person, and a rename of the transaction at each moment of a report |
+| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, 400 random projects with random interruptions and work of a person, and a rename of the transaction or a move of a file at each moment of a report |
 | `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left. Two reviews, a review of another project, a damaged history and a broken review: one reopening for each, also after a stop at each step of a recovery and of an undo. A history without a free name, a damaged history and a broken review with a history stop an undo and not a recovery. After the repair, the undo works |
 | `unit_posix_faults`, `unit_win32_faults` | The moves, flushes and rights of the platform |

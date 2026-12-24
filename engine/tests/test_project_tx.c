@@ -846,7 +846,7 @@ static void start_renames(unsigned at, bool repeat, const char *from, // NOLINT(
     renames = (Renames){at, repeat, {from, to, NULL, NULL, NULL, NULL}, NULL,
                         false, 0U, 0U};
     cp_error_clear(&error);
-    cp_tx_test_look(rename_at_look);
+    cp_tx_test_look(rename_at_look, NULL);
 }
 
 /* Leave an open transaction with three files, as a process that still works. */
@@ -889,7 +889,7 @@ static bool view_at_look(unsigned at, bool next, const char *journal)
     renames.names[2] = next ? "second" : NULL;
     renames.names[3] = next ? "pending" : NULL;
     const bool good = cp_tx_view(project, NULL, &view, &error);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     if (renames.moved == 0U || at == (unsigned)LOOKS) {
         check((bool)(journal != NULL
                      ? !good && cp_text_is(error.reason, "damaged_transaction")
@@ -919,7 +919,7 @@ static bool list_at_look(unsigned at, const char *to)
     const bool good = cp_tx_checkpoints(project, checkpoints, &count, &error);
     const bool seen = (bool)(renames.count >= at);
     const bool changed = (bool)(renames.moved > 0U && at < (unsigned)LOOKS);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     check(good, label, error.reason);
     if (undo && changed) {
         check((bool)(count == 0U), label, "an open undo is in the list");
@@ -942,7 +942,7 @@ static void undo_at_look(unsigned at)
     check((bool)(make_plan() && apply(name)), label, error.message);
     start_renames(at, false, "0001", "pending");
     const bool good = cp_tx_view(project, "0001", &view, &error);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     if (renames.moved > 0U && at < (unsigned)LOOKS) {
         refused(good, label, "no_transaction");
     } else {
@@ -965,7 +965,7 @@ static void test_endless_renames(void)
             "transaction_busy");
     check((bool)(renames.count <= (unsigned)MAX_LOOKS_SEEN
                  && view.name[0] == '\0'), "endless view", "looks");
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     check((bool)(rename_tx("pending", "0001")), "endless", "rename");
     start_renames(2U, true, "0001", "third");
     renames.names[2] = "second";
@@ -976,7 +976,7 @@ static void test_endless_renames(void)
             "endless list", "transaction_busy");
     check((bool)(renames.count <= (unsigned)MAX_LOOKS_SEEN && count == 0U),
           "endless list", "looks");
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
 }
 
 /* Damage that stays is damage, also when each look is there. */
@@ -1002,7 +1002,7 @@ static void test_real_damage(void)
     put(state, "pending", "a file");
     refused(cp_tx_view(project, NULL, &view, &error), "a file",
             "damaged_transaction");
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
 }
 
 /* The command 'copperline tx' for the project. The result is its exit code. */
@@ -1061,7 +1061,7 @@ static bool report_at_look(unsigned at, bool undo)
                   undo ? "pending" : "0010");
     const int result = run_report(NULL);
     const bool later = (bool)(renames.moved > 0U && renames.count > at);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     const bool open = reports(OPEN_ONE);
     const bool listed = reports(undo ? ITEM("0001") : ITEM("0010"));
     check((bool)(result == 0 && reports(ITEM("0009")) && open != listed), label,
@@ -1083,7 +1083,7 @@ static bool exchange_at_look(unsigned at)
     renames.names[4] = "third";
     renames.names[5] = "0009";
     const int result = run_report(NULL);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     check((bool)(result == 0 && reports(OPEN_ONE)
                  && reports("\"path\":\"a\"") == reports("\"files\":3}")),
           label, report_text);
@@ -1106,8 +1106,7 @@ static void number_at_look(void)
     char from[CP_TX_NAME_CAP];
     char to[CP_TX_NAME_CAP];
     renames.count++;
-    if (renames.count % ((unsigned)LOOKS * 2U + 2U)
-        != (unsigned)LOOKS * 2U + 1U) {
+    if (renames.count % ((unsigned)LOOKS * 2U + 2U) != 0U) {
         return;
     }
     renames.moved++;
@@ -1123,12 +1122,12 @@ static void test_endless_reports(void)
     three_files();
     check((bool)(make_plan() && apply(name)), "endless report", error.message);
     start_renames(0U, false, NULL, NULL);
-    cp_tx_test_look(number_at_look);
+    cp_tx_test_look(number_at_look, NULL);
     check((bool)(run_report(NULL) == 3 && reports("\"transaction_busy\"")
                  && reports("\"checkpoints\":null")
                  && reports("\"transaction\":null") && renames.moved == 8U),
           "endless report", report_text);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     /* The recovery is done before the list becomes endless. */
     three_files();
     check((bool)(make_plan() && apply(name)
@@ -1147,8 +1146,239 @@ static void test_endless_reports(void)
                  && reports("\"checkpoints\":null")
                  && reports("\"error\":null") && renames.moved > 0U),
           "recovery", report_text);
-    cp_tx_test_look(NULL);
+    cp_tx_test_look(NULL, NULL);
     project_is(&original, "recovery", "content");
+}
+
+/* The moves of a change with the three files, in their order. An undo makes them
+ * in the other order and direction. The position is the number of moves that are
+ * done, and the hook has no context. */
+typedef struct {
+    const char *from;
+    const char *from_name;
+    const char *to;
+    const char *to_name;
+} Move;
+
+enum { MOVES = 4, FILE_LOOKS = 6 };
+
+static const Move moves[MOVES] = {
+    {"p", "gone.kicad_sch", "p.copperline/pending/before", "0000"},
+    {"p", "p.kicad_sch", "p.copperline/pending/before", "0001"},
+    {"p.copperline/pending/after", "0001", "p", "p.kicad_sch"},
+    {"p.copperline/pending/after", "0002", "p/sub/deep", "new.kicad_sch"}};
+
+typedef struct {
+    /* The look between two reads of a file, or the look of each view. */
+    unsigned at;
+    bool repeat;
+    /* The next position after the look. A repeated look goes back and forth. */
+    unsigned target;
+    unsigned position;
+    unsigned count;
+    unsigned moved;
+} Mover;
+
+static Mover mover; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void make_move(const Move *move, bool forward)
+{
+    char path[CP_PATH_CAP];
+    CpDirRef from;
+    CpDirRef to;
+    cp_platform_dir_init(&from);
+    cp_platform_dir_init(&to);
+    bool good = (bool)(cp_path_join(path, root, forward ? move->from : move->to)
+                       && cp_platform_dir_open(&from, path));
+    good = (bool)(good && cp_path_join(path, root,
+                                       forward ? move->to : move->from)
+        && cp_platform_dir_open(&to, path)
+        && cp_platform_file_move_at(&from,
+               forward ? move->from_name : move->to_name, &to,
+               forward ? move->to_name : move->from_name));
+    const bool closed = cp_platform_dir_close(&from);
+    check((bool)(cp_platform_dir_close(&to) && closed && good), "move",
+          move->from_name);
+}
+
+static void move_to(unsigned target)
+{
+    while (mover.position < target) {
+        make_move(&moves[mover.position], true);
+        mover.position++;
+    }
+    while (mover.position > target) {
+        mover.position--;
+        make_move(&moves[mover.position], false);
+    }
+}
+
+static void move_at_look(void)
+{
+    mover.count++;
+    if (mover.repeat ? mover.count % (unsigned)FILE_LOOKS == mover.at
+                     : mover.count == mover.at) {
+        const unsigned last = mover.position;
+        move_to(mover.target);
+        mover.target = mover.repeat ? last : mover.target;
+        mover.moved++;
+    }
+}
+
+/* One move back in each view, between the reads of the replaced file. */
+static void walk_back_at_look(void)
+{
+    mover.count++;
+    if (mover.count % (unsigned)FILE_LOOKS == 3U && mover.position > 0U) {
+        move_to(mover.position - 1U);
+    }
+}
+
+static bool place_is(const char *path, const char *action, const char *place) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char wanted_text[128];
+    CpText text;
+    cp_text_init(&text, wanted_text, sizeof wanted_text);
+    cp_text_add(&text, "\"path\":\"");
+    cp_text_add(&text, path);
+    cp_text_add(&text, "\",\"action\":\"");
+    cp_text_add(&text, action);
+    cp_text_add(&text, "\",\"place\":\"");
+    cp_text_add(&text, place);
+    cp_text_char(&text, '"');
+    return (bool)(!text.failed && reports(wanted_text));
+}
+
+/* The places of the report are those of the position. */
+static bool places_are(unsigned position, bool person)
+{
+    static const char *const replaced[] = {"before", "before", "moved", "after",
+                                           "after"};
+    return (bool)(place_is("gone.kicad_sch", "delete",
+                           position > 0U ? "after" : "before")
+        && place_is("p.kicad_sch", "replace",
+                    person ? "unknown" : replaced[position])
+        && place_is("sub/deep/new.kicad_sch", "create",
+                    position > 3U ? "after" : "before")
+        && reports("leave_for_review") == person
+        && reports(person ? "\"unknown\":1" : "\"unknown\":0"));
+}
+
+/* Another process moves files from one position to another one between two reads
+ * of a file. The report has one of the two positions, and only a move after the
+ * first view can be absent. */
+static void files_at_looks(unsigned from, unsigned to, bool person) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    bool more = true;
+    unsigned at = 1U;
+    for (; at <= (unsigned)MAX_LOOKS_SEEN && more; ++at) {
+        char label[96];
+        describe(label, person ? "person" : "files", from * 10U + to, at);
+        move_to(from);
+        mover.at = at;
+        mover.repeat = false;
+        mover.target = to;
+        mover.count = 0U;
+        cp_tx_test_look(NULL, move_at_look);
+        const int result = run_report(NULL);
+        cp_tx_test_look(NULL, NULL);
+        more = (bool)(mover.count >= at);
+        check((bool)(result == 0
+                     && ((more && places_are(to, person))
+                         || ((!more || at > (unsigned)FILE_LOOKS)
+                             && places_are(from, person)))), label,
+              report_text);
+    }
+    check((bool)(!more && at == 2U * (unsigned)FILE_LOOKS + 2U), "files",
+          "looks");
+}
+
+static void test_moved_files(void)
+{
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    check((bool)(make_plan() && apply(name) && rename_tx("0001", "pending")),
+          "files", error.message);
+    mover = (Mover){0U, false, 0U, (unsigned)MOVES, 0U, 0U};
+    for (unsigned i = 0U; i < (unsigned)MOVES; ++i) {
+        files_at_looks(i, i + 1U, false);
+        files_at_looks(i + 1U, i, false);
+    }
+    files_at_looks(0U, (unsigned)MOVES, false);
+    files_at_looks((unsigned)MOVES, 0U, false);
+    files_at_looks(3U, 1U, false);
+    /* Two views see another move of the same file. Each of the two makes the place
+     * unknown, so equal places do not show that the file did not move. */
+    move_to(3U);
+    mover.count = 0U;
+    cp_tx_test_look(NULL, walk_back_at_look);
+    check((bool)(run_report(NULL) == 0 && places_are(0U, false)), "walk back",
+          report_text);
+    cp_tx_test_look(NULL, NULL);
+    /* One move in each view, for all time. */
+    move_to((unsigned)MOVES);
+    mover = (Mover){1U, true, 3U, (unsigned)MOVES, 0U, 0U};
+    cp_tx_test_look(NULL, move_at_look);
+    check((bool)(run_report(NULL) == 3 && reports("\"transaction_busy\"")
+                 && reports("\"transaction\":null")
+                 && reports("\"checkpoints\":null") && mover.moved == 16U),
+          "endless files", report_text);
+    cp_tx_test_look(NULL, NULL);
+    /* A file with the work of a person stays unknown, also during a move. */
+    move_to((unsigned)MOVES);
+    put(project, "p.kicad_sch", "work of a person");
+    files_at_looks((unsigned)MOVES, 3U, true);
+    files_at_looks(3U, (unsigned)MOVES, true);
+}
+
+/* The first change of the project starts at a look, and its only file is that of
+ * the project. With done, it is complete at once. */
+static const char *first_name; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void start_first_change(void)
+{
+    renames.count++;
+    if (renames.count == renames.at) {
+        check(rename_tx("ready", first_name), "first change", "rename");
+        take(project, "p.kicad_pro");
+        renames.moved++;
+    }
+}
+
+static bool first_change_at_look(unsigned at, const char *name)
+{
+    char label[96];
+    const bool open = cp_text_is(name, "pending");
+    describe(label, open ? "first change" : "first checkpoint", at, 0U);
+    start();
+    put(project, "p.kicad_pro", "{}");
+    put(project, "p.kicad_sch", "root");
+    make_dir(root, "p.copperline");
+    put_second("ready");
+    start_renames(at, false, NULL, NULL);
+    first_name = name;
+    cp_tx_test_look(start_first_change, NULL);
+    const int result = run_report(NULL);
+    cp_tx_test_look(NULL, NULL);
+    const bool later = (bool)(renames.moved > 0U && renames.count > at);
+    check((bool)(result == 0
+                 && reports(open ? OPEN_ONE : ITEM("0001")) == later), label,
+          report_text);
+    return (bool)(renames.count >= at);
+}
+
+/* The files of a first change are not in the project, but the project is good. */
+static void test_first_change(void)
+{
+    unsigned at = 1U;
+    while (at <= (unsigned)MAX_LOOKS_SEEN && first_change_at_look(at, "pending")) {
+        (void)first_change_at_look(at, "0001");
+        at++;
+    }
+    check((bool)(at > 4U), "first change", "looks");
+    start();
+    check((bool)(run_report(NULL) == 2 && reports("\"missing_project\"")),
+          "no project", report_text);
 }
 
 /* The whole report is the state of one moment. */
@@ -1164,6 +1394,8 @@ static void test_reports(void)
     }
     check((bool)(!more && at > (unsigned)LOOKS * 4U), "reports", "looks");
     test_endless_reports();
+    test_moved_files();
+    test_first_change();
 }
 
 /* A report reads without the lock, so another process can complete, undo or open

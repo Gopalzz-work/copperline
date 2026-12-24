@@ -82,6 +82,11 @@ unsigned cp_tx_next_number(const CpTxRun *run, unsigned *list, size_t *count);
 void cp_tx_entry_name(size_t index, char out[CP_TX_NAME_CAP]);
 const char *cp_tx_run_state(const CpTxRun *run);
 CpTxPlace cp_tx_run_place(const CpTxRun *run, size_t index);
+/* The same, and add all that was read to facts, which can be NULL. Without the
+ * lock, the file can move between two reads, and the place is then not true. Two
+ * reads with equal facts show that it did not move. */
+CpTxPlace cp_tx_run_place_facts(const CpTxRun *run, size_t index,
+                                CpSha256 *facts);
 /* Move one new file into the project, after its old file. */
 bool cp_tx_run_swap(CpTxRun *run, size_t index);
 /* Make the directories of the journal in the project. */

@@ -514,15 +514,18 @@ static void view_digest(const CpTxRun *run, CpTxView *view)
 
 static void fill_view(const CpTxRun *run, CpTxView *view)
 {
+    CpSha256 facts;
+    cp_sha256_init(&facts);
     view->plan = run->journal.plan;
     view->unknown = 0U;
     view->directory = run->owned;
     (void)cp_copy(view->name, sizeof view->name, run->name);
     (void)cp_copy(view->state, sizeof view->state, cp_tx_run_state(run));
     for (size_t i = 0U; i < view->plan.count; ++i) {
-        view->places[i] = cp_tx_run_place(run, i);
+        view->places[i] = cp_tx_run_place_facts(run, i, &facts);
         view->unknown += view->places[i] == CP_TX_AT_UNKNOWN ? 1U : 0U;
     }
+    cp_sha256_final(&facts, view->facts);
     view_digest(run, view);
 }
 
