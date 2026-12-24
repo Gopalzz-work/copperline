@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/board_drc.h"
+#include "../src/board_format.h"
 #include "../src/board_proof.h"
+#include "../src/board_proof_answer.h"
 #include "../src/board_proof_copy.h"
 #include "../src/board_proof_env.h"
 #include "../src/board_rules.h"
@@ -2356,6 +2358,250 @@ static void test_json(void)
     check(!cp_proof_write(&input, &result, &sink), "a full buffer is a failure");
 }
 
+/* A value without a name never looks like a pass. */
+static void test_names(void)
+{
+    enum { NO_VALUE = 99 };
+    check(strcmp(cp_proof_verdict_name(CP_PROOF_PASS), "pass") == 0, "name of pass");
+    check(strcmp(cp_proof_verdict_name((CpProofVerdict)NO_VALUE), "not_checked") == 0, // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a verdict without a name");
+    check(cp_proof_state_name((CpProofCheckState)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a state without a name");
+    check(cp_proof_change_name((CpProofChange)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a change without a name");
+    check(cp_proof_code_name((CpProofCode)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a code without a name");
+    check(cp_proof_code_message((CpProofCode)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a code without a message");
+}
+
+static CpBoardResult heading;
+
+static size_t answer(uint32_t from, uint32_t limit) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpProofPage page = {from, limit};
+    CpSink sink;
+    cp_sink_buffer(&sink, out, sizeof out - 1U);
+    check(cp_proof_answer(&heading, &input, &result, &page, &sink), "write the short report");
+    out[sink.len] = '\0';
+    return sink.len;
+}
+
+/* Judge the sample again, so that the findings point into its new text. */
+/* The longest usual start of a report: a board that Copperline can only read, with a
+ * custom rules file, an earlier state and a path of 1,000 bytes. */
+static void fill_heading(void)
+{
+    static char path[1001];
+    static char rules_name[128];
+    memset(path, 'p', sizeof path - 1U);
+    memset(rules_name, 'r', sizeof rules_name - 1U);
+    heading.path = path;
+    heading.opened = true;
+    heading.bytes = 268435456U;
+    heading.hash = UINT64_MAX;
+    heading.info.has_number = true;
+    heading.info.number = 20260206U;
+    heading.info.format = cp_board_format_newest();
+    heading.info.read_only = true;
+    (void)snprintf(heading.info.generator, sizeof heading.info.generator, "pcbnew");
+    (void)snprintf(heading.info.generator_version, sizeof heading.info.generator_version, "10.0");
+    input.rules_name = rules_name;
+}
+
+static void judge_sample(void)
+{
+    check(read(&saved), "sample");
+    cp_proof_judge(&input, &result);
+    memset(&heading, 0, sizeof heading);
+    cp_board_info_init(&heading.info);
+    heading.path = "a.kicad_pcb";
+    heading.rejected = result.verdict != CP_PROOF_PASS;
+}
+
+static void test_answer(void)
+{
+    static const char *const words[] = {
+        "{\"schema\":\"copperline.board-proof-report.v1\",\"ok\":false",
+        "\"proof\":\"kicad\",\"verdict\":\"fail\"", "\"failed\":2",
+        "\"comparison\":{\"authorizes_release\":false,\"complete\":true",
+        "\"findings\":{\"total\":6,\"from\":0",
+        "\"kind\":\"problem\",\"verdict\":\"fail\",\"code\":\"excluded\",\"subject\":\"clearance\"",
+        "\"code\":\"violations\",\"subject\":\"track_width\"",
+        "\"kind\":\"violation\",\"check\":\"clearance\",\"severity\":\"error\",\"blocking\":true,\"excluded\":true,"
+        "\"exclusion_comment\":\"ok \\u202e\",\"change\":\"new\",\"description\":\"clearance\",\"x_mm\":1.5,\"y_mm\":-2,"
+        "\"objects\":[\"11111111-0000-4000-8000-000000000001\",\"11111111-0000-4000-8000-000000000002\"]}",
+        "\"check\":\"track_width\"", "\"check\":\"silk_overlap\",\"severity\":\"warning\",\"blocking\":false",
+        "\"kind\":\"earlier_violation\",\"check\":\"via_diameter\",\"severity\":\"error\",\"change\":\"resolved\"",
+        "\"next\":null}}\n"};
+    reset();
+    begin(&saved);
+    add_rule_canary(&saved);
+    add_level(&saved, "silk_overlap", "warning", "", 5U, 6U);
+    add_pair(&saved, "track_width", "", 3U, 4U);
+    add_pair(&saved, "clearance", "\"excluded\":true,\"comment\":\"ok \\u202e\",", 1U, 2U);
+    finish(&saved, "", true);
+    one_pair(&earlier, "via_diameter", "", 7U, 8U);
+    input.baseline.saved = &earlier.report;
+    judge_sample();
+    (void)answer(0U, 0U);
+    check(in_order(out, words, sizeof words / sizeof words[0]), "the short report");
+    /* Each page starts after the one before. */
+    for (uint32_t from = 0U; from < 6U; ++from) {
+        char next[32];
+        (void)answer(from, 1U);
+        (void)snprintf(next, sizeof next, from < 5U ? "\"next\":%u}}" : "\"next\":null}}",
+                       (unsigned)from + 1U);
+        check(strstr(out, next) != NULL, "the next page");
+        check((strstr(out, "\"kind\":\"problem\"") != NULL) == (from < 2U), "problems first");
+        check((strstr(out, "\"kind\":\"earlier_violation\"") != NULL) == (from == 5U),
+              "the earlier state last");
+    }
+    (void)answer(6U, 0U);
+    check(strstr(out, "\"items\":[],\"next\":null") != NULL, "a page after the end");
+    CpSink sink;
+    const CpProofPage page = {0U, 0U};
+    cp_sink_buffer(&sink, out, 50U);
+    (void)cp_proof_answer(&heading, &input, &result, &page, &sink);
+    check(cp_sink_overflowed(&sink), "a full buffer");
+}
+
+/* One entry is never too long, and a page of short entries is not either. */
+static void test_answer_characters(void)
+{
+    static const char *const characters[] = {"\\u0001", "\\u202e", "\\\"", "\\u540d", "\\ud83d\\ude00", "a"};
+    size_t longest = 0U;
+    for (size_t i = 0U; i < sizeof characters / sizeof characters[0]; ++i) {
+        /* The cut is at each place of a character. */
+        for (size_t before = 0U; before < 6U; ++before) {
+            reset();
+            begin(&saved);
+            add_rule_canary(&saved);
+            add(&saved, ",{\"type\":\"diff_pair_uncoupled_length_too_long\",\"severity\":\"error\",\"excluded\":true,\"comment\":\"%.*s",
+                (int)before, "bbbbbb");
+            for (size_t j = 0U; j < 3000U; ++j) {
+                add(&saved, "%s", characters[i]);
+            }
+            add(&saved, "\",\"description\":\"%.*s", (int)before, "bbbbbb");
+            for (size_t j = 0U; j < 3000U; ++j) {
+                add(&saved, "%s", characters[i]);
+            }
+            add(&saved, "\",\"items\":[");
+            for (unsigned j = 0U; j < 20U; ++j) {
+                add(&saved, "%s{\"description\":\"A\",\"pos\":{\"x\":1.5,\"y\":-2},"
+                    "\"uuid\":\"11111111-0000-4000-8000-%012u\"}", j == 0U ? "" : ",", j);
+            }
+            add(&saved, "]}");
+            finish(&saved, "", true);
+            one_pair(&earlier, "via_diameter", "", 7U, 8U);
+            input.baseline.saved = &earlier.report;
+            judge_sample();
+            fill_heading();
+            const size_t size = answer(1U, 0U);
+            longest = size > longest ? size : longest;
+            check(strstr(out, "\"cut\":true") != NULL, "both texts are cut");
+            check(strstr(out, "\\ufffd") == NULL, "no part of a character");
+        }
+    }
+    if (longest > 3000U) {
+        printf("%u bytes: ", (unsigned)longest);
+        check(false, "a page with one long entry");
+    }
+}
+
+static void test_answer_sizes(void)
+{
+    reset();
+    begin(&saved);
+    add_rule_canary(&saved);
+    add(&saved, ",{\"type\":\"clearance\",\"severity\":\"error\",\"excluded\":true,\"comment\":\"");
+    for (size_t i = 0U; i < 300U; ++i) {
+        add(&saved, "\\u540d\\n");
+    }
+    add(&saved, "\",\"description\":\"");
+    for (size_t i = 0U; i < 3000U; ++i) {
+        add(&saved, "\\u540d");
+    }
+    add(&saved, "\",\"items\":[{\"description\":\"T\",\"pos\":{\"x\":1,\"y\":2},"
+        "\"uuid\":\"00000000-0000-0000-0000-000000000000\"}");
+    for (unsigned i = 1U; i < 300U; ++i) {
+        add(&saved, ",{\"description\":\"A\",\"pos\":{\"x\":1.5,\"y\":-2},"
+            "\"uuid\":\"11111111-0000-4000-8000-%012u\"}", i);
+    }
+    add(&saved, "]}");
+    for (unsigned i = 1U; i < 150U; ++i) {
+        add_pair(&saved, "track_width", "", i, i + 200U);
+    }
+    finish(&saved, "", true);
+    judge_sample();
+    check(answer(0U, 0U) <= 3000U, "a short page");
+    check(answer(0U, 300U) <= 16000U, "a long page");
+    check(strstr(out, "\"object_count\":300") != NULL, "the number of objects");
+    check(strstr(out, "\"cut\":true") != NULL, "a text that is cut");
+    check(strstr(out, "\"next\":null") == NULL, "more pages");
+    /* Each entry is in one page. */
+    size_t pages = 0U;
+    size_t found = 0U;
+    uint32_t from = 0U;
+    for (bool more = true; more && pages < 200U; ++pages) {
+        check(answer(from, 0U) <= 3000U, "each page is short");
+        for (const char *at = strstr(out, "\"kind\":"); at != NULL;
+             at = strstr(at + 1, "\"kind\":")) {
+            found++;
+        }
+        const char *next = strstr(out, "\"next\":");
+        unsigned value = 0U;
+        more = next != NULL && sscanf(next, "\"next\":%u", &value) == 1; // NOLINT(cert-err34-c)
+        from = (uint32_t)value;
+    }
+    check_count(found, result.problem_count + result.findings.count, "each entry one time");
+}
+
+/* Each error of the command has its own rule. A general message cannot hide the
+ * rules of the board reader. */
+static void test_refusals(void)
+{
+    static const struct {
+        const char *reason;
+        const char *message;
+        const char *check;
+    } cases[] = {
+        {"limit_exceeded", "The board file is larger than the documented limit of 256 MiB.", "board_size"},
+        {"limit_exceeded", "The report of the design rules check exceeds a documented budget.", "report_size"},
+        {"limit_exceeded", "The custom rules file exceeds a documented budget.", "project_size"},
+        {"limit_exceeded", "KICAD_CLI exceeds the 8192-byte environment value budget.", "machine_settings"},
+        {"limit_exceeded", "Recorded toolchain profile cannot be read within the documented budget.", "toolchain_file"},
+        {"limit_exceeded", "KiCad discovery exceeded the documented environment, candidate or directory-entry budget.", "kicad_search"},
+        {"missing_board", "", "board_file"}, {"malformed_board", "", "board_text"},
+        {"unknown_board_items", "", "board_items"}, {"out_of_memory", "", "memory"},
+        {"stopped", "", "stop_request"}, {"cleanup_failed", "", "write"}};
+    static const char *const reasons[] = {
+        "usage", "path_escape", "invalid_board_path", "linked_board", "linked_project",
+        "missing_project", "invalid_project_path", "unreadable_project", "malformed_project",
+        "invalid_project", "unsupported_top_level_sheet", "unsupported_drawing_sheet",
+        "unsupported_library_table", "missing_file", "unreadable_file", "project_changed",
+        "missing_sheet", "unreadable_sheet", "malformed_sheet", "unsupported_format",
+        "invalid_profile", "canary_name_used", "temporary_in_project", "invalid_setting",
+        "missing_cli", "unsupported_version", "ambiguous_toolchain", "recorded_missing",
+        "library_mismatch", "toolchain_changed", "unreadable_directory", "unreadable_libraries",
+        "probe_failed", "timeout", "kicad_timeout", "kicad_start_failed", "kicad_exit",
+        "kicad_signal", "kicad_no_output", "kicad_output_limit", "drc_invalid", "drc_schema",
+        "drc_partial", "drc_other_release", "drc_other_source", "zone_form", "invalid_board",
+        "path_too_long", "write_failed", "unreadable_board", "read_close_failed",
+        "not_a_board", "board_format_newer", "board_format_older"};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        cp_error_set(&error, CP_STATUS_INPUT, "invalid_input", cases[i].reason,
+                     cases[i].message, "x");
+        const CpRefusalRule *rule = cp_refusal_find(&cp_proof_refusals, &error);
+        check(rule != NULL && strcmp(rule->check, cases[i].check) == 0, cases[i].check);
+    }
+    for (size_t i = 0U; i < sizeof reasons / sizeof reasons[0]; ++i) {
+        cp_error_set(&error, CP_STATUS_INPUT, "invalid_input", reasons[i], "m", "x");
+        check(cp_refusal_find(&cp_proof_refusals, &error) != NULL, reasons[i]);
+    }
+    cp_error_clear(&error);
+}
+
 static void test_catalog(void)
 {
     check_count(cp_drc_check_count(), 67U, "the number of checks");
@@ -2806,6 +3052,11 @@ int main(void)
     test_negative_clearance();
     test_rule_problems();
     test_json();
+    test_names();
+    test_answer();
+    test_answer_sizes();
+    test_answer_characters();
+    test_refusals();
     if (failures == 0) {
         printf("PASS board proof\n");
     }

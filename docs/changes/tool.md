@@ -19,6 +19,10 @@
 - The lists `unknown_items` and `skipped_items` of a board report stop at the size of a normal reply. `truncated` is then `true`, and `total` still counts all items.
 - A board part registers its tools for agents with a `TOOL` record.
 
+## Corrected
+
+- On Windows, commands that run at the same time do not fail with `request_not_written` or `invalid_destination` when another program reads their directory for a short time. All opens of a command or of an MCP call together wait for at most about one second.
+
 ## Documents
 
 | Question | Read |

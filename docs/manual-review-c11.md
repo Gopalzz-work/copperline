@@ -545,6 +545,40 @@ The sections of the tickets count each one alone or on an earlier base. This sec
 - **Fuzzing:** `fuzz_replay` has 47 modes.
 - **Verifier:** the bundled verifier reads 512 source entries. The build has more than 256.
 
+## Ticket #27 inventory and evidence
+
+This section records the additions of ticket #27. It does not claim approval.
+
+| Item | Inventory after ticket #27 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 323 | 310 after ticket #26 and 13 new: `bom.c`, `bom_cli.c`, 8 `handoff*.c`, `output_stage.c`, `review_check.c` and `table_write.c`. |
+| Headers | 174 | 169 and 5 new. |
+| Owned static and coverage sources | 321 | The two sources for Windows stay in the Windows MSVC job. |
+
+- **One manifest:** a package has no approval of its own. `handoff.c` and `handoff_check.c` read the review file again and use the result of `authority_ssh.c`. The list `handoff.json` states a claim only, and `check handoff` makes the list and the pages again and compares the bytes.
+- **Results without a requirement:** `review_check.c` reads the result of a check, of the review drawings and of each simulation in an input. A text that is not a report of the right check did not pass, and a `.json` file that is not valid JSON blocks its input, so an error in this reader blocks and never approves. A text that reaches a limit of the JSON reader (nesting or number of tokens) counts as a file of another program.
+- **Copies:** `output_stage.c` compares the digest of each copied file with the digest of the review before the directory gets its name. If the program stops before that, there is no package at the destination. It never replaces a directory.
+- **Untrusted text:** `table_write.c` writes a mark in front of a cell that a spreadsheet program can read as a formula. The HTML page writes all text of a project as text. The names of files in `handoff.json` go through the same check of paths as the names in a review.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The large objects are in `CpCommandStorage`. The list of the names in a directory is static in `handoff_check.c`, and the text of a JSON file (16 MiB) in `review.c`. The program needs about 995 MiB.
+- **OS calls:** the new sources contain no OS call.
+- **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one variable that stops the copy after a number of files. The installed program does not have it.
+- **Fuzzing:** the mode `handoff-json` reads the list. `fuzz_replay` has 48 modes.
+- **Accepted risk:** a person can change a file of the package after the check. Do the check again before you use the package. `check handoff` proves that the files are those of the review. It does not prove that the design is good.
+- **Analyzer annotations for reviewer acceptance:** 31 of `bugprone-easily-swappable-parameters` and 5 of `cppcoreguidelines-avoid-non-const-global-variables` for static objects.
+- **Not run locally:** Windows and macOS. The review of a person is pending. See [review of the first release](release-review.md).
+
+## Ticket #158 inventory and evidence
+
+This section records the additions of ticket #158. It does not claim approval.
+
+- **New sources:** `check_rules.c` (the rules check of a side, from `check_side.c`), `sheet_pins.c` and `net_names.c`, with the headers `sheet_pins.h` and `net_names.h`.
+- **Private copy:** `check_rules.c` gives an old sheet another name, writes the sheet with all pins, runs KiCad, and puts the old sheet back, also after a failure or a timeout of KiCad. The other steps read the files as the user gave them. An error stops the check with `copy_failed`.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. Each loop over a file has the token limit of the reader. `net_names.c` sorts the names and the findings of KiCad and finds them with a binary search. It does not read a finding again that it added, so the time is that of the sorts and of the result. The output of `sheet_pins.c` ends at the first pin that does not fit. The two work areas are members of `CpCheck`, so each command that has a `CpCheck` needs more static storage.
+- **OS calls:** the new sources contain no OS call.
+- **Fuzzing:** the modes `sheet-marks` and `drawings-sheet` also read the pins and the names. The number of modes is the same.
+- **Accepted risk:** a net that the reader of the drawings follows in another way than KiCad keeps the finding of KiCad, and its second name can change. A hidden pin whose alternate function is a power input is not in the count of the names. The [other findings](schematic-check.md#findings-of-kicad) that KiCad takes at random stay as they are, and one of them can hide a new fault on the same net.
+- Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

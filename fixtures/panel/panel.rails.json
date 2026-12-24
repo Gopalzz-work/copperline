@@ -1,0 +1,684 @@
+{
+  "schema": "copperline.rail-model.v1",
+  "plan": "panel.plan.json",
+  "requirements": "requirements.json",
+  "cases": ["nominal", "worst_case"],
+  "rails": [
+    {
+      "net": "VIN",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:971e374d0cbf5f72"}
+    },
+    {
+      "net": "V5",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:0af470fd3f0ccc3d"}
+    },
+    {
+      "net": "V3V3",
+      "return": "GND",
+      "requirements": ["PWR-01"],
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:ad9d3f663a3c1080"}
+    }
+  ],
+  "returns": [
+    {
+      "net": "GND",
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Connector page 2: one contact of 1 A"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Connector page 2: one contact of 1 A"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Connector page 2: one contact of 1 A"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:11cc3188f16b26ef"}
+    }
+  ],
+  "sources": [
+    {
+      "id": "adapter",
+      "component": "c_j1",
+      "kind": "external",
+      "pins": ["1"],
+      "voltage": [
+        {"cases": ["nominal"], "value": 5, "unit": "V", "evidence": "Adapter note, revision A"},
+        {
+          "cases": ["worst_case"],
+          "min": 4.75,
+          "max": 5.25,
+          "unit": "V",
+          "evidence": "Adapter note, revision A"
+        }
+      ],
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Adapter note, revision A"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Adapter note, revision A"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Adapter note, revision A"
+      },
+      "evidence": "Adapter note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:3eb7b005bf479a0b"}
+    },
+    {
+      "id": "polarity",
+      "component": "c_q1",
+      "kind": "pass",
+      "pins": ["2"],
+      "input_pins": ["3"],
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 50,
+        "unit": "mV",
+        "evidence": "Transistor page 2: 0.1 ohm at 500 mA"
+      },
+      "continuous": {"cases": ["nominal", "worst_case"], "min": 1000, "unit": "mA", "evidence": "Transistor page 1"},
+      "startup": {"cases": ["nominal", "worst_case"], "min": 1000, "unit": "mA", "evidence": "Transistor page 1"},
+      "peak": {"cases": ["nominal", "worst_case"], "min": 1000, "unit": "mA", "evidence": "Transistor page 1"},
+      "evidence": "Transistor page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:30106a93f758dc24"}
+    },
+    {
+      "id": "ldo",
+      "component": "c_u1",
+      "kind": "linear",
+      "pins": ["1"],
+      "input_pins": ["4"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "input voltage", "conditions": "full load"}
+      },
+      "voltage": [
+        {
+          "cases": ["nominal"],
+          "min": 3.2,
+          "max": 3.4,
+          "unit": "V",
+          "evidence": "Divider calculation of README.md"
+        },
+        {
+          "cases": ["worst_case"],
+          "min": 3.15,
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Divider calculation of README.md"
+        }
+      ],
+      "dropout": {"cases": ["nominal", "worst_case"], "max": 300, "unit": "mV", "evidence": "Regulator page 4"},
+      "quiescent": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "mA", "evidence": "Regulator page 3"},
+      "continuous": {"cases": ["nominal", "worst_case"], "min": 300, "unit": "mA", "evidence": "Regulator page 3"},
+      "startup": {"cases": ["nominal", "worst_case"], "min": 350, "unit": "mA", "evidence": "Regulator page 3"},
+      "peak": {"cases": ["nominal", "worst_case"], "min": 350, "unit": "mA", "evidence": "Regulator page 3"},
+      "evidence": "Regulator page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:bb3d173eba3b63cf"}
+    }
+  ],
+  "loads": [
+    {
+      "id": "controller",
+      "components": ["c_u2"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 83,
+        "unit": "mA",
+        "evidence": "Controller page 22, with 3 mA for the lamp"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 103,
+        "unit": "mA",
+        "evidence": "Controller page 22, with 3 mA for the lamp"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 123,
+        "unit": "mA",
+        "evidence": "Controller page 22, with 3 mA for the lamp"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4792f956566fc469"}
+    },
+    {
+      "id": "amplifier",
+      "components": ["c_u3"],
+      "pins": ["8"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+      },
+      "continuous": {"cases": ["nominal", "worst_case"], "max": 2, "unit": "mA", "evidence": "Amplifier page 3"},
+      "startup": {"cases": ["nominal", "worst_case"], "max": 2, "unit": "mA", "evidence": "Amplifier page 3"},
+      "peak": {"cases": ["nominal", "worst_case"], "max": 2, "unit": "mA", "evidence": "Amplifier page 3"},
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:0a2c5611bd5cec02"}
+    },
+    {
+      "id": "network",
+      "components": ["c_r1"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "working voltage", "conditions": "any"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "mA",
+        "evidence": "3.45 V across 43 kohm, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "mA",
+        "evidence": "3.45 V across 43 kohm, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "mA",
+        "evidence": "3.45 V across 43 kohm, rounded up"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:8d0ca67f53df8c18"}
+    },
+    {
+      "id": "pull-ups",
+      "components": ["c_r3", "c_r4", "c_r5"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "working voltage", "conditions": "any"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "mA",
+        "evidence": "3.45 V across 10 kohm, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "mA",
+        "evidence": "3.45 V across 10 kohm, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "mA",
+        "evidence": "3.45 V across 10 kohm, rounded up"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:eebc5273ee4af6ad"}
+    },
+    {
+      "id": "monitor-dividers",
+      "components": ["c_a_r1", "c_b_r1"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "working voltage", "conditions": "any"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.3,
+        "unit": "mA",
+        "evidence": "5.25 V across 20 kohm, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.3,
+        "unit": "mA",
+        "evidence": "5.25 V across 20 kohm, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.3,
+        "unit": "mA",
+        "evidence": "5.25 V across 20 kohm, rounded up"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:39fe9c7b2e618f37"}
+    },
+    {
+      "id": "passive",
+      "components": ["c_c1", "c_c2", "c_c3", "c_c4", "c_d1", "c_tp1", "c_tp2"],
+      "pins": ["1"],
+      "no_load": "These parts take no steady current",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:f44865ccb4bb1e7f"}
+    },
+    {
+      "id": "host-clamp",
+      "components": ["c_d2"],
+      "pins": ["1"],
+      "no_load": "The leakage current of the clamp is less than 1 uA, clamp page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:f2323dbe040a012a"}
+    }
+  ],
+  "interfaces": [
+    {
+      "net": "HOST_TX",
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:356a81b278455aa5"}
+    },
+    {
+      "net": "KNOB_A",
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:21f6539f1e031f8d"}
+    },
+    {
+      "net": "KNOB_B",
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:e5fd2c5c57dc1094"}
+    },
+    {
+      "net": "KNOB_PUSH",
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:0596a71787ebcb8d"}
+    }
+  ],
+  "ports": [
+    {
+      "id": "host-tx",
+      "components": ["c_j1"],
+      "pins": ["3"],
+      "role": "output",
+      "voh": {
+        "cases": ["nominal", "worst_case"],
+        "min": 2.8,
+        "max": 3.4,
+        "unit": "V",
+        "evidence": "Interface note, revision A"
+      },
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "V",
+        "evidence": "Interface note, revision A"
+      },
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b3b25fa8c2a71230"}
+    },
+    {
+      "id": "polarity-gate",
+      "components": ["c_q1"],
+      "pins": ["1"],
+      "role": "input",
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "V",
+        "evidence": "Transistor page 1: the gate is on GND for each input voltage"
+      },
+      "vih": {"cases": ["nominal", "worst_case"], "min": 0.5, "unit": "V", "evidence": "Transistor page 1"},
+      "input_max": {"cases": ["nominal", "worst_case"], "max": 12, "unit": "V", "evidence": "Transistor page 1"},
+      "unpowered_max": {"cases": ["nominal", "worst_case"], "max": 12, "unit": "V", "evidence": "Transistor page 1"},
+      "evidence": "Transistor page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7629a95105786843"}
+    },
+    {
+      "id": "controller-rx",
+      "components": ["c_u2"],
+      "pins": ["2"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 21: tolerant input without supply"
+      },
+      "evidence": "Controller page 21",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b04166407f7603bf"}
+    },
+    {
+      "id": "controller-knob-a",
+      "components": ["c_u2"],
+      "pins": ["3"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 21: tolerant input without supply"
+      },
+      "evidence": "Controller page 21",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:afa8b6c79e0e1fc0"}
+    },
+    {
+      "id": "controller-knob-b",
+      "components": ["c_u2"],
+      "pins": ["4"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 21: tolerant input without supply"
+      },
+      "evidence": "Controller page 21",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:d599d85c4616896e"}
+    },
+    {
+      "id": "controller-knob-push",
+      "components": ["c_u2"],
+      "pins": ["5"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 21: tolerant input without supply"
+      },
+      "evidence": "Controller page 21",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:0aaca6d2dd8d7d16"}
+    },
+    {
+      "id": "knob-a",
+      "components": ["c_sw1"],
+      "pins": ["A"],
+      "role": "open_drain",
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "V",
+        "evidence": "Encoder page 2: contact to C or S2"
+      },
+      "input_max": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "V", "evidence": "Encoder page 2"},
+      "unpowered_max": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "V", "evidence": "Encoder page 2"},
+      "evidence": "Encoder page 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:ee7987860fd5ddc3"}
+    },
+    {
+      "id": "knob-b",
+      "components": ["c_sw1"],
+      "pins": ["B"],
+      "role": "open_drain",
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "V",
+        "evidence": "Encoder page 2: contact to C or S2"
+      },
+      "input_max": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "V", "evidence": "Encoder page 2"},
+      "unpowered_max": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "V", "evidence": "Encoder page 2"},
+      "evidence": "Encoder page 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:eceecafa6097b177"}
+    },
+    {
+      "id": "knob-push",
+      "components": ["c_sw1"],
+      "pins": ["S1"],
+      "role": "open_drain",
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "V",
+        "evidence": "Encoder page 2: contact to C or S2"
+      },
+      "input_max": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "V", "evidence": "Encoder page 2"},
+      "unpowered_max": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "V", "evidence": "Encoder page 2"},
+      "evidence": "Encoder page 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7b6f05642ee2be49"}
+    },
+    {
+      "id": "knob-a-pull-up",
+      "components": ["c_r3"],
+      "pins": ["2"],
+      "role": "pull_up",
+      "supply_pin": "1",
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.05,
+        "unit": "V",
+        "evidence": "Leakage of 5 uA across 10 kohm"
+      },
+      "evidence": "Schematic note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:3efd6a111e6de0c9"}
+    },
+    {
+      "id": "knob-b-pull-up",
+      "components": ["c_r4"],
+      "pins": ["2"],
+      "role": "pull_up",
+      "supply_pin": "1",
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.05,
+        "unit": "V",
+        "evidence": "Leakage of 5 uA across 10 kohm"
+      },
+      "evidence": "Schematic note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c96f781503ef356d"}
+    },
+    {
+      "id": "knob-push-pull-up",
+      "components": ["c_r5"],
+      "pins": ["2"],
+      "role": "pull_up",
+      "supply_pin": "1",
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.05,
+        "unit": "V",
+        "evidence": "Leakage of 5 uA across 10 kohm"
+      },
+      "evidence": "Schematic note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:6aa47392ae59a6fd"}
+    }
+  ],
+  "connectors": [
+    {
+      "component": "c_j1",
+      "mating_part": "Adapter and host cable, synthetic",
+      "contacts": [
+        {"pin": "1", "net": "VIN", "role": "power_in", "mate_pin": "1", "mate_role": "power_out"},
+        {"pin": "2", "net": "GND", "role": "return", "mate_pin": "2", "mate_role": "return"},
+        {"pin": "3", "net": "HOST_TX", "role": "signal_in", "mate_pin": "3", "mate_role": "signal_out"}
+      ],
+      "evidence": "Connector page 1 and interface note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4a3b349bda688bf1"}
+    }
+  ],
+  "out_of_scope": [
+    {
+      "net": "FB",
+      "reason": "The stress check calculates the feedback network",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b31b0be59fcea4a0"}
+    },
+    {
+      "net": "REF_A",
+      "reason": "An analog level of the monitors. The circuit simulation measures it",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:186a8e7e415c4d58"}
+    },
+    {
+      "net": "REF_B",
+      "reason": "An analog level of the monitors. The circuit simulation measures it",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:27d8ec39bd58a877"}
+    },
+    {
+      "net": "LEVEL_A",
+      "reason": "An analog level of the monitors. The circuit simulation measures it",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:f1a5c327867a4bdb"}
+    },
+    {
+      "net": "LEVEL_B",
+      "reason": "An analog level of the monitors. The circuit simulation measures it",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:82a5391a3211856c"}
+    },
+    {
+      "net": "LAMP",
+      "reason": "The lamp has no logic level. The stress check has its current",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:babcf81b394b4c37"}
+    },
+    {
+      "net": "LAMP_ON",
+      "reason": "The lamp has no logic level. The stress check has its current",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:77ed633fa7f692aa"}
+    },
+    {
+      "requirement": "SEQ-01",
+      "reason": "OpenModelica calculates the start",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b365788752ac0900"}
+    },
+    {
+      "requirement": "FLT-01",
+      "reason": "The stress check calculates the faults",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7cdbd07adeb933bc"}
+    },
+    {
+      "requirement": "FLT-02",
+      "reason": "The stress check calculates the faults",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:03dd338aef81ee21"}
+    },
+    {
+      "requirement": "FLT-03",
+      "reason": "The stress check calculates the faults",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4bc1fe505a7e4322"}
+    },
+    {
+      "requirement": "MON-01",
+      "reason": "ngspice calculates the monitors",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:202ab16d4b2707db"}
+    },
+    {
+      "requirement": "MON-02",
+      "reason": "ngspice calculates the monitors",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:d2bea9f2ce06c820"}
+    },
+    {
+      "requirement": "MON-03",
+      "reason": "ngspice calculates the monitors",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:59d92902b7543f9d"}
+    },
+    {
+      "requirement": "THM-01",
+      "reason": "The stress check calculates the temperature",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4b925dcc41a0d8cf"}
+    },
+    {
+      "requirement": "SUP-01",
+      "reason": "The stock check has the age of the response",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b5a74137eb1ba49f"}
+    },
+    {
+      "check": "sequence",
+      "reason": "No part needs a sequence of two rails. SEQ-01 limits the start time",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:169d85f25aeeee39"}
+    }
+  ]
+}

@@ -1,0 +1,256 @@
+{
+  "schema": "copperline.circuit-bench.v1",
+  "revision": "A",
+  "ground": "U3.4",
+  "assumptions": [
+    "The two supplies have no resistance and no noise.",
+    "The amplifier has no input current, no offset and no limit of its output. Compare these with the datasheet.",
+    "The controller inputs take no current."
+  ],
+  "models": [
+    {
+      "id": "amplifier",
+      "file": "models/amplifier.lib",
+      "hash": "fnv1a64:c9c80d5d63bfb505",
+      "revision": "A"
+    }
+  ],
+  "parts": [
+    {
+      "reference": "R411",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/da24f348-ea69-591e-8d4a-72e70f84b121/966d7de9-4a77-5eb2-95ae-cf55c2a461ec",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "R412",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/da24f348-ea69-591e-8d4a-72e70f84b121/580e4ee9-5d3e-578d-ab9f-4a1e025bfeb4",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "C411",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/da24f348-ea69-591e-8d4a-72e70f84b121/3e451b04-2c83-504d-b272-037ce86ffcef",
+      "kind": "capacitor",
+      "tolerance_percent": 5
+    },
+    {
+      "reference": "R511",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/088f884b-bfc8-529d-8521-150961074294/966d7de9-4a77-5eb2-95ae-cf55c2a461ec",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "R512",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/088f884b-bfc8-529d-8521-150961074294/580e4ee9-5d3e-578d-ab9f-4a1e025bfeb4",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "C511",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/088f884b-bfc8-529d-8521-150961074294/3e451b04-2c83-504d-b272-037ce86ffcef",
+      "kind": "capacitor",
+      "tolerance_percent": 5
+    },
+    {
+      "reference": "U3",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/9d983b0d-0291-55a4-99cc-d8c17a98a8be",
+      "kind": "subcircuit",
+      "model": "amplifier",
+      "name": "panel_amplifier",
+      "terminals": [
+        {"pin": "1", "terminal": "out_a"},
+        {"pin": "2", "function": "-", "terminal": "inn_a"},
+        {"pin": "3", "function": "+", "terminal": "inp_a"},
+        {"pin": "4", "function": "V-", "terminal": "vss"},
+        {"pin": "5", "function": "+", "terminal": "inp_b"},
+        {"pin": "6", "function": "-", "terminal": "inn_b"},
+        {"pin": "7", "terminal": "out_b"},
+        {"pin": "8", "function": "V+", "terminal": "vdd"}
+      ]
+    },
+    {
+      "reference": "C1",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/12ea8be7-32e2-5ea8-b2fd-21acc6434be4",
+      "kind": "omitted",
+      "reason": "The bench has an ideal 5 V source."
+    },
+    {
+      "reference": "C2",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/c70c12d5-1901-574f-85c3-6d87fd7dea8c",
+      "kind": "omitted",
+      "reason": "The bench has an ideal 3.3 V source."
+    },
+    {
+      "reference": "C3",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/163f31dd-be30-54d5-a353-a70d279cbb01/9a85ee0c-0a02-5751-9663-cfeca46dddb4",
+      "kind": "omitted",
+      "reason": "The bench has an ideal 3.3 V source."
+    },
+    {
+      "reference": "C4",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/e644ef22-521a-54fe-88ee-95b843dc65e8",
+      "kind": "omitted",
+      "reason": "The bench has an ideal 5 V source."
+    },
+    {
+      "reference": "Q1",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/2a7cfaef-9cae-5872-af4d-0ea6f0a22e65",
+      "kind": "omitted",
+      "reason": "The 5 V source of the bench replaces it."
+    },
+    {
+      "reference": "U1",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/5c24f38b-87f1-59f8-a7b4-93877026d34c",
+      "kind": "omitted",
+      "reason": "The 3.3 V source of the bench replaces it."
+    },
+    {
+      "reference": "R1",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/b75d56ce-8490-5aaa-b785-97c647759e21",
+      "kind": "omitted",
+      "reason": "It is on the 3.3 V source of the bench."
+    },
+    {
+      "reference": "R3",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/163f31dd-be30-54d5-a353-a70d279cbb01/75125911-5f8b-5e6f-b13d-9490fe3186b3",
+      "kind": "omitted",
+      "reason": "It is on the 3.3 V source of the bench."
+    },
+    {
+      "reference": "R4",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/163f31dd-be30-54d5-a353-a70d279cbb01/f8b85f33-0254-506a-92d3-b13c5b3d5712",
+      "kind": "omitted",
+      "reason": "It is on the 3.3 V source of the bench."
+    },
+    {
+      "reference": "R5",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/163f31dd-be30-54d5-a353-a70d279cbb01/cdb95a53-9aba-52e5-b244-568c120735e0",
+      "kind": "omitted",
+      "reason": "It is on the 3.3 V source of the bench."
+    },
+    {
+      "reference": "U2",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/163f31dd-be30-54d5-a353-a70d279cbb01/98c0db88-1ade-5243-bb79-35b1ca2255bc",
+      "kind": "omitted",
+      "reason": "Its inputs take less than 1 uA, controller page 23."
+    },
+    {
+      "reference": "TP1",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/cee2c71e-4957-5cea-b3bb-dd5a0eb90fce",
+      "kind": "omitted",
+      "reason": "A pad without a current."
+    },
+    {
+      "reference": "TP2",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/72b63b73-8869-5069-9da8-ebfc24f964d1/38b23073-e546-534f-91e1-e6d825ae40b0",
+      "kind": "omitted",
+      "reason": "A pad without a current."
+    },
+    {
+      "reference": "TP4",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/ffb9fb21-6671-5c36-acab-042bddb40e89",
+      "kind": "omitted",
+      "reason": "A pad without a current."
+    },
+    {
+      "reference": "TP5",
+      "path": "/1f144956-72fc-5cd6-80e8-088edee1015a/acf2efd8-28fb-52fd-a5f9-51eeff33e85b/4617f313-7dc9-53ad-aeee-e05a03f96566",
+      "kind": "omitted",
+      "reason": "A pad without a current."
+    }
+  ],
+  "tests": [
+    {
+      "id": "monitor-a",
+      "requirement": "MON-01",
+      "method": "ngspice:monitor-a",
+      "analysis": {"type": "operating_point"},
+      "temperature": {"condition": "ambient"},
+      "stimuli": [
+        {
+          "name": "rail_5v",
+          "kind": "voltage_source",
+          "plus": "U3.8",
+          "minus": "ground",
+          "value": {"condition": "supply"}
+        },
+        {
+          "name": "rail_3v3",
+          "kind": "voltage_source",
+          "plus": "R511.1",
+          "minus": "ground",
+          "value": {"value": 3.3, "unit": "V"}
+        }
+      ],
+      "vary": ["R411", "R412"],
+      "measure": {
+        "function": "value",
+        "voltage": {"plus": "U3.1", "minus": "ground"}
+      }
+    },
+    {
+      "id": "monitor-b",
+      "requirement": "MON-02",
+      "method": "ngspice:monitor-b",
+      "analysis": {"type": "operating_point"},
+      "temperature": {"condition": "ambient"},
+      "stimuli": [
+        {
+          "name": "rail_5v",
+          "kind": "voltage_source",
+          "plus": "U3.8",
+          "minus": "ground",
+          "value": {"value": 5, "unit": "V"}
+        },
+        {
+          "name": "rail_3v3",
+          "kind": "voltage_source",
+          "plus": "R511.1",
+          "minus": "ground",
+          "value": {"condition": "supply"}
+        }
+      ],
+      "vary": ["R511", "R512"],
+      "measure": {
+        "function": "value",
+        "voltage": {"plus": "U3.7", "minus": "ground"}
+      }
+    },
+    {
+      "id": "monitor-filter",
+      "requirement": "MON-03",
+      "method": "ngspice:monitor-filter",
+      "analysis": {
+        "type": "ac",
+        "start": {"value": 10, "unit": "Hz"},
+        "stop": {"value": 10, "unit": "kHz"},
+        "points_per_decade": 100
+      },
+      "temperature": {"condition": "ambient"},
+      "stimuli": [
+        {
+          "name": "rail_5v",
+          "kind": "voltage_source",
+          "plus": "U3.8",
+          "minus": "ground",
+          "value": {"condition": "supply"},
+          "ac": {"value": 1, "unit": "V"}
+        },
+        {
+          "name": "rail_3v3",
+          "kind": "voltage_source",
+          "plus": "R511.1",
+          "minus": "ground",
+          "value": {"value": 3.3, "unit": "V"}
+        }
+      ],
+      "measure": {
+        "function": "crossing_frequency",
+        "voltage": {"plus": "U3.1", "minus": "ground"},
+        "level": {"value": 353.553391, "unit": "mV"},
+        "edge": "falling"
+      }
+    }
+  ]
+}

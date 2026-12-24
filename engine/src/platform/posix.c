@@ -588,6 +588,11 @@ void cp_platform_sleep_ms(unsigned ms)
     }
 }
 
+/* POSIX has no sharing violation, so no open waits. */
+void cp_platform_operation_begin(void)
+{
+}
+
 static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
                       const char *path, bool standard_root)
 {
@@ -1303,7 +1308,12 @@ bool cp_platform_dir_close(CpDirRef *dir)
     }
     int fd = dir->fd;
     dir->fd = -1;
-    return close(fd) == 0;
+    const bool closed = close(fd) == 0;
+#ifdef COPPERLINE_TEST_FAULTS
+    return (bool)(closed && !cp_platform_env_exists("COPPERLINE_TEST_FAIL_DIR_CLOSE"));
+#else
+    return closed;
+#endif
 }
 
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)

@@ -4,10 +4,12 @@
 #include "board_batch_cli.h"
 #include "board_proof_run.h"
 #include "board_request.h"
+#include "bom.h"
 #include "check.h"
 #include "circuit_inspect.h"
 #include "drawings.h"
 #include "eval.h"
+#include "handoff.h"
 #include "inspect.h"
 #include "native.h"
 #include "obligation_check.h"
@@ -84,6 +86,8 @@ typedef union {
     CpObligationStorage obligation;
     /* Also for the command eval of a board. */
     CpBoardBatchStorage board_batch;
+    /* Also for the command check board. */
+    CpProofRun proof;
 } CpMcpStorage;
 
 /* The session keeps the project between two calls, also when another operation
@@ -125,11 +129,13 @@ typedef union {
     CpSystemWork system;
     /* review. */
     CpReview review;
-    /* check board. */
-    CpProofRun proof;
+    /* generate bom. */
+    CpBom bom;
+    /* generate handoff and check handoff. */
+    CpHandoff handoff;
     /* mcp. The commands lookup and preview use only mcp.native, check obligations
-     * and review of a board only mcp.operation.obligation, and eval of a board only
-     * mcp.operation.board_batch. */
+     * and review of a board only mcp.operation.obligation, eval of a board only
+     * mcp.operation.board_batch, and check board only mcp.operation.proof. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;
 

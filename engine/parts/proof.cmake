@@ -8,6 +8,7 @@ copperline_part(proof
     engine/src/board_rules_expression.c
     engine/src/board_rules_write.c
     engine/src/board_proof.c
+    engine/src/board_proof_answer.c
     engine/src/board_proof_cli.c
     engine/src/board_proof_collect.c
     engine/src/board_proof_copy.c
@@ -22,7 +23,12 @@ copperline_part(proof
     HEADER engine/src/board_proof_cli.h
     HANDLER cp_proof_cli_run
     ACCEPTS cp_proof_cli_accepts
-    USAGE "check board <board.kicad_pcb> [--baseline <earlier.kicad_pcb>]"
+    USAGE
+      "check board <board.kicad_pcb> [--baseline <earlier.kicad_pcb>] [--from N] [--limit N] [--report short|full]"
+
+  TOOL prove_board
+    HEADER engine/src/board_proof_cli.h
+    DATA cp_tool_prove_board
 
   PROGRAM copperline-board-proof-tests
     FILES engine/tests/test_board_proof.c
@@ -40,6 +46,14 @@ copperline_part(proof
     SCRIPT engine/tests/case_board_proof.cmake
     DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>" "PROOF_RACE=$<TARGET_FILE:copperline-board-proof-race>"
     TIMEOUT 120
+  CASE installed_board_proof_inputs
+    SCRIPT engine/tests/case_board_proof_inputs.cmake
+    DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>"
+    TIMEOUT 120
+  CASE installed_board_proof_stop
+    SCRIPT engine/tests/case_board_proof_stop.cmake
+    DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>" "PROOF_RACE=$<TARGET_FILE:copperline-board-proof-race>"
+    TIMEOUT 120
 
   CASE installed_board_proof_command
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake
@@ -49,6 +63,11 @@ copperline_part(proof
   CASE installed_board_proof_texts
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=texts"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_text_variables
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=text-variables"
     REAL_KICAD
     TIMEOUT 120
   CASE installed_board_proof_variants
