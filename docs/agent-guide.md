@@ -23,7 +23,7 @@ Copperline answers questions about a KiCad 10 board. You find the facts and prep
 | 8. See what changed since step 7 | `compare_board` | `copperline eval` |
 | 9. Prove it | `prove_board` | `copperline check board` |
 
-The tools and the commands give the same report. Examples with a board that has a part `U1`:
+The tools and the commands give the same report. Examples for a board with a part `U1`:
 
 ```json
 {"name": "inspect_board", "arguments": {"board": "board.kicad_pcb"}}
@@ -59,7 +59,7 @@ copperline review board.kicad_pcb
 
 ## Read a reply
 
-- `ok` is `false` after an error, and also if a check found a failure or is not complete. Read `error` first. Without it, read `findings`.
+- `ok` is `false` after an error, and if a check found a failure or is not complete. Read `error` first. Without it, read `findings`.
 - `error` says what refused the request: `check`, `object`, `measured`, `limit`, `message` and `recovery`. `recovery` is the next step.
 - A long list has pages. If `next` is not `null`, call again with `from` set to `next`. The text of `view_board` uses `next_line` and `line`. A tool with `limit` gives small pages without it.
 - `prove_board`: only `pass` is a pass.
@@ -82,4 +82,4 @@ A run stops at its time limit. Its result stays for 10 minutes. A `run_id` is va
 
 ## Report to the engineer
 
-Give the failures first, with the ID, the measured value and the limit. Then give the obligations without a result and the reason. Then give your open requests. Do not write "verified" or "approved".
+Give the failures first, with the ID, the measured value and the limit. Then give the obligations without a result, with the reason, and your open requests. Do not write "verified" or "approved".
