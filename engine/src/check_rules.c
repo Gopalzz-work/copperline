@@ -154,8 +154,22 @@ static bool run_rules(CpCheck *c, CpCheckSide *side, const char *output)
 
 /* Findings */
 
-/* A sheet that the reader of the drawings refuses keeps the names that KiCad
- * took. */
+/* The finding of a sheet that cannot be read would stay random, so it is an
+ * error. */
+static bool read_names(CpCheck *c, size_t length)
+{
+    const CpKlibStatus status = cp_rv_names_read(&c->names.map,
+                                                 c->context->sheet_buffer,
+                                                 length);
+    if (status == CP_KLIB_LIMIT) {
+        return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
+                      "The names of a sheet file exceed a documented budget of the check.");
+    }
+    return (bool)(status == CP_KLIB_OK
+                  || refuse(c, CP_STATUS_INPUT, "malformed_sheet",
+                            "The names of a sheet file cannot be read."));
+}
+
 static bool settle_names(CpCheck *c, CpCheckSide *side)
 {
     CpSnapshot *s = &side->snapshot;
@@ -175,10 +189,10 @@ static bool settle_names(CpCheck *c, CpCheckSide *side)
             return refuse(c, CP_STATUS_INPUT, "unreadable_sheet",
                           "A sheet file of the copy cannot be read.");
         }
-        if (cp_rv_map_read(&c->names.map, c->context->sheet_buffer, length)
-            == CP_KLIB_OK) {
-            cp_net_names_settle(&c->names, s, sheet);
+        if (!read_names(c, length)) {
+            return false;
         }
+        cp_net_names_settle(&c->names, s, sheet);
     }
     return true;
 }
@@ -193,7 +207,8 @@ static void find_items(CpCheck *c, const CpSnapshot *s)
 }
 
 /* KiCad reports a symbol that is off the grid at one of its pins. If this pin
- * is not certain, the UUID and the place of the symbol identify the finding.
+ * is not certain, the UUID and the place of the symbol identify the finding. A symbol without a
+ * UUID has its place only.
  * Each unit of a part is a symbol with its own UUID. In another finding, the
  * place of the pin is certain, but the UUID can be that of the other pin with
  * the same number. */

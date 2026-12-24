@@ -145,15 +145,26 @@ Each other difference of a part, field, fitted state, sheet or file blocks. In a
 
 `findings` sorts each finding into `new`, `fixed`, `unchanged` or `excluded`. The identity is the rule, the severity, the sheet path and the items with their UUIDs and positions. It is never the number of findings or the text, because KiCad translates the text. A new finding blocks, also if another one disappeared. A new exclusion and a new ignored rule also block.
 
-KiCad takes some items of a finding at random. Copperline makes these findings depend on the files only:
+KiCad takes some items of a finding at random. Copperline makes the findings of two rules, and those of two pins with one number, depend on the files only:
 
 - **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding. The text of a pin number has no limit here, for example `EXPOSED_THERMAL_PAD` or `[1-300]`.
-- **Two pins with one number:** KiCad gives them to the UUIDs of the file at random. So a symbol with such pins is off the grid by its own UUID and position too. In each other finding, the position identifies such a pin, and its UUID does not count.
-- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad.
+- **Two pins with one number:** KiCad gives them to the UUIDs of the file at random. So a symbol with such pins is off the grid by its own UUID and position too. In each other finding, the position identifies such a pin, and its UUID does not count. If the symbol has no UUID, only its position counts.
+- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad. If the sheet file has such a finding and its objects cannot be read, the check stops with `malformed_sheet` or `limit_exceeded`.
 
 If Copperline cannot read the pins of a symbol definition in a sheet, the check stops with `malformed_sheet`, because these findings would stay random. An example is a unit whose name does not end with the numbers of the unit and the body style. KiCad 10 reads such a sheet as empty and gives no error, so the check can also stop before that with `netlist_parts_differ`. More than 65,536 such pins give `limit_exceeded`.
 
-The finding `bus_to_net_conflict` can still name another pair of items in the next run.
+**These findings can still differ between two runs with the same files.** KiCad 10 takes one of some equal objects of a net by its address in memory. The finding then has other items, so it can be `new` and `fixed`, the state, the verdict and the digest can change, and an expectation can have another digest. Compare the items before you accept such a finding.
+
+| Rule | What KiCad takes at random | Seen in a test |
+| --- | --- | --- |
+| `bus_to_net_conflict` | One of the buses and nets on the wire | Yes |
+| `net_not_bus_member` | One of the bus entries of the net | Yes |
+| `wire_dangling` | Four wires of a free net with more than four | Yes |
+| `pin_not_connected` | One of the pins of a free stack, or one of the power symbols that only a wire connects | Yes |
+| `bus_to_bus_conflict`, `no_connect_connected`, `label_dangling` | One of the labels or pins of the net | No, only in the source of KiCad |
+| `pin_to_pin`, `pin_not_driven`, `power_pin_not_driven` | One of the pins with one reference and one number | No, only in the source of KiCad |
+
+The netlist, the names and classes of the nets, the settings and the hashes of the drawings were equal in each run of the same tests. The UUID in `identifier_added` is new in each run, because KiCad makes it.
 
 #### Settings of the rules check
 
@@ -212,7 +223,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
 - KiCad gives a random UUID to each object without one, at each read. The position then identifies the item of a finding, except for [a symbol off the grid](#findings-of-kicad). The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
-- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order, so the same files give the same digest.
+- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order. Its digest changes only if [one of these findings](#findings-of-kicad) has other items.
 - KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
 - KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
 - There is no limit for the number of findings of one rule. A test had 4,000.
@@ -226,6 +237,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | Pins, nets | 65,536 each |
 | Fields | 32,768. In one sheet file: 262,144 |
 | Settings of the rules check that are not defaults | 512 |
+| Symbol definitions in one sheet file | 2,048 |
 | Findings, and items in them | 8,192 and 16,384 |
 | Differences in the report | 512. `count` is the full number, and `omitted` says how many are not in the list. |
 | Memory of KiCad (Linux and Windows), one file that it writes (Linux) | 4,095 MiB and 256 MiB |

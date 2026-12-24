@@ -34,24 +34,53 @@ typedef struct {
 
 static CpPinWord word_of(const CpSexprToken *token)
 {
-    const CpPinWord word = {token->start, token->len};
+    const CpPinWord word = {token->start, token->len,
+        (bool)(token->kind == CP_SEXPR_TOKEN_ATOM)};
     return word;
+}
+
+/* The character of an escape in a string. The reader refuses other ones. */
+static char escaped(char c)
+{
+    if (c == 'n') {
+        return '\n';
+    }
+    if (c == 'r') {
+        return '\r';
+    }
+    return (char)(c == 't' ? '\t' : c);
+}
+
+/* Read one character of a word and go to the next one. In an atom, a backslash
+ * is a usual character. */
+static unsigned char take_char(const char *text, const CpPinWord *word,
+                               size_t *at)
+{
+    char c = text[word->start + *at];
+    (*at)++;
+    if (c == '\\' && !word->atom && *at < word->length) {
+        c = escaped(text[word->start + *at]);
+        (*at)++;
+    }
+    return (unsigned char)c;
 }
 
 static int compare_words(const char *text, const CpPinWord *left,
                          const CpPinWord *right)
 {
     size_t i = 0U;
-    while (i < left->length && i < right->length
-           && text[left->start + i] == text[right->start + i]) {
-        i++;
+    size_t k = 0U;
+    while (i < left->length && k < right->length) {
+        const unsigned char a = take_char(text, left, &i);
+        const unsigned char b = take_char(text, right, &k);
+        if (a != b) {
+            return a < b ? -1 : 1;
+        }
     }
-    if (i == left->length || i == right->length) {
-        return left->length == right->length
-            ? 0 : (left->length < right->length ? -1 : 1);
+    if (i < left->length) {
+        return 1;
     }
-    return (unsigned char)text[left->start + i]
-        < (unsigned char)text[right->start + i] ? -1 : 1;
+    return k < right->length ? -1 : 0;
 }
 
 /* The start of the group whose keyword the reader read last. */
@@ -147,7 +176,7 @@ static CpKlibStatus take_unit(Pins *p)
     const unsigned depth = p->reader.depth;
     unsigned style = 0U;
     unsigned unit = 0U;
-    CpPinWord name = {0U, 0U};
+    CpPinWord name = {0U, 0U, false};
     CpKlibStatus status = take_word(&p->reader, &name);
     if (status == CP_KLIB_OK
         && (!read_last(p->sheet->text, &name, &style)
@@ -399,6 +428,21 @@ static void copy_word(Pins *p, const CpPinWord *word)
     cp_sink_bytes(&p->out, &p->sheet->text[word->start], word->length);
 }
 
+/* Write a word as a string. */
+static void copy_string(Pins *p, const CpPinWord *word)
+{
+    cp_sink_text(&p->out, "\"");
+    for (size_t i = 0U; word->atom && i < word->length; ++i) {
+        const char *at = &p->sheet->text[word->start + i];
+        cp_sink_text(&p->out, *at == '\\' ? "\\" : "");
+        cp_sink_bytes(&p->out, at, 1U);
+    }
+    if (!word->atom) {
+        copy_word(p, word);
+    }
+    cp_sink_text(&p->out, "\"");
+}
+
 static bool is_used(const CpPinSheet *sheet, const char *uuid)
 {
     return (bool)(cp_marks_has_id(sheet->own, uuid)
@@ -430,16 +474,14 @@ static bool make_uuid(const Pins *p, size_t pin, char out[CP_UUID_TEXT_CAP])
     return false;
 }
 
-/* Without a UUID, the symbol has a random one in each run, and its place
- * identifies the finding. */
+/* A symbol without a UUID has a random one in each run. Then the UUID of the
+ * place is empty, and the position identifies the finding. */
 static CpKlibStatus keep_place(const Pins *p, const char *uuid,
                                const Placed *placed, bool twice)
 {
     CpPinWork *w = p->w;
-    const size_t length = placed->uuid.length;
-    if (length == 0U || length >= (size_t)CP_UUID_CAP) {
-        return CP_KLIB_OK;
-    }
+    const size_t length = placed->uuid.length < (size_t)CP_UUID_CAP
+        ? placed->uuid.length : 0U;
     if (w->place_count >= (size_t)CP_PINS_MAX) {
         return CP_KLIB_LIMIT;
     }
@@ -495,9 +537,9 @@ static CpKlibStatus add_group(Pins *p, const Group *g, const Placed *placed)
         if (!make_uuid(p, pin, uuid)) {
             return CP_KLIB_LIMIT;
         }
-        cp_sink_text(&p->out, "(pin \"");
-        copy_word(p, &w->pins[pin].number);
-        cp_sink_text(&p->out, "\" (uuid \"");
+        cp_sink_text(&p->out, "(pin ");
+        copy_string(p, &w->pins[pin].number);
+        cp_sink_text(&p->out, " (uuid \"");
         cp_sink_text(&p->out, uuid);
         cp_sink_text(&p->out, "\")");
         if (i < g->entries) {

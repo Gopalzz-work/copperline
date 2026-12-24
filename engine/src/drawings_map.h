@@ -16,7 +16,7 @@ enum {
     CP_RV_MAX_TEXTS = 16384,
     CP_RV_MAX_PINS = 32768,
     CP_RV_MAX_USES = 16384,
-    CP_RV_MAX_DEFINITIONS = 1024,
+    CP_RV_MAX_DEFINITIONS = 2048,
     CP_RV_MAX_DEFINITION_PINS = 65536,
     CP_RV_STORE_BYTES = 8388608,
     CP_RV_TEXT_CAP = 4096,
@@ -157,6 +157,9 @@ typedef struct {
 
 /* Read one sheet file. LIMIT and MALFORMED are the errors. */
 CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
+/* The same for the names of the nets only. A definition that the reader of a
+ * library refuses, for example for a long pin number, has no pins here. */
+CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 
 /* Names of nets, in drawings_join.c. */

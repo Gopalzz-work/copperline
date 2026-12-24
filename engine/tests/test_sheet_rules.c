@@ -166,6 +166,20 @@ static void test_pin_twice(void)
                      && place->twice == cases[i].twice), "twice",
               cases[i].uuid);
     }
+    /* A symbol without a UUID has the same pins, and only its place counts. */
+    char *id = strstr(sheet, "(uuid \"" SYMBOL "\")");
+    check((bool)(id != NULL), "twice", "fixture");
+    if (id != NULL) {
+        memset(id, ' ', strlen("(uuid \"" SYMBOL "\")"));
+    }
+    (void)complete(NULL, sizeof out, CP_KLIB_OK, "no UUID");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const CpPinPlace *place = cp_pins_place(&pins, cases[i].uuid);
+        check((bool)(place != NULL && place->symbol[0] == '\0'
+                     && place->x == 10000000 && place->y == 20500000
+                     && place->twice == cases[i].twice), "no UUID",
+              cases[i].uuid);
+    }
     (void)make_sheet("R", "(pin \"1\" (uuid \"" FIRST "\"))"
         "(pin \"2\" (uuid \"" THIRD "\"))(pin \"10\" (uuid \"" SECOND "\"))", "");
     (void)complete(NULL, sizeof out, CP_KLIB_OK, "one time");
@@ -237,6 +251,61 @@ static void test_pin_uuids(void)
     (void)complete(NULL, sizeof out, CP_KLIB_OK, "alternate");
     check((bool)(strstr(out, "\")(alternate \"SDA\"))") != NULL), "alternate",
           "stays");
+}
+
+/* A number can be an atom, in which a backslash is a usual character. In a
+ * string it has an escape. */
+static void test_pin_escapes(void)
+{
+    static const struct {
+        const char *number;
+        const char *entry;
+        const char *expected;
+    } cases[] = {{"1\\", "\"1\\\\\"", "(pin \"1\\\\\" (uuid \""},
+                 {"\\n", "\"\\\\n\"", "(pin \"\\\\n\" (uuid \""},
+                 {"7", "\"7\"", "(pin \"7\" (uuid \""},
+                 {"\"a\\\"b\"", "\"a\\\"b\"", "(pin \"a\\\"b\" (uuid \""}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (unsigned known_pin = 0U; known_pin < 2U; ++known_pin) {
+            char entry[LINE_CAP];
+            (void)snprintf(entry, sizeof entry, "(pin %s (uuid \"" FIRST
+                           "\"))", cases[i].entry);
+            (void)snprintf(sheet, sizeof sheet, "(kicad_sch (lib_symbols"
+                " (symbol \"U\" (symbol \"U_1_1\" (pin input line (number %s)))))"
+                " (symbol (lib_id \"U\") (at 0 0 0) (uuid \"" SYMBOL "\") %s))",
+                cases[i].number, known_pin == 0U ? "" : entry);
+            const size_t written = complete(NULL, sizeof out, CP_KLIB_OK,
+                                            cases[i].number);
+            check((bool)((written == 0U) == (known_pin == 1U)), "escapes",
+                  cases[i].number);
+            check((bool)(known_pin == 1U
+                         || (strstr(out, cases[i].expected) != NULL
+                             && cp_marks_read(&own, out, written)
+                                 == CP_KLIB_OK)), "escapes", out);
+        }
+    }
+}
+
+/* The reader of a sheet permits this number of definitions. */
+static void test_definition_limit(void)
+{
+    enum { MOST = 2048 };
+    for (size_t count = MOST; count <= (size_t)MOST + 1U; ++count) {
+        const CpKlibStatus expected = count > (size_t)MOST ? CP_KLIB_LIMIT
+                                                           : CP_KLIB_OK;
+        size_t used = (size_t)snprintf(sheet, sizeof sheet,
+                                       "(kicad_sch (lib_symbols");
+        for (size_t i = 0U; i < count; ++i) {
+            used += (size_t)snprintf(&sheet[used], sizeof sheet - used,
+                "(symbol \"U%zu\" (symbol \"U_1_1\" " PIN("input", "1") "))", i);
+        }
+        (void)snprintf(&sheet[used], sizeof sheet - used, ") (symbol (lib_id"
+            " \"U%zu\") (at 0 0 0) (uuid \"" SYMBOL "\")))", (size_t)MOST - 1U);
+        check((bool)((complete(NULL, sizeof out, expected, "definitions") > 0U)
+                     == (expected == CP_KLIB_OK)), "definitions", "pins");
+        check((bool)(cp_rv_names_read(&names.map, sheet, strlen(sheet))
+                     == expected), "definitions", "names");
+    }
 }
 
 static void test_pin_refusals(void)
@@ -619,12 +688,75 @@ static void test_finding_order(void)
     cp_order_findings(NULL, &work);
 }
 
+/* Four findings differ only in the text of an item, in the text after the
+ * length of a path, or in the exclusion. Each order of KiCad gives one result. */
+static void test_equal_findings(void)
+{
+    static char texts[4][1200];
+    static char lines[2][LINE_CAP];
+    for (size_t i = 0U; i < 4U; ++i) {
+        (void)snprintf(texts[i], sizeof texts[i], i < 2U ? "Label 'A%s'"
+                       : "Label 'B%s'", i % 2U == 0U ? "" : "2");
+    }
+    memset(texts[1], 'A', 1100U);
+    memcpy(texts[0], texts[1], sizeof texts[0]);
+    texts[1][1100] = '1';
+    texts[0][1100] = '0';
+    texts[1][1101] = '\0';
+    texts[0][1101] = '\0';
+    memcpy(texts[3], texts[2], sizeof texts[3]);
+    for (size_t turn = 0U; turn < 24U; ++turn) {
+        size_t list[4] = {0U, 1U, 2U, 3U};
+        size_t rest = turn;
+        cp_snap_reset(&left);
+        for (size_t i = 0U; i < 4U; ++i) {
+            const size_t pick = i + (rest % (4U - i));
+            const size_t at = list[pick];
+            rest /= 4U - i;
+            list[pick] = list[i];
+            CpSnapFinding *finding = add_finding(&left, "label_dangling");
+            CpSnapItem *item = cp_snap_add_item(&left);
+            if (finding != NULL && item != NULL) {
+                finding->excluded = (bool)(at == 3U);
+                item->text = cp_snap_store(&left, texts[at]);
+            }
+        }
+        cp_order_findings(&left, &work);
+        char *line = lines[turn == 0U ? 0U : 1U];
+        size_t used = 0U;
+        for (size_t i = 0U; i < 4U; ++i) {
+            const CpSnapFinding *f = &left.findings[i];
+            used += (size_t)snprintf(&line[used], (size_t)LINE_CAP - used,
+                "%d %s;", (int)f->excluded,
+                cp_snap_text(&left, left.items[f->items.start].text));
+        }
+        check((bool)(strcmp(lines[0], lines[turn == 0U ? 0U : 1U]) == 0),
+              "equal findings", lines[1]);
+    }
+}
+
+/* A long pin number has no effect on the names of the nets. */
+static void test_names_definition(void)
+{
+    static const char text[] = "(kicad_sch (lib_symbols (symbol \"U\""
+        " (symbol \"U_1_1\" " PIN("input", "EXPOSED_THERMAL_PAD") ")))"
+        " (label \"A\" (at 0 0 0) (uuid \"L0\")))";
+    check((bool)(cp_rv_map_read(&names.map, text, sizeof text - 1U)
+                 != CP_KLIB_OK
+                 && cp_rv_names_read(&names.map, text, sizeof text - 1U)
+                     == CP_KLIB_OK
+                 && cp_rv_follow(&names.map, CP_RV_WIRE) == 1U), "names",
+          "long number");
+}
+
 int main(void)
 {
     test_pin_lists();
     test_pin_orders();
     test_pin_uuids();
     test_pin_twice();
+    test_pin_escapes();
+    test_definition_limit();
     test_pin_refusals();
     test_names();
     test_names_unchanged();
@@ -633,6 +765,8 @@ int main(void)
     test_many_names();
     test_name_places();
     test_finding_order();
+    test_equal_findings();
+    test_names_definition();
     if (failures == 0) {
         return puts("PASS sheet rules") < 0 ? 1 : 0;
     }

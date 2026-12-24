@@ -1,7 +1,8 @@
 # Ticket #15 without KiCad: the stub gives recorded answers of KiCad 10. The case
 # checks the package, the refusals and that no failure of KiCad gives a pass.
 cmake_policy(SET CMP0054 NEW)
-set(base "${WORK}/review")
+# installed_review has the directory "review", and both cases can run at one time.
+set(base "${WORK}/drawings")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
 set(root_sheet "${base}/project/dual-follower.kicad_sch")
 

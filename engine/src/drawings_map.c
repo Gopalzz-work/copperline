@@ -13,6 +13,7 @@ typedef struct {
     /* The reference comes from the instances, which are after the fields. */
     CpRvLook reference;
     bool has_reference;
+    bool names;
 } Mapper;
 
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word)
@@ -830,11 +831,14 @@ static CpKlibStatus take_definition(Mapper *m, size_t start)
     cp_zero_bytes(definition, sizeof *definition);
     CpKlibStatus status = take_word(m, &definition->name);
     status = leave(m, depth - 1U, status);
-    status = status == CP_KLIB_OK
-        ? cp_klib_symbol_at(m->reader.text, m->reader.pos, start, &map->symbol)
-        : status;
     if (status != CP_KLIB_OK) {
         return status;
+    }
+    status = cp_klib_symbol_at(m->reader.text, m->reader.pos, start,
+                               &map->symbol);
+    if (status != CP_KLIB_OK) {
+        map->definition_count += m->names ? 1U : 0U;
+        return m->names ? CP_KLIB_OK : status;
     }
     definition->power = map->symbol.power;
     definition->power_local = map->symbol.power_local;
@@ -1099,7 +1103,8 @@ static void start_map(CpRvMap *map)
     map->stored = 1U;
 }
 
-CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
+static CpKlibStatus read_map(CpRvMap *map, const char *text, size_t length,
+                             bool names)
 {
     if (map == NULL || text == NULL) {
         return CP_KLIB_MALFORMED;
@@ -1108,6 +1113,7 @@ CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
     Mapper m;
     cp_zero_bytes(&m, sizeof m);
     m.map = map;
+    m.names = names;
     CpKlibStatus status = cp_walk_open(&m.reader, text, length, "kicad_sch");
     for (size_t i = 0U; i < (size_t)RV_ELEMENTS && status == CP_KLIB_OK; ++i) {
         char word[CP_WALK_WORD_CAP];
@@ -1119,4 +1125,14 @@ CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
         status = leave(&m, 1U, status);
     }
     return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;
+}
+
+CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
+{
+    return read_map(map, text, length, false);
+}
+
+CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length)
+{
+    return read_map(map, text, length, true);
 }

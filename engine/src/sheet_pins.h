@@ -16,14 +16,17 @@
  * random in each run. So a private copy gets the absent pins in a fixed order,
  * each with a fixed UUID. The files of the user do not change. */
 enum {
-    CP_PINS_MAX_DEFINITIONS = 1024,
+    /* As CP_READ_MAX_DEFINITIONS, so a sheet that can be read is in the limit. */
+    CP_PINS_MAX_DEFINITIONS = 2048,
     CP_PINS_MAX = 65536
 };
 
-/* A part of the text of the sheet. */
+/* A part of the text of the sheet. atom is false for a string, which can have
+ * escapes. */
 typedef struct {
     size_t start;
     size_t length;
+    bool atom;
 } CpPinWord;
 
 typedef struct {
@@ -52,7 +55,8 @@ typedef struct {
  * symbol: each added pin, and each pin of a symbol that has two pins with one
  * number. KiCad gives such pins to the entries of the file in a random order.
  * twice says that the number of this pin is not the only one, so its UUID can
- * be at another pin in the next run. */
+ * be at another pin in the next run. symbol is empty for a symbol without a
+ * UUID in the file. */
 typedef struct {
     char uuid[CP_UUID_CAP];
     char symbol[CP_UUID_CAP];
@@ -70,8 +74,7 @@ typedef struct {
     size_t entry_count;
     size_t pin_order[CP_PINS_MAX];
     size_t entry_order[CP_PINS_MAX];
-    /* The pins of all files since the last cp_pins_reset, without those of a
-     * symbol that has no UUID. */
+    /* The pins of all files since the last cp_pins_reset. */
     CpPinPlace places[CP_PINS_MAX];
     size_t place_count;
     size_t place_order[CP_PINS_MAX];

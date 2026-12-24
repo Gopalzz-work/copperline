@@ -5,6 +5,27 @@
 	(uuid "a0000000-0000-4000-8000-000000000003")
 	(paper "A4")
 	(lib_symbols
+		(symbol "R_long"
+			(in_bom yes)
+			(on_board yes)
+			(property "Reference" "R" (at 0 0 0) (effects (font (size 1.27 1.27))))
+			(property "Value" "R" (at 0 0 0) (effects (font (size 1.27 1.27))))
+			(property "Footprint" "" (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))
+			(symbol "R_long_1_1"
+				(rectangle (start -1.016 -2.54) (end 1.016 2.54)
+					(stroke (width 0.254) (type default))
+					(fill (type none))
+				)
+				(pin output line (at 0 3.81 270) (length 1.27)
+					(name "~" (effects (font (size 1.27 1.27))))
+					(number "EXPOSED_THERMAL_PAD" (effects (font (size 1.27 1.27))))
+				)
+				(pin passive line (at 0 -3.81 90) (length 1.27)
+					(name "~" (effects (font (size 1.27 1.27))))
+					(number "[1-300]" (effects (font (size 1.27 1.27))))
+				)
+			)
+		)
 		(symbol "R_visible"
 			(in_bom yes)
 			(on_board yes)
