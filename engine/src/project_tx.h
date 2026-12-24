@@ -103,12 +103,15 @@ bool cp_tx_is_pending(const char *project);
 /* False with an error when a transaction is open, or when the directory for the
  * transactions cannot be read. */
 bool cp_tx_is_settled(const char *project, CpError *error);
-/* List the finished transactions by number. This writes nothing. */
+/* List the finished transactions by number. This writes nothing and takes no
+ * lock. When another process renames a transaction during the read, this reads
+ * again, and it stops with an error after a fixed number of reads. */
 bool cp_tx_checkpoints(const char *project,
                        CpTxCheckpoint list[CP_TX_MAX_CHECKPOINTS],
                        size_t *count, CpError *error);
 /* Read a transaction and find the place of each file. name is NULL or
- * "pending" for the open transaction. This writes nothing. */
+ * "pending" for the open transaction. This writes nothing and takes no lock. It
+ * reads again as cp_tx_checkpoints does. An error leaves view empty. */
 bool cp_tx_view(const char *project, const char *name, CpTxView *view,
                 CpError *error);
 /* A work before the first file moves. The recovery has the lock, its digest is
@@ -136,6 +139,11 @@ bool cp_tx_recover(const char *project, const char *name, const char *digest,
  * ends at the stop. */
 void cp_tx_test_faults(unsigned stop, unsigned fail);
 unsigned cp_tx_test_steps(void);
+/* Call the hook at each moment of a read at which another process can rename the
+ * transaction. NULL is no hook. Without a hook, the command line waits at the
+ * moment with the number COPPERLINE_TEST_TX_LOOK. It makes the file
+ * COPPERLINE_TEST_TX_GO, and goes on when no transaction is open. */
+void cp_tx_test_look(void (*hook)(void));
 #endif
 
 #endif

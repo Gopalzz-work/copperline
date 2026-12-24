@@ -184,17 +184,31 @@ static void set_summary(const char *first, size_t number, const char *last) // N
     cp_text_add(&text, last);
 }
 
+/* Another process can complete its transaction after the first list, so the list
+ * must be new. */
+static bool show_none(void)
+{
+    cp_error_clear(&report.error);
+    if (!cp_tx_checkpoints(report.project, report.checkpoints,
+                           &report.checkpoint_count, &report.error)) {
+        return false;
+    }
+    set_summary("No transaction is open. Checkpoints: ",
+                report.checkpoint_count, ".");
+    return true;
+}
+
 static bool show(const Arguments *a)
 {
     const bool pending = cp_tx_is_pending(report.project);
     CpTxView *view = &report.view;
     if (a->checkpoint == NULL && !pending) {
-        set_summary("No transaction is open. Checkpoints: ",
-                    report.checkpoint_count, ".");
-        return true;
+        return show_none();
     }
     if (!cp_tx_view(report.project, a->checkpoint, view, &report.error)) {
-        return false;
+        return (bool)(a->checkpoint == NULL
+                      && cp_text_is(report.error.reason, "no_transaction")
+                      && show_none());
     }
     report.have_view = true;
     if (pending && !cp_text_is(view->name, "pending")) {

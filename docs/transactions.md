@@ -14,6 +14,7 @@ copperline tx <project> --checkpoint <name> --recover <digest>
 1. The first form shows the open transaction and all checkpoints. It changes nothing. For each file, it shows its place and what a recovery does with it.
 2. `next` in the report is the exact next command. It contains the digest of the state that the report shows. If the state changes, the digest is refused (`stale_digest`, exit code 4).
 3. `--checkpoint` shows the undo of a finished change.
+4. The report does not take the lock. If another process completes or starts a change during the report, Copperline reads the transactions again, at most 8 times, and shows the new state. After that, the report gives `transaction_busy` (exit code 3).
 
 `<project>` is the project directory, its `.kicad_pro` file or its root `.kicad_sch` file. The command also finds a project when the interruption took the named file.
 
@@ -117,6 +118,6 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 | Test | Proof |
 | --- | --- |
 | `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo, and the work before the first move |
-| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, and 400 random projects with random interruptions and work of a person |
+| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, 400 random projects with random interruptions and work of a person, and a rename of the transaction at each moment of a report |
 | `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left. Two reviews, a review of another project, a damaged history and a broken review: one reopening for each, also after a stop at each step of a recovery and of an undo. A history without a free name, a damaged history and a broken review with a history stop an undo and not a recovery. After the repair, the undo works |
 | `unit_posix_faults`, `unit_win32_faults` | The moves, flushes and rights of the platform |

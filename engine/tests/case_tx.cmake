@@ -668,6 +668,12 @@ endif()
 # The first process completes while the second one prepares a recovery.
 tx_meet(28 show text)
 cp_assert_match("${text}" "\nnothing_to_show\n$" "completed before the report")
+# It completes during the report. Without a new look, the report calls the good
+# transaction damaged, because the name goes away before the open (#159).
+foreach(look IN ITEMS look1 look2)
+  tx_meet(28 ${look} text)
+  cp_assert_match("${text}" "\nnothing_to_show\n$" "completed at ${look}")
+endforeach()
 tx_meet(28 recover text)
 cp_assert_match("${text}" "\nno_transaction\n$" "completed before the recovery")
 

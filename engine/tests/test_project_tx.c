@@ -698,6 +698,235 @@ static void test_random(void)
         }
     }
 }
+
+/* Another process that renames transactions while this one reads them without the
+ * lock. The hook has no context, so its orders are here. */
+typedef struct {
+    /* The look with this number, or each look with this rest of the division by
+     * the number of looks in one attempt. */
+    unsigned at;
+    bool repeat;
+    /* Pairs of names: from, to. */
+    const char *names[6];
+    unsigned count;
+    unsigned moved;
+} Renames;
+
+enum { LOOKS = 3, MAX_LOOKS_SEEN = 64 };
+
+static Renames renames; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool rename_tx(const char *from, const char *to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpDirRef parent;
+    CpDirRef dir;
+    CpDirIdentity owned = {0U, 0U};
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&dir);
+    const bool good = (bool)(cp_platform_dir_open(&parent, state)
+        && cp_platform_dir_open_at(&parent, from, &dir)
+        && cp_platform_dir_identity_ref(&dir, &owned)
+        && cp_platform_publish(&parent, from, &dir, &owned, to));
+    const bool closed = cp_platform_dir_close(&dir);
+    return (bool)(cp_platform_dir_close(&parent) && closed && good);
+}
+
+/* Windows refuses the rename while the reader has a file or a directory in the
+ * transaction open. Then nothing changes at this look. */
+static void rename_at_look(void)
+{
+    renames.count++;
+    const bool now_due = renames.repeat
+        ? (bool)(renames.count % (unsigned)LOOKS == renames.at)
+        : (bool)(renames.count == renames.at);
+    for (size_t i = 0U; now_due && i + 1U < 6U && renames.names[i] != NULL;
+         i += 2U) {
+        if (!rename_tx(renames.names[i], renames.names[i + 1U])) {
+            check((bool)(i == 0U), "rename", renames.names[i]);
+            return;
+        }
+        renames.moved++;
+    }
+}
+
+static void start_renames(unsigned at, bool repeat, const char *from, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *to)
+{
+    renames = (Renames){at, repeat, {from, to, NULL, NULL, NULL, NULL}, 0U, 0U};
+    cp_error_clear(&error);
+    cp_tx_test_look(rename_at_look);
+}
+
+/* Leave an open transaction with three files, as a process that still works. */
+static void open_three(const char *label)
+{
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    check(make_plan(), label, error.message);
+    cp_tx_test_faults(14U, 0U);
+    check((bool)(!apply(name) && cp_tx_is_pending(project)), label, "open");
+    cp_tx_test_faults(0U, 0U);
+}
+
+/* Another complete transaction, with one file. */
+static void put_second(const char *name)
+{
+    char path[CP_PATH_CAP];
+    make_dir(state, name);
+    check(cp_path_join(path, state, name), "second", name);
+    make_dir(path, "before");
+    make_dir(path, "after");
+    put(path, "journal.json",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("a") "]}");
+}
+
+/* The open transaction completes at the look, and maybe another one opens. */
+static bool view_at_look(unsigned at, bool next, const char *journal)
+{
+    char label[96];
+    describe(label, next ? "next view" : "view", at, 0U);
+    open_three(label);
+    if (next) {
+        put_second("second");
+    }
+    if (journal != NULL) {
+        put(state, "pending/journal.json", journal);
+    }
+    start_renames(at, false, "pending", "0001");
+    renames.names[2] = next ? "second" : NULL;
+    renames.names[3] = next ? "pending" : NULL;
+    const bool good = cp_tx_view(project, NULL, &view, &error);
+    cp_tx_test_look(NULL);
+    if (renames.moved == 0U) {
+        check((bool)(journal != NULL
+                     ? !good && cp_text_is(error.reason, "damaged_transaction")
+                     : good && view.plan.count == 3U), label, error.reason);
+    } else if (next) {
+        check((bool)(good && cp_text_is(view.name, "pending")
+                     && view.plan.count == 1U), label, error.reason);
+    } else {
+        refused(good, label, "no_transaction");
+    }
+    return (bool)(renames.count >= at);
+}
+
+/* The list has the checkpoint with its name of that moment, or not at all while
+ * its undo is open. */
+static bool list_at_look(unsigned at, const char *to)
+{
+    char name[CP_TX_NAME_CAP];
+    char label[96];
+    size_t count = 0U;
+    const bool undo = cp_text_is(to, "pending");
+    describe(label, undo ? "undo list" : "list", at, 0U);
+    three_files();
+    check((bool)(make_plan() && apply(name)), label, error.message);
+    start_renames(at, false, "0001", to);
+    const bool good = cp_tx_checkpoints(project, checkpoints, &count, &error);
+    const bool seen = (bool)(renames.count >= at);
+    cp_tx_test_look(NULL);
+    check(good, label, error.reason);
+    if (undo && renames.moved > 0U) {
+        check((bool)(count == 0U), label, "an open undo is in the list");
+        return seen;
+    }
+    check((bool)(count == 1U && cp_text_is(checkpoints[0].state, "applied")
+                 && cp_text_is(checkpoints[0].name,
+                               renames.moved > 0U ? to : "0001")
+                 && checkpoints[0].files == 3U), label, checkpoints[0].state);
+    return seen;
+}
+
+/* A view of a checkpoint whose undo starts at the look. */
+static void undo_at_look(unsigned at)
+{
+    char name[CP_TX_NAME_CAP];
+    char label[96];
+    describe(label, "undo view", at, 0U);
+    three_files();
+    check((bool)(make_plan() && apply(name)), label, error.message);
+    start_renames(at, false, "0001", "pending");
+    const bool good = cp_tx_view(project, "0001", &view, &error);
+    cp_tx_test_look(NULL);
+    if (renames.moved > 0U) {
+        refused(good, label, "no_transaction");
+    } else {
+        check((bool)(good && view.plan.count == 3U), label, error.reason);
+    }
+}
+
+/* The name gets another directory in each attempt. The read must stop. */
+static void test_endless_renames(void)
+{
+    size_t count = 0U;
+    open_three("endless");
+    put_second("second");
+    start_renames(2U, true, "pending", "third");
+    renames.names[2] = "second";
+    renames.names[3] = "pending";
+    renames.names[4] = "third";
+    renames.names[5] = "second";
+    refused(cp_tx_view(project, NULL, &view, &error), "endless view",
+            "transaction_busy");
+    check((bool)(renames.count <= (unsigned)MAX_LOOKS_SEEN
+                 && view.name[0] == '\0'), "endless view", "looks");
+    cp_tx_test_look(NULL);
+    check((bool)(rename_tx("pending", "0001")), "endless", "rename");
+    start_renames(2U, true, "0001", "third");
+    renames.names[2] = "second";
+    renames.names[3] = "0001";
+    renames.names[4] = "third";
+    renames.names[5] = "second";
+    refused(cp_tx_checkpoints(project, checkpoints, &count, &error),
+            "endless list", "transaction_busy");
+    check((bool)(renames.count <= (unsigned)MAX_LOOKS_SEEN && count == 0U),
+          "endless list", "looks");
+    cp_tx_test_look(NULL);
+}
+
+/* Damage that stays is damage, also when each look is there. */
+static void test_real_damage(void)
+{
+    size_t count = 0U;
+    open_three("damage");
+    start_renames(0U, false, "pending", "0001");
+    put(state, "pending/journal.json", "{}");
+    refused(cp_tx_view(project, NULL, &view, &error), "damaged journal",
+            "damaged_transaction");
+    take(state, "pending/journal.json");
+    refused(cp_tx_view(project, NULL, &view, &error), "no journal",
+            "damaged_transaction");
+    check(rename_tx("pending", "0001"), "damage", "rename");
+    check((bool)(cp_tx_checkpoints(project, checkpoints, &count, &error)
+                 && count == 1U && cp_text_is(checkpoints[0].state, "damaged")),
+          "damaged checkpoint", "list");
+    make_dir(state, "pending");
+    refused(cp_tx_view(project, NULL, &view, &error), "empty directory",
+            "damaged_transaction");
+    check(rename_tx("pending", "kept"), "damage", "rename");
+    put(state, "pending", "a file");
+    refused(cp_tx_view(project, NULL, &view, &error), "a file",
+            "damaged_transaction");
+    cp_tx_test_look(NULL);
+}
+
+/* A report reads without the lock, so another process can complete, undo or open
+ * a transaction at each moment of the read (#159). */
+static void test_renames_during_read(void)
+{
+    unsigned at = 1U;
+    while (at <= (unsigned)MAX_LOOKS_SEEN && view_at_look(at, false, NULL)) {
+        (void)view_at_look(at, true, NULL);
+        (void)view_at_look(at, false, "{}");
+        (void)list_at_look(at, "0002");
+        (void)list_at_look(at, "pending");
+        undo_at_look(at);
+        at++;
+    }
+    check((bool)(at == (unsigned)LOOKS + 1U), "looks", "number");
+    test_endless_renames();
+    test_real_damage();
+}
 #endif
 
 int main(void)
@@ -732,6 +961,7 @@ int main(void)
     test_leftover_stops();
     test_flush();
     test_random();
+    test_renames_during_read();
 #endif
     clear(root);
     if (failures == 0 && printf("PASS unit_project_tx\n") < 0) {

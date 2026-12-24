@@ -29,6 +29,9 @@ typedef struct {
 } TxFaults;
 
 static TxFaults faults; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static void (*look_hook)(void);
+static unsigned looks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static unsigned fault_number(const char *key)
 {
@@ -95,6 +98,42 @@ bool cp_tx_step(void)
     }
     return (bool)(faults.count != faults.fail);
 }
+
+void cp_tx_test_look(void (*hook)(void))
+{
+    look_hook = hook;
+}
+
+/* Let the first process of a test complete its transaction now. */
+static void let_complete(const CpTxRun *run)
+{
+    char path[CP_PATH_CAP];
+    char parent[CP_PATH_CAP];
+    char root[CP_PATH_CAP];
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (cp_platform_env_get("COPPERLINE_TEST_TX_GO", path, sizeof path)
+            != CP_ENV_OK || !cp_path_dirname(parent, path)
+        || !cp_platform_canonical(root, parent)
+        || cp_platform_file_create(&file, root, path) != CP_FILE_OK
+        || !cp_platform_file_close(&file)) {
+        return;
+    }
+    for (unsigned i = 0U; i < 6000U
+         && cp_platform_entry_kind_at(&run->state, CP_TX_PENDING)
+            != CP_ENTRY_NONE; ++i) {
+        cp_platform_sleep_ms(10U);
+    }
+}
+
+void cp_tx_look(const CpTxRun *run)
+{
+    looks++;
+    if (look_hook != NULL) {
+        look_hook();
+    } else if (looks == fault_number("COPPERLINE_TEST_TX_LOOK")) {
+        let_complete(run);
+    }
+}
 #else
 bool cp_tx_step(void)
 {
@@ -104,6 +143,11 @@ bool cp_tx_step(void)
 bool cp_tx_stopped(void)
 {
     return false;
+}
+
+void cp_tx_look(const CpTxRun *run)
+{
+    (void)run;
 }
 #endif
 
@@ -280,10 +324,13 @@ bool cp_tx_run_close(CpTxRun *run)
 
 bool cp_tx_run_enter(CpTxRun *run, const char *name)
 {
-    return (bool)(cp_copy(run->name, sizeof run->name, name)
-        && cp_platform_dir_open_at(&run->state, name, &run->tx)
-        && cp_platform_dir_identity_ref(&run->tx, &run->owned)
-        && open_sides(run));
+    if (!cp_copy(run->name, sizeof run->name, name)
+        || !cp_platform_dir_open_at(&run->state, name, &run->tx)
+        || !cp_platform_dir_identity_ref(&run->tx, &run->owned)) {
+        return false;
+    }
+    cp_tx_look(run);
+    return open_sides(run);
 }
 
 bool cp_tx_run_publish(CpTxRun *run, const char *name)

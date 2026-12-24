@@ -41,6 +41,9 @@ typedef struct {
 bool cp_tx_step(void);
 /* True after a simulated crash: do no further work. */
 bool cp_tx_stopped(void);
+/* A moment in a read without the lock. Another process can rename the
+ * transaction here, and a test does so. This does nothing in the product. */
+void cp_tx_look(const CpTxRun *run);
 
 /* Pin the project and its state directory. A missing state directory stays
  * closed. The caller closes the object after each result. */

@@ -2,7 +2,11 @@
 #include "text.h"
 #include "tx_run.h"
 
-enum { MAX_PREPARED = 9 };
+enum {
+    MAX_PREPARED = 9,
+    /* Reads of a transaction that another process renames at the same time. */
+    MAX_READS = 8
+};
 
 /* Too large for the stack. The engine has one thread. */
 static CpTxRun tx_run; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -213,6 +217,13 @@ static bool refuse_pending(CpError *error)
         "Run 'copperline tx <project>' to see the change, and follow its next step.");
 }
 
+static bool refuse_busy(CpError *error)
+{
+    return refuse(error, CP_STATUS_GATE, "transaction_busy",
+        "Another Copperline command changes this project now.",
+        "Wait until the other command is complete, and run this command again.");
+}
+
 static bool is_open(const CpTxRun *run)
 {
     return (bool)(cp_tx_run_has_state(run)
@@ -240,9 +251,7 @@ static bool lock_state(CpTxRun *run, CpError *error)
 {
     const CpDirResult result = cp_tx_run_lock(run);
     if (result == CP_DIR_EXISTS) {
-        return refuse(error, CP_STATUS_GATE, "transaction_busy",
-            "Another Copperline command changes this project now.",
-            "Wait until the other command is complete, and run this command again.");
+        return refuse_busy(error);
     }
     return (bool)(result == CP_DIR_OK
         || refuse(error, CP_STATUS_INTERNAL, "state_unavailable",
@@ -533,23 +542,80 @@ static bool open_named(CpTxRun *run, const char *project, const char *name, // N
             "Run 'copperline tx <project>' to see the transactions."));
 }
 
+typedef enum {
+    READING_GOOD,
+    READING_ABSENT,
+    READING_DAMAGED,
+    /* The name got another directory or no directory during the read. */
+    READING_MOVED
+} Reading;
+
+/* The name still has the directory that was read, or an entry that no process
+ * can open as a directory. */
+static bool still_named(const CpTxRun *run, const char *name)
+{
+    CpDirRef again;
+    CpDirIdentity left = {0U, 0U};
+    CpDirIdentity right = {0U, 0U};
+    cp_platform_dir_init(&again);
+    const bool read = cp_platform_dir_identity_ref(&run->tx, &left);
+    const bool found = (bool)(cp_platform_dir_open_at(&run->state, name, &again)
+                              && cp_platform_dir_identity_ref(&again, &right));
+    const bool closed = cp_platform_dir_close(&again);
+    if (!read && !found) {
+        return (bool)(cp_platform_entry_kind_at(&run->state, name)
+                      != CP_ENTRY_NONE);
+    }
+    return (bool)(closed && read && found && left.part1 == right.part1
+                  && left.part2 == right.part2);
+}
+
+/* A report has no lock, so another process can rename the transaction between
+ * two steps. Only a directory that keeps its name can be damaged. view is NULL
+ * or gets the transaction. */
+static Reading read_once(CpTxRun *run, const char *name, CpTxView *view)
+{
+    cp_tx_run_leave(run);
+    if (cp_platform_entry_kind_at(&run->state, name) == CP_ENTRY_NONE) {
+        return READING_ABSENT;
+    }
+    cp_tx_look(run);
+    const bool good = (bool)(cp_tx_run_enter(run, name)
+                             && cp_tx_journal_read(&run->tx, &run->journal));
+    if (good && view != NULL) {
+        fill_view(run, view);
+    }
+    cp_tx_look(run);
+    if (!still_named(run, name)) {
+        return READING_MOVED;
+    }
+    return good ? READING_GOOD : READING_DAMAGED;
+}
+
 static bool read_named(CpTxRun *run, const char *name, CpTxView *view,
                        CpError *error)
 {
     const char *target = name == NULL ? CP_TX_PENDING : name;
-    if (cp_platform_entry_kind_at(&run->state, target) == CP_ENTRY_NONE) {
+    Reading reading = READING_MOVED;
+    for (unsigned i = 0U; i < (unsigned)MAX_READS && reading == READING_MOVED;
+         ++i) {
+        reading = read_once(run, target, view);
+    }
+    if (reading == READING_GOOD) {
+        return true;
+    }
+    cp_zero_bytes(view, sizeof *view);
+    if (reading == READING_MOVED) {
+        return refuse_busy(error);
+    }
+    if (reading == READING_ABSENT) {
         return refuse(error, CP_STATUS_INPUT, "no_transaction",
             "The project has no such transaction.",
             "Run 'copperline tx <project>' to see the transactions.");
     }
-    if (!cp_tx_run_enter(run, target)
-        || !cp_tx_journal_read(&run->tx, &run->journal)) {
-        return refuse(error, CP_STATUS_INPUT, "damaged_transaction",
-            "The journal of the transaction is missing or damaged, so Copperline does not touch the files.",
-            "The old files are in the directory 'before' of the transaction in '<project>.copperline'. Move them back by hand. Then move the directory of the transaction out of '<project>.copperline', so that new changes are possible.");
-    }
-    fill_view(run, view);
-    return true;
+    return refuse(error, CP_STATUS_INPUT, "damaged_transaction",
+        "The journal of the transaction is missing or damaged, so Copperline does not touch the files.",
+        "The old files are in the directory 'before' of the transaction in '<project>.copperline'. Move them back by hand. Then move the directory of the transaction out of '<project>.copperline', so that new changes are possible.");
 }
 
 bool cp_tx_view(const char *project, const char *name, CpTxView *view, // NOLINT(bugprone-easily-swappable-parameters)
@@ -566,41 +632,63 @@ bool cp_tx_view(const char *project, const char *name, CpTxView *view, // NOLINT
     return good;
 }
 
-static void describe(CpTxRun *run, unsigned number, CpTxCheckpoint *item)
+/* False when the checkpoint went away after the list. */
+static bool describe(CpTxRun *run, unsigned number, CpTxCheckpoint *item)
 {
     cp_zero_bytes(item, sizeof *item);
     cp_tx_number_name(number, item->name);
-    if (!cp_tx_run_enter(run, item->name)
-        || !cp_tx_journal_read(&run->tx, &run->journal)) {
+    const Reading reading = read_once(run, item->name, NULL);
+    if (reading == READING_DAMAGED) {
         (void)cp_copy(item->state, sizeof item->state, "damaged");
-    } else {
+    } else if (reading == READING_GOOD) {
         (void)cp_copy(item->state, sizeof item->state, cp_tx_run_state(run));
         (void)cp_copy(item->kind, sizeof item->kind, run->journal.plan.kind);
         item->files = run->journal.plan.count;
     }
     cp_tx_run_leave(run);
+    return (bool)(reading == READING_DAMAGED || reading == READING_GOOD);
+}
+
+/* complete is false when a checkpoint went away. The list is then not good. */
+static bool list_once(CpTxRun *run, CpTxCheckpoint *list, size_t *count,
+                      bool *complete)
+{
+    static unsigned numbers[CP_TX_MAX_CHECKPOINTS];
+    *count = 0U;
+    *complete = true;
+    if (!cp_tx_run_has_state(run)) {
+        return true;
+    }
+    const unsigned next = cp_tx_next_number(run, numbers, count);
+    for (size_t i = 0U; i < *count && *complete; ++i) {
+        *complete = describe(run, numbers[i], &list[i]);
+    }
+    return (bool)(next > 0U || *count > 0U);
 }
 
 bool cp_tx_checkpoints(const char *project,
                        CpTxCheckpoint list[CP_TX_MAX_CHECKPOINTS],
                        size_t *count, CpError *error)
 {
-    static unsigned numbers[CP_TX_MAX_CHECKPOINTS];
     CpTxRun *run = &tx_run;
+    bool complete = false;
     if (project == NULL || list == NULL || count == NULL || error == NULL) {
         return false;
     }
     *count = 0U;
     bool good = cp_tx_run_open(run, project);
-    if (good && cp_tx_run_has_state(run)) {
-        const unsigned next = cp_tx_next_number(run, numbers, count);
-        good = (bool)(next > 0U || *count > 0U);
-    }
-    for (size_t i = 0U; i < *count && good; ++i) {
-        describe(run, numbers[i], &list[i]);
+    for (unsigned i = 0U; i < (unsigned)MAX_READS && good && !complete; ++i) {
+        good = list_once(run, list, count, &complete);
     }
     (void)cp_tx_run_close(run);
-    return (bool)(good || refuse_unreadable(error));
+    if (!good) {
+        return refuse_unreadable(error);
+    }
+    if (!complete) {
+        *count = 0U;
+        return refuse_busy(error);
+    }
+    return true;
 }
 
 /* Recover */
