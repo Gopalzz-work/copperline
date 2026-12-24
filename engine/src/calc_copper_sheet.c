@@ -757,9 +757,11 @@ static CpSheetStatus find_ranges(Run *run)
     const CpSheetProblem *problem = run->problem;
     const uint32_t only = only_source(problem);
     double high[CP_SHEET_MAX_TERMINALS];
+    double most = 0.0; /* The highest potential. The rounding of each one depends on it. */
     for (uint32_t i = 0U; i < problem->terminal_count; ++i) {
         const uint32_t node = cp_mesh_terminal(work, problem, i, CP_SHEET_WORST);
         result->high[i] = cp_mesh_potential(work, CP_SHEET_WORST, node);
+        most = fmax(most, fabs(result->high[i]));
         if (i == only || node == CP_NET_GROUND) {
             high[i] = 0.0;
             continue;
@@ -787,7 +789,7 @@ static CpSheetStatus find_ranges(Run *run)
         if (!unit_power(run, i, CP_SHEET_BEST, &low) || !cp_sheet_in_order(low, high[i])) {
             return CP_SHEET_NOT_CONVERGED;
         }
-        const double half = 0.5 * sqrt(range * fmax(high[i] - low, 0.0)) + slack * fabs(middle);
+        const double half = 0.5 * sqrt(range * fmax(high[i] - low, 0.0)) + slack * most;
         result->low[i] = middle - half;
         result->high[i] = middle + half;
     }

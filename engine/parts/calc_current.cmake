@@ -17,6 +17,10 @@ copperline_part(calc_current
     FILES
       engine/tests/test_calc_copper.c
       engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-bridges-tests
+    FILES
+      engine/tests/test_calc_copper_bridges.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-density-tests
     FILES
       engine/tests/test_calc_copper_density.c
@@ -60,6 +64,9 @@ copperline_part(calc_current
 
   CASE unit_calc_copper
     RUN copperline-calc-copper-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_bridges
+    RUN copperline-calc-copper-bridges-tests
     TIMEOUT 60
   CASE unit_calc_copper_density
     RUN copperline-calc-copper-density-tests

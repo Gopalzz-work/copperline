@@ -1,5 +1,6 @@
 #include "calc_copper_thin.h"
 
+#include <float.h>
 #include <math.h>
 #include "calc_copper_mesh.h"
 
@@ -7,6 +8,8 @@ enum {
     BESIDE = 9,  /* A square and the ones around it, or 8 directions. */
     STEPS = 100, /* More than the longest way has. */
     REACH = 3,   /* The way through partial squares: this many, and 5 times the edge tolerance. */
+    OVER = 6,    /* The same for a way from one side of a gap to the other one. */
+    NO_COPPER = -1,
     WIDE = 10    /* A way through this many squares of full copper is not in narrow copper. */
 };
 
@@ -18,6 +21,14 @@ static const double lost_part = 0.1;
 static const double slant = 0.75;
 /* Narrow copper is important if it has more than this part of the highest density. */
 static const double least_part = 0.1;
+/* The tangent of 22.5 degrees. One of the 8 directions is within this angle of the flow. */
+static const double nearest = 0.41421356237309503;
+static const double m_per_nm = 1e-9;
+/* The density is known only for a neck that has at least this many windows. */
+static const double shortest_neck = 1.25;
+/* Copper beside the flow is near if it is not farther than this part of the way along the flow.
+ * In a gap it is farther, also if the direction is 22.5 degrees wrong. */
+static const double near_part = 0.4;
 /* Copper with this part of the highest field gets smaller squares first. */
 static const double first_part = 0.5;
 
@@ -50,15 +61,21 @@ static void find_direction(const CpSheetWork *work, uint32_t leaf, double along[
     along[1] = at[2] + at[3] - at[0] - at[1];
 }
 
-/* Follow the copper from the middle of a leaf in a direction. True if the way comes to a
- * square of full copper that is not lost, or goes through much full copper. */
-static bool meets_copper(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
-                         uint32_t leaf, const int32_t direction[2])
+/* Follow the copper from the middle of a leaf in a direction. If the way comes to a square of
+ * full copper that is not lost, or goes through much full copper, return its length in squares
+ * that are only partly copper, along x or y. If there is none within the reach, return
+ * NO_COPPER. */
+static int64_t find_copper(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
+                           uint32_t leaf, const int32_t direction[2], int64_t reach)
 {
     const CpTree *tree = &work->tree;
     const uint64_t bit = UINT64_C(1) << layer;
-    int64_t x = (int64_t)tree->cells[leaf].x + cp_tree_size(tree, leaf) / 2;
-    int64_t y = (int64_t)tree->cells[leaf].y + cp_tree_size(tree, leaf) / 2;
+    /* A place on the line between two squares belongs to the higher one, so a way to lower
+     * coordinates starts 1 nm beside the middle. */
+    int64_t x = (int64_t)tree->cells[leaf].x + cp_tree_size(tree, leaf) / 2
+        - (direction[0] < 0 ? 1 : 0);
+    int64_t y = (int64_t)tree->cells[leaf].y + cp_tree_size(tree, leaf) / 2
+        - (direction[1] < 0 ? 1 : 0);
     int64_t cut = 0; /* The length of the way in squares that are only partly copper. */
     int64_t full = 0;
     int64_t largest = 0;
@@ -68,20 +85,20 @@ static bool meets_copper(const CpSheetWork *work, const CpSheetProblem *problem,
         const bool inside = (bool)((tree->cells[cell].inside & bit) != 0U);
         largest = size > largest ? size : largest;
         if ((tree->cells[cell].touch & bit) == 0U
-            || cut > REACH * largest + 5 * (int64_t)problem->edge_nm) {
-            return false;
+            || cut > reach * largest + 5 * (int64_t)problem->edge_nm) {
+            return NO_COPPER;
         }
         cut += inside ? 0 : size / 2;
         full += inside ? size / 2 : 0;
         if (full >= WIDE * (int64_t)cp_tree_size(tree, leaf)
             || (inside && !is_lost(work, cell))) {
-            return true;
+            return cut;
         }
         x += (int64_t)direction[0] * (size / 2);
         y += (int64_t)direction[1] * (size / 2);
         cell = cp_tree_find(tree, x, y);
     }
-    return false;
+    return NO_COPPER;
 }
 
 /* The squares at the edge of wide copper have no flow in the worst solution, but they are
@@ -100,7 +117,7 @@ static bool is_thin(const CpSheetWork *work, const CpSheetProblem *problem, uint
         const double y = (double)step[1];
         if ((step[0] != 0 || step[1] != 0)
             && fabs(x * along[0] + y * along[1]) <= most * hypot(x, y)
-            && meets_copper(work, problem, layer, leaf, step)) {
+            && find_copper(work, problem, layer, leaf, step, REACH) != NO_COPPER) {
             return false;
         }
     }
@@ -112,6 +129,70 @@ static bool is_cut(const CpSheetWork *work, uint32_t leaf, uint32_t layer) // NO
 {
     const CpTreeCell *cell = &work->tree.cells[leaf];
     return (bool)((((cell->touch & ~cell->inside) >> layer) & 1U) != 0U);
+}
+
+/* The way from the middle of a leaf to wide copper in a direction and in the opposite one: the
+ * shorter one, or both together. INFINITY if there is no such copper. */
+static double find_way(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
+                       uint32_t leaf, const int32_t direction[2], bool both)
+{
+    const int32_t back[2] = {-direction[0], -direction[1]};
+    const int64_t first = find_copper(work, problem, layer, leaf, direction, OVER);
+    const int64_t second = find_copper(work, problem, layer, leaf, back, OVER);
+    const double ahead = first == NO_COPPER ? (double)INFINITY : (double)first;
+    const double behind = second == NO_COPPER ? (double)INFINITY : (double)second;
+    return hypot((double)direction[0], (double)direction[1])
+        * (both ? ahead + behind : fmin(ahead, behind));
+}
+
+/* The distance between two pieces of wide copper if a leaf is between them, or 0. The way along
+ * the flow comes to wide copper at both ends, and there is none near it beside the flow, as at an
+ * edge or a corner. The best solution closes the gap there. There can be nothing in the gap, or
+ * narrow copper that is_thin does not find, because it also sees the wide copper. Only smaller
+ * squares show the difference. A gap that is shorter than each neck with a known density has no
+ * effect. */
+static double find_gap(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
+                       uint32_t leaf)
+{
+    double along[2];
+    int32_t ahead[2] = {0, 0};
+    if (!is_cut(work, leaf, layer) || cp_tree_size(&work->tree, leaf) <= problem->edge_nm) {
+        return 0.0;
+    }
+    find_direction(work, leaf, along);
+    const double least = nearest * fmax(fabs(along[0]), fabs(along[1]));
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (fabs(along[i]) > least) {
+            ahead[i] = along[i] > 0.0 ? 1 : -1;
+        }
+    }
+    const int32_t beside[2] = {-ahead[1], ahead[0]};
+    const double length = find_way(work, problem, layer, leaf, ahead, true);
+    if (!isfinite(length) || length < shortest_neck * (double)work->window_nm
+        || find_way(work, problem, layer, leaf, beside, false) < near_part * length) {
+        return 0.0;
+    }
+    return length * m_per_nm;
+}
+
+/* The highest density that a lost leaf shows or can hide, or 0 if it is not above the least one or
+ * if the leaf is only the edge of wide copper. The field in narrow copper over a gap is about the
+ * difference of the two sides divided by the distance. */
+static double hidden_density(const CpSheetWork *work, const CpSheetProblem *problem,
+                             uint32_t layer, uint32_t leaf, double least)
+{
+    const CpSheetTile *tile = &work->tiles[leaf];
+    const double density = tile->square[CP_SHEET_BEST] / tile->flow[CP_SHEET_BEST];
+    const double apart = (double)work->apart[leaf];
+    const double gap = find_gap(work, problem, layer, leaf);
+    double most = density;
+    if (gap > 0.0 && apart < 0.5 * (double)FLT_MAX) { /* Both sides have a path to the ground. */
+        most = fmax(most, problem->layers[layer].copper[CP_SHEET_BEST] * apart / gap);
+    }
+    if (gap > 0.0 && most > least) {
+        return most;
+    }
+    return density > least && is_thin(work, problem, layer, leaf) ? density : 0.0;
 }
 
 /* Keep the field for a leaf in narrow copper, and for the squares beside it that are not
@@ -143,12 +224,11 @@ void cp_thin_find(CpSheetWork *work, const CpSheetProblem *problem, uint32_t lay
         return;
     }
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        const CpSheetTile *tile = &work->tiles[i];
         if (!is_lost(work, i)) {
             continue;
         }
-        const double density = tile->square[CP_SHEET_BEST] / tile->flow[CP_SHEET_BEST];
-        if (density > least_part * peak->high && is_thin(work, problem, layer, i)) {
+        const double density = hidden_density(work, problem, layer, i, least_part * peak->high);
+        if (density > 0.0) {
             peak->thin = fmax(peak->thin, density);
             mark_thin(work, i, layer, (float)(density / conductance));
         }

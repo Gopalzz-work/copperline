@@ -294,6 +294,30 @@ static void test_square_between_pads(void)
           "heat between four pads");
 }
 
+/* The rounding of each potential depends on the highest one, also if its own value is 0. A
+ * strip fits into the first squares exactly, so its range has only the rounding. */
+static void test_rounding(void)
+{
+    static const double unit = 1.048576;
+    clear_drawing(0.0);
+    add_shape(box(0U, 0.0, 0.0, 8.0 * unit, 8.0 * unit));
+    add_pad(box(0U, 0.0, 0.0, 0.5 * unit, 8.0 * unit), 0U, 0U);
+    add_pad(box(0U, 3.5 * unit, 0.0, 4.5 * unit, 8.0 * unit), 0U, 1U);
+    add_pad(box(0U, 7.5 * unit, 0.0, 8.0 * unit, 8.0 * unit), 0U, 2U);
+    add_terminal(0.0);
+    add_terminal(2.0);
+    add_terminal(-1.0);
+    CpCopperNet net = make_net(1U, 0.3);
+    net.window_nm = 1 << 20;
+    cp_copper_solve(&work, &net, &answer);
+    const CpCalcResult *zero = &answer.drop[2];
+    printf("rounding: %.3e to %.3e V beside %.3e V\n", zero->low, zero->high,
+           answer.drop[1].value);
+    check((bool)(contains(zero, 0.0) && contains(&answer.drop[1], 3.0 / 8.0 * 1e-3)
+                 && zero->high - zero->low >= 1.9e-6 * answer.drop[1].value),
+          "a potential of 0 has the rounding of the highest one");
+}
+
 int main(void)
 {
     test_long_track();
@@ -306,6 +330,7 @@ int main(void)
     test_ignored();
     test_sum();
     test_square_between_pads();
+    test_rounding();
     if (failures > 0) {
         printf("%d calc_copper_limits checks failed\n", failures);
         return 1;

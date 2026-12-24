@@ -70,7 +70,8 @@ static const CpCalcModel density_model = {
     "An estimate: the difference between two solutions, the tolerances, and 7 % for the place "
     "and the rotation of the window and for the size of the squares. At a sharp inner corner the "
     "density depends on the size of the window. The density of a neck is higher than the mean if "
-    "the neck is shorter than 1.25 windows or if the window also has other copper of the net.",
+    "the neck is shorter than 1.25 windows or if the window also has other copper of the net. A "
+    "small neck can stay hidden in large squares: use a smaller target if a net has long tracks.",
     CP_CALC_ERROR_ESTIMATE, density_limits, sizeof density_limits / sizeof density_limits[0]
 };
 static const CpCalcModel hole_model = {

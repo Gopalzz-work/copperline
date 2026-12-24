@@ -216,29 +216,55 @@ static double rayleigh(const Air *air, double size, double rise) // NOLINT(bugpr
         / (air->temperature * air->viscosity * air->diffusivity);
 }
 
+/* The Rayleigh number where the air starts to whirl. The correlation has a step there. */
+static double step_of(CpHeatSide side)
+{
+    if (side == CP_HEAT_SIDE_DOWN) {
+        return INFINITY;
+    }
+    return side == CP_HEAT_SIDE_UP ? 1e7 : 1e9;
+}
+
 /* The Nusselt number: the flow divided by that of air that does not move. */
-static double nusselt(CpHeatSide side, double ra, double prandtl) // NOLINT(bugprone-easily-swappable-parameters)
+static double nusselt(CpHeatSide side, bool whirl, double ra, double prandtl) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (side == CP_HEAT_SIDE_DOWN) {
         return 0.27 * pow(ra, 0.25);
     }
     if (side == CP_HEAT_SIDE_UP) {
-        return ra <= 1e7 ? 0.54 * pow(ra, 0.25) : 0.15 * cbrt(ra);
+        return whirl ? 0.15 * cbrt(ra) : 0.54 * pow(ra, 0.25);
     }
     const double base = 1.0 + pow(0.492 / prandtl, 9.0 / 16.0);
-    if (ra <= 1e9) {
+    if (!whirl) {
         return 0.68 + 0.670 * pow(ra, 0.25) / pow(base, 4.0 / 9.0);
     }
     const double root = 0.825 + 0.387 * pow(ra, 1.0 / 6.0) / pow(base, 8.0 / 27.0);
     return root * root;
 }
 
-static double convection(const CpHeatAir *air, double size, double surface, double ambient, // NOLINT(bugprone-easily-swappable-parameters)
-                         double *ra)
+/* One corner of the input ranges. */
+typedef struct {
+    double size;
+    double surface;
+    double ambient;
+} AirCorner;
+
+static AirCorner corner_of(const CpHeatAir *air, uint32_t index)
 {
-    const Air film = air_at(0.5 * (surface + ambient) + zero_c);
-    *ra = rayleigh(&film, size, surface - ambient);
-    return nusselt(air->side, *ra, film.viscosity / film.diffusivity) * film.conductivity / size;
+    const AirCorner corner = {
+        (index & 1U) != 0U ? air->size.high : air->size.low,
+        (index & 2U) != 0U ? air->surface.high : air->surface.low,
+        (index & 4U) != 0U ? air->ambient.high : air->ambient.low
+    };
+    return corner;
+}
+
+static double convection(CpHeatSide side, const AirCorner *corner, bool whirl, double *ra)
+{
+    const Air film = air_at(0.5 * (corner->surface + corner->ambient) + zero_c);
+    *ra = rayleigh(&film, corner->size, corner->surface - corner->ambient);
+    return nusselt(side, whirl, *ra, film.viscosity / film.diffusivity) * film.conductivity
+        / corner->size;
 }
 
 static double radiation(double emissivity, double surface, double ambient) // NOLINT(bugprone-easily-swappable-parameters)
@@ -252,6 +278,8 @@ void cp_heat_still_air(CpCalcResult *result, const CpHeatAir *air)
 {
     double low = INFINITY;
     double high = 0.0;
+    double least = INFINITY; /* The Rayleigh numbers of the corners. */
+    double most = 0.0;
     if (result == NULL || air == NULL || air->side < CP_HEAT_SIDE_VERTICAL
         || air->side > CP_HEAT_SIDE_DOWN) {
         cp_calc_start(result, &air_models[0], CP_CALC_WATT_PER_SQUARE_METRE_KELVIN);
@@ -267,18 +295,29 @@ void cp_heat_still_air(CpCalcResult *result, const CpHeatAir *air)
                                       air->surface.low - air->ambient.high));
     ok = (bool)(ok && cp_calc_require(result, (size_t)AIR_RISE,
                                       air->surface.high - air->ambient.low));
-    /* The corners of the input ranges. */
     for (uint32_t i = 0U; i < 8U && ok; ++i) {
-        const double size = (i & 1U) != 0U ? air->size.high : air->size.low;
-        const double surface = (i & 2U) != 0U ? air->surface.high : air->surface.low;
-        const double ambient = (i & 4U) != 0U ? air->ambient.high : air->ambient.low;
+        const AirCorner corner = corner_of(air, i);
         double ra = 0.0;
-        const double moved = convection(air, size, surface, ambient, &ra);
+        (void)convection(air->side, &corner, false, &ra);
         ok = cp_calc_require(result, (size_t)AIR_RAYLEIGH, ra);
+        least = fmin(least, ra);
+        most = fmax(most, ra);
+    }
+    /* If the step of the correlation is between the corners, each corner has the values of
+     * both parts. Without a step, the highest and the lowest value are at the corners. So the
+     * range then contains both sides of the step. */
+    for (uint32_t i = 0U; i < 16U && ok; ++i) {
+        const AirCorner corner = corner_of(air, i % 8U);
+        const bool whirl = (bool)(i >= 8U);
+        double ra = 0.0;
+        if (whirl ? most <= step_of(air->side) : least > step_of(air->side)) {
+            continue;
+        }
+        const double moved = convection(air->side, &corner, whirl, &ra);
         low = fmin(low, moved * (1.0 - air_correlation_error)
-                        + radiation(air->emissivity.low, surface, ambient));
+                        + radiation(air->emissivity.low, corner.surface, corner.ambient));
         high = fmax(high, moved * (1.0 + air_correlation_error)
-                          + radiation(air->emissivity.high, surface, ambient));
+                          + radiation(air->emissivity.high, corner.surface, corner.ambient));
     }
     if (ok) {
         (void)cp_calc_finish(result, 0.5 * (low + high), low, high);
