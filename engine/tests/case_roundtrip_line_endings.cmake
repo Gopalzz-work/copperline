@@ -125,6 +125,55 @@ endforeach()
 find_program(git_program git REQUIRED)
 file(WRITE "${base}/gitconfig" "")
 set(git_trace "${base}/git-trace.json")
+# Git before 2.36 does not write its flushes in the trace, so only their check is
+# not possible there.
+execute_process(COMMAND "${git_program}" --version
+  RESULT_VARIABLE git_result OUTPUT_VARIABLE git_version TIMEOUT 30)
+if(NOT "${git_result}" STREQUAL "0"
+   OR NOT "${git_version}" MATCHES "^git version ([0-9]+\\.[0-9]+)")
+  message(FATAL_ERROR "git --version: ${git_result} ${git_version}")
+endif()
+set(git_version "${CMAKE_MATCH_1}")
+set(git_counts TRUE)
+if(git_version VERSION_LESS 2.36)
+  set(git_counts FALSE)
+  message(STATUS "SKIP only the check of the flushes: Git ${git_version} does not write them in its trace, and 2.36 is necessary")
+endif()
+
+# Add the counts of all flushes. Git 2.36 and 2.37 also write a count of 0. Later
+# versions write an event only for another count, first as "data" and then as
+# "counter". The result is "unknown" for an event without a count.
+function(cp_git_flushes trace out_var)
+  cp_count("${trace}" "\"category\":\"fsync\"" events)
+  string(REGEX MATCHALL
+    "\"category\":\"fsync\",\"(key|name)\":\"[^\"]*\",\"(value|count)\":\"?[0-9]+"
+    counts "${trace}")
+  list(LENGTH counts known)
+  set(sum 0)
+  foreach(count IN LISTS counts)
+    string(REGEX REPLACE "^.*[^0-9]" "" count "${count}")
+    math(EXPR sum "${sum} + ${count}")
+  endforeach()
+  if(NOT known EQUAL events)
+    set(sum "unknown")
+  endif()
+  set(${out_var} "${sum}" PARENT_SCOPE)
+endfunction()
+
+# One sample for each form of the trace.
+set(git_data "\"category\":\"fsync\",\"key\":\"fsync/hardware-flush\",\"value\"")
+set(git_counter "\"category\":\"fsync\",\"name\":\"hardware-flush\",\"count\"")
+foreach(sample IN ITEMS
+    "0|{\"event\":\"exit\",\"code\":0}"
+    "0|{\"event\":\"data\",${git_data}:\"0\"}\n{\"event\":\"data\",${git_data}:\"0\"}"
+    "12|{\"event\":\"data\",${git_data}:\"0\"}\n{\"event\":\"data\",${git_data}:\"12\"}"
+    "10|{\"event\":\"counter\",${git_counter}:10}"
+    "unknown|{\"event\":\"counter\",${git_counter}:null}")
+  string(REGEX MATCH "^[^|]*" wanted "${sample}")
+  cp_git_flushes("${sample}" found)
+  cp_assert_eq("${found}" "${wanted}" "flushes in ${sample}")
+endforeach()
+
 # Git for Windows waits for the disk after it writes each new object. With some
 # hundred files, "git add" can then need more than 30 seconds on a slow disk.
 # These repositories are temporary, so Git must not flush them. Git for Windows
@@ -142,15 +191,22 @@ function(cp_git repository fsync flushes)
     "${git_program}" -c core.autocrlf=true -c core.safecrlf=false
     -c core.fsyncObjectFiles=false -c "core.fsync=${fsync}" ${ARGN})
   cp_assert_eq("${res}" "0" "git ${ARGN} (${out}${err})")
+  if(NOT git_counts)
+    return()
+  endif()
   file(READ "${git_trace}" trace)
   if(NOT trace MATCHES "\"event\":\"exit\"")
     message(FATAL_ERROR "git ${ARGN}: the trace is not complete")
   endif()
+  cp_git_flushes("${trace}" count)
+  if("${count}" STREQUAL "unknown")
+    message(FATAL_ERROR "git ${ARGN}: the trace has a flush without a count")
+  endif()
   set(found FALSE)
-  if(trace MATCHES "\"category\":\"fsync\"")
+  if(count GREATER 0)
     set(found TRUE)
   endif()
-  cp_assert_eq("${found}" "${flushes}" "git ${ARGN} with core.fsync=${fsync} flushes")
+  cp_assert_eq("${found}" "${flushes}" "git ${ARGN} with core.fsync=${fsync} flushes: ${count}")
 endfunction()
 
 # The trace must show the flushes when they are on, or its silence below has no
