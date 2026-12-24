@@ -601,21 +601,34 @@ tx_run(json result "${CLI}" 0 tx --help)
 cp_assert_eq("${result}" "0" "help")
 cp_assert_match("${json}" "does not" "help")
 
-# Two processes. The first one waits at a step with the lock. The second one is
-# refused, also at a step where a directory "prepare-1" or "pending" is there, and
-# the first one then completes. A preparation of the first one stays.
-set(busy 0)
-set(recovery_busy 0)
-# The start of a process can be slow, so one meeting of each type is sufficient.
-foreach(wait RANGE 4 36 4)
+# Nine preparations stay from earlier interruptions, so there are more steps.
+function(tx_start_meeting)
   tx_start()
   foreach(number RANGE 1 9)
     file(MAKE_DIRECTORY "${state}/prepare-${number}/before")
   endforeach()
+endfunction()
+
+# Two processes. The first one waits at a step with the lock. The second one is
+# refused, also at a step where a directory "prepare-1" or "pending" is there, and
+# the first one then completes. A preparation of the first one stays.
+function(tx_meet wait finish text_var)
+  # The transaction is open at these steps.
+  set(open FALSE)
+  if("${wait}" MATCHES "^(28|32)$")
+    set(open TRUE)
+  endif()
+  # The first process has no such step, so it never waits.
+  set(free FALSE)
+  if("${wait}" STREQUAL "${no_step}")
+    set(free TRUE)
+  endif()
+  tx_start_meeting()
   file(REMOVE "${base}/go")
   execute_process(
     COMMAND "${CMAKE_COMMAND}" "-DCLI=${CLI}" "-DFAULT_CLI=${FAULT_CLI}"
-      "-DBASE=${base}" "-DSTATE=${state}"
+      "-DBASE=${base}" "-DSTATE=${state}" "-DFINISH=${finish}"
+      "-DOPEN=${open}" "-DFREE=${free}"
       -P "${CMAKE_CURRENT_LIST_DIR}/tx_second.cmake"
     COMMAND "${CMAKE_COMMAND}" -E env "COPPERLINE_TEST_TX_WAIT=${wait}"
       "COPPERLINE_TEST_TX_GO=${base}/go" "${FAULT_CLI}" tx-test-apply
@@ -629,6 +642,19 @@ foreach(wait RANGE 4 36 4)
   cp_json_assert_type("${json}" "NULL" "two processes" "transaction")
   cp_json_assert_eq("${json}" "applied" "two processes" "checkpoints" 0 "state")
   file(READ "${base}/second.txt" text)
+  set(${text_var} "${text}" PARENT_SCOPE)
+endfunction()
+
+set(no_step 36)
+tx_start_meeting()
+tx_apply(result ${no_step})
+cp_assert_eq("${result}" "0" "the change has a step ${no_step}")
+
+set(busy 0)
+set(recovery_busy 0)
+# The start of a process can be slow, so one meeting of each type is sufficient.
+foreach(wait RANGE 4 ${no_step} 4)
+  tx_meet(${wait} "" text)
   if("${text}" MATCHES "^transaction_busy")
     math(EXPR busy "${busy} + 1")
   elseif("${text}" MATCHES "transaction_busy")
@@ -638,6 +664,12 @@ endforeach()
 if(busy LESS 1 OR recovery_busy LESS 1)
   message(FATAL_ERROR "The processes did not meet: ${busy}, ${recovery_busy}")
 endif()
+
+# The first process completes while the second one prepares a recovery.
+tx_meet(28 show text)
+cp_assert_match("${text}" "\nnothing_to_show\n$" "completed before the report")
+tx_meet(28 recover text)
+cp_assert_match("${text}" "\nno_transaction\n$" "completed before the recovery")
 
 # Another process completes a change of another file before the first one has the
 # lock. The first one then changes nothing, because no preview shows the result.
