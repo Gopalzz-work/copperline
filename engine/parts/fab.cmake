@@ -81,7 +81,11 @@ copperline_part(fab
     TIMEOUT 60
   CASE unit_fab_check
     RUN copperline-fab-check-tests
-    ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles"
+    ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "origins"
+    TIMEOUT 120
+  CASE unit_fab_check_limits
+    RUN copperline-fab-check-tests
+    ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "limits"
     TIMEOUT 120
   CASE installed_fab_package
     SCRIPT engine/tests/case_fab_package.cmake

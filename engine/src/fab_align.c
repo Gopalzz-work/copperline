@@ -16,6 +16,8 @@ enum {
     /* A tenth of all steps. The other checks need the rest. */
     ALIGN_STEPS = 100000000,
     ORDER_STEPS = 16,
+    /* The time to compare a point with one pad. */
+    FIT_STEPS = 8,
     /* The largest offset of a pad without a name. */
     OFFSET_NM = 3000000,
     /* The shapes of a pad that count for its box. */
@@ -372,7 +374,7 @@ static Fit pad_of(CpFabWork *work, const CpFabPoint *point, CpGerberPoint *middl
     size_t i = first_name(work, point);
     bool named = (bool)(i < work->pad_name_count);
     while (named && best != FIT_MIDDLE && same_name(work, i, point)
-           && cp_gerber_step(&work->grid, 1U)) {
+           && cp_gerber_step(&work->grid, FIT_STEPS)) {
         Fit fit = fit_of(work, &work->pad_names[i], point->at);
         *middle = fit > best ? work->pad_names[i].at : *middle;
         best = fit > best ? fit : best;
@@ -381,7 +383,7 @@ static Fit pad_of(CpFabWork *work, const CpFabPoint *point, CpGerberPoint *middl
     const CpDrillList *list = &work->pads;
     i = named ? list->count
         : cp_fab_first_hole(list, work->pad_order, point->at.x - (int32_t)OFFSET_NM);
-    while (i < list->count && best != FIT_MIDDLE && cp_gerber_step(&work->grid, 1U)) {
+    while (i < list->count && best != FIT_MIDDLE && cp_gerber_step(&work->grid, FIT_STEPS)) {
         const CpDrillHole *pad = &list->holes[work->pad_order[i]];
         if (pad->a.x > point->at.x + (int32_t)OFFSET_NM) {
             break;
@@ -948,10 +950,11 @@ CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFa
             continue;
         }
         double gap = pad_gap(work, pad->object, point->at, radius);
+        bool middle = (bool)(pad->offset != CP_FAB_OFFSET_MIXED && same_middle(pad->at, point->at));
         bool known = (bool)(pad->offset == CP_FAB_OFFSET_KNOWN);
-        bool here = (bool)(gap <= 0.0 || (known && same_middle(pad->at, point->at)));
-        bool near = (bool)(!known && gap <= (double)OFFSET_NM);
-        CpFabNamed next = here ? CP_FAB_NAMED_HERE : (near ? CP_FAB_NAMED_NEAR : CP_FAB_NAMED_NONE);
+        CpFabNamed next = !known && gap <= (double)OFFSET_NM ? CP_FAB_NAMED_NEAR : CP_FAB_NAMED_NONE;
+        next = gap <= 0.0 ? CP_FAB_NAMED_HERE : next;
+        next = middle && (known || gap <= 0.0) ? CP_FAB_NAMED_MIDDLE : next;
         if (next > best || (next == best && taken && !work->matched[pad->object])) {
             best = next;
             taken = work->matched[pad->object];

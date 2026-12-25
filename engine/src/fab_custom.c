@@ -14,14 +14,12 @@ typedef CpFabLocal Point;
 typedef CpFabLines Lines;
 
 /* The lines of a shape, seen from one point: the distance to the nearest one,
- * and if the lines are around the point. low and high are the box of the lines. keep
+ * and if the lines are around the point. keep
  * can be NULL, or it gets some of the lines. */
 typedef struct {
     Point at;
     double nearest;
     bool inside;
-    Point low;
-    Point high;
     uint32_t lines;
     Lines *keep;
     /* How far the curve is from the next lines, and the distance of the point less
@@ -43,34 +41,20 @@ static Point point_at(Point a, Point b, double part)
     return point;
 }
 
-/* These are faster than fmin and fmax, which also look for a value that is no number. */
-static double least(double left, double right) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    return left < right ? left : right;
-}
-
-static double most(double left, double right) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    return left > right ? left : right;
-}
-
 static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swappable-parameters)
 {
     double x = b.x - a.x;
     double y = b.y - a.y;
     double square = x * x + y * y;
-    double part = square > 0.0
-        ? ((view->at.x - a.x) * x + (view->at.y - a.y) * y) / square : 0.0;
-    Point near = point_at(a, b, least(most(part, 0.0), 1.0));
-    double away_x = view->at.x - near.x;
-    double away_y = view->at.y - near.y;
+    /* This has no calls, because a shape can have very many lines. */
+    double part = (view->at.x - a.x) * x + (view->at.y - a.y) * y;
+    part = part > 0.0 && square > 0.0 ? part / square : 0.0;
+    part = part < 1.0 ? part : 1.0;
+    double away_x = view->at.x - a.x - part * x;
+    double away_y = view->at.y - a.y - part * y;
     double gap = sqrt(away_x * away_x + away_y * away_y);
-    view->nearest = least(view->nearest, gap);
-    view->outside = least(view->outside, gap - view->bend);
-    view->low.x = least(view->low.x, least(a.x, b.x));
-    view->low.y = least(view->low.y, least(a.y, b.y));
-    view->high.x = most(view->high.x, most(a.x, b.x));
-    view->high.y = most(view->high.y, most(a.y, b.y));
+    view->nearest = gap < view->nearest ? gap : view->nearest;
+    view->outside = gap - view->bend < view->outside ? gap - view->bend : view->outside;
     Lines *keep = view->keep;
     if (keep != NULL && view->lines >= keep->first && keep->count < (uint32_t)CP_FAB_LINES_PART) {
         keep->from[keep->count] = a;
@@ -176,30 +160,37 @@ static void see_round_rect(View *view, const CpBoardIndex *board, const CpBoardS
     }
 }
 
-/* The lines of a polygon. An arc of it uses three of its points. */
+/* The lines of a polygon. An arc of it uses three of its points. A point that is there
+ * again directly after itself gives no line, but the last line is always there. */
 static void see_polygon(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
 {
     uint32_t arc = 0U;
     uint32_t i = 0U;
+    Point last = point_of(board, shape, 0U);
     while (i < shape->point_count) {
         bool round = (bool)(arc < shape->arc_count
                             && board->arcs[shape->first_arc + arc] == i);
         if (round) {
-            see_arc(view, point_of(board, shape, i), point_of(board, shape, i + 1U),
-                    point_of(board, shape, i + 2U));
+            Point end = point_of(board, shape, i + 2U);
+            see_arc(view, last, point_of(board, shape, i + 1U), end);
+            last = end;
             arc++;
             i += 2U;
             continue;
         }
-        see_line(view, point_of(board, shape, i), point_of(board, shape, i + 1U));
         i++;
+        Point next = point_of(board, shape, i);
+        if (i == shape->point_count || last.x != next.x || last.y != next.y) {
+            see_line(view, last, next);
+        }
+        last = next;
     }
 }
 
 static View view_from(Point at)
 {
     double far = (double)CP_GERBER_MAX_NM * 4.0;
-    View view = {at, far, false, {far, far}, {-far, -far}, 0U, NULL, 0.0, far};
+    View view = {at, far, false, 0U, NULL, 0.0, far};
     return view;
 }
 
@@ -251,10 +242,12 @@ double cp_fab_shape_lines(const CpBoardIndex *board, const CpBoardShape *shape, 
 }
 
 /* The steps of the lines of a shape. */
-static uint64_t shape_steps(const CpBoardShape *shape)
+uint64_t cp_fab_shape_steps(const CpBoardShape *shape)
 {
+    bool round = (bool)(shape->kind == CP_BOARD_SHAPE_ARC || shape->kind == CP_BOARD_SHAPE_CURVE
+                        || (shape->kind == CP_BOARD_SHAPE_RECT && shape->corner_radius > 0));
     uint64_t lines = (uint64_t)shape->point_count
-        + ((uint64_t)shape->arc_count + 1U) * (uint64_t)CP_FAB_ROUND_PARTS;
+        + ((uint64_t)shape->arc_count + (round ? 1U : 0U)) * (uint64_t)CP_FAB_ROUND_PARTS;
     return (uint64_t)LINE_STEPS * lines;
 }
 
@@ -263,7 +256,7 @@ uint64_t cp_fab_custom_steps(const CpBoardIndex *board, const CpBoardCopper *cop
 {
     uint64_t steps = 1U;
     for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
-        steps += shape_steps(&board->shapes[copper->first_primitive + i]);
+        steps += cp_fab_shape_steps(&board->shapes[copper->first_primitive + i]);
     }
     return steps;
 }

@@ -28,7 +28,9 @@ enum {
     /* A shape with more steps for one point has fewer tested points. */
     FAST_STEPS = 4096,
     /* The shapes of a custom pad with kept lines. */
-    KEPT_SHAPES = 32
+    KEPT_SHAPES = 32,
+    /* The time of one kept line, in steps of a search. */
+    KEPT_STEPS = 4
 };
 
 #define PI 3.14159265358979323846
@@ -63,6 +65,9 @@ typedef struct {
     double step;
     double away;
     uint64_t steps;
+    /* The steps of a look without the shapes with kept lines. Most looks need only the
+     * box of these shapes. */
+    uint64_t look_steps;
     CpFabFit fit;
     Kept kept[KEPT_SHAPES];
 } Compare;
@@ -216,10 +221,12 @@ static double line_gap(Point at, Point a, Point b)
     double x = b.x - a.x;
     double y = b.y - a.y;
     double square = x * x + y * y;
-    double part = square > 0.0 ? ((at.x - a.x) * x + (at.y - a.y) * y) / square : 0.0;
-    Point near = between(a, b, part > 0.0 ? least(part, 1.0) : 0.0);
-    double away_x = at.x - near.x;
-    double away_y = at.y - near.y;
+    /* This has no calls, because each image needs it very often. */
+    double part = (at.x - a.x) * x + (at.y - a.y) * y;
+    part = part > 0.0 && square > 0.0 ? part / square : 0.0;
+    part = part < 1.0 ? part : 1.0;
+    double away_x = at.x - a.x - part * x;
+    double away_y = at.y - a.y - part * y;
     return sqrt(away_x * away_x + away_y * away_y);
 }
 
@@ -286,12 +293,19 @@ static void keep_shapes(Compare *compare)
             keep_shape(&compare->work->edges, board, shape, &compare->kept[i]);
         }
     }
+    compare->look_steps = (uint64_t)compare->body.count + 1U;
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        bool kept = (bool)(i < (uint32_t)KEPT_SHAPES && compare->kept[i].count > 0U);
+        compare->look_steps += kept ? 1U
+            : cp_fab_shape_steps(&board->shapes[copper->first_primitive + i]);
+    }
 }
 
 /* The distance to a shape with kept lines, or best if the shape is not nearer. */
-static double kept_gap(const CpFabEdges *edges, const Kept *kept, const CpBoardShape *shape,
-                       Point at, double best)
+static double kept_gap(CpFabWork *work, const Kept *kept, const CpBoardShape *shape, Point at,
+                       double best)
 {
+    const CpFabEdges *edges = &work->edges;
     double half = (double)shape->width / 2.0;
     double left = kept->low.x - at.x;
     double top = kept->low.y - at.y;
@@ -299,7 +313,8 @@ static double kept_gap(const CpFabEdges *edges, const Kept *kept, const CpBoardS
     double above = top > at.y - kept->high.y ? top : at.y - kept->high.y;
     double gap = (double)CP_GERBER_MAX_NM * 4.0;
     bool inside = false;
-    if (beside - half > best || above - half > best) {
+    if (beside - half > best || above - half > best
+        || !cp_gerber_step(&work->grid, (uint64_t)KEPT_STEPS * kept->count)) {
         return best;
     }
     for (size_t i = kept->first; i < kept->first + kept->count; ++i) {
@@ -325,7 +340,7 @@ static double pad_gap(const Compare *compare, Point at)
     for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
         const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
         bool kept = (bool)(i < (uint32_t)KEPT_SHAPES && compare->kept[i].count > 0U);
-        gap = kept ? kept_gap(&compare->work->edges, &compare->kept[i], shape, at, gap)
+        gap = kept ? kept_gap(compare->work, &compare->kept[i], shape, at, gap)
             : least(gap, cp_fab_primitive_gap(board, shape, at));
     }
     return gap;
@@ -363,7 +378,7 @@ static bool deep_inside(Compare *compare, Point at)
 {
     double radius = -compare->grow - compare->step;
     bool inside = (bool)(compare->copper->primitive_count > 0U && compare->grow < 0.0
-        && cp_gerber_step(&compare->work->grid, (uint64_t)DIRECTIONS * compare->steps));
+        && cp_gerber_step(&compare->work->grid, (uint64_t)DIRECTIONS * compare->look_steps));
     for (int i = 0; i < (int)DIRECTIONS && inside; ++i) {
         inside = (bool)(pad_gap(compare, moved(at, direction(i), fmax(radius, 0.0))) <= 0.0);
     }
@@ -376,13 +391,17 @@ static void look(Compare *compare, Point at)
     if (compare->fit != CP_FAB_FIT_SAME) {
         return;
     }
-    if (!cp_gerber_step(&compare->work->grid, compare->steps)) {
+    if (!cp_gerber_step(&compare->work->grid, compare->look_steps)) {
         compare->fit = CP_FAB_FIT_UNKNOWN;
         return;
     }
     double step = compare->step;
     double shape = pad_gap(compare, at) - compare->grow;
     double image = image_gap(compare, at);
+    if (compare->work->grid.incomplete) {
+        compare->fit = CP_FAB_FIT_UNKNOWN;
+        return;
+    }
     bool missing = (bool)((image > 0.0 && shape <= -step) || (image > step && shape <= 0.0));
     /* KiCad flashes an aperture without a size when nothing of a pad is left. */
     bool extra = (bool)(image < 0.0 && shape > step && !deep_inside(compare, at));
@@ -471,7 +490,7 @@ static void look_primitive(Compare *compare, const CpBoardShape *shape)
     lines.first = 0U;
     lines.count = (uint32_t)CP_FAB_LINES_PART;
     while (lines.count == (uint32_t)CP_FAB_LINES_PART && compare->fit == CP_FAB_FIT_SAME
-           && cp_gerber_step(&compare->work->grid, (uint64_t)shape->point_count)) {
+           && cp_gerber_step(&compare->work->grid, compare->steps)) {
         (void)cp_fab_shape_lines(board, shape, zero, &lines);
         for (uint32_t i = 0U; i < lines.count; ++i) {
             look_along(compare, lines.from[i], lines.to[i], radius, parts_of(compare, lines.count));

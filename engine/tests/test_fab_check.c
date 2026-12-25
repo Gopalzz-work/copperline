@@ -966,11 +966,28 @@ static void test_step_limit(const char *root, const char *profiles)
     }
 }
 
+static int finish(void)
+{
+    if (failures > 0) {
+        printf("%d checks failed\n", failures);
+        return 1;
+    }
+    printf("PASS fabrication check with its work data\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        printf("Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory>\n");
+    if (argc != 4 || (strcmp(argv[3], "origins") != 0 && strcmp(argv[3], "limits") != 0)) {
+        printf("Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory> "
+               "origins|limits\n");
         return 2;
+    }
+    /* The checks with a limit of the steps need as much time as all other tests. */
+    if (strcmp(argv[3], "limits") == 0) {
+        test_step_limit(argv[1], argv[2]);
+        test_tie_limit(argv[1], argv[2]);
+        return finish();
     }
     test_grid_origin();
     test_other_holes();
@@ -992,12 +1009,5 @@ int main(int argc, char **argv)
     test_many_points();
     test_grid_without_sides();
     test_board_origin();
-    test_step_limit(argv[1], argv[2]);
-    test_tie_limit(argv[1], argv[2]);
-    if (failures > 0) {
-        printf("%d checks failed\n", failures);
-        return 1;
-    }
-    printf("PASS fabrication check with its work data\n");
-    return 0;
+    return finish();
 }

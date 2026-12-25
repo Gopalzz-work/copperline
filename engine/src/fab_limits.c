@@ -7,6 +7,8 @@ enum {
     THICKNESS_STEP_NM = 10000,
     /* The time of one complete comparison of two holes, in steps of a search. */
     PAIR_STEPS = 64,
+    /* The time of one finding. */
+    FINDING_STEPS = 1024,
     /* The measured points of a line in an area. */
     EDGE_PARTS = 32,
     /* KiCad draws an arc of an area again when it changes the area. */
@@ -42,6 +44,7 @@ static void report(CpFabWork *work, const CpFabMeasure *measure, CpFabCode code,
     finding.measured = measure->value;
     finding.limit = limit;
     cp_fab_fail(&work->results, &finding);
+    (void)cp_gerber_step(&work->grid, FINDING_STEPS);
 }
 
 static bool offered(const CpFabLimit *limit, int32_t value)

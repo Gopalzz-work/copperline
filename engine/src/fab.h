@@ -110,7 +110,9 @@ typedef enum {
     /* It is near the point, but nothing says if its offset is correct. */
     CP_FAB_NAMED_NEAR,
     /* It is at the point. */
-    CP_FAB_NAMED_HERE
+    CP_FAB_NAMED_HERE,
+    /* The point is at the position of the pad. Pads with one number can cover each other. */
+    CP_FAB_NAMED_MIDDLE
 } CpFabNamed;
 
 /* What the contact of two objects of one layer means. */
@@ -356,7 +358,8 @@ bool cp_fab_short_net(const char *netlist, const char *board);
 bool cp_fab_same_net(const CpFabWork *work, uint32_t object, CpBoardText net);
 /* The whole number of a length, not outside of the largest coordinate. */
 int32_t cp_fab_nm(double value);
-/* The steps of one look at all shapes of a custom pad. */
+/* The steps of one look at a shape, and at all shapes of a custom pad. */
+uint64_t cp_fab_shape_steps(const CpBoardShape *shape);
 uint64_t cp_fab_custom_steps(const CpBoardIndex *board, const CpBoardCopper *copper);
 /* The distance of a point from one shape of a custom pad. It is negative inside. */
 double cp_fab_primitive_gap(const CpBoardIndex *board, const CpBoardShape *shape, CpFabLocal at);

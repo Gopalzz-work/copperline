@@ -5,7 +5,7 @@ enum {
     /* The parts of a long probe between its measured points. */
     RING_PARTS = 64,
     /* The time to measure two edges, in steps of a search. */
-    GAP_STEPS = 8,
+    GAP_STEPS = 32,
     /* A shape with more points is measured with the cells of the grid. */
     LINEAR_POINTS = 64,
     /* The cells of a crowded grid can be made 8 times larger. */
@@ -246,6 +246,8 @@ static void measure(CpGerberGrid *grid, int64_t factor)
     int64_t larger = width > height ? width : height;
     int64_t cell = larger / ((int64_t)CP_GERBER_GRID_SIDE - 1) + 1;
     cell = cell > CP_GERBER_GRID_MIN_CELL_NM ? cell : CP_GERBER_GRID_MIN_CELL_NM;
+    /* With a margin of many cells, each object would be in very many of them. */
+    cell = cell > grid->margin ? cell : grid->margin;
     grid->cell = cell * factor;
     grid->left = left;
     grid->bottom = bottom;
