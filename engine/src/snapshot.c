@@ -17,6 +17,7 @@ void cp_snap_reset(CpSnapshot *s)
     s->drawing_count = 0U;
     s->has_findings = false;
     s->all_fields = false;
+    s->digest = 0U;
     s->text[0] = '\0';
     s->text_used = 1U;
     s->overflow = false;
@@ -312,6 +313,7 @@ bool cp_snap_take_findings(CpSnapshot *s, const CpSnapshot *source)
         to->severity = take(s, source, from->severity);
         to->sheet = take(s, source, from->sheet);
         to->text = take(s, source, from->text);
+        to->state = take(s, source, from->state);
         to->excluded = from->excluded;
         if (!take_items(s, source, from)) {
             return false;

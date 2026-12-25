@@ -605,14 +605,17 @@ static bool make_preview(CpUpgrade *u)
     }
     if (!fill_preview(u)) {
         cp_error_clear(&ignored);
-        (void)cp_preview_discard(u->preview, &ignored);
+        (void)cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "preview_failed",
+            "The preview cannot be made.",
+            "Report this defect with the command that you used.");
+        if (!cp_preview_discard(u->preview, &ignored)) {
+            cp_error_add_directory(&u->error, u->preview);
+        }
         u->preview[0] = '\0';
         u->board_name[0] = '\0';
         u->checked = false;
         u->state[0] = '\0';
-        return cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "preview_failed",
-            "The preview cannot be made.",
-            "Report this defect with the command that you used.");
+        return false;
     }
     set_status(u);
     return true;

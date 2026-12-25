@@ -194,10 +194,9 @@ static bool drop_stage(Stage *s)
     closed = (bool)(cp_platform_dir_close(&s->parent) && closed);
     s->run->file_count = 0U;
     if (!removed || !closed) {
-        cp_error_set(&s->run->error, CP_STATUS_INTERNAL, "internal",
-            "cleanup_failed",
+        cp_error_cleanup(&s->run->error, "internal",
             "The staging directory cannot be removed after a failure.",
-            "Remove the staging directory after you check who owns it. The schematic project is unchanged.");
+            s->stage_path, " The schematic project is unchanged.");
     }
     return false;
 }

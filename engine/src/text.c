@@ -42,6 +42,40 @@ void cp_error_set(CpError *error, CpStatus status, const char *category,
     copy_field(error->recovery, sizeof error->recovery, recovery);
 }
 
+void cp_error_cleanup(CpError *error, const char *category, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *directory, const char *next)
+{
+    char recovery[CP_RECOVERY_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, "Remove the directory '");
+    cp_text_add(&text, directory);
+    cp_text_add(&text, "' after you check who owns it.");
+    cp_text_add(&text, next);
+    cp_error_set(error, CP_STATUS_INTERNAL, category, "cleanup_failed", message,
+        text.failed ? "Remove the private directory after you check who owns it. Its path is too long for this text."
+                    : recovery);
+}
+
+void cp_error_add_directory(CpError *error, const char *directory)
+{
+    char recovery[CP_RECOVERY_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, error->recovery);
+    cp_text_add(&text, " Also remove the directory '");
+    cp_text_add(&text, directory);
+    cp_text_add(&text, "' after you check who owns it.");
+    if (text.failed) {
+        cp_text_init(&text, recovery, sizeof recovery);
+        cp_text_add(&text, error->recovery);
+        cp_text_add(&text, " A private directory also stays. Its path is too long for this text.");
+    }
+    if (!text.failed) {
+        copy_field(error->recovery, sizeof error->recovery, recovery);
+    }
+}
+
 void cp_text_init(CpText *text, char *data, size_t cap)
 {
     if (text == NULL || data == NULL) {
@@ -619,6 +653,14 @@ void cp_hash_fnv1a_text(uint64_t *hash, const char *text)
         len++;
     }
     cp_hash_fnv1a_update(hash, (const unsigned char *)text, len);
+}
+
+void cp_hash_add(uint64_t *sum, uint64_t hash)
+{
+    uint64_t value = hash + 0x9E3779B97F4A7C15ULL;
+    value = (value ^ (value >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    value = (value ^ (value >> 27U)) * 0x94D049BB133111EBULL;
+    *sum += value ^ (value >> 31U);
 }
 
 bool cp_hash_format(char out[32], uint64_t hash)

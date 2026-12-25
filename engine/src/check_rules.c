@@ -1,4 +1,5 @@
 #include "check.h"
+#include "project_files.h"
 #include "text.h"
 
 /* The electrical rules check of a side. KiCad takes some objects of a report at
@@ -121,6 +122,63 @@ static bool complete_sheets(CpCheck *c, const CpCheckSide *side)
     return true;
 }
 
+/* The version and the libraries of the KiCad that makes the report. */
+static uint64_t hash_tool(const CpCandidate *tool)
+{
+    const char *const parts[] = {tool->version, tool->commit,
+        tool->symbols.fingerprint, tool->footprints.fingerprint};
+    uint64_t hash = CP_HASH_START;
+    for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
+        cp_hash_fnv1a_text(&hash, parts[i]);
+        cp_hash_fnv1a_text(&hash, "\n");
+    }
+    return hash;
+}
+
+/* The digest of all files that KiCad can read. A state that is not sure needs it.
+ * A backup, a lock or a record of Copperline is no change of the design. */
+static void store_digest(CpCheckSide *side, uint64_t tool)
+{
+    char digest[32];
+    uint64_t hash = tool;
+    for (size_t i = 0U; i < side->files.count; ++i) {
+        if (!cp_project_file_is_unread(side->files.names[i])) {
+            cp_hash_fnv1a_text(&hash, side->files.names[i]);
+            cp_hash_fnv1a_text(&hash, "\n");
+            cp_input_number(&hash, side->files.hashes[i]);
+        }
+    }
+    side->snapshot.digest = cp_hash_format(digest, hash)
+        ? cp_snap_store(&side->snapshot, digest) : 0U;
+}
+
+/* The library tables of the project, and the files that they name. */
+static bool read_libraries(CpCheck *c, CpCheckSide *side)
+{
+    static const char *const tables[] = {"sym-lib-table", "fp-lib-table"};
+    static const CpTableKind kinds[] = {CP_TABLE_SYMBOLS, CP_TABLE_FOOTPRINTS};
+    CpProjectInputs *project = &c->states.objects.project;
+    const uint64_t tool = hash_tool(&c->kicad.tool);
+    cp_project_tool(project, tool);
+    store_digest(side, tool);
+    for (size_t i = 0U; i < sizeof tables / sizeof tables[0]; ++i) {
+        char path[CP_PATH_CAP];
+        size_t length = 0U;
+        if (!cp_side_has_file(side, tables[i])) {
+            continue;
+        }
+        if (!cp_path_join(path, side->directory, tables[i])
+            || cp_project_read_bounded(side->directory, path, c->text,
+                                       sizeof c->text - 1U, &length)
+                != CP_READ_OK) {
+            return refuse(c, CP_STATUS_INPUT, "unreadable_project",
+                          "A library table of the copy cannot be read.");
+        }
+        cp_project_table(project, kinds[i], c->text, length, &side->files);
+    }
+    return true;
+}
+
 /* KiCad opens the same project file. A setting in it can hide a finding, and
  * the report of KiCad does not say so. */
 static bool read_settings(CpCheck *c, CpCheckSide *side)
@@ -135,8 +193,13 @@ static bool read_settings(CpCheck *c, CpCheckSide *side)
         return refuse(c, CP_STATUS_INPUT, "unreadable_project",
                       "The project file of the copy cannot be read.");
     }
-    return cp_erc_settings(c->text, length, &side->snapshot, &c->erc_work,
-                           &c->error);
+    if (!cp_erc_settings(c->text, length, &side->snapshot, &c->erc_work,
+                         &c->error)) {
+        return false;
+    }
+    cp_project_read(&c->states.objects.project, c->text, length,
+                    &c->erc_work.pull);
+    return read_libraries(c, side);
 }
 
 static bool run_rules(CpCheck *c, CpCheckSide *side, const char *output)
@@ -184,10 +247,80 @@ static bool read_names(CpCheck *c, const char *file, size_t length, bool *use)
     if (status == CP_KLIB_LIMIT) {
         return refuse_sheet(c, "limit_exceeded", file, map->name_count > 0U
             ? " has a net with two or more names, and more than 16384 connected objects, 16384 instances of its symbols and sheets, or 32768 pins. KiCad takes the second name at random."
-            : " has a net with two or more names, and a symbol definition with a power pin, or another object, is too large to read. KiCad takes the second name at random.");
+            : " has a net with two or more names, and too many or too large objects or definitions of symbols. KiCad takes the second name at random.");
     }
     return refuse_sheet(c, "malformed_sheet", file,
         " has a net with two or more names, and its objects cannot be read.");
+}
+
+/* Read a sheet file of the copy to the buffer. */
+static bool read_sheet(CpCheck *c, const CpCheckSide *side, const char *file,
+                       size_t *length)
+{
+    char path[CP_PATH_CAP];
+    return (bool)((cp_path_join(path, side->directory, file)
+                   && cp_project_read_bounded(side->directory, path,
+                                              c->context->sheet_buffer,
+                                              (size_t)CP_MAX_SHEET_BYTES,
+                                              length) == CP_READ_OK)
+                  || refuse(c, CP_STATUS_INPUT, "unreadable_sheet",
+                            "A sheet file of the copy cannot be read."));
+}
+
+/* The nets of one sheet file. The second step is for the nets that are on more
+ * sheets. An UUID that only the save of an upgrade added says nothing. */
+static bool read_nets(CpCheck *c, const CpCheckSide *side, const char *file, // NOLINT(bugprone-easily-swappable-parameters)
+                      bool second)
+{
+    const CpNetSheet sheet = {&side->snapshot, &c->names.map, &c->marks[1],
+                              &c->places, 0U};
+    size_t length = 0U;
+    if (!cp_side_marks(c, source_of(c, side, file), file, &c->marks[1])
+        || !read_sheet(c, side, file, &length)) {
+        return false;
+    }
+    cp_findings_text(&c->states, file, c->context->sheet_buffer, length,
+                     second);
+    if (cp_rv_names_read(&c->names.map, c->context->sheet_buffer, length)
+        != CP_KLIB_OK) {
+        cp_members_lose(&c->members, &side->snapshot, file);
+        cp_findings_lose(&c->states);
+        return true;
+    }
+    cp_net_read_places(&sheet);
+    if (cp_members_need(&c->members, &side->snapshot, file, second)) {
+        cp_members_sheet(&c->members, &sheet, file, second);
+    }
+    cp_findings_read(&c->states, &sheet, file, second);
+    return true;
+}
+
+static bool read_all_nets(CpCheck *c, const CpCheckSide *side, bool second)
+{
+    for (size_t i = 0U; i < c->file_count; ++i) {
+        if (!read_nets(c, side, c->files[i], second)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool settle_nets(CpCheck *c, CpCheckSide *side)
+{
+    cp_members_start(&c->members, &side->snapshot);
+    cp_findings_start(&c->states, &side->snapshot);
+    const bool need = cp_findings_need(&c->states);
+    if (need && !read_all_nets(c, side, false)) {
+        return false;
+    }
+    cp_members_join(&c->members, &side->snapshot);
+    cp_findings_join(&c->states, &side->snapshot);
+    if (need && !read_all_nets(c, side, true)) {
+        return false;
+    }
+    cp_findings_finish(&c->states, &side->snapshot);
+    cp_members_finish(&c->members, &side->snapshot);
+    return true;
 }
 
 static bool settle_names(CpCheck *c, CpCheckSide *side)
@@ -196,21 +329,13 @@ static bool settle_names(CpCheck *c, CpCheckSide *side)
     for (size_t i = 0U; i < s->sheet_count; ++i) {
         const char *sheet = cp_snap_text(s, s->sheets[i].path);
         const char *file = cp_snap_text(s, s->sheets[i].file);
-        char path[CP_PATH_CAP];
         size_t length = 0U;
         bool use = false;
         if (!cp_net_names_has(s, sheet)) {
             continue;
         }
-        if (!cp_path_join(path, side->directory, file)
-            || cp_project_read_bounded(side->directory, path,
-                                       c->context->sheet_buffer,
-                                       (size_t)CP_MAX_SHEET_BYTES, &length)
-                != CP_READ_OK) {
-            return refuse(c, CP_STATUS_INPUT, "unreadable_sheet",
-                          "A sheet file of the copy cannot be read.");
-        }
-        if (!read_names(c, file, length, &use)) {
+        if (!read_sheet(c, side, file, &length)
+            || !read_names(c, file, length, &use)) {
             return false;
         }
         if (use) {
@@ -255,13 +380,15 @@ static bool settle_items(CpCheck *c, CpCheckSide *side)
 bool cp_side_rules(CpCheck *c, CpCheckSide *side, const char *output)
 {
     if (!read_settings(c, side) || !run_rules(c, side, output)
-        || !settle_names(c, side) || !settle_items(c, side)) {
+        || !settle_nets(c, side) || !settle_names(c, side)
+        || !settle_items(c, side)) {
         return false;
     }
     if (side->snapshot.overflow) {
         return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
                       "The findings of the rules check exceed a documented budget.");
     }
+    cp_findings_explain(&side->snapshot, c->text, sizeof c->text);
     cp_order_findings(&side->snapshot, &c->compare_work);
     return true;
 }

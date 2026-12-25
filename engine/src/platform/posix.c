@@ -588,7 +588,8 @@ void cp_platform_sleep_ms(unsigned ms)
     }
 }
 
-/* POSIX has no sharing violation, so no open waits. */
+/* POSIX has no sharing violation. It opens, removes and renames a file that
+ * another program has open, so no call waits. */
 void cp_platform_operation_begin(void)
 {
 }

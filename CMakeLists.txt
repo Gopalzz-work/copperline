@@ -197,6 +197,18 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/check_rules.c
   engine/src/sheet_pins.c
   engine/src/net_names.c
+  engine/src/finding_state.c
+  engine/src/net_graph.c
+  engine/src/net_sheet.c
+  engine/src/net_state.c
+  engine/src/net_bus.c
+  engine/src/label_pairs.c
+  engine/src/object_inputs.c
+  engine/src/project_inputs.c
+  engine/src/symbol_inputs.c
+  engine/src/rule_inputs.c
+  engine/src/net_members.c
+  engine/src/symbol_pins.c
   engine/src/check_files.c
   engine/src/check.c
   engine/src/check_verdict.c
@@ -907,7 +919,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare sheet_rules expectation preview project_tx sheet_merge
+      snapshot_compare sheet_rules net_members net_property rule_inputs expectation preview project_tx sheet_merge
       eval upgrade decision review handoff authority
       sim_result spice_data spice_bench vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
@@ -1102,8 +1114,9 @@ if(BUILD_TESTING)
   if(WIN32)
     add_test(NAME unit_win32_faults
       COMMAND $<TARGET_FILE:copperline-win32-fault-tests>)
+    # Its simulated virus scanner keeps files open for about 20 seconds.
     set_tests_properties(unit_win32_faults PROPERTIES
-      TIMEOUT 30 LABELS "production;unit;mandatory")
+      TIMEOUT 90 LABELS "production;unit;mandatory")
   else()
     add_test(NAME unit_posix_faults
       COMMAND $<TARGET_FILE:copperline-posix-fault-tests>)
@@ -1425,7 +1438,11 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_tx case_tx.cmake)
   copperline_add_installed_case(installed_eval case_eval.cmake)
-  set_tests_properties(installed_schematic_check installed_eval PROPERTIES
+  copperline_add_installed_case(installed_eval_merge case_eval_merge.cmake)
+  copperline_add_installed_case(installed_eval_parts case_eval_parts.cmake)
+  copperline_add_installed_case(installed_eval_apply case_eval_apply.cmake)
+  set_tests_properties(installed_schematic_check installed_eval
+    installed_eval_merge installed_eval_parts installed_eval_apply PROPERTIES
     TIMEOUT 300)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_case(installed_upgrade
@@ -1609,6 +1626,31 @@ if(BUILD_TESTING)
     set_tests_properties(installed_findings_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
       LABELS "production;installed;mandatory;real-kicad")
+    copperline_add_case(installed_states_real_kicad
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+        "-DPROPERTY_EXE=$<TARGET_FILE:copperline-net-property-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_states_real_kicad.cmake")
+    set_tests_properties(installed_states_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
+      LABELS "production;installed;mandatory;real-kicad")
+    copperline_add_case(installed_files_real_kicad
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_files_real_kicad.cmake")
+    set_tests_properties(installed_files_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 240
+      LABELS "production;installed;mandatory;real-kicad")
     copperline_add_case(installed_upgrade_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
@@ -1698,7 +1740,8 @@ if(BUILD_TESTING)
   foreach(_real_case IN ITEMS schematic_real_kicad schematic_real_local
       schematic_real_numbers schematic_real_detail schematic_real_overview
       schematic_real_check schematic_real_drawings relayout_real_kicad
-      eval_real_kicad findings_real_kicad native_real_kicad)
+      eval_real_kicad findings_real_kicad states_real_kicad files_real_kicad
+      native_real_kicad)
     if(TEST installed_${_real_case})
       set_tests_properties(installed_${_real_case} PROPERTIES PROCESSORS 2)
     endif()

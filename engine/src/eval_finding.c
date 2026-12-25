@@ -31,9 +31,9 @@ static bool same_description(const char *left, const char *right)
 
 /* KiCad reports a net with two names one time, at any of its labels. The order
  * and the kinds of the labels can be different in the next run of the same
- * files. The two reports are then one finding: the rule, the sheet and both
- * names are equal. For each other rule, the item is the place of the error, and
- * a finding at another item stays a new finding. */
+ * files. The two reports are then one finding: the rule, the sheet, both names
+ * and the inputs are equal. For each other rule, the item is the place of the
+ * error, and a finding at another item stays a new finding. */
 static bool is_same(const CpDifference *found, const CpDifference *fixed)
 {
     static const char rule[] = "multiple_net_names";
