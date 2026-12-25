@@ -2,9 +2,13 @@
 # with status "run", no failures, no errors and no skipped tests.
 # Usage:
 #   cmake -DJUNIT=<file> -DPLATFORM=posix|windows [-DSYNTHETIC_ONLY=ON]
-#         [-DRESULT=<json>] -P .github/checks/check-junit.cmake
+#         [-DPART=1|2 -DTESTS=<file>] [-DRESULT=<json>]
+#         -P .github/checks/check-junit.cmake
+# PART: the report has the tests of one part of sanitizer-parts.cmake, and no other
+# test. TESTS is the list of all tests of the build (ctest --show-only).
 
 cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
 if(NOT DEFINED JUNIT OR "${JUNIT}" STREQUAL "")
   message(FATAL_ERROR "JUNIT is required")
 endif()
@@ -98,6 +102,41 @@ endif()
 if(NOT "${reported_tests}" STREQUAL "${case_count}")
   cp_fail("invalid_evidence"
     "Test report tests attribute (${reported_tests}) does not match testcase count (${case_count}).")
+endif()
+if(DEFINED PART)
+  if(NOT PART MATCHES "^[12]$")
+    cp_fail("invalid_evidence" "PART must be 1 or 2")
+  endif()
+  include("${CMAKE_CURRENT_LIST_DIR}/sanitizer-parts.cmake")
+  if("${TESTS}" STREQUAL "" OR NOT EXISTS "${TESTS}")
+    cp_fail("absent_evidence" "The list of all tests is missing: ${TESTS}")
+  endif()
+  file(STRINGS "${TESTS}" all_tests REGEX "^ *Test +#[0-9]+: ")
+  list(TRANSFORM all_tests REPLACE "^ *Test +#[0-9]+: *([^ ]+).*$" "\\1")
+  foreach(name IN LISTS required_cases CP_SANITIZER_BOTH)
+    if(NOT name IN_LIST all_tests)
+      cp_fail("missing_mandatory_case" "The build does not have the test: ${name}")
+    endif()
+  endforeach()
+  set(mode INCLUDE)
+  if(PART EQUAL 2)
+    set(mode EXCLUDE)
+  endif()
+  list(FILTER required_cases ${mode} REGEX "${CP_SANITIZER_PART_1}")
+  list(REMOVE_ITEM all_tests ${CP_SANITIZER_BOTH})
+  list(FILTER all_tests ${mode} REGEX "${CP_SANITIZER_PART_1}")
+  set(expected_tests ${all_tests} ${CP_SANITIZER_BOTH})
+  set(reported ${case_tags})
+  list(TRANSFORM reported REPLACE "^.* name=\"([^\"]*)\".*$" "\\1")
+  list(SORT expected_tests)
+  list(SORT reported)
+  if(NOT expected_tests STREQUAL reported)
+    set(more ${reported})
+    list(REMOVE_ITEM more ${expected_tests})
+    list(REMOVE_ITEM expected_tests ${reported})
+    cp_fail("wrong_part"
+      "Part ${PART} does not have each of its tests one time. Missing: ${expected_tests}. Not expected: ${more}.")
+  endif()
 endif()
 string(FIND "${xml}" "<failure" failure_pos)
 string(FIND "${xml}" "<error" error_pos)
