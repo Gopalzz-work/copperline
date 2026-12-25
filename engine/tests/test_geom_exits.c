@@ -249,8 +249,76 @@ static void test_exits_without_result(void)
     gt_close();
 }
 
+/* The edge of a pad is a closed line. Each position on it is on the copper of the pad and not farther
+ * from its edge than the error, for both directions of the outline. */
+static void test_rim(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 50 50)\n"
+        "(pad 1 smd circle (at 0 0) (size 1 1) (layers F.Cu) (net A) (uuid round))\n"
+        "(pad 2 smd custom (at 10 0) (size 0.2 0.2) (layers F.Cu) (net A)\n"
+        "  (options (clearance outline) (anchor rect)) (primitives\n"
+        "  (gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy -1 1)) (width 0) (fill yes)))\n"
+        "  (uuid one_way))\n"
+        "(pad 3 smd custom (at 20 0) (size 0.2 0.2) (layers F.Cu) (net A)\n"
+        "  (options (clearance outline) (anchor rect)) (primitives\n"
+        "  (gr_poly (pts (xy -1 1) (xy 1 1) (xy 1 -1) (xy -1 -1)) (width 0) (fill yes)))\n"
+        "  (uuid other_way)))\n";
+    static const char *const names[] = {"round", "one_way", "other_way"};
+    CpGeomRim rim = {ports, (uint32_t)GT_PORTS, 0U, 0};
+    CpGeomRim small = {ports, 4U, 0U, 0};
+    gt_check(gt_open(body), "open the board with three pads");
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        const CpBoardRef ref = gt_object(names[i]);
+        gt_check((bool)(cp_geom_board_rim(&gt.index, ref, 0U, &gt.list, &rim) == CP_GEOM_OK
+                        && rim.count >= 8U && rim.error > 0), names[i]);
+        for (uint32_t k = 0U; k < rim.count; ++k) {
+            gt_check((bool)(pad_distance(rim.ports[k].at) <= 0.0), "a position on the pad");
+        }
+        gt_check((bool)(cp_geom_board_rim(&gt.index, ref, 0U, &gt.list, &small) == CP_GEOM_FULL),
+                 "too few places for the edge");
+    }
+    /* The round pad has one point, and its line needs more than one. */
+    const uint32_t capacity = gt.list.point_capacity;
+    gt.list.point_capacity = 2U;
+    gt_check((bool)(cp_geom_board_rim(&gt.index, gt_object("round"), 0U, &gt.list, &rim)
+                    == CP_GEOM_FULL), "too few points for the line");
+    gt.list.point_capacity = capacity;
+    gt_close();
+}
+
+/* No array for the positions, and no array for the contacts. */
+static void test_no_place(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd rect (at 0 0) (size 1 0.6) (layers F.Cu) (net A) (uuid from)))\n"
+        "(segment (start 0 0) (end 10 0) (width 0.4) (layer F.Cu) (net A))\n";
+    CpGeomPositions none = {ports, 0U, 1U};
+    CpGeomContacts contacts = {NULL, 0U, 1U};
+    gt_check((bool)(gt_open(body) && gt_net_meshes("A") == CP_GEOM_OK), "open the board with a pad");
+    const CpBoardRef ref = gt_object("from");
+    gt_check((bool)(cp_geom_board_layer_exits(&gt.index, ref, 0U, &gt.meshes[0], &gt.list, &none)
+                        == CP_GEOM_FULL && none.count == 0U), "no place for the exits");
+    /* A ring at the edge has positions with copper on the track. */
+    CpGeomRing ring = {ports, (uint32_t)GT_PORTS, 0U, 0};
+    gt_check((bool)(cp_geom_board_ring(&gt.index, ref, 0U, &gt.meshes[0], &gt.list, &ring)
+                        == CP_GEOM_OK && ring.count > 0U), "a ring without a distance");
+    for (uint32_t i = 0U; i < ring.count; ++i) {
+        gt_check((bool)(ports[i].at.x >= 500000), "the track is on the right");
+    }
+    const CpGeomPort middle = {.at = {0, 0}};
+    gt_check((bool)(cp_geom_shape_exits(&gt.list, middle, &gt.meshes[0], &none) == CP_GEOM_FULL),
+             "no place for the exits of a shape");
+    gt_check((bool)(cp_geom_board_contacts(&gt.index, ref, 0U, &gt.meshes[0], &gt.list, &contacts)
+                        == CP_GEOM_FULL && contacts.count == 0U), "no place for the contacts");
+    gt_close();
+}
+
 void test_geom_exits(void)
 {
+    test_rim();
+    test_no_place();
     test_exits_in_pour();
     test_exits_to_tracks();
     test_part_without_area();
