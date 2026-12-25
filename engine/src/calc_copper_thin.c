@@ -1,169 +1,188 @@
 #include "calc_copper_thin.h"
 
 #include <math.h>
+#include "calc_copper_local.h"
 #include "calc_copper_mesh.h"
 
-enum {
-    BESIDE = 9,  /* A square and the ones around it, or 8 directions. */
-    STEPS = 100, /* More than the longest way has. */
-    REACH = 3,   /* The way through partial squares: this many, and 5 times the edge tolerance. */
-    WIDE = 10    /* A way through this many squares of full copper is not in narrow copper. */
-};
+enum { SMALLEST = 4 /* Squares at narrow copper can be this much smaller than the tolerance. */ };
 
-/* A square of full copper is lost if the worst solution has less than this part of the flow
- * of the best one. */
-static const double lost_part = 0.1;
-/* Copper beside the flow is within 49 degrees of the direction across it. Two of the 8
- * directions to each side then are, for each direction of the flow. */
-static const double slant = 0.75;
-/* Narrow copper is important if it has more than this part of the highest density. */
-static const double least_part = 0.1;
-/* Copper with this part of the highest field gets smaller squares first. */
-static const double first_part = 0.5;
+/* The search for wide copper around a square goes as far as the frame of cp_local_fit. */
+static const double reach_sizes = 2.2;
+static const double reach_edges = 3.4;
+/* A closed slit has this many times the voltage of the first network in the second one. */
+static const double closed_factor = 2.0;
+
+bool cp_thin_prepare(CpSheetWork *work, const CpSheetProblem *problem)
+{
+    for (uint32_t i = 0U; i < (uint32_t)CP_TREE_MAX_CELLS; ++i) {
+        work->examined[i] = 0U;
+        work->narrow[i] = 0U;
+    }
+    return cp_local_prepare(work, problem);
+}
+
+static void examine(CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell, // NOLINT(bugprone-easily-swappable-parameters)
+                    uint32_t layer)
+{
+    const uint64_t bit = UINT64_C(1) << layer;
+    CpTreeCell *at = &work->tree.cells[cell];
+    if (!cp_tree_leaf(&work->tree, cell) || (work->examined[cell] & bit) != 0U
+        || (at->touch & ~at->inside & bit) == 0U) {
+        return;
+    }
+    const CpLocalFit fit = cp_local_fit(work, problem, cell, layer);
+    work->examined[cell] |= bit;
+    work->narrow[cell] |= fit == CP_LOCAL_NARROW ? bit : 0U;
+    at->inside |= fit == CP_LOCAL_FULL ? bit : 0U;
+}
+
+void cp_thin_examine(CpSheetWork *work, const CpSheetProblem *problem)
+{
+    for (uint32_t i = 0U; i < work->tree.count; ++i) {
+        for (uint32_t layer = 0U; layer < problem->layer_count; ++layer) {
+            examine(work, problem, i, layer);
+        }
+    }
+}
 
 void cp_thin_start(CpSheetWork *work)
 {
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        work->thin[i] = 0.0F;
+        work->split[i] = false;
     }
-    work->strongest = 0.0;
 }
 
-/* True for a leaf with flow in the best solution only. */
-static bool is_lost(const CpSheetWork *work, uint32_t leaf)
-{
-    const double *flow = work->tiles[leaf].flow;
-    return (bool)(cp_tree_leaf(&work->tree, leaf) && flow[CP_SHEET_BEST] > 0.0
-                  && flow[CP_SHEET_WORST] < lost_part * flow[CP_SHEET_BEST]);
-}
+/* What a leaf is for the search in one layer. */
+typedef enum {
+    NO_COPPER = 0,
+    PLAIN = 1,  /* Partly copper, but no narrow copper goes through it. */
+    NARROW = 2, /* Narrow copper can go through it. */
+    LOOSE = 3,  /* Full copper that has no path to the ground in the worst solution. */
+    WIDE = 4    /* Full copper with a potential. */
+} Role;
 
-/* The change of the best potential over a leaf in x and in y. The flow has this
- * direction, or the opposite one. */
-static void find_direction(const CpSheetWork *work, uint32_t leaf, double along[2])
+static Role role_of(const CpSheetWork *work, uint32_t leaf, uint32_t layer) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    double at[CP_TREE_SIDES];
-    for (size_t i = 0U; i < (size_t)CP_TREE_SIDES; ++i) {
-        at[i] = cp_mesh_potential(work, CP_SHEET_BEST,
-                                  work->best[0][work->tree.cells[leaf].point[i]]);
-    }
-    along[0] = at[1] + at[2] - at[0] - at[3];
-    along[1] = at[2] + at[3] - at[0] - at[1];
-}
-
-/* Follow the copper from the middle of a leaf in a direction. True if the way comes to a
- * square of full copper that is not lost, or goes through much full copper. */
-static bool meets_copper(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
-                         uint32_t leaf, const int32_t direction[2])
-{
-    const CpTree *tree = &work->tree;
     const uint64_t bit = UINT64_C(1) << layer;
-    int64_t x = (int64_t)tree->cells[leaf].x + cp_tree_size(tree, leaf) / 2;
-    int64_t y = (int64_t)tree->cells[leaf].y + cp_tree_size(tree, leaf) / 2;
-    int64_t cut = 0; /* The length of the way in squares that are only partly copper. */
-    int64_t full = 0;
-    int64_t largest = 0;
-    uint32_t cell = leaf;
-    for (int i = 0; i < STEPS && cell != CP_TREE_NONE; ++i) {
-        const int32_t size = cp_tree_size(tree, cell);
-        const bool inside = (bool)((tree->cells[cell].inside & bit) != 0U);
-        largest = size > largest ? size : largest;
-        if ((tree->cells[cell].touch & bit) == 0U
-            || cut > REACH * largest + 5 * (int64_t)problem->edge_nm) {
-            return false;
-        }
-        cut += inside ? 0 : size / 2;
-        full += inside ? size / 2 : 0;
-        if (full >= WIDE * (int64_t)cp_tree_size(tree, leaf)
-            || (inside && !is_lost(work, cell))) {
-            return true;
-        }
-        x += (int64_t)direction[0] * (size / 2);
-        y += (int64_t)direction[1] * (size / 2);
-        cell = cp_tree_find(tree, x, y);
+    if ((work->tree.cells[leaf].touch & bit) == 0U) {
+        return NO_COPPER;
     }
-    return false;
+    if ((work->tree.cells[leaf].inside & bit) != 0U) {
+        /* cp_join_compare gives copper without a path only a high value. */
+        return isfinite(work->cell_span[leaf].low) ? WIDE : LOOSE;
+    }
+    return (work->narrow[leaf] & bit) != 0U ? NARROW : PLAIN;
 }
 
-/* The squares at the edge of wide copper have no flow in the worst solution, but they are
- * beside full copper, seen across their flow. Narrow copper has nothing beside its flow.
- * If the best solution closes a slit, also the full copper beside it is lost. But this
- * copper is wide. */
-static bool is_thin(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
-                    uint32_t leaf)
+/* The potentials of both solutions in the full copper around a square. */
+typedef struct {
+    CpSheetSpan of[CP_SHEET_KINDS];
+} Around;
+
+static void widen(CpSheetSpan *span, float low, float high) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    double along[2];
-    find_direction(work, leaf, along);
-    const double most = slant * hypot(along[0], along[1]);
-    for (int32_t i = 0; i < BESIDE; ++i) {
-        const int32_t step[2] = {i % 3 - 1, i / 3 - 1};
-        const double x = (double)step[0];
-        const double y = (double)step[1];
-        if ((step[0] != 0 || step[1] != 0)
-            && fabs(x * along[0] + y * along[1]) <= most * hypot(x, y)
-            && meets_copper(work, problem, layer, leaf, step)) {
-            return false;
-        }
-    }
-    return true;
+    span->low = fminf(span->low, low);
+    span->high = fmaxf(span->high, high);
 }
 
-/* True for a leaf that is only partly copper. */
-static bool is_cut(const CpSheetWork *work, uint32_t leaf, uint32_t layer) // NOLINT(bugprone-easily-swappable-parameters)
+static void take_leaf(const CpSheetWork *work, uint32_t leaf, Around *around)
 {
-    const CpTreeCell *cell = &work->tree.cells[leaf];
-    return (bool)((((cell->touch & ~cell->inside) >> layer) & 1U) != 0U);
+    widen(&around->of[CP_SHEET_WORST], work->cell_span[leaf].low, work->cell_span[leaf].high);
+    for (size_t i = 0U; i < (size_t)CP_TREE_SIDES; ++i) {
+        const float best = (float)cp_mesh_potential(
+            work, CP_SHEET_BEST, work->best[0][work->tree.cells[leaf].point[i]]);
+        widen(&around->of[CP_SHEET_BEST], best, best);
+    }
 }
 
-/* Keep the field for a leaf in narrow copper, and for the squares beside it that are not
- * smaller. One of them can close the way into the wide copper or into a pad, also if it has
- * no flow itself. Only a square that is partly copper needs smaller ones. */
-static void mark_thin(CpSheetWork *work, uint32_t leaf, uint32_t layer, float field) // NOLINT(bugprone-easily-swappable-parameters)
+/* Start a walk through the leaves in the frame of a square. */
+static void start_walk(CpShapeWalk *walk, const CpTree *tree, int32_t edge_nm, uint32_t cell) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpTree *tree = &work->tree;
-    const int32_t size = cp_tree_size(tree, leaf);
-    const int64_t x = (int64_t)tree->cells[leaf].x + size / 2;
-    const int64_t y = (int64_t)tree->cells[leaf].y + size / 2;
-    for (int32_t i = 0; i < BESIDE; ++i) {
-        const uint32_t cell = cp_tree_find(tree, x + (int64_t)size * (i % 3 - 1),
-                                           y + (int64_t)size * (i / 3 - 1));
-        if (cell != CP_TREE_NONE && cp_tree_size(tree, cell) >= size
-            && is_cut(work, cell, layer)) {
-            work->thin[cell] = fmaxf(work->thin[cell], field);
+    const CpTreeCell *at = &tree->cells[cell];
+    const int32_t size = cp_tree_size(tree, cell);
+    const CpBoardBox box = {{at->x, at->y}, {at->x + size, at->y + size}};
+    const double reach = reach_sizes * (double)size + reach_edges * (double)edge_nm;
+    cp_shape_walk_box(walk, box, (int32_t)reach);
+}
+
+static Around look_around(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell, // NOLINT(bugprone-easily-swappable-parameters)
+                          uint32_t layer)
+{
+    Around around = {{{INFINITY, -INFINITY}, {INFINITY, -INFINITY}}};
+    CpShapeWalk walk;
+    start_walk(&walk, &work->tree, problem->edge_nm, cell);
+    uint32_t leaf = cp_shape_walk_next(&walk, &work->tree);
+    for (uint32_t k = 0U; k < (uint32_t)CP_TREE_MAX_CELLS && leaf != CP_TREE_NONE; ++k) {
+        if (role_of(work, leaf, layer) == WIDE) {
+            take_leaf(work, leaf, &around);
         }
+        leaf = cp_shape_walk_next(&walk, &work->tree);
     }
+    return around;
+}
+
+/* Full copper gets a path to the ground only if the squares at its edges are smaller. */
+static void split_around(CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell, // NOLINT(bugprone-easily-swappable-parameters)
+                         uint32_t layer)
+{
+    CpShapeWalk walk;
+    start_walk(&walk, &work->tree, problem->edge_nm, cell);
+    uint32_t leaf = cp_shape_walk_next(&walk, &work->tree);
+    for (uint32_t k = 0U; k < (uint32_t)CP_TREE_MAX_CELLS && leaf != CP_TREE_NONE; ++k) {
+        work->split[leaf] = (bool)(work->split[leaf] || role_of(work, leaf, layer) == PLAIN);
+        leaf = cp_shape_walk_next(&walk, &work->tree);
+    }
+}
+
+/* True for a square in the window with the highest density. */
+static bool is_at_top(const CpSheetWork *work, uint32_t cell, uint32_t layer) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpBoardPoint top = work->spots[layer].top;
+    const double half = 0.5 * (double)cp_tree_size(&work->tree, cell);
+    const double x = (double)work->tree.cells[cell].x + half - (double)top.x;
+    const double y = (double)work->tree.cells[cell].y + half - (double)top.y;
+    return (bool)(fmax(fabs(x), fabs(y)) <= half + 0.5 * (double)work->window_nm);
+}
+
+/* If the first network closes a slit at one place only, all the current over the slit goes through
+ * this place. The guide is then much too high. The second network has a much higher voltage around
+ * this square than the first one. */
+static bool is_closed(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell, // NOLINT(bugprone-easily-swappable-parameters)
+                      uint32_t layer, double strongest) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSheetTile *tile = &work->tiles[cell];
+    if (!(tile->square[CP_SHEET_BEST] > strongest * tile->flow[CP_SHEET_BEST])) {
+        return false;
+    }
+    const Around around = look_around(work, problem, cell, layer);
+    const CpSheetSpan *best = &around.of[CP_SHEET_BEST];
+    const CpSheetSpan *worst = &around.of[CP_SHEET_WORST];
+    return (bool)((double)worst->high - (double)worst->low
+                  > closed_factor * ((double)best->high - (double)best->low));
 }
 
 void cp_thin_find(CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer,
-                  CpSheetPeak *peak)
+                  const CpSheetGuide *peak)
 {
-    /* The field is the density in a layer with the conductance 1. So it can be compared
-     * with other layers. */
-    const double conductance = problem->layers[layer].copper[CP_SHEET_BEST];
-    if (!peak->found) {
-        return;
-    }
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        const CpSheetTile *tile = &work->tiles[i];
-        if (!is_lost(work, i)) {
-            continue;
-        }
-        const double density = tile->square[CP_SHEET_BEST] / tile->flow[CP_SHEET_BEST];
-        if (density > least_part * peak->high && is_thin(work, problem, layer, i)) {
-            peak->thin = fmax(peak->thin, density);
-            mark_thin(work, i, layer, (float)(density / conductance));
+        const Role role = cp_tree_leaf(&work->tree, i) ? role_of(work, i, layer) : NO_COPPER;
+        if (role == NARROW
+            || (role == PLAIN && peak->found && is_at_top(work, i, layer)
+                && is_closed(work, problem, i, layer, peak->value))) {
+            work->split[i] = true;
+        } else if (role == LOOSE) {
+            split_around(work, problem, i, layer);
         }
     }
-    work->strongest = fmax(work->strongest, peak->high / conductance);
 }
 
-/* The size of the largest square of narrow copper that can be smaller, or 0. */
-static int32_t find_largest(const CpSheetWork *work, uint32_t solved, double least, // NOLINT(bugprone-easily-swappable-parameters)
-                            int32_t edge)
+/* The size of the largest square that must be smaller and can be, or 0. */
+static int32_t find_largest(const CpSheetWork *work, uint32_t solved, int32_t edge) // NOLINT(bugprone-easily-swappable-parameters)
 {
     int32_t largest = 0;
     for (uint32_t i = 0U; i < solved; ++i) {
         const int32_t size = cp_tree_size(&work->tree, i);
-        if ((double)work->thin[i] > least && cp_tree_leaf(&work->tree, i) && size > edge
+        if (work->split[i] && cp_tree_leaf(&work->tree, i) && size > edge
             && work->tree.cells[i].level < work->tree.max_level && size > largest) {
             largest = size;
         }
@@ -176,12 +195,12 @@ bool cp_thin_divide(CpSheetWork *work, const CpSheetProblem *problem, uint32_t s
 {
     CpTree *tree = &work->tree;
     const uint32_t count = tree->count;
-    const double least = (any ? least_part : first_part) * work->strongest;
-    const int32_t largest = find_largest(work, solved, least, problem->edge_nm);
+    const int32_t smallest = any ? problem->edge_nm / (int32_t)SMALLEST : problem->edge_nm;
+    const int32_t largest = find_largest(work, solved, smallest);
     /* One large square can close the copper. Then small ones at another place do not help. */
     for (uint32_t i = 0U; i < solved && largest > 0 && tree->count < max_cells; ++i) {
         const int32_t size = cp_tree_size(tree, i);
-        if ((double)work->thin[i] > least && cp_tree_leaf(tree, i) && size > problem->edge_nm
+        if (work->split[i] && cp_tree_leaf(tree, i) && size > smallest
             && size >= largest / 2) {
             (void)cp_tree_split(tree, i);
         }

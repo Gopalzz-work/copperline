@@ -207,7 +207,7 @@ static bool read_design(CpSimulation *s, const CpSimulateRequest *request,
                         CpContext *context)
 {
     const CpCheckRequest check = {CP_CHECK_BASELINE, request->project, NULL,
-                                  NULL, NULL};
+                                  NULL, NULL, false};
     if (cp_check_netlist(&check, context, s->check) != CP_STATUS_OK) {
         s->report.error = s->check->error;
         if (s->report.error.status == CP_STATUS_OK) {

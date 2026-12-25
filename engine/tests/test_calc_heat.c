@@ -125,6 +125,45 @@ static void test_air_inputs(void)
     check(refused(&result, CP_CALC_REASON_INVALID_INPUT), "air: none");
 }
 
+/* The correlation has a step. The range of the inputs must have the results on both sides of it,
+ * also if both ends of the inputs are far from the step. */
+static void test_air_step(void)
+{
+    static const struct {
+        CpHeatSide side;
+        double size[2];
+        double surface[2];
+    } cases[] = {
+        {CP_HEAT_SIDE_VERTICAL, {0.5, 1.0}, {65.0, 65.0}},
+        {CP_HEAT_SIDE_VERTICAL, {0.7, 0.7}, {45.0, 95.0}},
+        {CP_HEAT_SIDE_UP, {0.05, 0.4}, {65.0, 65.0}},
+        {CP_HEAT_SIDE_UP, {0.14, 0.16}, {45.0, 95.0}},
+        {CP_HEAT_SIDE_DOWN, {0.1, 0.8}, {45.0, 95.0}}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpCalcResult all;
+        const double *size = cases[i].size;
+        const double *surface = cases[i].surface;
+        CpHeatAir air = {cases[i].side, range(size[0], size[1]), range(surface[0], surface[1]),
+                         exactly(25.0), exactly(0.0)};
+        cp_heat_still_air(&all, &air);
+        bool inside = (bool)(all.state == CP_CALC_CALCULATED);
+        for (int k = 0; k < 41 * 41; ++k) {
+            CpCalcResult one;
+            const double x = (double)(k % 41) / 40.0;
+            const double y = (double)(k / 41) / 40.0;
+            air.size = exactly(size[0] + x * (size[1] - size[0]));
+            air.surface = exactly(surface[0] + y * (surface[1] - surface[0]));
+            cp_heat_still_air(&one, &air);
+            inside = (bool)(inside && one.state == CP_CALC_CALCULATED
+                            && one.low >= all.low * (1.0 - 1e-12)
+                            && one.high <= all.high * (1.0 + 1e-12));
+        }
+        printf("air, side %d: %.2f to %.2f W/(m2 K)\n", (int)cases[i].side, all.low, all.high);
+        check(inside, "air: a step of the correlation");
+    }
+}
+
 /* With one source, its temperature follows from the power without a loss of
  * accuracy: the two must have the same limits. */
 static bool same_limits(double heat)
@@ -277,6 +316,7 @@ int main(void)
     test_published_face();
     test_published_air();
     test_air_inputs();
+    test_air_step();
     test_disc();
     test_two_parts();
     test_published_board();

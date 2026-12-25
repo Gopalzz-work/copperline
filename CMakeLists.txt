@@ -194,6 +194,9 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_expect.c
   engine/src/kicad_run.c
   engine/src/check_side.c
+  engine/src/check_rules.c
+  engine/src/sheet_pins.c
+  engine/src/net_names.c
   engine/src/check_files.c
   engine/src/check.c
   engine/src/check_verdict.c
@@ -335,10 +338,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/upgrade_newer.c
   engine/src/decision_record.c
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -348,6 +353,18 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_names.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
@@ -529,6 +546,11 @@ if(NOT COPPERLINE_REAL_OMC_TESTS STREQUAL "OFF")
   endif()
 endif()
 
+# The complete workflow of fixtures/panel needs more than one minute for each part
+# and all real programs, so a normal run does not have it.
+option(COPPERLINE_HANDOFF_TESTS
+  "Run the complete schematic workflow with KiCad, ngspice and OpenModelica" OFF)
+
 # The real simulator test needs the tested KiCad and ngspice 42: the levels of
 # the models and the texts of the log are those of this version.
 set(COPPERLINE_REAL_NGSPICE_TESTS "AUTO" CACHE STRING
@@ -628,7 +650,17 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
     EXPORT_COMPILE_COMMANDS OFF)
 
+  # The engine stops a stub at any time, also when the stub ends. A stub then
+  # leaves a part of its coverage profile, and llvm-profdata refuses all profiles.
+  # Thus a stub has no profile runtime. The measured programs keep it.
+  function(copperline_stub_profile target)
+    if(CMAKE_C_FLAGS MATCHES "-fprofile-instr-generate")
+      target_link_options(${target} PRIVATE -noprofilelib)
+    endif()
+  endfunction()
+
   add_executable(copperline-kicad-stub engine/tests/stub_kicad.c)
+  copperline_stub_profile(copperline-kicad-stub)
   target_link_libraries(copperline-kicad-stub PRIVATE copperline_core)
   if(WIN32)
     target_compile_definitions(copperline-kicad-stub PRIVATE COPPERLINE_TEST_WINDOWS=1)
@@ -641,6 +673,7 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-omc-stub engine/tests/stub_omc.c)
+  copperline_stub_profile(copperline-omc-stub)
   target_link_libraries(copperline-omc-stub PRIVATE copperline_core)
   if(WIN32)
     target_compile_definitions(copperline-omc-stub PRIVATE COPPERLINE_TEST_WINDOWS=1)
@@ -653,12 +686,14 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-ngspice-stub engine/tests/stub_ngspice.c)
+  copperline_stub_profile(copperline-ngspice-stub)
   target_link_libraries(copperline-ngspice-stub PRIVATE copperline_core)
   set_target_properties(copperline-ngspice-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   # The answers of this stub come from the values in its input.
   add_executable(copperline-divider-stub engine/tests/stub_divider.c)
+  copperline_stub_profile(copperline-divider-stub)
   target_link_libraries(copperline-divider-stub PRIVATE copperline_core)
   set_target_properties(copperline-divider-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -872,8 +907,8 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation preview project_tx sheet_merge
-      eval upgrade decision review authority
+      snapshot_compare sheet_rules expectation preview project_tx sheet_merge
+      eval upgrade decision review handoff authority
       sim_result spice_data spice_bench vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
@@ -1158,7 +1193,7 @@ if(BUILD_TESTING)
   add_test(NAME unit_requirements_operation_fixtures
     COMMAND ${CMAKE_COMMAND}
       "-DOPERATION_EXE=$<TARGET_FILE:copperline-requirements-operation-tests>"
-      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/requirements-operation-fixtures"
+      "-DWORK_DIR=${CMAKE_BINARY_DIR}/test-work/unit_requirements_operation_fixtures"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/test_requirements_operation_fixtures.cmake")
   set_tests_properties(unit_requirements_operation_fixtures PROPERTIES
     TIMEOUT 60 LABELS "production;unit;mandatory")
@@ -1190,16 +1225,32 @@ if(BUILD_TESTING)
     message(FATAL_ERROR "Cannot create a private Copperline test directory.")
   endif()
   set(COPPERLINE_TEST_INSTALL "${COPPERLINE_TEST_ROOT}/install")
-  set(COPPERLINE_TEST_WORK "${COPPERLINE_TEST_ROOT}/work")
+  # A short name, because a path on Windows has at most 259 characters.
+  set(COPPERLINE_TEST_WORK "${COPPERLINE_TEST_ROOT}/w")
   set(COPPERLINE_INSTALLED_CLI
     "${COPPERLINE_TEST_INSTALL}/${CMAKE_INSTALL_BINDIR}/copperline${CMAKE_EXECUTABLE_SUFFIX}")
+  # Add a test that is a CMake script. Only this function gives a directory for its
+  # files, and it has the name of the test. So tests that run at the same time
+  # cannot change the files of each other. The tests of engine/parts get theirs in
+  # CopperlinePartsBuild.cmake. unit_test_parts checks both.
+  function(copperline_add_case name)
+    set(arguments "")
+    math(EXPR last "${ARGC} - 1")
+    foreach(index RANGE 1 ${last})
+      string(REPLACE ";" "\\;" argument "${ARGV${index}}")
+      list(APPEND arguments "${argument}")
+    endforeach()
+    add_test(NAME ${name}
+      COMMAND ${CMAKE_COMMAND} "-DWORK=${COPPERLINE_TEST_WORK}/${name}" ${arguments})
+  endfunction()
+
   file(WRITE "${CMAKE_BINARY_DIR}/copperline-test-root.txt"
     "${COPPERLINE_TEST_ROOT}\n${COPPERLINE_TEST_INSTALL}\n${COPPERLINE_INSTALLED_CLI}\n")
 
   add_test(NAME circuit_builder_contract
     COMMAND ${CMAKE_COMMAND}
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DWORK=${CMAKE_BINARY_DIR}/test-work"
+      "-DWORK=${CMAKE_BINARY_DIR}/test-work/circuit_builder_contract"
       "-DCOMPILER=${CMAKE_C_COMPILER}"
       "-DCOMPILER_ID=${CMAKE_C_COMPILER_ID}"
       "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
@@ -1228,10 +1279,8 @@ if(BUILD_TESTING)
   set_tests_properties(production_cleanup PROPERTIES
     FIXTURES_CLEANUP installed_cli TIMEOUT 30 LABELS "production;installed")
 
-  add_test(NAME unit_cmake_config
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_cmake_config
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake"
       "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
       "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
@@ -1250,15 +1299,13 @@ if(BUILD_TESTING)
     set(_cp_sanitizer_flags "${CMAKE_C_FLAGS}")
   endif()
   function(copperline_add_installed_case name script)
-    add_test(NAME ${name}
-      COMMAND ${CMAKE_COMMAND} ${ARGN}
+    copperline_add_case(${name} ${ARGN}
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
         "-DNGSPICE_STUB_EXE=$<TARGET_FILE:copperline-ngspice-stub>"
         "-DDIVIDER_STUB_EXE=$<TARGET_FILE:copperline-divider-stub>"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
@@ -1280,57 +1327,45 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
   copperline_add_installed_case(installed_qualification case_qualification.cmake)
   set_tests_properties(installed_qualification PROPERTIES TIMEOUT 300)
-  add_test(NAME unit_profile_data
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_profile_data
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineProfile.cmake"
       "-DDEFAULT_PROFILE=${COPPERLINE_KICAD_BUILDS_FILE}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_profile_data.cmake")
   set_tests_properties(unit_profile_data PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
-  add_test(NAME unit_coverage_gate
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_coverage_gate
       "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/coverage-gate.cmake"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_coverage_gate.cmake")
   set_tests_properties(unit_coverage_gate PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
-  add_test(NAME unit_junit_check
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_junit_check
       "-DCHECK_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/check-junit.cmake"
       "-DREQUIRED_CASES_FILE=${CMAKE_CURRENT_LIST_DIR}/engine/tests/required_cases.cmake"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_junit_check.cmake")
   set_tests_properties(unit_junit_check PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
-  add_test(NAME unit_qualification_gate
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_qualification_gate
       "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/qualification-gate.cmake"
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_qualification_gate.cmake")
   set_tests_properties(unit_qualification_gate PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
-  add_test(NAME unit_workflow_policy
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_workflow_policy
       "-DPOLICY_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/workflow-policy.cmake"
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_workflow_policy.cmake")
   set_tests_properties(unit_workflow_policy PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
   include(engine/cmake/CopperlineTestParts.cmake)
-  add_test(NAME unit_test_parts
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_test_parts
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
       "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
       "-DCONFIG=$<CONFIG>"
       "-DC_FLAGS=${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${_cp_build_type}}"
@@ -1338,20 +1373,16 @@ if(BUILD_TESTING)
   set_tests_properties(unit_test_parts PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
-  add_test(NAME unit_script_policy
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(unit_script_policy
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_script_policy.cmake")
   set_tests_properties(unit_script_policy PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
-  add_test(NAME fuzz_replay
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(fuzz_replay
       "-DFUZZ_EXE=$<TARGET_FILE:copperline-fuzz-parser>"
       "-DCORPUS_DIR=${CMAKE_SOURCE_DIR}/engine/fuzz/corpus"
       "-DSYNTHETIC_SHARE=${CMAKE_SOURCE_DIR}/fixtures/synthetic-kicad/share/kicad"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_fuzz_replay.cmake")
   set_tests_properties(fuzz_replay PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 120
@@ -1397,14 +1428,12 @@ if(BUILD_TESTING)
   set_tests_properties(installed_schematic_check installed_eval PROPERTIES
     TIMEOUT 300)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
-  add_test(NAME installed_upgrade
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(installed_upgrade
       "-DCLI=${COPPERLINE_INSTALLED_CLI}"
       "-DUPGRADE_CLI=$<TARGET_FILE:copperline-upgrade-cli>"
       "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
       "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
       "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
       "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_upgrade.cmake")
@@ -1412,16 +1441,15 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_review case_review.cmake)
+  copperline_add_installed_case(installed_handoff case_handoff.cmake)
   copperline_add_installed_case(installed_native case_native.cmake)
-  add_test(NAME installed_session
-    COMMAND ${CMAKE_COMMAND}
+  copperline_add_case(installed_session
       "-DCLI=${COPPERLINE_INSTALLED_CLI}"
       "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
       "-DBENCH_FIXTURE=$<TARGET_FILE:copperline-bench-fixture>"
       "-DSESSION_TESTS=$<TARGET_FILE:copperline-session-tests>"
       "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
       "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-      "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_session.cmake")
   set_tests_properties(installed_session PROPERTIES
@@ -1434,17 +1462,17 @@ if(BUILD_TESTING)
     copperline_add_installed_case(real_system_simulation case_system_simulation_real.cmake)
     set_tests_properties(real_system_simulation PROPERTIES
       TIMEOUT 900 LABELS "openmodelica")
-    add_test(NAME real_openmodelica_record
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(real_openmodelica_record
         "-DREAL_TESTS=$<TARGET_FILE:copperline-system-omc-real-tests>"
         "-DREAL_OMC=${COPPERLINE_OMC_CLI}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_system_record.cmake")
     set_tests_properties(real_openmodelica_record PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 400 LABELS "openmodelica")
   endif()
   copperline_add_installed_case(installed_constraints case_constraints.cmake)
+  # The slowest hosted job, Windows Debug, needed 62 of the 180 seconds for the
+  # circuit case with its repeats and 57 of 300 for the variation (run 51683569045).
   copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
   copperline_add_installed_case(installed_simulate_variation case_simulate_variation.cmake)
   set_tests_properties(installed_simulate_variation PROPERTIES TIMEOUT 300)
@@ -1458,12 +1486,10 @@ if(BUILD_TESTING)
   endif()
 
   if(_cp_real_kicad)
-    add_test(NAME installed_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1473,12 +1499,10 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_roundtrip_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_roundtrip_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1487,11 +1511,9 @@ if(BUILD_TESTING)
     set_tests_properties(installed_roundtrip_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_roundtrip_connectivity_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_roundtrip_connectivity_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1500,11 +1522,9 @@ if(BUILD_TESTING)
     set_tests_properties(installed_roundtrip_connectivity_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_unicode_texts_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_unicode_texts_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1512,12 +1532,10 @@ if(BUILD_TESTING)
     set_tests_properties(installed_unicode_texts_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_real_part_evidence
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_real_part_evidence
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
@@ -1530,12 +1548,10 @@ if(BUILD_TESTING)
       LABELS "production;installed;mandatory;real-kicad")
     foreach(_real_case IN ITEMS kicad local numbers detail overview check
         drawings)
-      add_test(NAME installed_schematic_real_${_real_case}
-        COMMAND ${CMAKE_COMMAND}
+      copperline_add_case(installed_schematic_real_${_real_case}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"
           "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
           "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-          "-DWORK=${COPPERLINE_TEST_WORK}"
           "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
           "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
           "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1546,11 +1562,9 @@ if(BUILD_TESTING)
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
         LABELS "production;installed;mandatory;real-kicad")
     endforeach()
-    add_test(NAME installed_constraints_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_constraints_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1559,12 +1573,10 @@ if(BUILD_TESTING)
     set_tests_properties(installed_constraints_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_relayout_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_relayout_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1573,12 +1585,10 @@ if(BUILD_TESTING)
     set_tests_properties(installed_relayout_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_eval_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_eval_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1587,12 +1597,22 @@ if(BUILD_TESTING)
     set_tests_properties(installed_eval_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_upgrade_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_findings_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_findings_real_kicad.cmake")
+    set_tests_properties(installed_findings_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
+      LABELS "production;installed;mandatory;real-kicad")
+    copperline_add_case(installed_upgrade_real_kicad
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1601,12 +1621,10 @@ if(BUILD_TESTING)
     set_tests_properties(installed_upgrade_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
-    add_test(NAME installed_native_real_kicad
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_native_real_kicad
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1619,12 +1637,10 @@ if(BUILD_TESTING)
   endif()
 
   if(_cp_real_ngspice)
-    add_test(NAME installed_simulate_real
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_simulate_real
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1634,12 +1650,10 @@ if(BUILD_TESTING)
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad;real-ngspice")
 
-    add_test(NAME installed_variation_real
-      COMMAND ${CMAKE_COMMAND}
+    copperline_add_case(installed_variation_real
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
@@ -1649,6 +1663,46 @@ if(BUILD_TESTING)
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad;real-ngspice")
   endif()
+
+  if(COPPERLINE_HANDOFF_TESTS)
+    if(NOT _cp_real_kicad OR NOT _cp_real_ngspice OR NOT _cp_real_omc)
+      message(FATAL_ERROR "COPPERLINE_HANDOFF_TESTS needs the tested KiCad, ngspice and OpenModelica.")
+    endif()
+    set(_handoff_parts complete blocked edited)
+    if(COPPERLINE_KICAD_EARLIER_CLI)
+      list(APPEND _handoff_parts upgrade)
+    endif()
+    foreach(_part IN LISTS _handoff_parts)
+      copperline_add_case(real_handoff_${_part}
+          "-DPART=${_part}"
+          "-DKEEP=${CMAKE_BINARY_DIR}/test-evidence/handoff"
+          "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+          "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
+          "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+          "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+          "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+          "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+          "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+          "-DEARLIER_KICAD_CLI=${COPPERLINE_KICAD_EARLIER_CLI}"
+          "-DREAL_NGSPICE=${_cp_ngspice}"
+          "-DREAL_OMC=${COPPERLINE_OMC_CLI}"
+          -P "${CMAKE_SOURCE_DIR}/engine/tests/case_handoff_real.cmake")
+      set_tests_properties(real_handoff_${_part} PROPERTIES
+        FIXTURES_REQUIRED installed_cli TIMEOUT 900 LABELS "handoff")
+    endforeach()
+  endif()
+
+  # KiCad needs a processor and much memory bandwidth for the libraries. With four
+  # such tests at a time, one command used its 30 seconds (run 51652703371). So
+  # each of these tests uses the places of two. The cases of engine/parts do too.
+  foreach(_real_case IN ITEMS schematic_real_kicad schematic_real_local
+      schematic_real_numbers schematic_real_detail schematic_real_overview
+      schematic_real_check schematic_real_drawings relayout_real_kicad
+      eval_real_kicad findings_real_kicad native_real_kicad)
+    if(TEST installed_${_real_case})
+      set_tests_properties(installed_${_real_case} PROPERTIES PROCESSORS 2)
+    endif()
+  endforeach()
 
   # The long cases start first, so that no processor waits for one of them at
   # the end. This changes only the order.

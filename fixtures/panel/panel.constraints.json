@@ -1,0 +1,201 @@
+{
+  "schema": "copperline.constraint-model.v1",
+  "rails": "panel.rails.json",
+  "profile": "process.profile.json",
+  "environment": {
+    "condition": "Synthetic: no coating, clean air, below 2000 m",
+    "clearance_table": "clearance",
+    "creepage": {"table": "creepage"},
+    "ambient": {"max": 60, "unit": "degC", "evidence": "Enclosure note, revision A"},
+    "evidence": "Enclosure note, revision A",
+    "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:61ca4bb42d1c438b"}
+  },
+  "classes": [
+    {
+      "id": "POWER",
+      "role": "power",
+      "nets": ["VIN", "V5"],
+      "layers": ["outer"],
+      "width": {"preferred": 0.6, "max": 3, "unit": "mm"},
+      "temperature_rise": {"max": 16, "unit": "K", "evidence": "Board temperature budget, revision A"},
+      "length": {"max": 50, "unit": "mm", "evidence": "Placement sketch, revision A"},
+      "voltage_drop": {"max": 50, "unit": "mV", "evidence": "Power budget, revision A"},
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b9cf24d50fe119a6"}
+    },
+    {
+      "id": "LOGIC",
+      "role": "power",
+      "nets": ["V3V3"],
+      "layers": ["outer", "inner"],
+      "temperature_rise": {"max": 16, "unit": "K", "evidence": "Board temperature budget, revision A"},
+      "length": {"max": 60, "unit": "mm", "evidence": "Placement sketch, revision A"},
+      "voltage_drop": {"max": 50, "unit": "mV", "evidence": "Power budget, revision A"},
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:99218e962312203a"}
+    },
+    {
+      "id": "RETURN",
+      "role": "return",
+      "nets": ["GND"],
+      "layers": ["outer", "inner"],
+      "temperature_rise": {"max": 16, "unit": "K", "evidence": "Board temperature budget, revision A"},
+      "length": {"max": 50, "unit": "mm", "evidence": "Placement sketch, revision A"},
+      "voltage_drop": {"max": 50, "unit": "mV", "evidence": "Power budget, revision A"},
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:cdc5a133880b30d8"}
+    },
+    {
+      "id": "MONITOR",
+      "role": "signal",
+      "nets": ["REF_A", "REF_B", "LEVEL_A", "LEVEL_B", "FB"],
+      "layers": ["outer", "inner"],
+      "current": {"max": 1, "unit": "mA", "evidence": "Divider calculation"},
+      "voltage": {"min": 0, "max": 5.25, "unit": "V", "evidence": "Divider calculation"},
+      "temperature_rise": {"max": 16, "unit": "K", "evidence": "Board temperature budget, revision A"},
+      "voltage_drop": {"not_applicable": "The inputs take less than 1 uA"},
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b0d272bdfcd54384"}
+    },
+    {
+      "id": "SIGNAL",
+      "role": "signal",
+      "nets": ["HOST_TX", "KNOB_A", "KNOB_B", "KNOB_PUSH", "LAMP", "LAMP_ON"],
+      "layers": ["outer", "inner"],
+      "current": {"max": 10, "unit": "mA", "evidence": "Controller page 23"},
+      "voltage": {"min": 0, "max": 3.6, "unit": "V", "evidence": "Controller page 23"},
+      "temperature_rise": {"max": 16, "unit": "K", "evidence": "Board temperature budget, revision A"},
+      "voltage_drop": {"not_applicable": "The receivers have margin for the drop"},
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:f4777d28efe60946"}
+    }
+  ],
+  "width_methods": [
+    {
+      "id": "outer-tracks",
+      "layer": "outer",
+      "factor": 0.05,
+      "rise_exponent": 0.5,
+      "area_exponent": 1,
+      "area_unit": "mil2",
+      "valid": {
+        "current_max": {"value": 20, "unit": "A"},
+        "rise_min": {"value": 5, "unit": "K"},
+        "rise_max": {"value": 40, "unit": "K"},
+        "width_max": {"value": 10, "unit": "mm"}
+      },
+      "evidence": "Synthetic width rule, page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:3c9e143ac8078d68"}
+    },
+    {
+      "id": "inner-tracks",
+      "layer": "inner",
+      "factor": 0.025,
+      "rise_exponent": 0.5,
+      "area_exponent": 1,
+      "area_unit": "mil2",
+      "valid": {
+        "current_max": {"value": 20, "unit": "A"},
+        "rise_min": {"value": 5, "unit": "K"},
+        "rise_max": {"value": 40, "unit": "K"},
+        "width_max": {"value": 10, "unit": "mm"}
+      },
+      "evidence": "Synthetic width rule, page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:97f8ca51d6e72829"}
+    }
+  ],
+  "spacing_tables": [
+    {
+      "id": "clearance",
+      "kind": "clearance",
+      "condition": "Synthetic: no coating, clean air, below 2000 m",
+      "rows": [
+        {
+          "up_to": {"value": 15, "unit": "V"},
+          "distance": {"value": 0.08, "unit": "mm"}
+        },
+        {
+          "up_to": {"value": 30, "unit": "V"},
+          "distance": {"value": 0.2, "unit": "mm"}
+        }
+      ],
+      "evidence": "Synthetic spacing rule, page 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:61196ec6827e3775"}
+    },
+    {
+      "id": "creepage",
+      "kind": "creepage",
+      "condition": "Synthetic: no coating, clean air, below 2000 m",
+      "rows": [
+        {
+          "up_to": {"value": 15, "unit": "V"},
+          "distance": {"value": 0.12, "unit": "mm"}
+        },
+        {
+          "up_to": {"value": 30, "unit": "V"},
+          "distance": {"value": 0.6, "unit": "mm"}
+        }
+      ],
+      "evidence": "Synthetic spacing rule, page 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:6c9a137675146274"}
+    }
+  ],
+  "obligations": [
+    {
+      "id": "regulator-output",
+      "kind": "placement",
+      "statement": "Put C2 at the output pin of U1 before other parts of V3V3.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "pins": [{"component": "c_u1", "pin": "1"}, {"component": "c_c2", "pin": "1"}],
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:3238c6c48ef05571"}
+    },
+    {
+      "id": "controller-bypass",
+      "kind": "placement",
+      "statement": "Put C3 at the supply pin of U2.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "pins": [{"component": "c_u2", "pin": "1"}, {"component": "c_c3", "pin": "1"}],
+      "limits": {
+        "distance": {"max": 3, "unit": "mm", "evidence": "Controller page 25"}
+      },
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:e3526e11f33cef03"}
+    },
+    {
+      "id": "feedback",
+      "kind": "feedback",
+      "statement": "Take FB from the load side of V3V3, and keep it away from VIN.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "pins": [{"component": "c_r1", "pin": "2"}, {"component": "c_r2", "pin": "1"}],
+      "nets": ["FB"],
+      "away_from": ["VIN"],
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b3e8eaebce1e6330"}
+    },
+    {
+      "id": "clamp-return",
+      "kind": "return_path",
+      "statement": "The return of the clamps goes to J1 before other returns.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "nets": ["VIN", "HOST_TX"],
+      "reference": "GND",
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c932d3b3453cb951"}
+    },
+    {
+      "id": "rail-probe",
+      "kind": "test_access",
+      "statement": "A probe can reach each supply and each monitor.",
+      "verification": "bench_test",
+      "verifier": "Bench procedure, revision A",
+      "nets": ["V5", "V3V3", "GND", "LEVEL_A", "LEVEL_B"],
+      "evidence": "Design note, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:2a6489036ef7d9f3"}
+    }
+  ]
+}

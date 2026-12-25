@@ -6,6 +6,7 @@ set -euo pipefail
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
+source "$repo_root/.github/checks/coverage-profiles.sh"
 out="$repo_root/evidence/coverage"
 build="$repo_root/build/coverage"
 rm -rf -- "$build" "$out"
@@ -48,6 +49,8 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
+run_logged coverage_self_test "$build" "$out/self-test" ||
+  fail "the self-test of the coverage profiles failed"
 
 junit="$out/junit.xml"
 export LLVM_PROFILE_FILE="$out/profraw-%m-%p.profraw"
@@ -63,16 +66,9 @@ fi
 run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
   "-DRESULT=$out/junit-check.json" -P .github/checks/check-junit.cmake
 
-profraws=()
-while IFS= read -r profraw; do
-  profraws+=("$profraw")
-done < <(find "$out" -maxdepth 1 -type f -name 'profraw-*.profraw' -size +0c | sort)
-if [[ ${#profraws[@]} -eq 0 ]]; then
-  fail "no non-empty coverage profile data was produced"
-fi
-printf 'profile files: %s\n' "${#profraws[@]}" | tee -a "$log"
 rm -f -- "$out/coverage.profdata" "$out/coverage.json"
-run_logged llvm-profdata merge -sparse "${profraws[@]}" -o "$out/coverage.profdata"
+run_logged coverage_merge "$out" "$out/profile-files.txt" "$out/coverage.profdata" ||
+  fail "a coverage profile is damaged or missing; see ${log}"
 
 # This list is an existence check. It proves that each instrumented program was
 # built. It does not select what is measured: the export below takes its coverage
@@ -131,6 +127,7 @@ binaries=(
   "$build/copperline-eval-tests"
   "$build/copperline-upgrade-tests"
   "$build/copperline-review-tests"
+  "$build/copperline-handoff-tests"
   "$build/copperline-upgrade-cli"
   "$build/copperline-decision-tests"
   "$build/copperline-decision-fault-tests"

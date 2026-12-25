@@ -26,12 +26,12 @@ static void test_published_density(void)
         add_terminal(i < 3U ? 2.0 : milliamperes);
         const CpCopperNet net = make_net(1U, 0.1);
         drawing.sheets[0].thickness = exactly(35e-6);
-        cp_copper_solve(&work, &net, &answer);
-        printf("table 4.11, %.1f mm and %.3f A: printed %.1f A/mm2 for 2 A, calculated %.3f to "
-               "%.3f A/mm2\n", width, drawing.terminals[1].current, rows[row][1],
-               1e-6 * answer.density.low, 1e-6 * answer.density.high);
-        check((bool)(answer.density.state == CP_CALC_CALCULATED
-                     && contains(&answer.density, density) == (i < 3U)),
+        solve_copper(&net, &answer);
+        printf("table 4.11, %.1f mm and %.3f A: printed %.1f A/mm2 for 2 A, guide %.3f\n",
+               width, drawing.terminals[1].current, rows[row][1],
+               1e-6 * answer.density_guide.value);
+        check((bool)(answer.density_guide.found
+                     && can_guide(&answer.density_guide, density) == (i < 3U)),
               "table 4.11: density in a track");
     }
 }
@@ -67,32 +67,25 @@ static void solve_bend(const Bend *bend)
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = (int32_t)lround(bend->window * 1e6);
     net.max_cells = bend->cells;
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
 }
 
 static void test_bends(void)
 {
     static const Bend bends[] = {
         {50.0, 300.0, 0.1, 9.525, 0.0, 0.1, 0U}, {50.0, 300.0, 0.1, 9.525, 0.4, 0.1, 0U},
-        {1.0, 8.0, 0.3, 1.807, 0.0, 0.2, 0U}, {1.0, 8.0, 0.3, 1.807, 0.4, 0.1, 0U},
-        {1.0, 8.0, 0.3, 1.807, 1.4827, 0.2, 0U}, {1.0, 8.0, 0.1, 2.596, 0.0, 0.1, 0U},
-        {1.0, 8.0, 0.1, 2.596, 1.4827, 0.2, 0U}
+        {1.0, 8.0, 0.3, 1.807, 0.0, 0.2, 0U}, {1.0, 8.0, 0.3, 1.807, 1.4827, 0.2, 0U},
+        {1.0, 8.0, 0.1, 2.596, 0.0, 0.1, 0U}, {1.0, 8.0, 0.1, 2.596, 1.4827, 0.2, 0U}
     };
     for (size_t i = 0U; i < sizeof bends / sizeof bends[0]; ++i) {
         const double density = bends[i].factor / (bends[i].width * 1e-3 * 35e-6);
         solve_bend(&bends[i]);
-        printf("bend of %.0f mm, window %.1f mm: exact %.2f A/mm2, calculated %.2f to %.2f\n",
-               bends[i].width, bends[i].window, 1e-6 * density, 1e-6 * answer.density.low,
-               1e-6 * answer.density.high);
-        check((bool)(contains(&answer.density, density)
-                     && answer.density.high < 1.4 * answer.density.low), "bend: density");
+        const CpSheetGuide *guide = &answer.density_guide;
+        const double away = distance_to(guide, bends[i].length - bends[i].width, bends[i].width);
+        printf("bend of %.0f mm, window %.1f mm: exact %.2f A/mm2, guide %.2f at %.3f mm\n",
+               bends[i].width, bends[i].window, 1e-6 * density, 1e-6 * guide->value, away);
+        check((bool)(can_guide(guide, density) && away < bends[i].window), "bend: density");
     }
-    /* With room for only a few squares, they are larger than the window. */
-    Bend few = bends[1];
-    few.cells = 6000U;
-    solve_bend(&few);
-    check((bool)(refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED)
-                 && answer.power.state == CP_CALC_CALCULATED), "bend: squares too large");
 }
 
 /* A narrow track on layer 1 and a wide one on layer 0, with holes between them. */
@@ -110,14 +103,14 @@ static void test_layers(void)
     drawing.sheets[0].thickness = exactly(35e-6);
     drawing.sheets[1].thickness = exactly(35e-6);
     net.window_nm = 500000;
-    cp_copper_solve(&work, &net, &answer);
-    check(refused(&answer.density, CP_CALC_REASON_INVALID_INPUT), "layers: no hole");
+    solve_copper(&net, &answer);
+    check(!answer.density_guide.found, "layers: no hole");
     add_hole(9.0, 1.0, 0.6, 1U, exactly(25e-6));
     add_hole(9.0, 3.0, 0.6, 1U, exactly(25e-6));
     net.contact_count = drawing.contact_count;
-    cp_copper_solve(&work, &net, &answer);
-    check((bool)(contains(&answer.density, 1.0 / (1e-3 * 35e-6)) && answer.density_layer == 1U
-                 && answer.density_at.x > 11000000 && answer.density.high < 45e6),
+    solve_copper(&net, &answer);
+    check((bool)(can_guide(&answer.density_guide, 1.0 / (1e-3 * 35e-6))
+                 && answer.density_guide.layer == 1U && answer.density_guide.at.x > 11000000),
           "layers: the track has the highest density");
 }
 

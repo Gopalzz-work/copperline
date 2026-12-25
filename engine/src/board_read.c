@@ -5,7 +5,6 @@
 
 enum {
     NAME_SHOWN = 48,
-    HEADER_LISTS = 8,
     FIRST_NAMED_DEPTH = 2
 };
 
@@ -209,7 +208,7 @@ static bool read_header(Reader *reader)
     if (!board_start(reader)) {
         return false;
     }
-    for (int i = 0; i < HEADER_LISTS && more; ++i) {
+    for (int i = 0; i < (int)CP_BOARD_HEADER_LISTS && more; ++i) {
         CpBoardToken token;
         cp_board_lex_next(&reader->lexer, &token);
         if (token.kind == CP_BOARD_BAD) {

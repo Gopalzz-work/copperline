@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added calculators for the voltage drop, the current density and the temperature of a given copper shape, with several layers and plated holes. Each voltage and each temperature of a part has a range that contains the exact solution of the model. The tests reproduce published examples. The highest current density is an estimate in a window that the caller gives. No command uses them yet. [Issue #70](https://github.com/Gopalzz-work/copperline/issues/70).
+- Added calculators for the voltage drop, the current density and the temperature of a given copper shape, with several layers and plated holes. Each voltage and each temperature of a part has a range that contains the exact solution of the model. With the heat of a current, the ranges are estimates. The tests reproduce published examples. The highest current density is always `NOT CHECKED`, because its range has no complete proof. The result has a value and a place that only show where to look first. No command uses them yet. [Issue #70](https://github.com/Gopalzz-work/copperline/issues/70).
 
 ## Documents
 
@@ -18,7 +18,7 @@
 | --- | --- |
 | Simple control flow, no recursion | No `goto`, `setjmp` or recursion. The trees of squares and joints use loops with a parent index. |
 | Fixed loop limits | Each loop has a limit from an array size or a constant: 64 rounds, 400 steps of the network solver, 2^20 moves in one cycle, 131072 squares. The end of a limit gives `NOT CHECKED`. |
-| No allocation | The caller supplies `CpSheetWork`, about 130 MB. On the stack, the largest object has 64 results of a terminal or 32 layers. |
+| No allocation | The caller supplies `CpSheetWork`, about 150 MB. On the stack, the largest object is a drawing of 32 x 32 distances, about 8 kB. |
 | Short functions | At most 60 lines and 3 levels, checked by clang-tidy. |
 | Checks of inputs and results | The functions in `calc_copper.h` and `calc_heat.h` check null pointers, counts, layers, finite numbers and coordinates before they use them. The functions in the other headers get data that `cp_sheet_solve` checked. The range is calculated in two ways and compared. |
 | Small scope, no hidden state | No static data that changes. Two calls with the same input give the same result. |

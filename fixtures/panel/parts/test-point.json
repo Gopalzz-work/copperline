@@ -1,0 +1,60 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPT-TP1",
+  "source": {
+    "title": "Synthetic test point, not a data sheet",
+    "locator": "fixtures/panel/README.md",
+    "revision": "A",
+    "sha256": "000000000000000000000000000000000000000000000000000000000000270c"
+  },
+  "package": {
+    "name": "Pad",
+    "terminal_count": 1,
+    "pitch_mm": null,
+    "body_mm": [2.7, 1.0],
+    "numbering": "other",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": ["Connector:TestPoint"]},
+  "footprint": "TestPoint:TestPoint_Keystone_5015_Micro_Mini",
+  "model": {"applicable": false, "reason": "Synthetic part"},
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "1",
+      "symbol_names": ["1"],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "ambient temperature",
+        "conditions": "any",
+        "min": -55,
+        "max": 125,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "storage temperature",
+        "conditions": "any",
+        "min": -65,
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ]
+  }
+}

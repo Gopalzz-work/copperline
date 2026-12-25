@@ -7,7 +7,8 @@ enum {
     LIMIT_TEMPERATURE = 0,
     LIMIT_RESISTIVITY = 1,
     LIMIT_THICKNESS = 2,
-    LIMIT_EXTRA = 3 /* The width of a trace, or the window of a density. */
+    LIMIT_WIDTH = 3,
+    LIMIT_LENGTH = 4
 };
 
 static const CpCalcLimit trace_limits[] = {
@@ -16,12 +17,6 @@ static const CpCalcLimit trace_limits[] = {
     {"copper thickness", CP_CALC_METRE, 5e-6, 1e-3},
     {"trace width", CP_CALC_METRE, 2.5e-5, 1.0},
     {"trace length", CP_CALC_METRE, 1e-5, 10.0}
-};
-static const CpCalcLimit density_limits[] = {
-    {"copper temperature", CP_CALC_DEGC, -55.0, 200.0},
-    {"copper resistivity at 20 degC", CP_CALC_OHM_METRE, 1.6e-8, 2.5e-8},
-    {"copper thickness", CP_CALC_METRE, 5e-6, 1e-3},
-    {"density window divided by copper thickness", CP_CALC_RATIO, 1.0, 1e5}
 };
 static const CpCalcLimit plating_limit = {
     "hole plating thickness", CP_CALC_METRE, 5e-6, 2e-4
@@ -63,40 +58,27 @@ static const CpCalcModel warm_drop_model = {
     "the calculated highest temperature of the board.",
     CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
 };
+/* A result of these two models is always NOT CHECKED. */
+static const char guide_text[] =
+    "No proof gives the error. The guide shows where to look first. Its value can be much too low, "
+    "most of all at narrow copper.";
 static const CpCalcModel density_model = {
     "copper.sheet_density.v1",
     "Highest mean current density in a square window: integral of J^2 / integral of J",
-    source_text,
-    "An estimate: the difference between two solutions, the tolerances, and 7 % for the place "
-    "and the rotation of the window and for the size of the squares. At a sharp inner corner the "
-    "density depends on the size of the window. The density of a neck is higher than the mean if "
-    "the neck is shorter than 1.25 windows or if the window also has other copper of the net.",
-    CP_CALC_ERROR_ESTIMATE, density_limits, sizeof density_limits / sizeof density_limits[0]
+    source_text, guide_text, CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
 };
 static const CpCalcModel hole_model = {
-    "copper.hole_density.v1", "Current in the plating of the hole with the highest density",
-    source_text,
-    "An estimate: the difference between two solutions, the tolerances, and 0.1 % for the "
-    "rounding. The current is taken as equal around the hole.",
-    CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
+    "copper.hole_density.v1",
+    "Highest density in the plating of a hole, with the same current everywhere around it",
+    source_text, guide_text, CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
 };
 
 static const double temperature_factor = 0.00393; /* For each K from 20 degC. */
 static const double pi = 3.14159265358979323846;
 static const double m_per_nm = 1e-9;
-/* For the place and the rotation of the window, and for the size of the squares.
- * docs/calc-current-heat.md has the comparison. */
-static const double window_error = 0.07;
-/* The current in a hole is a small difference between two potentials. */
-static const double hole_error = 1e-3;
 static const double default_target = 0.02;
 static const double sum_tolerance = 1e-6;
-/* The squares in a layer can be too large if its density is lower than this part of
- * the highest one. */
-static const double quiet_part = 0.25;
-/* Copper that is narrower than its squares can have a much higher density than in the
- * first network, so only a lower part than this one is not important. */
-static const double thin_part = 0.1;
+static const char proof_text[] = "no complete proof of the range";
 
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name)
 {
@@ -197,8 +179,8 @@ void cp_copper_trace(CpCalcResult *result, const CpCopperTrace *trace)
     bool ok = cp_copper_take(result, (size_t)LIMIT_TEMPERATURE, &trace->temperature);
     ok = (bool)(cp_copper_take(result, (size_t)LIMIT_RESISTIVITY, &trace->resistivity) && ok);
     ok = (bool)(cp_copper_take(result, (size_t)LIMIT_THICKNESS, &trace->thickness) && ok);
-    ok = (bool)(cp_copper_take(result, (size_t)LIMIT_EXTRA, &trace->width) && ok);
-    ok = (bool)(cp_copper_take(result, (size_t)LIMIT_EXTRA + 1U, &trace->length) && ok);
+    ok = (bool)(cp_copper_take(result, (size_t)LIMIT_WIDTH, &trace->width) && ok);
+    ok = (bool)(cp_copper_take(result, (size_t)LIMIT_LENGTH, &trace->length) && ok);
     if (!ok) {
         return;
     }
@@ -331,6 +313,7 @@ static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
 
 void cp_copper_start(const CpCopperNet *net, CpCopperAnswer *answer)
 {
+    static const CpSheetGuide no_guide = {0.0, {0, 0}, 0U, false};
     if (answer == NULL) {
         return;
     }
@@ -339,28 +322,17 @@ void cp_copper_start(const CpCopperNet *net, CpCopperAnswer *answer)
         cp_calc_start(&answer->drop[i], drop, CP_CALC_VOLT);
     }
     cp_calc_start(&answer->power, drop, CP_CALC_WATT);
+    /* After this, no input and no solution can give these two a value. */
     cp_calc_start(&answer->density, &density_model, CP_CALC_AMPERE_PER_SQUARE_METRE);
     cp_calc_start(&answer->hole_density, &hole_model, CP_CALC_AMPERE_PER_SQUARE_METRE);
-    cp_calc_start(&answer->hole_current, &hole_model, CP_CALC_AMPERE);
+    cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_PROVEN, proof_text);
+    cp_calc_refuse(&answer->hole_density, CP_CALC_REASON_NOT_PROVEN, proof_text);
     answer->hole = CP_SHEET_NO_TERMINAL;
     answer->open_terminal = CP_SHEET_NO_TERMINAL;
-    answer->density_at.x = 0;
-    answer->density_at.y = 0;
-    answer->density_layer = 0U;
+    answer->density_guide = no_guide;
+    answer->hole_guide = no_guide;
     answer->sheet.status = CP_SHEET_INVALID;
     answer->sheet.loss_count = 0U;
-}
-
-/* The density is constant through the thickness only in a larger window. */
-static void examine_window(CpCalcResult *density, const CpCopperNet *net)
-{
-    if (!examine_net(density, net) || net == NULL) {
-        return;
-    }
-    for (uint32_t i = 0U; i < net->sheet_count; ++i) {
-        (void)cp_calc_require(density, (size_t)LIMIT_EXTRA,
-                              (double)net->window_nm * m_per_nm / net->sheets[i].thickness.high);
-    }
 }
 
 /* Convert the net to sheets with a best and a worst value. */
@@ -433,6 +405,10 @@ static bool accept(CpCalcResult *result, const CpSheetResult *sheet)
     case CP_SHEET_BESIDE:
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "hole without copper");
         return false;
+    case CP_SHEET_TOO_MANY_EDGES:
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT,
+                       "copper edges: at most 1048576 in all layers and pads");
+        return false;
     case CP_SHEET_INVALID:
     default:
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "copper drawing");
@@ -440,78 +416,29 @@ static bool accept(CpCalcResult *result, const CpSheetResult *sheet)
     }
 }
 
-/* Find the layer with the highest density. */
-static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
+/* Find the layer and the hole with the highest density. */
+static void find_guides(const CpCopperNet *net, CpCopperAnswer *answer)
 {
-    double low = 0.0;
-    double high = 0.0;
-    double thin = 0.0;
-    bool found = false;
-    bool settled = true;
+    const CpSheetGuide *barrel = &answer->sheet.barrel;
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
-        const CpSheetPeak *peak = &answer->sheet.density[i];
-        const CpCopperRange *thickness = &net->sheets[i].thickness;
-        if (!peak->found) {
-            continue;
-        }
-        thin = fmax(thin, peak->thin / thickness->low);
-        low = fmax(low, peak->low / thickness->high);
-        if (!found || peak->high / thickness->low > high) {
-            high = peak->high / thickness->low;
-            answer->density_at = peak->at;
-            answer->density_layer = i;
-            found = true;
+        CpSheetGuide guide = answer->sheet.density[i];
+        guide.value /= net->sheets[i].thickness.low;
+        if (guide.found && guide.value > answer->density_guide.value) {
+            answer->density_guide = guide;
         }
     }
-    for (uint32_t i = 0U; i < net->sheet_count; ++i) {
-        const CpSheetPeak *peak = &answer->sheet.density[i];
-        settled = (bool)(settled && (peak->settled || !peak->found
-            || peak->high / net->sheets[i].thickness.low < quiet_part * high));
+    if (barrel->found) {
+        const CpCopperContact *contact = &net->contacts[answer->sheet.barrel_contact];
+        const double drill = (double)contact->area.width * m_per_nm;
+        answer->hole = answer->sheet.barrel_contact;
+        answer->hole_guide = *barrel;
+        answer->hole_guide.value /= cp_copper_plating_area(drill, contact->plating.low);
     }
-    if (thin > thin_part * high) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
-                       "squares for narrow copper");
-        return;
-    }
-    if (!settled) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
-                       "squares for the density window");
-        return;
-    }
-    if (!found) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
-        return;
-    }
-    low *= 1.0 - window_error;
-    high *= 1.0 + window_error;
-    (void)cp_calc_finish(&answer->density, 0.5 * (low + high), low, high);
-}
-
-static void finish_hole(const CpCopperNet *net, CpCopperAnswer *answer)
-{
-    const CpSheetPeak *peak = &answer->sheet.barrel;
-    if (!peak->found) {
-        cp_calc_refuse(&answer->hole_density, CP_CALC_REASON_NOTHING_EXAMINED, "hole");
-        cp_calc_refuse(&answer->hole_current, CP_CALC_REASON_NOTHING_EXAMINED, "hole");
-        return;
-    }
-    answer->hole = answer->sheet.barrel_contact;
-    const CpCopperContact *contact = &net->contacts[answer->hole];
-    const double drill = (double)contact->area.width * m_per_nm;
-    const double least = peak->low * (1.0 - hole_error);
-    const double most = peak->high * (1.0 + hole_error);
-    const double low = least / cp_copper_plating_area(drill, contact->plating.high);
-    const double high = most / cp_copper_plating_area(drill, contact->plating.low);
-    (void)cp_calc_finish(&answer->hole_density, 0.5 * (low + high), low, high);
-    (void)cp_calc_finish(&answer->hole_current, 0.5 * (least + most), least, most);
 }
 
 static bool examine_all(const CpCopperNet *net, CpCopperAnswer *answer)
 {
     bool ok = examine_net(&answer->power, net);
-    examine_window(&answer->density, net);
-    (void)examine_net(&answer->hole_density, net);
-    (void)examine_net(&answer->hole_current, net);
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
         ok = (bool)(examine_net(&answer->drop[i], net) && ok);
     }
@@ -549,12 +476,6 @@ void cp_copper_solve(CpSheetWork *work, const CpCopperNet *net, CpCopperAnswer *
         const double low = sheet->power[CP_SHEET_BEST];
         const double high = sheet->power[CP_SHEET_WORST];
         (void)cp_calc_finish(&answer->power, 0.5 * (low + high), low, high);
-    }
-    if (accept(&answer->density, sheet)) {
-        finish_density(net, answer);
-    }
-    const bool hole = accept(&answer->hole_density, sheet);
-    if (accept(&answer->hole_current, sheet) && hole) {
-        finish_hole(net, answer);
+        find_guides(net, answer);
     }
 }

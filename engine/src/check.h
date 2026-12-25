@@ -7,9 +7,11 @@
 #include "expectation.h"
 #include "inspect.h"
 #include "kicad_run.h"
+#include "net_names.h"
 #include "netlist_read.h"
 #include "roundtrip.h"
 #include "sheet_marks.h"
+#include "sheet_pins.h"
 #include "snapshot_compare.h"
 
 /* The checks that need KiCad: a schematic against an expectation, and a
@@ -30,6 +32,8 @@ typedef struct {
     const char *expectation;
     /* NULL, or the canonical directory that must hold all inputs. */
     const char *allowed_root;
+    /* The caller speaks about the board, so the summary does not. */
+    bool board_elsewhere;
 } CpCheckRequest;
 
 typedef enum {
@@ -86,6 +90,8 @@ typedef struct {
     CpErcWork erc_work;
     CpCompareWork compare_work;
     CpMarks marks[2];
+    CpPinWork pins;
+    CpNetNames names;
     /* comparison is against the intent or the source. resave is the project,
      * or the target of an upgrade, before and after KiCad saved it again. */
     CpComparison comparison;
@@ -93,6 +99,8 @@ typedef struct {
     bool done[CP_PART_COUNT];
     char files[CP_MAX_SHEETS][CP_SHEET_FILE_CAP];
     size_t file_count;
+    /* True for a sheet file that has more pins during the rules check. */
+    bool pins_kept[CP_MAX_SHEETS];
     /* True for an item of a finding with a UUID that a file has. */
     bool item_known[CP_SNAP_MAX_ITEMS];
     /* True for a sheet file with a difference in its objects. */
@@ -115,6 +123,7 @@ typedef struct {
     CpConvertWork convert;
     CpCheckResult parts[CP_PART_COUNT];
     bool complete;
+    bool board_elsewhere;
     CpVerdict verdict;
     char summary[CP_SUMMARY_CAP];
     CpError error;
@@ -145,8 +154,13 @@ bool cp_side_copy(CpCheck *check, CpCheckSide *side, const char *project,
 bool cp_side_open(CpCheck *check, CpCheckSide *side);
 /* The sheets, the components and the netlist. */
 bool cp_side_netlist(CpCheck *check, CpCheckSide *side, const char *output);
+/* The findings of the rules check, in check_rules.c. The same files give the
+ * same findings in each run. */
 bool cp_side_rules(CpCheck *check, CpCheckSide *side, const char *output);
 bool cp_side_draw(CpCheck *check, CpCheckSide *side, const char *output);
+/* The name of an output file. It has the name of the side. */
+bool cp_side_output(const CpCheckSide *side, const char *output,
+                    const char *end, char out[CP_NAME_CAP]);
 /* Read the objects of one sheet file. */
 bool cp_side_marks(CpCheck *check, const CpCheckSide *side, const char *file,
                    CpMarks *marks);

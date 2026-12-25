@@ -143,3 +143,42 @@ CpCopperNet make_net(uint32_t layers, double target)
     net.target = target;
     return net;
 }
+
+static bool cannot_judge(const CpCalcResult *density)
+{
+    static const CpCalcBounds bounds[] = {
+        {CP_CALC_AMPERE_PER_SQUARE_METRE, false, true, 0.0, 1e30},
+        {CP_CALC_AMPERE_PER_SQUARE_METRE, true, false, 1e30, 0.0},
+        {CP_CALC_AMPERE_PER_SQUARE_METRE, true, true, -1.0, 1e30}
+    };
+    bool none = refused(density, CP_CALC_REASON_NOT_PROVEN);
+    for (size_t i = 0U; i < sizeof bounds / sizeof bounds[0]; ++i) {
+        none = (bool)(none && cp_calc_judge(density, &bounds[i]) == CP_CALC_VERDICT_NOT_CHECKED);
+    }
+    return none;
+}
+
+bool has_no_density(const CpCopperAnswer *answer)
+{
+    return (bool)(cannot_judge(&answer->density) && cannot_judge(&answer->hole_density));
+}
+
+void solve_copper(const CpCopperNet *net, CpCopperAnswer *answer)
+{
+    cp_copper_solve(&work, net, answer);
+    if (answer != NULL) {
+        check(has_no_density(answer), "each density is NOT CHECKED");
+    }
+}
+
+bool can_guide(const CpSheetGuide *guide, double density)
+{
+    return (bool)(guide->found && guide->value >= density / 3.0 && guide->value <= 3.0 * density);
+}
+
+double distance_to(const CpSheetGuide *guide, double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpBoardPoint there = place(x, y);
+    return 1e-6 * hypot((double)guide->at.x - (double)there.x,
+                        (double)guide->at.y - (double)there.y);
+}

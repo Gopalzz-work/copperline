@@ -381,19 +381,17 @@ static void keep_hole(Scan *scan, uint32_t index, uint32_t layer, // NOLINT(bugp
                       const double flow[CP_SHEET_KINDS])
 {
     const CpSheetContact *contact = &scan->problem->contacts[index];
-    CpSheetPeak *peak = &scan->result->barrel;
-    const double low = fmin(fabs(flow[0]), fabs(flow[1]));
-    const double high = fmax(fabs(flow[0]), fabs(flow[1]));
-    const double crowd = high / contact->barrel[CP_SHEET_WORST];
-    if (peak->found && crowd <= scan->crowd) {
+    CpSheetGuide *guide = &scan->result->barrel;
+    const double most = fmax(fabs(flow[0]), fabs(flow[1]));
+    const double crowd = most / contact->barrel[CP_SHEET_WORST];
+    if (guide->found && crowd <= scan->crowd) {
         return;
     }
     scan->crowd = crowd;
-    peak->low = low;
-    peak->high = high;
-    peak->at = contact->area.start;
-    peak->layer = layer;
-    peak->found = true;
+    guide->value = most;
+    guide->at = contact->area.start;
+    guide->layer = layer;
+    guide->found = true;
     scan->result->barrel_contact = index;
 }
 
@@ -451,12 +449,13 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
                       CpSheetResult *result, CpFlowSum *sum)
 {
     const CpFlowSum none = {0.0, 0.0, 0.0};
-    const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false, false, 0.0};
+    const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false};
+    const CpSheetGuide no_guide = {0.0, {0, 0}, 0U, false};
     Scan scan = {work, problem, result, sum, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0,
                  {{0, 0}, 0, 0U, 0.0}, 0.0, {0U, 0U}};
     *sum = none;
     result->potential = empty;
-    result->barrel = empty;
+    result->barrel = no_guide;
     result->barrel_contact = 0U;
     result->loss_count = 0U;
     if (problem->loss_capacity > 1U) {
@@ -467,7 +466,7 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
     }
     cp_thin_start(work);
     for (uint32_t layer = 0U; layer < problem->layer_count; ++layer) {
-        result->density[layer] = empty;
+        result->density[layer] = no_guide;
         step_layer(&scan, layer, CP_SHEET_BEST);
         step_layer(&scan, layer, CP_SHEET_WORST);
         cp_join_compare(work, problem, layer, work->worst[HERE]);

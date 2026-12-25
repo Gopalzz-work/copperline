@@ -89,11 +89,9 @@ static CpSheetTile make_window(const CpSheetWork *work, int64_t x, int64_t y, bo
 }
 
 /* Compare a window with the ones before it. The middle of the window must be at
- * copper. The highest density is between the highest lower limit and the highest
- * upper limit of all windows. The lower limit is 0 if the copper has no square
- * that is fully inside it. */
+ * copper. The value is the highest one of both networks in all windows. */
 static void check_window(const CpSheetWork *work, int64_t x, int64_t y, CpSheetSpots *spots, // NOLINT(bugprone-easily-swappable-parameters)
-                         CpSheetPeak *peak)
+                         CpSheetGuide *peak)
 {
     const CpBoardPoint here = {(int32_t)x, (int32_t)y};
     bool on_copper = false;
@@ -103,7 +101,7 @@ static void check_window(const CpSheetWork *work, int64_t x, int64_t y, CpSheetS
     if (!on_copper || !(best > 0.0)) {
         return;
     }
-    peak->high = fmax(peak->high, fmax(best, worst));
+    peak->value = fmax(peak->value, fmax(best, worst));
     if (fmax(best, worst) > (1.0 + margin) * spots->upper) {
         spots->upper = fmax(best, worst);
         spots->top = here;
@@ -112,14 +110,13 @@ static void check_window(const CpSheetWork *work, int64_t x, int64_t y, CpSheetS
         spots->most = best + worst;
         peak->at = here;
     }
-    peak->low = fmax(peak->low, fmin(best, worst));
     peak->found = true;
 }
 
 /* Move the window over all places where it contains a part of a square. In a
  * square that is not smaller than the window, one place is enough. */
 static void move_over(const CpSheetWork *work, uint32_t cell, CpSheetSpots *spots,
-                      CpSheetPeak *peak)
+                      CpSheetGuide *peak)
 {
     const int64_t part = work->window_nm / (int32_t)PARTS;
     const int64_t size = cp_tree_size(&work->tree, cell);
@@ -138,7 +135,7 @@ static void move_over(const CpSheetWork *work, uint32_t cell, CpSheetSpots *spot
 
 /* Find the window with the highest density. It is not higher than the highest one
  * in the squares that the window contains, so only their places are necessary. */
-static void move_window(const CpSheetWork *work, CpSheetSpots *spots, CpSheetPeak *peak)
+static void move_window(const CpSheetWork *work, CpSheetSpots *spots, CpSheetGuide *peak)
 {
     const int32_t part = work->window_nm / (int32_t)PARTS;
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
@@ -259,11 +256,11 @@ static uint32_t find_rough(const CpSheetWork *work, const CpSheetSpots *spots, d
 }
 
 /* Collect the places that need smaller squares. */
-static void find_spots(const CpSheetWork *work, CpSheetPeak *peak, CpSheetSpots *spots)
+static void find_spots(const CpSheetWork *work, CpSheetGuide *peak, CpSheetSpots *spots)
 {
     double reach = 0.0;
     for (int i = 0; i + 1 < CP_SHEET_SPOTS; ++i) {
-        const uint32_t leaf = find_rough(work, spots, peak->high, &reach);
+        const uint32_t leaf = find_rough(work, spots, peak->value, &reach);
         if (leaf == CP_TREE_NONE) {
             break;
         }
@@ -272,7 +269,7 @@ static void find_spots(const CpSheetWork *work, CpSheetPeak *peak, CpSheetSpots 
         spots->at[spots->count].y = work->tree.cells[leaf].y + half;
         spots->count++;
     }
-    peak->high = fmax(peak->high, reach);
+    peak->value = fmax(peak->value, reach);
 }
 
 /* True if the squares in a window are at most half as large as the window. */
@@ -288,21 +285,7 @@ static bool is_fine(const CpSheetWork *work, CpBoardPoint at)
     return true;
 }
 
-/* True if no other place needs smaller squares than the window. A place with
- * smaller ones can have only a little more than its density now, and the range
- * contains that. */
-static bool is_known(const CpSheetWork *work, const CpSheetSpots *spots)
-{
-    for (uint32_t i = spots->moved ? 1U : 0U; i < spots->count; ++i) {
-        const uint32_t cell = cp_tree_find(&work->tree, spots->at[i].x, spots->at[i].y);
-        if (cell != CP_TREE_NONE && cp_tree_size(&work->tree, cell) > work->window_nm) {
-            return false;
-        }
-    }
-    return true;
-}
-
-void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak)
+void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetGuide *peak)
 {
     CpSheetSpots *spots = &work->spots[layer];
     add_leaves(work);
@@ -327,8 +310,7 @@ void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak)
     }
     find_spots(work, peak, spots);
     const bool fine = is_fine(work, peak->at);
-    peak->settled = (bool)(fine && is_fine(work, spots->top) && is_known(work, spots));
-    if (!peak->settled && spots->count == 0U) {
+    if (spots->count == 0U && !(fine && is_fine(work, spots->top))) {
         /* The density does not rise there, but its window needs smaller squares too. */
         spots->at[0] = fine ? spots->top : peak->at;
         spots->count = 1U;

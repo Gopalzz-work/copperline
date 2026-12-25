@@ -33,7 +33,9 @@ enum {
     CP_SHEET_WORST_SLOTS = 8,
     CP_SHEET_MAX_ROUNDS = 64,
     CP_SHEET_SPOTS = 4,
-    CP_SHEET_MIN_WINDOW_NM = 1000
+    CP_SHEET_MIN_WINDOW_NM = 1000,
+    CP_LOCAL_BANDS = 4096,
+    CP_LOCAL_ENTRIES = 1 << 20
 };
 
 #define CP_SHEET_NO_TERMINAL UINT32_MAX
@@ -96,8 +98,9 @@ typedef enum {
     CP_SHEET_UNBOUNDED = 3,     /* There is a path, but no upper limit. */
     CP_SHEET_TOO_LARGE = 4,
     CP_SHEET_NOT_CONVERGED = 5,
-    CP_SHEET_BESIDE = 6         /* A hole touches no copper, or copper is beside the
+    CP_SHEET_BESIDE = 6,        /* A hole touches no copper, or copper is beside the
                                    board. It would be ignored. */
+    CP_SHEET_TOO_MANY_EDGES = 7 /* The shapes and contacts have more than CP_LOCAL_ENTRIES. */
 } CpSheetStatus;
 
 typedef struct {
@@ -106,11 +109,16 @@ typedef struct {
     CpBoardPoint at;
     uint32_t layer;
     bool found;
-    bool settled; /* Of a density: the squares are small enough at each place that
-                     can have it. */
-    double thin;  /* The highest density in copper that only CP_SHEET_BEST has, because
-                     it is narrower than its squares. 0 if it is much lower than high. */
 } CpSheetPeak;
+
+/* A value that only shows where to look first. No proof gives its error, and it can be much too
+ * low. So never compare it with a requirement. */
+typedef struct {
+    double value;
+    CpBoardPoint at;
+    uint32_t layer;
+    bool found;
+} CpSheetGuide;
 
 typedef struct {
     CpSheetStatus status;
@@ -118,11 +126,11 @@ typedef struct {
     double power[CP_SHEET_KINDS]; /* The lower and the upper limit. */
     double low[CP_SHEET_MAX_TERMINALS]; /* Potential of each terminal. */
     double high[CP_SHEET_MAX_TERMINALS];
-    /* The highest flow for each metre of width in a layer. An estimate. */
-    CpSheetPeak density[CP_COPPER_MAX_LAYERS];
+    /* The highest flow for each metre of width in a layer. */
+    CpSheetGuide density[CP_COPPER_MAX_LAYERS];
     CpSheetPeak potential; /* The highest one. An estimate. */
-    CpSheetPeak barrel;    /* The flow in the hole that has the most for each
-                              part of its plating. An estimate. */
+    CpSheetGuide barrel;   /* The flow in the hole that has the most for each
+                              part of its plating. */
     uint32_t barrel_contact;
     int32_t window_nm; /* The side of the squares that was used. */
     uint32_t loss_count;
@@ -155,9 +163,27 @@ typedef struct {
     bool settled;      /* There is such a place. */
 } CpSheetSpots;
 
+/* A side of a polygon, a track or a disc. The numbers of the contacts follow those of the
+ * shapes. */
+typedef struct {
+    uint32_t shape;
+    uint32_t edge;
+    uint32_t band; /* The first band of the line. */
+} CpLocalEntry;
+
+/* The entries of all layers in bands of the same height. */
+typedef struct {
+    CpLocalEntry entries[CP_LOCAL_ENTRIES];
+    uint32_t band_end[CP_LOCAL_BANDS]; /* A band starts at the end of the one before it. */
+    uint32_t band_count;
+    double low;
+    double height;
+} CpLocalIndex;
+
 typedef struct {
     CpTree tree;
     CpShapeWork shapes;
+    CpLocalIndex local;
     CpNet net;
     CpSheetContact contacts[CP_SHEET_MAX_CONTACTS]; /* For the caller. */
     /* The node of each slot, for this layer, the next and the one before. */
@@ -167,9 +193,9 @@ typedef struct {
     double heat[CP_TREE_MAX_CELLS];
     double error[CP_TREE_MAX_CELLS]; /* Range of the power from each cell. */
     CpSheetTile tiles[CP_TREE_MAX_CELLS];
-    float thin[CP_TREE_MAX_CELLS]; /* The field in copper that is narrower than its
-                                      squares, or 0. */
-    double strongest;              /* The highest field in all layers. */
+    bool split[CP_TREE_MAX_CELLS]; /* Smaller squares can show narrow copper or a slit. */
+    uint64_t examined[CP_TREE_MAX_CELLS]; /* One bit for each layer: narrow has an answer. */
+    uint64_t narrow[CP_TREE_MAX_CELLS];   /* Narrow copper can go through the square. */
     CpSheetSpots spots[CP_COPPER_MAX_LAYERS];
     int32_t window_nm;
     double current[CP_NET_MAX_NODES];

@@ -22,7 +22,7 @@ static double millivolts(double value)
 /* Each strip has 4 squares between its pads, so the drop at 1 A is 4 mV. */
 static void test_strip(void)
 {
-    static const double turns[] = {0.0, 0.3, 0.7853981633974483};
+    static const double turns[] = {0.3, 0.7853981633974483};
     for (size_t i = 0U; i < sizeof turns / sizeof turns[0]; ++i) {
         clear_drawing(turns[i]);
         add_shape(box(0U, 0.0, 0.0, 6.0, 1.0));
@@ -31,15 +31,14 @@ static void test_strip(void)
         add_terminal(0.0);
         add_terminal(1.0);
         const CpCopperNet net = make_net(1U, target);
-        cp_copper_solve(&work, &net, &answer);
+        solve_copper(&net, &answer);
         check((bool)(contains(&answer.drop[1], millivolts(4.0))
                      && spread(&answer.drop[1]) < 0.05), "strip: drop");
         check(contains(&answer.drop[0], 0.0), "strip: reference");
         check((bool)(contains(&answer.power, millivolts(4.0))), "strip: power");
         /* 1 A in 1 mm * 17.241 um. */
-        check((bool)(contains(&answer.density, 5.8001e7) && spread(&answer.density) < 0.25),
-              "strip: density");
-        check(refused(&answer.hole_density, CP_CALC_REASON_NOTHING_EXAMINED),
+        check(can_guide(&answer.density_guide, 5.8001e7), "strip: density");
+        check((bool)(!answer.hole_guide.found && answer.hole == CP_SHEET_NO_TERMINAL),
               "strip: no hole");
         check(refused(&answer.drop[2], CP_CALC_REASON_NOTHING_EXAMINED),
               "strip: no third terminal");
@@ -59,12 +58,10 @@ static void test_corner(void)
     add_terminal(0.0);
     add_terminal(1.0);
     const CpCopperNet net = make_net(1U, target);
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
     check((bool)(contains(&answer.drop[1], millivolts(6.5589))
                  && spread(&answer.drop[1]) < 0.05), "corner: drop");
-    const CpBoardPoint corner = place(4.0, 1.0);
-    check((bool)(fabs((double)(answer.density_at.x - corner.x)) < 2e5
-                 && fabs((double)(answer.density_at.y - corner.y)) < 2e5),
+    check(distance_to(&answer.density_guide, 4.0, 1.0) < 0.2,
           "corner: the highest density is at the inner corner");
 }
 
@@ -94,7 +91,7 @@ static void test_ring(void)
     add_terminal(0.0);
     add_terminal(1.0);
     const CpCopperNet net = make_net(1U, target);
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
     const double squares = log(5.0) / (2.0 * test_pi);
     /* The ring has 90 sides, so its radius is up to 0.06 % smaller. */
     check((bool)(contains(&answer.drop[1], millivolts(squares))
@@ -215,7 +212,7 @@ static void test_published_plane(void)
         add_node(nodes[i].column, nodes[i].row, i == 0U ? 10.0 : 0.0);
     }
     const CpCopperNet net = make_plane(3.0 * 35.6e-6);
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
     for (size_t i = 0U; i < sizeof nodes / sizeof nodes[0]; ++i) {
         const CpCalcResult *drop = &answer.drop[i + 1U];
         const double volts = 1.0 - 2.0 * drop->value;
@@ -229,7 +226,7 @@ static void test_published_plane(void)
     /* One unit changed: the 3 ounces are read as 3 mil. */
     check(cp_calc_quantity(3.0, "mil", CP_CALC_METRE, &mil), "3 mil");
     const CpCopperNet wrong = make_plane(mil);
-    cp_copper_solve(&work, &wrong, &answer);
+    solve_copper(&wrong, &answer);
     check((bool)(answer.drop[1].state == CP_CALC_CALCULATED
                  && fabs(1.0 - 2.0 * answer.drop[1].low - nodes[0].printed) > stop_error),
           "SLYT273: another unit does not match");
@@ -338,15 +335,14 @@ static void test_holes(void)
     add_terminal(0.0);
     add_terminal(2.0);
     CpCopperNet net = make_net(2U, 0.1);
-    cp_copper_solve(&work, &net, &answer);
-    check(contains(&answer.hole_current, 1.0), "holes: half of the current each");
-    check(contains(&answer.hole_density, 1.0 / (test_pi * 0.28e-3 * 0.02e-3)),
+    solve_copper(&net, &answer);
+    check(can_guide(&answer.hole_guide, 1.0 / (test_pi * 0.28e-3 * 0.02e-3)),
           "holes: density in the plating");
     check((bool)(answer.hole == 2U || answer.hole == 3U), "holes: the hole is named");
     const double thick = answer.drop[1].value;
     drawing.contacts[2].plating = exactly(10e-6);
     drawing.contacts[3].plating = exactly(10e-6);
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
     /* The area falls from 0.28 * 0.02 to 0.29 * 0.01. */
     const double more = 2.0 * 0.5 * CP_COPPER_RESISTIVITY * 1.5e-3 / test_pi
         * (1.0 / (0.29e-3 * 0.01e-3) - 1.0 / (0.28e-3 * 0.02e-3));

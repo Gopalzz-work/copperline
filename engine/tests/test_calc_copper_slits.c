@@ -30,7 +30,7 @@ static void solve_bend_and_neck(double neck)
     CpCopperNet net = make_net(1U, 0.3);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = 100000;
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
 }
 
 static void test_bend_and_neck(void)
@@ -40,8 +40,11 @@ static void test_bend_and_neck(void)
         const double neck = necks[i];
         const double density = fmax(2.596, 1.0 / neck) / (1e-3 * 35e-6);
         solve_bend_and_neck(neck);
-        check((bool)(contains(&answer.density, density)
-                     && answer.density.high < 1.5 * answer.density.low), "bend and neck: density");
+        const CpSheetGuide *guide = &answer.density_guide;
+        const double away = fmin(distance_to(guide, 7.137, 1.0), distance_to(guide, 7.637, 8.0));
+        printf("bend and neck: %.1f A/mm2, guide %.1f at %.3f mm\n", 1e-6 * density,
+               1e-6 * guide->value, away);
+        check((bool)(can_guide(guide, density) && away < 1.2), "bend and neck: density");
     }
 }
 
@@ -73,14 +76,13 @@ static double solve_slits(double width, double depth, double turn, double shift)
     CpCopperNet net = make_net(1U, 0.2);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = 50000;
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
     const double end = 1.994 * sqrt(track / test_pi * tan(0.5 * test_pi * depth / track) / window);
     return end / (track * 1e-3 * 35e-6);
 }
 
 /* The end of the deeper slit must not stay hidden behind the other one, also if the
- * squares of the first network close it. A closed slit is also not a narrow track: the full
- * copper beside it has little flow in the second network. */
+ * squares of the first network close it. */
 static void test_slits(void)
 {
     static const struct {
@@ -94,10 +96,11 @@ static void test_slits(void)
     for (size_t i = 0U; i < sizeof slits / sizeof slits[0]; ++i) {
         const double density = solve_slits(slits[i].width, slits[i].depth, slits[i].turn,
                                            slits[i].shift);
-        printf("slits of %.4f mm, turn %.2f: formula %.2f A/mm2, calculated %.2f to %.2f\n",
-               slits[i].width, slits[i].turn, 1e-6 * density, 1e-6 * answer.density.low,
-               1e-6 * answer.density.high);
-        check((bool)(contains(&answer.density, density) && answer.density.high < 1.2 * density),
+        const CpSheetGuide *guide = &answer.density_guide;
+        const double away = distance_to(guide, 16.0 + slits[i].shift, 5.0 - slits[i].depth);
+        printf("slits of %.4f mm, turn %.2f: formula %.2f A/mm2, guide %.2f at %.3f mm\n",
+               slits[i].width, slits[i].turn, 1e-6 * density, 1e-6 * guide->value, away);
+        check((bool)(can_guide(guide, density) && away < 0.1),
               "slits: density at the end of the deeper one");
     }
 }

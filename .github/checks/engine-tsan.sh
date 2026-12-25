@@ -4,13 +4,16 @@
 # When a thread-creation primitive appears in engine/src, this script builds and
 # runs the engine tests with ThreadSanitizer instead of reporting N/A.
 # Usage:
-#   engine-tsan.sh [--force] [--detect-only <out.json>]
+#   engine-tsan.sh [--force] [--part 1|2] [--detect-only <out.json>]
+# Without a part, all tests run. The hosted jobs run one part each.
 # Optional environment for tests:
 #   COPPERLINE_TSAN_SOURCES=<directory>  Scan another source directory.
 set -euo pipefail
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
+source "$repo_root/.github/checks/sanitizer-parts.sh"
+sanitizer_part
 out="$repo_root/evidence/tsan"
 mkdir -p "$out"
 log="$out/tsan.log"
@@ -23,6 +26,10 @@ while [[ $# -gt 0 ]]; do
     --force)
       force=1
       shift
+      ;;
+    --part)
+      sanitizer_part "$1" "${2:-}"
+      shift 2
       ;;
     --detect-only)
       if [[ $# -lt 2 ]]; then
@@ -87,7 +94,7 @@ write_result() {
   local ok="false"
   if [[ "$status" == "passed" || "$status" == "not_applicable" ]]; then ok="true"; fi
   cat > "$path" <<EOF
-{"schema":"copperline.tsan-gate.v1","ok":${ok},"status":"${status}","reason":"${reason}","revision":"${revision}","tree":"${tree}","worktree":"clean","sources_scanned":${#source_files[@]},"threaded_code":${threaded_value},"forced":${force},"log":"${log}"}
+{"schema":"copperline.tsan-gate.v1","ok":${ok},"status":"${status}","reason":"${reason}","revision":"${revision}","tree":"${tree}","worktree":"clean","sources_scanned":${#source_files[@]},"threaded_code":${threaded_value},"forced":${force},"part":"${part:-all}","log":"${log}"}
 EOF
 }
 
@@ -116,21 +123,15 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
-junit="$out/junit.xml"
 export TSAN_OPTIONS="halt_on_error=1"
-# Four tests at a time, because a hosted runner has four processors. With two, the
-# tests needed up to 1042 seconds.
-set +e
-ctest --test-dir "$build" --parallel 4 --no-tests=error --output-on-failure --output-junit "$junit" 2>&1 | tee -a "$log"
-ctest_rc=${PIPESTATUS[0]}
-set -e
+ctest_rc=0
+sanitizer_tests "$build" "$out" "$log" || ctest_rc=$?
 if [[ "$ctest_rc" -ne 0 ]]; then
   write_result "$out/result.json" "failed" "$threaded" "tsan_tests_failed"
   echo "TSan tests failed (${ctest_rc}); see ${out}" >&2
   exit 1
 fi
-if ! run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
-    "-DRESULT=$out/junit-check.json" -P .github/checks/check-junit.cmake; then
+if ! run_logged sanitizer_check "$out"; then
   write_result "$out/result.json" "failed" "$threaded" "mandatory_cases_failed"
   exit 1
 fi
