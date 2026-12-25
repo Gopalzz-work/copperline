@@ -235,7 +235,7 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `hole_missing` | No drill file has this hole of the netlist or the board. | Export the complete package again from the approved board. |
 | `hole_extra` | The netlist or the board does not have this hole. | Export the complete package again from the approved board. |
 | `point_without_copper` | The Gerber file has no copper at this pad of the netlist. | Look for exchanged or old Gerber files, then export the package again. |
-| `point_missing` | The netlist does not have this pad of the Gerber files. | Export the complete package again from the approved board. |
+| `point_missing` | The netlist does not have this pad of the board or the Gerber files. | Export the complete package again from the approved board. |
 | `open_net` | The copper in the Gerber and drill files does not connect all pads of the net. | Complete the connection on the board, then export the package again. |
 | `short_circuit` | The copper in the Gerber and drill files connects two nets. | Separate the nets on the board. If a net tie connects them, use --board to name the board. |
 | `track_missing` | The Gerber file does not have this track of the board. | Export the complete package again from the approved board. |

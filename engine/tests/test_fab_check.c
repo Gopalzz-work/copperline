@@ -935,6 +935,9 @@ static void test_tie_limit(const char *root, const char *profiles)
 {
     const Package round = {"round", "fab-round.kicad_pcb", "fab-jlcpcb.json", NULL, NULL};
     check_package(&round, root, profiles);
+    /* The board is closed, and the search for its rows replaced the names of the pads. */
+    cp_gerber_grid_init(&work.grid, &work.store);
+    cp_fab_align_netlist(&work);
     uint64_t last = 1U;
     for (uint64_t limit = 0U; limit <= last ; ++limit) {
         cp_fab_results_init(&work.results);

@@ -308,6 +308,9 @@ void cp_fab_align_netlist(CpFabWork *work);
  * has priority. */
 CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFabLayer *layer,
                             uint32_t *object);
+/* Report each pad of the board that has no row in the netlist. This does not use the
+ * names in the files. It replaces the names of their pads and the matched marks. */
+void cp_fab_missing_rows(CpFabWork *work);
 void cp_fab_check_holes(CpFabWork *work);
 /* Compare only the number of the holes, when their positions cannot be compared. */
 void cp_fab_count_holes(CpFabWork *work);

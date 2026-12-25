@@ -25,6 +25,10 @@ enum {
     PIN_BYTES = 4
 };
 
+/* The copper that a row of the netlist is for. Another row is for a hole without
+ * plating, for a via or for an inner layer. */
+enum { ROW_BOTH = 0, ROW_TOP, ROW_BOTTOM, ROW_OTHER };
+
 typedef enum { FIT_NONE = 0, FIT_INSIDE, FIT_MIDDLE } Fit;
 
 /* Some points from all parts of the netlist, and the number of all such points. */
@@ -955,4 +959,87 @@ CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFa
         }
     }
     return best;
+}
+
+/* The place of the copper of a pad, as a row of the netlist gives it. */
+static size_t side_of_pad(const CpFabWork *work, uint32_t pad)
+{
+    const CpBoardIndex *board = &work->board;
+    const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+    bool top = (bool)(cp_board_copper_at(board, ref, (CpBoardLayer)0) != NULL);
+    bool bottom = (bool)(board->copper_count > 1U
+                         && cp_board_copper_at(board, ref, (CpBoardLayer)(board->copper_count - 1U)) != NULL);
+    if (top && bottom) {
+        return ROW_BOTH;
+    }
+    return top ? ROW_TOP : (bottom ? ROW_BOTTOM : ROW_OTHER);
+}
+
+static size_t side_of_row(const CpFabWork *work, const CpFabPoint *point)
+{
+    if ((point->drill > 0 && !point->plated) || point->part == 0U || point->pin == 0U) {
+        return ROW_OTHER;
+    }
+    if (point->side <= 1U) {
+        return point->side == 0U ? ROW_BOTH : ROW_TOP;
+    }
+    return point->side >= work->board.copper_count ? ROW_BOTTOM : ROW_OTHER;
+}
+
+/* Put the pads of the board in the place of the pads of the files. */
+static void take_board_pads(CpFabWork *work)
+{
+    const CpBoardIndex *board = &work->board;
+    work->pad_name_count = 0U;
+    for (uint32_t i = 0U; i < board->counts.pads; ++i) {
+        const CpFabPoint name = board_name(work, i);
+        if (name.part != 0U && name.pin != 0U && board->pads[i].type != CP_BOARD_PAD_NP_THRU_HOLE
+            && side_of_pad(work, i) != ROW_OTHER) {
+            const CpFabPadName pad = {name.part, name.pin, i, {0, 0}, CP_FAB_OFFSET_UNKNOWN};
+            work->pad_names[work->pad_name_count] = pad;
+            work->matched[work->pad_name_count] = false;
+            work->pad_name_count++;
+        }
+    }
+    sort_names(work);
+}
+
+/* Mark a pad with this name that has no row yet. */
+static void take_row(CpFabWork *work, const CpFabPoint *point)
+{
+    size_t side = side_of_row(work, point);
+    bool open = (bool)(side != ROW_OTHER);
+    for (size_t k = first_name(work, point); open && same_name(work, k, point)
+         && cp_gerber_step(&work->grid, 1U); ++k) {
+        if (!work->matched[k] && side_of_pad(work, work->pad_names[k].object) == side) {
+            work->matched[k] = true;
+            open = false;
+        }
+    }
+}
+
+void cp_fab_missing_rows(CpFabWork *work)
+{
+    if (work->board.counts.pads > (uint32_t)CP_DRILL_MAX_HOLES) {
+        cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_LIMIT_REACHED, "pads of the board");
+        return;
+    }
+    take_board_pads(work);
+    for (size_t i = 0U; i < work->netlist.count; ++i) {
+        take_row(work, &work->netlist.points[i]);
+    }
+    /* After the last step, a row can be without its pad. */
+    for (size_t k = 0U; k < work->pad_name_count && !work->grid.incomplete; ++k) {
+        const CpBoardPad *pad = &work->board.pads[work->pad_names[k].object];
+        if (!work->matched[k]) {
+            CpFabFinding finding;
+            cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_MISSING);
+            cp_fab_pad_name(work, work->pad_names[k].object, finding.object);
+            cp_fab_board_name(work, pad->net_name, finding.other);
+            finding.has_position = true;
+            finding.x = pad->position.x;
+            finding.y = pad->position.y;
+            cp_fab_fail(&work->results, &finding);
+        }
+    }
 }

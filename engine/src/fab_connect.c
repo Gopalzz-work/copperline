@@ -497,16 +497,19 @@ static void missing_copper(CpFabWork *work)
     }
 }
 
-/* The netlist has a row for each pad with this name on the layer. Then no row is
- * missing, but it is not known which of them belongs to this pad. */
+/* The rows of the netlist for the name of a pad on the layer. If it has a row for each
+ * pad with this name, no row is missing, but it is not known which of them belongs to
+ * this pad. */
+typedef enum { ROWS_NONE = 0, ROWS_SOME, ROWS_ALL } Rows;
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool all_rows(CpFabWork *work, size_t layer, uint32_t object)
+static Rows rows_of(CpFabWork *work, size_t layer, uint32_t object)
 {
     CpFabPadName name = {0U, 0U, 0U, {0, 0}, CP_FAB_OFFSET_UNKNOWN};
     size_t pads = 0U;
     size_t rows = 0U;
     if (!cp_gerber_step(&work->grid, 2U * work->pad_name_count + work->netlist.count)) {
-        return true;
+        return ROWS_ALL;
     }
     for (size_t i = 0U; i < work->pad_name_count; ++i) {
         name = work->pad_names[i].object == object ? work->pad_names[i] : name;
@@ -520,20 +523,29 @@ static bool all_rows(CpFabWork *work, size_t layer, uint32_t object)
         const CpFabPoint *point = &work->netlist.points[i];
         rows += point->part == name.part && point->pin == name.pin && on_layer(work, point, layer) ? 1U : 0U;
     }
-    return (bool)(name.part != 0U && rows >= pads);
+    if (name.part == 0U || rows == 0U) {
+        return ROWS_NONE;
+    }
+    return rows >= pads ? ROWS_ALL : ROWS_SOME;
 }
 
 /* A pad of a part that the netlist does not have. The connection check looks
- * only at the pads of the netlist, so it would not see its faults. */
+ * only at the pads of the netlist, so it would not see its faults. The areas of one
+ * pad can be several objects, so only a name without a row is certainly missing.
+ * With the board, cp_fab_missing_rows reports the pads. */
 static void missing_points(CpFabWork *work, size_t index)
 {
     const CpFabLayer *layer = &work->layers[index];
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
-        bool missing = (bool)(object->kind == CP_GERBER_FLASH && object->pin != 0U && !work->matched[i]);
-        if (missing && all_rows(work, index, (uint32_t)i)) {
+        bool flash = (bool)(object->kind == CP_GERBER_FLASH);
+        if (!(flash || object->kind == CP_GERBER_REGION) || object->pin == 0U || work->matched[i]) {
+            continue;
+        }
+        Rows rows = rows_of(work, index, (uint32_t)i);
+        if (flash ? rows == ROWS_ALL : rows == ROWS_SOME) {
             unknown_offset(work);
-        } else if (missing) {
+        } else if (!work->has_board && rows != ROWS_ALL) {
             CpFabFinding finding;
             CpText text;
             cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_MISSING);
@@ -598,6 +610,9 @@ void cp_fab_connect(CpFabWork *work)
     missing_points(work, 0U);
     if (work->layer_count > 1U) {
         missing_points(work, work->layer_count - 1U);
+    }
+    if (work->has_board) {
+        cp_fab_missing_rows(work);
     }
     sort_points(work);
     find_shorts(work);
