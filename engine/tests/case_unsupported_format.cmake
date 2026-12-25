@@ -20,4 +20,15 @@ cp_json_assert_eq("${out}" "10.0.8" "toolchain still reported"
   "toolchain" "selected" "version")
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "unsupported format preservation")
+cp_json_assert_match("${out}" "newer KiCad saved.*copperline upgrade <project>"
+  "newer format" "error" "recovery")
+# The command explains only newer files.
+string(REPLACE "(version 20990101)" "(version 20200101)" content "${content}")
+file(WRITE "${base}/project/inspect-mini.kicad_sch" "${content}")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+  inspect "${base}/project")
+cp_expect_error("${res}" "${out}" "4" "unsupported_format" "unsupported_format"
+  "older format")
+cp_json_assert_match("${out}" "^Open the project with a qualified" "older format"
+  "error" "recovery")
 message(STATUS "PASS installed_unsupported_format")

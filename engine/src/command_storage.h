@@ -68,6 +68,16 @@ typedef struct {
     CpCheck check;
 } CpMcpSchematicStorage;
 
+/* An upgrade proves the board with two KiCad builds before it starts the check,
+ * so the two steps share the space. */
+typedef struct {
+    CpContext context;
+    union {
+        CpCheck check;
+        CpProofRun proofs[2];
+    } work;
+} CpUpgradeStorage;
+
 typedef struct {
     CpOblWork work;
     CpBoardRequests requests;
@@ -129,6 +139,8 @@ typedef union {
     CpSystemWork system;
     /* review. */
     CpReview review;
+    /* upgrade with the board parts. */
+    CpUpgradeStorage upgrade;
     /* generate bom. */
     CpBom bom;
     /* generate handoff and check handoff. */

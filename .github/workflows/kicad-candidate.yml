@@ -1,0 +1,40 @@
+name: KiCad release candidate
+# Each week, the newest release candidate of the next KiCad saves the board
+# fixtures, and Copperline reads them. A failure only reports: this workflow
+# changes no file, issue or branch. A schedule runs only from the default branch.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kicad-candidate
+  cancel-in-progress: false
+
+jobs:
+  boards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build Copperline
+        run: |
+          bash .github/checks/packages.sh ninja-build jq
+          cmake -S . -B build/candidate -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+          cmake --build build/candidate --target copperline
+      - name: Prove that the check fails when it must
+        run: bash .github/checks/kicad-candidate-test.sh build/candidate/copperline
+      - name: Save the board fixtures with the release candidate and read them
+        run: bash .github/checks/kicad-candidate.sh build/candidate/copperline
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kicad-candidate
+          path: evidence/kicad-candidate
+          if-no-files-found: error
