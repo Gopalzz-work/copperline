@@ -26,7 +26,8 @@
 
 - **Simple:** The program reserves its memory at the start and does not ask for more later.
 - **Risk:** Low while one process does one task at a time, as now. It becomes a real fault if somebody later runs two tasks at the same time in one process. Windows can count about 1.1 GB as reserved for each running copy.
-- **Recommendation:** Accept. Condition: no second thread without a new review.
+- **One known second thread:** on Windows, the reaction to Ctrl+C in a variation study runs in its own thread. It sets only one flag and does not use the work areas.
+- **Recommendation:** Accept. Condition: no other thread without a new review.
 - **Record:** [all annotations](manual-review-c11.md#all-analyzer-annotations-of-version-100), [#162](manual-review-c11.md#ticket-162-inventory-and-evidence)
 
 ### 4. One shared work area for all commands
@@ -52,7 +53,7 @@
 
 ### 7. System functions that are not safe with more threads (7 marks)
 
-- **Simple:** Five functions of the system are safe only if one thread uses them: `getenv`, `setenv`, `unsetenv`, `readdir` and `gmtime`. Copperline has one thread for its work.
+- **Simple:** Five functions of the system are safe only if one thread uses them: `getenv`, `setenv`, `unsetenv`, `readdir` and `gmtime`. Copperline has one thread for its work. The second thread of item 3 does not call them.
 - **Risk:** Low, with the same condition as item 3.
 - **Recommendation:** Accept.
 - **Record:** [analyzer exceptions](manual-review-c11.md#reviewed-analyzer-exceptions), [all annotations](manual-review-c11.md#all-analyzer-annotations-of-version-100)
@@ -152,7 +153,7 @@
 
 ### 21. ngspice and OpenModelica are not locked in
 
-- **Simple:** A simulation model is code. OpenModelica makes a program from it, and this program runs as your user: it can read what you can read, and Copperline does not block the network. ngspice also runs as your user. Copperline limits the time, the memory and the size of the output, and refuses models with some commands. These limits are not a sandbox, so they do not stop a model with bad intentions.
+- **Simple:** A simulation model is code. OpenModelica makes a program from it, and this program runs as your user: it can read what you can read, and Copperline does not block the network. ngspice also runs as your user. Copperline limits the time, the memory and the size of the output, and refuses models with some commands. On macOS, there is no limit for the memory. These limits are not a sandbox, so they do not stop a model with bad intentions.
 - **Risk:** Low with your own models. High with models from unknown persons.
 - **Recommendation:** Accept. Use only models from sources that you trust.
 - **Record:** [#20](manual-review-c11.md#ticket-20-inventory-and-evidence), [#21](manual-review-c11.md#ticket-21-inventory-and-evidence), [isolation](system-simulation.md#isolation)

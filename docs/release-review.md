@@ -105,7 +105,7 @@ An agent tried all commands of this section on Linux with version 1.0.0, a tempo
 
 ## 5. Decide and release
 
-The maintainer does these steps, or an agent does one of them after a separate yes of the maintainer for that step. Do them in this order. The commands need [`gh`](https://cli.github.com) and a login. Each one also has a way in the browser.
+The maintainer does these steps, or an agent does one of them after a separate yes of the maintainer for that step. Do them in this order. The commands need [`gh`](https://cli.github.com) and a login. Each one also has a way in the browser. An agent uses the GitHub App of this repository, and not the login of the maintainer. If the App has no permission for a step, the maintainer does that step.
 
 1. **Decide about the exceptions.** Read [the list for the maintainer](release-exceptions-1.0.0.md). Write the decision in the [human review record](manual-review-c11.md#human-review-record).
 2. **Read the texts of the release.** Correct what the decisions changed in [the release notes](release-notes-1.0.0.md) and [the changelog](../CHANGELOG.md).
@@ -119,13 +119,17 @@ The maintainer does these steps, or an agent does one of them after a separate y
 4. **Merge it** when "Copperline required checks" is green. In the browser: **Merge pull request** with the type **Create a merge commit**. Or, with the commit that you examined:
 
    ```powershell
+   gh pr view <number> -R Gopalzz-work/copperline --json headRefOid
    gh pr merge <number> -R Gopalzz-work/copperline --merge --match-head-commit <commit>
+   gh pr view <number> -R Gopalzz-work/copperline --json mergeCommit
    ```
+
+   `<commit>` is the full `headRefOid` with 40 characters. The last command shows the full merge commit for the next steps.
 
 5. **Get the files.** Wait until the run of the merge commit on `main` is green. Download its artifact `windows-engine-Release`. In the browser: **Actions**, **Copperline verification**, branch `main`. Or:
 
    ```powershell
-   gh run list -R Gopalzz-work/copperline --branch main --limit 3
+   gh run list -R Gopalzz-work/copperline --branch main --limit 3 --json databaseId,headSha,conclusion
    gh run download <run> -R Gopalzz-work/copperline -n windows-engine-Release -D release
    cd release
    .\copperline.exe --version
@@ -134,7 +138,7 @@ The maintainer does these steps, or an agent does one of them after a separate y
    .\copperline.exe check handoff <directory of handoff-approved> --require approved
    ```
 
-   The version must be `copperline 1.0.0`. The two hashes must be equal. The last command must have `"ok":true`.
+   `<run>` is the `databaseId` of the run whose `headSha` is the full merge commit. The version must be `copperline 1.0.0`. The two hashes must be equal. The last command must have `"ok":true`.
 6. **Publish.** Attach exactly two files: `copperline.exe` and `copperline.exe.sha256`. In the browser: **Releases**, **Draft a new release**, new tag `v1.0.0` on the merge commit, title `Copperline 1.0.0`, attach the files, **Publish release**. Or, in the directory `release`:
 
    ```powershell
