@@ -33,6 +33,7 @@ copperline_part(recognise
     FILES
       engine/tests/test_recognise_property.c
       engine/tests/recognise_board.c
+      engine/tests/recognise_list.c
 
   CASE unit_recognise_property
     RUN copperline-recognise-property-tests

@@ -471,7 +471,7 @@ static void item_label(const CpRcCircuit *c, CpRcItem item, char out[CP_NAME_CAP
     }
 }
 
-static void limit_error(CpRcCircuit *c, const char *message)
+void cp_rc_limit_error(CpRcCircuit *c, const char *message)
 {
     if (!c->failed) {
         cp_error_set(c->error, CP_STATUS_SCOPE, "unsupported_scope", "limit_exceeded", message,
@@ -508,7 +508,7 @@ bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t
 {
     CpRecognition *r = c->r;
     if (!c->failed && r->match_count >= (size_t)CP_RECOG_MAX_MATCHES) {
-        limit_error(c, "The board has more circuits than Copperline can record.");
+        cp_rc_limit_error(c, "The board has more circuits than Copperline can record.");
     }
     if (c->failed) {
         return false;
@@ -519,6 +519,10 @@ bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t
     match->possible = true;
     c->proven = 0U;
     c->lacking = 0U;
+    c->judged = false;
+    c->cursor = 0U;
+    match->first_object = r->object_count;
+    match->object_count = 0U;
     match->part = part;
     match->net = net;
     match->first_number = r->number_count;
@@ -622,7 +626,7 @@ static bool last_repeats(const CpRecogDraft *draft)
     return false;
 }
 
-void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
+static void draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
 {
     static const CpOblObject empty = {0};
     CpRecogDraft *draft = &c->r->draft;
@@ -662,16 +666,25 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
     draft->repeated = (bool)(draft->repeated || last_repeats(draft));
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void cp_rc_draft_proven(CpRcCircuit *c, CpOblRole role, uint32_t slot)
+{
+    CpRcItem item = cp_rc_proven_object(c, slot);
+    const CpRecogObject *objects = &c->r->objects[c->match->first_object];
+    const size_t end = item.index == CP_BOARD_NONE ? 0U : c->match->object_count;
+    for (size_t at = c->cursor; at < end && objects[at].slot == slot; ++at) {
+        item.kind = objects[at].kind;
+        item.index = objects[at].index;
+        c->r->steps++;
+        draft_add(c, role, item);
+    }
+}
+
 static void record_number(CpRcCircuit *c, uint32_t number)
 {
     CpRecognition *r = c->r;
-    for (size_t i = 0U; i < c->match->number_count; ++i) {
-        if (r->numbers[c->match->first_number + i] == number) {
-            return;
-        }
-    }
     if (r->number_count >= (size_t)CP_RECOG_MAX_NUMBERS) {
-        limit_error(c, "The board has more obligations than Copperline can record.");
+        cp_rc_limit_error(c, "The board has more obligations than Copperline can record.");
         return;
     }
     r->numbers[r->number_count] = number;
@@ -796,6 +809,7 @@ static CpRecogSeen *seen_place(CpRcCircuit *c, CpOblRuleId rule)
     uint64_t other = draft_key(c, rule, 1U);
     for (size_t step = 0U; step < (size_t)CP_RECOG_SEEN; ++step) {
         CpRecogSeen *place = &c->r->seen[(size_t)((key + step) % (uint64_t)CP_RECOG_SEEN)];
+        c->r->steps++;
         if (place->number == 0U || (place->key == key && place->other == other)) {
             place->key = key;
             place->other = other;
@@ -854,8 +868,12 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
         return;
     }
     CpRecogSeen *place = seen_place(c, rule);
+    const uint32_t own = (uint32_t)c->r->match_count;
     if (place != NULL && place->number != 0U) {
-        record_number(c, place->number);
+        if (place->match != own) {
+            place->match = own;
+            record_number(c, place->number);
+        }
         return;
     }
     cp_text_init(&line, statement, sizeof statement);
@@ -878,6 +896,7 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
     }
     if (place != NULL) {
         place->number = number;
+        place->match = own;
     }
     c->r->added += c->set->count - before;
     record_number(c, number);
@@ -928,9 +947,9 @@ static uint32_t first_subject(const CpRcCircuit *c, const CpObligation *item)
 uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves,
                                 const CpRcPlace *place)
 {
-    size_t count = c->set == NULL ? 0U : c->set->count;
-    for (size_t i = 0U; i < count; ++i) {
+    for (size_t i = 0U; i < c->earlier; ++i) {
         const CpObligation *item = &c->set->items[i];
+        c->r->steps++;
         if (item->rule != rule || !item->matched || !serves_only(c, item, serves)) {
             continue;
         }

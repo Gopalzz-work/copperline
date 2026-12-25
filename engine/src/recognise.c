@@ -75,6 +75,10 @@ static void clear(CpRecognition *result, const CpBoardIndex *board)
     result->draft.count = 0U;
     result->design_hash = 0U;
     result->steps = 0U;
+    result->object_count = 0U;
+    result->late = 0U;
+    result->crowded_net = CP_BOARD_NONE;
+    result->crowded_part = CP_BOARD_NONE;
     for (size_t i = 0U; i < (size_t)CP_RECOG_SEEN; ++i) {
         result->seen[i] = unseen;
     }
@@ -90,6 +94,7 @@ bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *se
     c.r = result;
     c.board = board;
     c.set = set;
+    c.earlier = set == NULL ? 0U : set->count;
     c.error = error;
     cp_error_clear(error);
     clear(result, board);

@@ -2966,7 +2966,40 @@ const RecogniseCase recognise_circuits[] = {
      "X1|Oscillator:Oscillator_SMD_4Pin|25MHz\n.2|GND|power_in|GND\n.3|OUT|output|CLK25\n.4|VDD|power_in|+3V3\n"
      "U1|QFP|MCU\n.1|VSS|power_in|GND\n.2|VSSA|power_in|AGND\n.5|IO|input|CLK25\n"
      "J1|Conn|P\n.1||passive|AGND\n",
-     "crystal X1;"}
+     "crystal X1;"},
+    {"step-down converter with an FB pin for the compensation",
+     "U1|Package_SO:HSOP-8|BD9778F\n.1|VIN|power_in|+12V\n.2|SW|output|SW\n"
+     ".3|FB|passive|Net-(U1-FB)\n.4|INV|input|INV\n.5|EN|passive|+12V\n.6|RT|passive|RT\n"
+     ".7|GND|power_in|GND\n.8|PVIN|power_in|+12V\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "D1|D_SMA|SS34\n.1|K|passive|SW\n.2|A|passive|GND\nL1|L|22u\n.1||passive|SW\n.2||passive|+5V\n"
+     "C2|C|47u\n.1||passive|+5V\n.2||passive|GND\nR1|R|40k\n.1||passive|+5V\n.2||passive|INV\n"
+     "R2|R|10k\n.1||passive|INV\n.2||passive|GND\nR3|R|10k\n.1||passive|Net-(U1-FB)\n.2||passive|RC\n"
+     "C3|C|4n7\n.1||passive|RC\n.2||passive|INV\nR4|R|100k\n.1||passive|RT\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"step-down converter with an FB pin for the compensation, with its other pin first",
+     "U1|Package_SO:HSOP-8|BD9778F\n.1|VIN|power_in|+12V\n.2|SW|output|SW\n.4|INV|input|INV\n"
+     ".3|FB|passive|Net-(U1-FB)\n.5|EN|passive|+12V\n.6|RT|passive|RT\n.7|GND|power_in|GND\n"
+     ".8|PVIN|power_in|+12V\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\nD1|D_SMA|SS34\n"
+     ".1|K|passive|SW\n.2|A|passive|GND\nL1|L|22u\n.1||passive|SW\n.2||passive|+5V\nC2|C|47u\n"
+     ".1||passive|+5V\n.2||passive|GND\nR1|R|40k\n.1||passive|+5V\n.2||passive|INV\nR2|R|10k\n"
+     ".1||passive|INV\n.2||passive|GND\nR3|R|10k\n.1||passive|Net-(U1-FB)\n.2||passive|RC\nC3|C|4n7\n"
+     ".1||passive|RC\n.2||passive|INV\nR4|R|100k\n.1||passive|RT\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"step-down converter whose output pin reads the output, not its FB pin",
+     "U1|Package_TO_SOT_SMD:SOT-23-6|STEPDOWN\n.1|VIN|power_in|+12V\n.2|SW|output|SW\n"
+     ".3|FB|input|MODE\n.4|VOUT|power_out|+5V\n.7|GND|power_in|GND\nC1|C|10u\n.1||passive|+12V\n"
+     ".2||passive|GND\nL1|L|22u\n.1||passive|SW\n.2||passive|+5V\nC2|C|47u\n.1||passive|+5V\n"
+     ".2||passive|GND\nR1|R|10k\n.1||passive|MODE\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"step-down converter with two feedback pins that fit equally",
+     "U1|Package_SO:HSOP-8|BD9778F\n.1|VIN|power_in|+12V\n.2|SW|output|SW\n.3|FB|input|FBA\n"
+     ".4|INV|input|INV\n.5|EN|passive|+12V\n.6|RT|passive|RT\n.7|GND|power_in|GND\n"
+     ".8|PVIN|power_in|+12V\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\nD1|D_SMA|SS34\n"
+     ".1|K|passive|SW\n.2|A|passive|GND\nL1|L|22u\n.1||passive|SW\n.2||passive|+5V\nC2|C|47u\n"
+     ".1||passive|+5V\n.2||passive|GND\nR1|R|40k\n.1||passive|+5V\n.2||passive|INV\nR2|R|10k\n"
+     ".1||passive|INV\n.2||passive|GND\nR5|R|40k\n.1||passive|+5V\n.2||passive|FBA\nR6|R|10k\n"
+     ".1||passive|FBA\n.2||passive|GND\nR4|R|100k\n.1||passive|RT\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -4365,7 +4398,15 @@ const RecogniseObjects recognise_objects[] = {
     {"half bridge with a sense resistor between two grounds", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R9.1 S:R9.2 S:C1.2 V:SW"},
     {"clock between two parts without a common ground", CP_OBL_RETURN_PLANE_CROSSINGS,
-     "S:BCLK"}
+     "S:BCLK"},
+    {"step-down converter with an FB pin for the compensation", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:INV A:SW A:L1"},
+    {"step-down converter with an FB pin for the compensation, with its other pin first", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:INV A:SW A:L1"},
+    {"step-down converter whose output pin reads the output, not its FB pin", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     NULL},
+    {"step-down converter with two feedback pins that fit equally", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     NULL}
 };
 
 const unsigned recognise_objects_count =

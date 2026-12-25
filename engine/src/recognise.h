@@ -24,6 +24,7 @@ enum {
     CP_RECOG_MAX_PADS = 262144,
     CP_RECOG_MAX_MATCHES = 6144,
     CP_RECOG_MAX_NUMBERS = 65536,
+    CP_RECOG_MAX_OBJECTS = 131072,
     CP_RECOG_SEEN = 32768, /* A power of 2, above CP_OBL_MAX_OBLIGATIONS. */
     CP_RECOG_PART_TABLE = 32768, /* Twice CP_RECOG_MAX_PARTS. */
     CP_RECOG_FACTS = 12,
@@ -92,10 +93,21 @@ typedef struct {
     size_t first_number;
     size_t number_count;
     size_t fact_count;
+    size_t first_object;  /* In CpRecognition.objects: the objects with a proof. */
+    size_t object_count;  /* 0 for a possible match. */
     char name[CP_NAME_CAP];
     char facts[CP_RECOG_FACTS][CP_RECOG_FACT_CAP];
     char missing[CP_RECOG_MISSING_CAP];
 } CpRecogMatch;
+
+/* An object that the rules proved for a match. slot is its function in the match: a
+ * CP_RC_SLOT_ value and a number. The obligations of the match take their objects only from
+ * this list. */
+typedef struct {
+    uint32_t slot;
+    CpBoardKind kind; /* NONE is a net. */
+    uint32_t index;
+} CpRecogObject;
 
 /* One part. ends are the two nets of a part with exactly two nets, or
  * CP_BOARD_NONE. */
@@ -150,6 +162,7 @@ typedef struct {
     uint64_t key;
     uint64_t other;
     uint32_t number;
+    uint32_t match; /* The number of the last match with this obligation. */
 } CpRecogSeen;
 
 /* All results of one board: about 30 MB, so keep it in static storage. The part
@@ -159,6 +172,9 @@ typedef struct {
     size_t match_count;
     uint32_t numbers[CP_RECOG_MAX_NUMBERS];
     size_t number_count;
+    CpRecogObject objects[CP_RECOG_MAX_OBJECTS];
+    size_t object_count;
+    size_t late; /* Objects that came after the proof. The rules refuse them, so it is 0. */
     size_t added; /* Obligations that were not in the set before. */
     uint64_t design_hash; /* Of the parts, values, pins and nets. Never 0. */
     CpRecogExamined examined;
@@ -182,6 +198,8 @@ typedef struct {
     uint32_t part_table[CP_RECOG_PART_TABLE]; /* By UUID: the part + 1, or 0. */
     uint64_t part_data[CP_RECOG_MAX_PARTS]; /* A hash, or 0 if it is not known. */
     uint64_t net_identity[CP_RECOG_MAX_NETS];
+    uint32_t crowded_net;  /* With more pads than the rules examine, or CP_BOARD_NONE. */
+    uint32_t crowded_part; /* The same for a part. */
     CpRecogDraft draft;
     CpRecogSeen seen[CP_RECOG_SEEN];
 } CpRecognition;

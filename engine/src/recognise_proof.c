@@ -4,7 +4,12 @@
  * cp_rc_match_certain in this file makes it certain: it needs each condition of the list
  * of its circuit. A finder proves a condition from the pins, nets and values. What it
  * does not prove keeps the match possible, and the match says so.
+ * A finder also records each object that it proved: a pad, a part or a net with its function.
+ * The obligations take their objects only from this list, and it is closed after the proof.
+ * So a search after the proof cannot give an object to an obligation.
  * Keep docs/circuit-recognition.md in step. */
+
+enum { SLOTS_BACK = 8 }; /* Objects before the last one that a search looks at first. */
 
 typedef struct {
     CpRcList list;
@@ -90,6 +95,54 @@ static uint32_t needs_of(CpRcList list, CpRecogKind kind)
     return UINT32_MAX;
 }
 
+void cp_rc_prove_object(CpRcCircuit *c, uint32_t slot, CpRcItem item)
+{
+    CpRecognition *r = c->r;
+    if (item.index == CP_BOARD_NONE || c->failed) {
+        return;
+    }
+    if (c->judged) {
+        r->late++;
+        return;
+    }
+    if (r->object_count >= (size_t)CP_RECOG_MAX_OBJECTS) {
+        cp_rc_limit_error(c, "The circuits of the board have more objects than Copperline can record.");
+        return;
+    }
+    r->objects[r->object_count].slot = slot;
+    r->objects[r->object_count].kind = item.kind;
+    r->objects[r->object_count].index = item.index;
+    r->object_count++;
+    c->match->object_count++;
+}
+
+/* The objects of one slot are together. The obligations take the slots almost in their order,
+ * so the search starts a small distance before the last one. */
+CpRcItem cp_rc_proven_object(CpRcCircuit *c, uint32_t slot)
+{
+    const size_t count = c->match->object_count;
+    const CpRecogObject *objects = &c->r->objects[c->match->first_object];
+    CpRcItem item = cp_rc_item_none();
+    const size_t near = c->cursor > (size_t)SLOTS_BACK ? c->cursor - (size_t)SLOTS_BACK : 0U;
+    size_t at = near;
+    size_t seen = 0U;
+    while (seen < count && objects[at].slot != slot) {
+        at = at + 1U < count ? at + 1U : 0U;
+        seen++;
+        c->r->steps++;
+    }
+    if (seen == count) {
+        return item;
+    }
+    while (at > 0U && objects[at - 1U].slot == slot) {
+        at--;
+    }
+    c->cursor = at;
+    item.kind = objects[at].kind;
+    item.index = objects[at].index;
+    return item;
+}
+
 bool cp_rc_match_certain(CpRcCircuit *c, CpRcList list)
 {
     const uint32_t open = needs_of(list, c->match->kind) & (~c->proven | c->lacking);
@@ -99,5 +152,10 @@ bool cp_rc_match_certain(CpRcCircuit *c, CpRcList list)
         }
     }
     c->match->possible = (bool)(open != 0U);
+    c->judged = true;
+    if (c->match->possible) {
+        c->r->object_count = c->match->first_object;
+        c->match->object_count = 0U;
+    }
     return (bool)!c->match->possible;
 }

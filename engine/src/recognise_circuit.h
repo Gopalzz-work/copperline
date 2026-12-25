@@ -46,6 +46,30 @@ enum {
     CP_RC_PROOF_SIDES = 65536
 };
 
+/* What a proven object is in its match. The slot of an object is one of these values plus a
+ * number, for example that of the loop. */
+enum {
+    CP_RC_SLOT_LOOP = 1U << 20U,       /* The pads of a loop in the order of the current. */
+    CP_RC_SLOT_SWITCH = 2U << 20U,     /* A switch net. */
+    CP_RC_SLOT_POWER = 3U << 20U,      /* A net with the current of the circuit. */
+    CP_RC_SLOT_FEEDBACK = 4U << 20U,   /* The net that reads the output. */
+    CP_RC_SLOT_OUTPUT = 5U << 20U,     /* A pin that reads the output directly. */
+    CP_RC_SLOT_INDUCTOR = 6U << 20U,
+    CP_RC_SLOT_GATE = 7U << 20U,       /* The net of a gate. */
+    CP_RC_SLOT_MONITOR = 8U << 20U,    /* The pins of an IC that measures. */
+    CP_RC_SLOT_PAD = 9U << 20U,        /* A pad that the obligation is about. */
+    CP_RC_SLOT_SERVED = 10U << 20U,    /* The pad, part or net that it is for. */
+    CP_RC_SLOT_GROUND_PAD = 11U << 20U,
+    CP_RC_SLOT_PLANE = 12U << 20U,     /* The return net. */
+    CP_RC_SLOT_LINE = 13U << 20U,      /* A signal net. */
+    CP_RC_SLOT_STROBE = 14U << 20U,
+    CP_RC_SLOT_MASK = 15U << 20U,
+    CP_RC_SLOT_CONNECTOR = 16U << 20U,
+    CP_RC_SLOT_PART = 17U << 20U,
+    CP_RC_SLOT_CHIP = 18U << 20U,
+    CP_RC_SLOT_MORE = 19U << 20U       /* There are more objects than an obligation can name. */
+};
+
 /* The lists of conditions. A kind can have more than one. */
 typedef enum {
     CP_RC_LIST_CONVERTER = 0,
@@ -77,8 +101,11 @@ typedef struct {
     uint32_t drawn[CP_RC_NAMED]; /* The parts of the objects of the draft. */
     size_t drawn_count;
     char last_fact[CP_RECOG_FACT_CAP];
+    size_t earlier;   /* The number of the obligations before this run. */
     uint32_t proven;  /* CP_RC_PROOF_ bits of the match. */
     uint32_t lacking; /* Those with a sentence that says what is missing. */
+    bool judged;      /* The proof of the match is complete: no object can follow. */
+    size_t cursor;    /* The place of the last object that a draft took. */
 } CpRcCircuit;
 
 /* A thing that a text or an obligation names. */
@@ -299,6 +326,11 @@ void cp_rc_match_missing(CpRcCircuit *c, const char *text, CpRcItem a);
 /* Each match starts as possible, and a possible match adds no obligation. Record that a
  * condition is proven. */
 void cp_rc_match_prove(CpRcCircuit *c, uint32_t proof, bool proven);
+/* Record an object that the rules proved, before cp_rc_match_certain. A later object is refused.
+ * The objects of one slot come one after the other. */
+void cp_rc_prove_object(CpRcCircuit *c, uint32_t slot, CpRcItem item);
+/* The first proven object of this slot, or an item with the index CP_BOARD_NONE. */
+CpRcItem cp_rc_proven_object(CpRcCircuit *c, uint32_t slot);
 /* Say why the conditions of these bits are not proven. This is final. */
 void cp_rc_match_lacks(CpRcCircuit *c, uint32_t proof, const char *text, CpRcItem item);
 /* Make the match certain if each condition of the list is proven. Nothing else makes a
@@ -311,8 +343,12 @@ void cp_rc_hash_text(const CpRcCircuit *c, uint64_t *hash, CpBoardText text);
 
 /* ---- Obligations ------------------------------------------------------- */
 
+/* Give the error of a full table. */
+void cp_rc_limit_error(CpRcCircuit *c, const char *message);
 void cp_rc_draft_begin(CpRcCircuit *c);
-void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item);
+/* Add all proven objects of this slot, in their order. A draft can take no other object, so an
+ * obligation cannot name an object that the proof did not give. */
+void cp_rc_draft_proven(CpRcCircuit *c, CpOblRole role, uint32_t slot);
 /* Set the rank of the last object: the line of a pair that the net belongs to. */
 void cp_rc_draft_rank(CpRcCircuit *c, uint16_t rank);
 /* Add the obligation of the draft with this rule. The text is a sentence

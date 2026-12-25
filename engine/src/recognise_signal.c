@@ -14,6 +14,8 @@ enum {
     LOADS = 4,             /* On one net of a crystal. */
     OTHER_NETS = 8,        /* Of one oscillator. */
     OTHER_CONNECTORS = 32, /* Of the 64 objects of an obligation. */
+    SLOT_LINE = 16,        /* The number of the slots of a clock or reset. */
+    SLOT_OTHER = 16,       /* The number of the slot of the other nets of an oscillator. */
     MARK_USED = 1,
     MARK_MODULE = 2 /* The output of an oscillator module. */
 };
@@ -36,17 +38,27 @@ static bool is_signal(const CpRcCircuit *c, uint32_t net)
 
 /* ---- Critical lines ----------------------------------------------------- */
 
+/* Record the net of a line, and the return net for a clock. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
+static void prove_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
+{
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_LINE + (uint32_t)SLOT_LINE, cp_rc_item_net(net));
+    if (kind == CP_RECOG_CLOCK) {
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE + (uint32_t)SLOT_LINE,
+                           cp_rc_item_net(cp_rc_return_net(c, &net, 1U)));
+    }
+}
+
+static void propose_line(CpRcCircuit *c, CpRecogKind kind)
 {
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(net));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_LINE + (uint32_t)SLOT_LINE);
     if (kind == CP_RECOG_CLOCK) {
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "The clock is away from the board edge.");
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_LAYERS, "The clock uses few layers.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS,
                             "The trace does not cross a split of its plane.");
-        cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, &net, 1U)));
+        cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE + (uint32_t)SLOT_LINE);
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_SPACING, "The clock is away from other signals.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change has a ground via.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
@@ -74,6 +86,9 @@ typedef struct {
     bool pins_named;   /* The pins of the IC have the names of an oscillator. */
     bool two_outputs;  /* An oscillator module with a differential output. */
     bool two_grounds;  /* The case and the load capacitors do not have one ground net. */
+    bool more_loads[2];   /* More than an obligation can name. */
+    bool more_connectors; /* The same for the connectors. */
+    uint32_t traces;      /* The number of the nets between the oscillator and the chip. */
 } Crystal;
 
 /* The next load capacitor on a net from the pad at the place at, or
@@ -187,10 +202,10 @@ static void crystal_facts(CpRcCircuit *c, const Crystal *x, bool oscillator_pins
     }
 }
 
-/* Name the nets that belong to the oscillator but are not its copper: the output
+/* Record the nets that belong to the oscillator but are not its copper: the output
  * and the control pins of a module, each other net of a crystal, and the net
  * between the chip and a resistor in series. */
-static void add_other_nets(CpRcCircuit *c, const Crystal *x)
+static void prove_other_nets(CpRcCircuit *c, const Crystal *x)
 {
     uint32_t nets[OTHER_NETS];
     size_t count = 0U;
@@ -211,105 +226,135 @@ static void add_other_nets(CpRcCircuit *c, const Crystal *x)
         if (!known) {
             nets[count] = net;
             count++;
-            cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_net(net));
+            cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_SERVED + (uint32_t)SLOT_OTHER, cp_rc_item_net(net));
         }
     }
 }
 
-/* Name all load capacitors of one net. */
-static void add_loads(CpRcCircuit *c, uint32_t net)
+/* Record all load capacitors of one net. Return true if there are more than an obligation can
+ * name. */
+static bool prove_loads(CpRcCircuit *c, uint32_t net)
 {
     uint32_t ground = CP_BOARD_NONE;
     uint32_t at = 0U;
     uint32_t part = load_capacitor(c, net, &at, &ground);
     for (size_t i = 0U; i < (size_t)LOADS && part != CP_BOARD_NONE; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(part));
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PART, cp_rc_item_part(part));
         part = load_capacitor(c, net, &at, &ground);
     }
-    if (part != CP_BOARD_NONE) {
-        cp_rc_match_missing(c, "$1 has more load capacitors than the obligations name.",
-                            cp_rc_item_net(net));
-    }
+    return (bool)(part != CP_BOARD_NONE);
 }
 
-/* The parts and nets with the oscillator copper. The output of a module is
- * another trace, with the obligations of a clock or of a pair. */
-static void add_oscillator(CpRcCircuit *c, const Crystal *x)
-{
-    cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x->part));
-    for (size_t i = 0U; i < 2U && !x->module; ++i) {
-        add_loads(c, x->nets[i]);
-    }
-    for (size_t i = 0U; i < 2U && !x->module; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(x->nets[i]));
-    }
-    add_other_nets(c, x);
-}
-
-/* Name the connectors that a check cannot find by their reference, in the order
- * of their references. */
-static void add_other_connectors(CpRcCircuit *c)
+/* Record the connectors that a check cannot find by their reference, in the order of their
+ * references. Return true if there are more than an obligation can name. */
+static bool prove_connectors(CpRcCircuit *c)
 {
     size_t count = 0U;
-    bool more = false;
     for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
         uint32_t part = cp_rc_part_at(c, n);
         if (cp_rc_class_of(c, part) != CP_RC_PART_CONNECTOR || cp_rc_connector_by_name(c, part)) {
             continue;
         }
-        if (count < (size_t)OTHER_CONNECTORS) {
-            cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(part));
+        if (count == (size_t)OTHER_CONNECTORS) {
+            return true;
         }
-        more = (bool)(more || count >= (size_t)OTHER_CONNECTORS);
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_CONNECTOR, cp_rc_item_part(part));
         count++;
     }
-    if (more) {
+    return false;
+}
+
+/* Record the nets between the oscillator and the chip. A series resistor has a second net. */
+static void prove_traces(CpRcCircuit *c, Crystal *x)
+{
+    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
+        const uint32_t nets[2] = {x->nets[i], cp_rc_pad_of(c, x->pins[i])->net};
+        for (size_t k = 0U; k < (nets[0] == nets[1] ? 1U : 2U); ++k) {
+            cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_LINE + x->traces, cp_rc_item_net(nets[k]));
+            x->traces++;
+        }
+    }
+}
+
+/* Record the objects of the oscillator. The output of a module is another trace, with the
+ * obligations of a clock or of a pair. */
+static void prove_crystal(CpRcCircuit *c, Crystal *x)
+{
+    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PAD + (uint32_t)i, cp_rc_item_pad(x->pads[i]));
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_SERVED + (uint32_t)i, cp_rc_item_pad(x->pins[i]));
+    }
+    prove_traces(c, x);
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PART, cp_rc_item_part(x->part));
+    for (size_t i = 0U; i < 2U && !x->module; ++i) {
+        x->more_loads[i] = prove_loads(c, x->nets[i]);
+    }
+    for (size_t i = 0U; i < 2U && !x->module; ++i) {
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PART, cp_rc_item_net(x->nets[i]));
+    }
+    prove_other_nets(c, x);
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_CHIP, cp_rc_item_part(cp_rc_pad_of(c, x->pins[0])->footprint));
+    if (!x->two_grounds) {
+        uint32_t ground = x->ground != CP_BOARD_NONE ? x->ground : cp_rc_return_net(c, x->nets, x->net_count);
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE, cp_rc_item_net(ground));
+    }
+    x->more_connectors = prove_connectors(c);
+    if (x->module && x->net_count == 1U) {
+        prove_line(c, x->nets[0], CP_RECOG_CLOCK);
+    }
+}
+
+/* Say which objects the obligations do not name. */
+static void crystal_limits(CpRcCircuit *c, const Crystal *x)
+{
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (x->more_loads[i]) {
+            cp_rc_match_missing(c, "$1 has more load capacitors than the obligations name.",
+                                cp_rc_item_net(x->nets[i]));
+        }
+    }
+    if (x->more_connectors) {
         cp_rc_match_missing(c, "More connectors with an unusual reference are on the board than the obligation can name.",
                             cp_rc_item_none());
     }
 }
 
-/* The straight distance to the chip does not show a detour, so each net between
- * them also has a length. A series resistor has a second net. */
-static void propose_lengths(CpRcCircuit *c, const Crystal *x)
+/* The parts and nets with the oscillator copper. */
+static void add_oscillator(CpRcCircuit *c)
 {
-    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
-        const uint32_t nets[2] = {x->nets[i], cp_rc_pad_of(c, x->pins[i])->net};
-        for (size_t k = 0U; k < (nets[0] == nets[1] ? 1U : 2U); ++k) {
-            cp_rc_draft_begin(c);
-            cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(nets[k]));
-            cp_rc_draft_propose(c, CP_OBL_GENERAL_TRACE_LENGTH,
-                                "The trace to the chip has no detour.");
-        }
-    }
+    cp_rc_draft_begin(c);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_PART);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SERVES, (uint32_t)CP_RC_SLOT_SERVED + (uint32_t)SLOT_OTHER);
 }
 
 static void propose_crystal(CpRcCircuit *c, const Crystal *x)
 {
-    uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
-    uint32_t ground = x->ground != CP_BOARD_NONE ? x->ground : cp_rc_return_net(c, x->nets, x->net_count);
-    ground = x->two_grounds ? CP_BOARD_NONE : ground;
     cp_rc_draft_begin(c);
-    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(x->pads[i]));
-        cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(x->pins[i]));
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_PAD + i);
+        cp_rc_draft_proven(c, CP_OBL_ROLE_SERVES, (uint32_t)CP_RC_SLOT_SERVED + i);
     }
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_CHIP_DISTANCE, "It is close to its pins on the chip.");
-    propose_lengths(c, x);
-    add_oscillator(c, x);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_part(chip));
+    /* The straight distance to the chip does not show a detour, so each net between them also
+     * has a length. */
+    for (uint32_t i = 0U; i < x->traces; ++i) {
+        cp_rc_draft_begin(c);
+        cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_LINE + i);
+        cp_rc_draft_propose(c, CP_OBL_GENERAL_TRACE_LENGTH, "The trace to the chip has no detour.");
+    }
+    add_oscillator(c);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SERVES, (uint32_t)CP_RC_SLOT_CHIP);
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_OTHER_SIDE, "Its parts are on the side of the chip.");
-    add_oscillator(c, x);
+    add_oscillator(c);
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, "It is away from the board edge.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(ground));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE);
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "No other signal is near it.");
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
                         "It is away from the edge of its ground plane.");
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_GROUND_GAPS, "Connected ground copper is beneath it.");
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_SIGNALS_BENEATH, "No other signal is beneath it.");
-    add_oscillator(c, x);
-    add_other_connectors(c);
+    add_oscillator(c);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_AWAY_FROM, (uint32_t)CP_RC_SLOT_CONNECTOR);
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, "It is away from the connectors.");
 }
 
@@ -408,7 +453,7 @@ static void finish_crystal(CpRcCircuit *c, const Crystal *x, bool module)
     } else if (x->net_count == 1U) {
         /* The clock finder uses the nets behind a series resistor. */
         c->r->work[x->nets[0]] = (uint32_t)MARK_MODULE;
-        propose_line(c, x->nets[0], CP_RECOG_CLOCK);
+        propose_line(c, CP_RECOG_CLOCK);
     }
 }
 
@@ -416,7 +461,7 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
 {
     Crystal x = {part, {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE},
                  {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE}, CP_BOARD_NONE,
-                 CP_BOARD_NONE, 0U, false, false, false, false, false};
+                 CP_BOARD_NONE, 0U, false, false, false, false, false, {false, false}, false, 0U};
     char value[CP_NAME_CAP];
     cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
     x.named = (bool)(cp_rc_name_contains(value, "HZ")
@@ -449,9 +494,13 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
     }
     cp_rc_match_prove(c, CP_RC_PROOF_NAME, (bool)(evidence >= 2U));
     cp_rc_match_prove(c, CP_RC_PROOF_ENDS, one);
+    if (one) {
+        prove_crystal(c, &x);
+    }
     if (!cp_rc_match_certain(c, CP_RC_LIST_CRYSTAL)) {
         return;
     }
+    crystal_limits(c, &x);
     propose_crystal(c, &x);
     finish_crystal(c, &x, module);
 }
@@ -641,21 +690,31 @@ static void keep_lane_lines(const CpRcCircuit *c, Lane *lane, uint32_t partner)
     }
 }
 
-static void propose_lane(CpRcCircuit *c, const Lane *lane)
+/* Record the nets of the lane. */
+static void prove_lane(CpRcCircuit *c, const Lane *lane)
+{
+    for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_LINE, cp_rc_item_net(lane->data[bit]));
+    }
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_MASK, cp_rc_item_net(lane->extra[2]));
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_STROBE, cp_rc_item_net(lane->extra[0]));
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_STROBE, cp_rc_item_net(lane->extra[1]));
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE,
+                       cp_rc_item_net(cp_rc_return_net(c, lane->data, (size_t)LANE_BITS)));
+}
+
+static void propose_lane(CpRcCircuit *c)
 {
     cp_rc_draft_begin(c);
-    for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(lane->data[bit]));
-    }
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(lane->extra[2]));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_LINE);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_MASK);
     cp_rc_draft_propose(c, CP_OBL_IMPEDANCE_SINGLE, "The data lines of the lane have the correct impedance.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(lane->extra[0]));
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(lane->extra[1]));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_STROBE);
     cp_rc_draft_propose(c, CP_OBL_MATCHING_GROUP_SPREAD, "The lines of the lane have equal lengths.");
     cp_rc_draft_propose(c, CP_OBL_MATCHING_VIA_DIFFERENCE, "The lines of the lane have equal numbers of vias.");
     cp_rc_draft_propose(c, CP_OBL_MATCHING_LAYERS, "The lines of the lane are on the same layer.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "No line of the lane crosses a split of its plane.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, lane->data, (size_t)LANE_BITS)));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE);
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the lane has a ground via.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                         "Each ground via is close to the layer change of the lane.");
@@ -723,8 +782,11 @@ static void check_lane(CpRcCircuit *c, uint32_t part, Lane *lane, bool last)
     cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(partner != CP_BOARD_NONE));
     cp_rc_match_prove(c, CP_RC_PROOF_STROBE, (bool)(lane->strobes > 0U));
     cp_rc_match_prove(c, CP_RC_PROOF_NET, (bool)(!lane->crowded && !lane_shares_net(lane)));
+    if (complete) {
+        prove_lane(c, lane);
+    }
     if (cp_rc_match_certain(c, CP_RC_LIST_MEMORY_LANE)) {
-        propose_lane(c, lane);
+        propose_lane(c);
         if (lane->extra[2] == CP_BOARD_NONE) {
             cp_rc_match_missing(c, "No mask line was found for the data lines of $1.",
                                 cp_rc_item_part(part));
@@ -942,8 +1004,9 @@ static void find_lines(CpRcCircuit *c, CpRecogKind kind, uint32_t bit)
         cp_rc_match_prove(c, CP_RC_PROOF_NAME, (bool)(line.pin != CP_BOARD_NONE || line.net_name || module));
         cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(line.parts >= needed));
         mark(c, net);
+        prove_line(c, net, kind);
         if (cp_rc_match_certain(c, reset ? CP_RC_LIST_RESET : CP_RC_LIST_CLOCK)) {
-            propose_line(c, net, kind);
+            propose_line(c, kind);
         }
     }
 }

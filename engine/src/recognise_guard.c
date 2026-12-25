@@ -59,27 +59,42 @@ bool cp_rc_limits_voltage(const CpRcCircuit *c, uint32_t part)
                                     " SZ1SM* SZESD* SZSMF* SM5908* SD05* SD12C* SD15C* SD24C* SD36C* TSM24* "));
 }
 
-/* Add the pins of the connectors on a net. Return their number. */
-static size_t add_connectors(CpRcCircuit *c, uint32_t net, bool add)
+/* True for a pin of a connector that an obligation can name. */
+static bool is_connector_pin(const CpRcCircuit *c, uint32_t pad)
+{
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    return (bool)(cp_rc_class_of(c, item->footprint) == CP_RC_PART_CONNECTOR && item->number.len > 0U);
+}
+
+static bool has_connector(const CpRcCircuit *c, uint32_t net)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        if (is_connector_pin(c, cp_rc_net_pad(c, net, i))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Record the pins of the connectors on a net. number is that of the line. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void prove_connectors(CpRcCircuit *c, uint32_t net, uint32_t number)
 {
     size_t count = 0U;
     uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads; ++i) {
+    for (uint32_t i = 0U; i < pads && count <= (size_t)CONNECTOR_PINS; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
-        const CpBoardPad *item = cp_rc_pad_of(c, pad);
-        if (cp_rc_class_of(c, item->footprint) != CP_RC_PART_CONNECTOR || item->number.len == 0U) {
+        if (!is_connector_pin(c, pad)) {
             continue;
         }
-        if (add && count < (size_t)CONNECTOR_PINS) {
-            cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(pad));
+        if (count < (size_t)CONNECTOR_PINS) {
+            cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_CONNECTOR + number, cp_rc_item_pad(pad));
+        } else {
+            cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_MORE + number, cp_rc_item_net(net));
         }
         count++;
     }
-    if (add && count > (size_t)CONNECTOR_PINS) {
-        cp_rc_match_missing(c, "$1 has more connector pins than the obligations name.",
-                            cp_rc_item_net(net));
-    }
-    return count;
 }
 
 /* Get the next net of the part that is not ground, in the order of its pads. */
@@ -98,19 +113,47 @@ static uint32_t next_line(const CpRcCircuit *c, uint32_t part, uint32_t *at)
     return CP_BOARD_NONE;
 }
 
+/* Record the pads of the part on a net. number is that of the line. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static void propose_line(CpRcCircuit *c, uint32_t part, uint32_t net)
+static void prove_part_pads(CpRcCircuit *c, uint32_t part, uint32_t net, uint32_t number)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    cp_rc_draft_begin(c);
-    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        if (cp_rc_pad_of(c, fp->first_pad + i)->net == net) {
-            cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(fp->first_pad + i));
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        if (cp_rc_pad_of(c, pad)->net == net) {
+            cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PAD + number, cp_rc_item_pad(pad));
         }
     }
-    if (add_connectors(c, net, true) == 0U) {
-        return;
+}
+
+/* Record the pads of the part and of the connectors for each protected line. Return the number
+ * of these lines. */
+static uint32_t prove_lines(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t count = 0U;
+    uint32_t at = 0U;
+    uint32_t net = next_line(c, part, &at);
+    for (uint32_t i = 0U; i < fp->pad_count && net != CP_BOARD_NONE; ++i) {
+        if (has_connector(c, net)) {
+            prove_part_pads(c, part, net, count);
+            prove_connectors(c, net, count);
+            count++;
+        }
+        net = next_line(c, part, &at);
     }
+    return count;
+}
+
+/* Propose the obligations of the line with this number. */
+static void propose_line(CpRcCircuit *c, uint32_t number)
+{
+    const CpRcItem more = cp_rc_proven_object(c, (uint32_t)CP_RC_SLOT_MORE + number);
+    if (more.index != CP_BOARD_NONE) {
+        cp_rc_match_missing(c, "$1 has more connector pins than the obligations name.", more);
+    }
+    cp_rc_draft_begin(c);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_PAD + number);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SERVES, (uint32_t)CP_RC_SLOT_CONNECTOR + number);
     cp_rc_draft_propose(c, CP_OBL_PROTECTION_CONNECTOR_DISTANCE,
                         "The protection part is close to the connector.");
     cp_rc_draft_propose(c, CP_OBL_PROTECTION_PATH_ORDER,
@@ -143,7 +186,7 @@ static void check_protection(CpRcCircuit *c, uint32_t part)
     uint32_t line = CP_BOARD_NONE;
     uint32_t net = next_line(c, part, &at);
     for (uint32_t i = 0U; i < pads && net != CP_BOARD_NONE && line == CP_BOARD_NONE; ++i) {
-        line = add_connectors(c, net, false) > 0U ? net : CP_BOARD_NONE;
+        line = has_connector(c, net) ? net : CP_BOARD_NONE;
         net = next_line(c, part, &at);
     }
     bool named = (bool)(cp_rc_protection_name(c, part)
@@ -170,18 +213,20 @@ static void check_protection(CpRcCircuit *c, uint32_t part)
     cp_rc_match_prove(c, CP_RC_PROOF_NAME, named);
     cp_rc_match_prove(c, CP_RC_PROOF_RETURN, (bool)(ground != CP_BOARD_NONE));
     cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(line != CP_BOARD_NONE));
+    if (ground != CP_BOARD_NONE) {
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_GROUND_PAD, cp_rc_item_pad(ground));
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE, cp_rc_item_net(cp_rc_pad_of(c, ground)->net));
+    }
+    const uint32_t lines = prove_lines(c, part);
     if (!cp_rc_match_certain(c, CP_RC_LIST_PROTECTION)) {
         return;
     }
-    at = 0U;
-    net = next_line(c, part, &at);
-    for (uint32_t i = 0U; i < pads && net != CP_BOARD_NONE; ++i) {
-        propose_line(c, part, net);
-        net = next_line(c, part, &at);
+    for (uint32_t i = 0U; i < lines; ++i) {
+        propose_line(c, i);
     }
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(ground));
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_pad_of(c, ground)->net));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_GROUND_PAD);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE);
     cp_rc_draft_propose(c, CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
                         "The ground pad of the protection part is close to its via.");
 }
@@ -270,10 +315,27 @@ static bool find_choke_sides(const CpRcCircuit *c, uint32_t part, ChokeNets *n)
     return (bool)(found == 1U);
 }
 
+/* Record the pads of the two sides. The number of the slot is the place of the pad. */
+static void prove_choke(CpRcCircuit *c, uint32_t part, const ChokeNets *n)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t at = 0U; at < fp->pad_count; ++at) {
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + at)->net;
+        bool first = (bool)(net == n->nets[0] || net == n->nets[n->other]);
+        bool any = first;
+        for (size_t i = 0U; i < (size_t)CHOKE_NETS && !any; ++i) {
+            any = (bool)(net == n->nets[i]);
+        }
+        if (any) {
+            cp_rc_prove_object(c, (first ? (uint32_t)CP_RC_SLOT_PAD : (uint32_t)CP_RC_SLOT_SERVED) + at,
+                               cp_rc_item_pad(fp->first_pad + at));
+        }
+    }
+}
+
 static void check_choke(CpRcCircuit *c, uint32_t part)
 {
     ChokeNets n = {{CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U, 0U};
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     CpRcItem item = cp_rc_item_part(part);
     if (!cp_rc_match_begin(c, CP_RECOG_PROTECTION, part, CP_BOARD_NONE)) {
         return;
@@ -286,22 +348,18 @@ static void check_choke(CpRcCircuit *c, uint32_t part)
     }
     cp_rc_match_prove(c, CP_RC_PROOF_NAME, true); /* The class of the part comes from its name. */
     cp_rc_match_prove(c, CP_RC_PROOF_SIDES, sides);
+    if (sides) {
+        prove_choke(c, part, &n);
+    }
     if (!cp_rc_match_certain(c, CP_RC_LIST_CHOKE)) {
         return;
     }
     cp_rc_match_fact(c, "$1 and $2 are on one side.", cp_rc_item_net(n.nets[0]),
                      cp_rc_item_net(n.nets[n.other]), item);
     cp_rc_draft_begin(c);
-    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        uint32_t net = cp_rc_pad_of(c, pad)->net;
-        bool first = (bool)(net == n.nets[0] || net == n.nets[n.other]);
-        bool any = first;
-        for (size_t i = 0U; i < (size_t)CHOKE_NETS && !any; ++i) {
-            any = (bool)(net == n.nets[i]);
-        }
-        if (any) {
-            cp_rc_draft_add(c, first ? CP_OBL_ROLE_SUBJECT : CP_OBL_ROLE_SERVES, cp_rc_item_pad(pad));
-        }
+    for (uint32_t at = 0U; at < cp_rc_part_of(c, part)->pad_count; ++at) {
+        cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_PAD + at);
+        cp_rc_draft_proven(c, CP_OBL_ROLE_SERVES, (uint32_t)CP_RC_SLOT_SERVED + at);
     }
     cp_rc_draft_propose(c, CP_OBL_PROTECTION_FILTER_COUPLING,
                         "No copper beneath the choke couples its two sides.");
@@ -477,11 +535,15 @@ static bool find_mains(const CpRcCircuit *c, Barrier *b)
     return (bool)((named || certain) && mains >= 2U && others > 0U);
 }
 
-/* True for a net with a transistor or an IC, which can switch a coil. */
+/* True for a net with a transistor or an IC, which can switch a coil. The rules do not examine a
+ * net with many pads, so it can have one. */
 static bool has_driver(const CpRcCircuit *c, uint32_t net)
 {
     uint32_t pads = cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL ? cp_rc_net_pads(c, net) : 0U;
-    for (uint32_t i = 0U; i < pads && pads <= (uint32_t)COIL_NET_PADS; ++i) {
+    if (pads > (uint32_t)COIL_NET_PADS) {
+        return true;
+    }
+    for (uint32_t i = 0U; i < pads; ++i) {
         CpRcPartClass type = cp_rc_class_of(c, cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint);
         if (type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_IC) {
             return true;
@@ -1158,6 +1220,13 @@ typedef struct {
     bool too_many;
 } Circuits;
 
+/* The circuits of the two sides, and the barrier between each two of them. */
+typedef struct {
+    Circuits sides;
+    Crossing x[SIDE_CIRCUITS * SIDE_CIRCUITS];
+    size_t count;
+} Barriers;
+
 /* Find the circuits on each side of the barrier: the net that names the side, and
  * each other ground net that no part connects to it. */
 static void find_circuits(const CpRcCircuit *c, uint32_t *parent, const Barrier *b, Circuits *sides)
@@ -1189,8 +1258,8 @@ static void find_circuits(const CpRcCircuit *c, uint32_t *parent, const Barrier 
     }
 }
 
-/* Propose the obligations between two circuits. */
-static void propose_barrier(CpRcCircuit *c, const Barrier *b, const Crossing *x)
+/* Propose the obligations between two circuits. number is that of the barrier. */
+static void propose_barrier(CpRcCircuit *c, const Barrier *b, const Crossing *x, uint32_t number)
 {
     if (x->too_many) {
         cp_rc_match_missing(c, "More parts go across the barrier at $1 than one obligation can name.",
@@ -1198,11 +1267,8 @@ static void propose_barrier(CpRcCircuit *c, const Barrier *b, const Crossing *x)
         return;
     }
     cp_rc_draft_begin(c);
-    for (size_t i = 0U; i < x->count; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x->parts[i]));
-    }
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x->net[0]));
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x->net[1]));
+    cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_PART + number);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE + number);
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_CLEARANCE, "The two sides are far apart through air.");
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_CREEPAGE, "The two sides are far apart along the surface.");
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_BRIDGES, "No copper is between the two sides on any layer.");
@@ -1246,30 +1312,44 @@ static void joined_grounds(CpRcCircuit *c, const Barrier *b, const Crossing *x)
     }
 }
 
-static void propose_isolation(CpRcCircuit *c, const Barrier *b)
+/* Find the barrier between each two circuits, and record its parts and its two nets. */
+static void prove_isolation(CpRcCircuit *c, const Barrier *b, Barriers *all)
 {
-    Circuits sides;
-    Crossing x;
     /* A connector joins its nets, unless it has pins on both sides. */
     uint32_t *parent = separated(c, c->r->wide, b) ? c->r->wide : c->r->more;
-    find_circuits(c, parent, b, &sides);
-    if (sides.too_many) {
+    const Circuits *sides = &all->sides;
+    find_circuits(c, parent, b, &all->sides);
+    all->count = sides->count[0] * sides->count[1];
+    for (size_t i = 0U; i < all->count; ++i) {
+        const uint32_t nets[2] = {sides->nets[0][i / sides->count[1]],
+                                  sides->nets[1][i % sides->count[1]]};
+        Crossing *x = &all->x[i];
+        find_crossing(c, parent, nets, x);
+        for (size_t k = 0U; k < x->count; ++k) {
+            cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PART + (uint32_t)i, cp_rc_item_part(x->parts[k]));
+        }
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE + (uint32_t)i, cp_rc_item_net(x->net[0]));
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE + (uint32_t)i, cp_rc_item_net(x->net[1]));
+    }
+}
+
+static void propose_isolation(CpRcCircuit *c, const Barrier *b, const Barriers *all)
+{
+    const size_t circuits = all->sides.count[0] + all->sides.count[1];
+    if (all->sides.too_many) {
         cp_rc_match_missing(c, "$1 has more circuits on one side than its obligations name.",
                             cp_rc_item_part(b->part));
-    } else if (sides.count[0] + sides.count[1] > 2U) {
+    } else if (circuits > 2U) {
         cp_rc_match_missing(c, "$1 connects to more than two circuits. Each of its obligations names only two of them.",
                             cp_rc_item_part(b->part));
     }
-    for (size_t i = 0U; i < sides.count[0] * sides.count[1]; ++i) {
-        const uint32_t nets[2] = {sides.nets[0][i / sides.count[1]],
-                                  sides.nets[1][i % sides.count[1]]};
-        find_crossing(c, parent, nets, &x);
-        propose_barrier(c, b, &x);
+    for (size_t i = 0U; i < all->count; ++i) {
+        propose_barrier(c, b, &all->x[i], (uint32_t)i);
         if (b->rule == SIDES_COIL) {
-            other_contacts(c, b, &x);
+            other_contacts(c, b, &all->x[i]);
         }
-        if (sides.count[0] + sides.count[1] == 2U) {
-            joined_grounds(c, b, &x);
+        if (circuits == 2U) {
+            joined_grounds(c, b, &all->x[i]);
         }
     }
 }
@@ -1293,6 +1373,7 @@ static const char *side_fact(SideRule rule)
 static void check_isolation(CpRcCircuit *c, uint32_t part)
 {
     Barrier b;
+    Barriers all = {0};
     CpRcItem item = cp_rc_item_part(part);
     if (!find_barrier(c, part, &b)) {
         return;
@@ -1320,11 +1401,14 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
     cp_rc_match_prove(c, CP_RC_PROOF_NAME, (bool)(b.named || (b.rule == SIDES_ROWS && !b.unnamed && feeds_each(c, &b))));
     cp_rc_match_prove(c, CP_RC_PROOF_SIDES, clear);
     cp_rc_match_prove(c, CP_RC_PROOF_NET, apart);
+    if (apart) {
+        prove_isolation(c, &b, &all);
+    }
     if (!cp_rc_match_certain(c, CP_RC_LIST_ISOLATION)) {
         return;
     }
     cp_rc_match_fact(c, "No other part connects the two sides.", item, item, item);
-    propose_isolation(c, &b);
+    propose_isolation(c, &b, &all);
 }
 
 /* Join all nets of a connector. */

@@ -137,3 +137,95 @@ bool test_reorder(const char *source, unsigned order, char out[LINES_CAP])
     out[used] = '\0';
     return true;
 }
+
+static bool same_text(const CpBoardIndex *index, CpBoardText text, const char *other)
+{
+    return (bool)(strlen(other) == text.len && strncmp(index->text + text.start, other, text.len) == 0);
+}
+
+/* True if the proven object is this object of an obligation. */
+static bool is_object(const CpBoardIndex *index, const CpRecogObject *proven, const CpOblObject *object)
+{
+    if (proven->kind == CP_BOARD_KIND_NONE) {
+        return (bool)(object->kind == CP_OBL_OBJECT_NET
+                      && same_text(index, index->nets[proven->index].name, object->name));
+    }
+    const bool pin = (bool)(proven->kind == CP_BOARD_KIND_PAD);
+    const uint32_t part = pin ? index->pads[proven->index].footprint : proven->index;
+    return (bool)(object->kind == (pin ? CP_OBL_OBJECT_PIN : CP_OBL_OBJECT_PART)
+                  && same_text(index, index->footprints[part].source.uuid, object->uuid)
+                  && (!pin || same_text(index, index->pads[proven->index].number, object->pin)));
+}
+
+/* True if a resistor connects the two nets. */
+static bool has_resistor(const CpBoardIndex *index, const char *left, const char *right)
+{
+    for (uint32_t i = 0U; i < index->counts.footprints; ++i) {
+        const CpBoardFootprint *part = &index->footprints[i];
+        bool on[2] = {false, false};
+        for (uint32_t k = part->first_pad; k < part->first_pad + part->pad_count; ++k) {
+            const uint32_t net = index->pads[k].net;
+            on[0] = (bool)(on[0] || (net != CP_BOARD_NONE && same_text(index, index->nets[net].name, left)));
+            on[1] = (bool)(on[1] || (net != CP_BOARD_NONE && same_text(index, index->nets[net].name, right)));
+        }
+        if (on[0] && on[1] && part->reference.len > 0U && index->text[part->reference.start] == 'R') {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if the feedback net of this obligation reads a net with the current of the match, that is
+ * not one of its switch nets. */
+static bool reads_output(const CpRecognition *result, const CpRecogMatch *match, const CpBoardIndex *index,
+                         const CpOblSet *set, const CpObligation *item)
+{
+    const char *feedback = cp_obl_object(set, item, 0U)->name;
+    for (size_t i = 0U; i < match->number_count; ++i) {
+        const CpObligation *other = &set->items[result->numbers[match->first_number + i] - 1U];
+        const char *net = cp_obl_object(set, other, 0U)->name;
+        bool output = (bool)(other->rule == CP_OBL_CURRENT_COPPER_WIDTH);
+        for (size_t k = 1U; k < item->object_count && output; ++k) {
+            output = (bool)(strcmp(cp_obl_object(set, item, k)->name, net) != 0);
+        }
+        if (output && has_resistor(index, feedback, net)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char *find_unproven(const CpRecognition *result, const CpRecogMatch *match,
+                                 const CpBoardIndex *index, const CpOblSet *set)
+{
+    for (size_t i = 0U; i < match->number_count; ++i) {
+        const CpObligation *item = &set->items[result->numbers[match->first_number + i] - 1U];
+        for (size_t k = 0U; k < item->object_count; ++k) {
+            bool found = false;
+            for (size_t m = 0U; m < match->object_count && !found; ++m) {
+                found = is_object(index, &result->objects[match->first_object + m], cp_obl_object(set, item, k));
+            }
+            if (!found) {
+                return "an obligation has an object that is not proven";
+            }
+        }
+        if (item->rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE && !reads_output(result, match, index, set, item)) {
+            return "the feedback net does not read the output";
+        }
+    }
+    return NULL;
+}
+
+const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *index, const CpOblSet *set)
+{
+    const char *error = result->late > 0U ? "an object was recorded after the proof" : NULL;
+    for (size_t i = 0U; i < result->match_count && error == NULL; ++i) {
+        const CpRecogMatch *match = &result->matches[i];
+        if (match->possible) {
+            error = match->object_count > 0U ? "a possible match has proven objects" : NULL;
+        } else {
+            error = find_unproven(result, match, index, set);
+        }
+    }
+    return error;
+}

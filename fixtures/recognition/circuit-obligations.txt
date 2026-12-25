@@ -2471,6 +2471,47 @@ oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps
 oscillator.connector_distance | S:X1 V:CLK25
 critical.clock_edge_distance critical.layers return.plane_crossings | S:CLK25
 critical.spacing return.missing_ground_via return.ground_via_distance | S:CLK25 R:GND
+## step-down converter with an FB pin for the compensation
+switching.loop_length switching.loop_layers | S:C1.1 S:U1.8 S:U1.2 S:D1.1 S:D1.2 S:C1.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:INV A:SW A:L1
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+5V
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+## step-down converter with an FB pin for the compensation, with its other pin first
+switching.loop_length switching.loop_layers | S:C1.1 S:U1.8 S:U1.2 S:D1.1 S:D1.2 S:C1.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:INV A:SW A:L1
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+5V
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+## step-down converter whose output pin reads the output, not its FB pin
+switching.loop_length switching.loop_layers | S:C1.1 S:U1.1 S:U1.7 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+5V
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## step-down converter with two feedback pins that fit equally
+switching.loop_length switching.loop_layers | S:C1.1 S:U1.8 S:U1.2 S:D1.1 S:D1.2 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+5V
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
 ## a switched supply with a capacitor and an IC with a pin SW is not a half bridge
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND

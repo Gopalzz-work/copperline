@@ -395,6 +395,18 @@ static bool second_line_first(const CpRcCircuit *c, const Chain *chain)
     return second;
 }
 
+/* Record the nets of the pair and their return net. */
+static void prove_pair(CpRcCircuit *c, const Chain *chain)
+{
+    uint32_t nets[CHAIN_CAP * 2];
+    for (size_t i = 0U; i < chain->count * 2U; ++i) {
+        nets[i] = chain->nets[i / 2U][i % 2U];
+        cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_LINE + (uint32_t)i, cp_rc_item_net(nets[i]));
+    }
+    cp_rc_prove_object(c, (uint32_t)CP_RC_SLOT_PLANE,
+                       cp_rc_item_net(cp_rc_return_net(c, nets, chain->count * 2U)));
+}
+
 /* Name the nets of the pair. With parts in series, a net has the rank of its
  * line if the rule compares the two lines. */
 static void add_pair(CpRcCircuit *c, const Chain *chain, bool ranks)
@@ -403,7 +415,7 @@ static void add_pair(CpRcCircuit *c, const Chain *chain, bool ranks)
     cp_rc_draft_begin(c);
     for (size_t i = 0U; i < chain->count * 2U; ++i) {
         bool first = (bool)(on_second_line(chain, i / 2U, i % 2U) == second_first);
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(chain->nets[i / 2U][i % 2U]));
+        cp_rc_draft_proven(c, CP_OBL_ROLE_SUBJECT, (uint32_t)CP_RC_SLOT_LINE + (uint32_t)i);
         if (ranks && chain->count > 1U) {
             cp_rc_draft_rank(c, first ? 1U : 2U);
         }
@@ -412,11 +424,6 @@ static void add_pair(CpRcCircuit *c, const Chain *chain, bool ranks)
 
 static void propose_pair(CpRcCircuit *c, const Chain *chain)
 {
-    uint32_t nets[CHAIN_CAP * 2];
-    for (size_t i = 0U; i < chain->count * 2U; ++i) {
-        nets[i] = chain->nets[i / 2U][i % 2U];
-    }
-    CpRcItem ground = cp_rc_item_net(cp_rc_return_net(c, nets, chain->count * 2U));
     if (chain->unclear) {
         cp_rc_match_missing(c, "The names do not show which nets after the choke belong to $1, so nothing compares the two lines.",
                             cp_rc_item_net(chain->nets[0][0]));
@@ -428,12 +435,12 @@ static void propose_pair(CpRcCircuit *c, const Chain *chain)
         cp_rc_draft_propose(c, CP_OBL_PAIR_UNPAIRED_VIAS, "The vias of the pair are in pairs.");
         cp_rc_draft_propose(c, CP_OBL_MATCHING_PAIR_SKEW, "The two nets of the pair have equal lengths.");
         cp_rc_draft_propose(c, CP_OBL_IMPEDANCE_DIFFERENTIAL, "The pair has the correct differential impedance.");
-        cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, ground);
+        cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE);
         cp_rc_draft_propose(c, CP_OBL_PAIR_SPACING, "The pair is away from other signals.");
     }
     add_pair(c, chain, false);
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The pair does not cross a split of its plane.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, ground);
+    cp_rc_draft_proven(c, CP_OBL_ROLE_REFERENCE, (uint32_t)CP_RC_SLOT_PLANE);
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the pair has a ground via.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                         "Each ground via is close to the layer change of the pair.");
@@ -482,6 +489,7 @@ static bool write_pair(CpRcCircuit *c, const Chain *chain)
     cp_rc_match_prove(c, CP_RC_PROOF_NAME, chain->interface);
     cp_rc_match_prove(c, CP_RC_PROOF_ENDS, two_ends);
     cp_rc_match_prove(c, CP_RC_PROOF_NET, (bool)!chain->too_long);
+    prove_pair(c, chain);
     if (cp_rc_match_certain(c, CP_RC_LIST_PAIR)) {
         propose_pair(c, chain);
     }

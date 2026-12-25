@@ -13,7 +13,9 @@
  * its table, thus a rule that always says "possible" also fails. The power path circuits
  * must have no certain match. Some boards have more capacitors at each supply, to three
  * ground nets, and a second run with the obligations of the first one. Each obligation of a
- * capacitor must then name the capacitor between the supply pin and a ground of its IC.
+ * capacitor must then name the capacitor between the supply pin and a ground of its IC. Each
+ * object of each obligation must be a proven object of its match, and a feedback net must have a
+ * resistor to the output of its converter.
  *
  * The ordinary run has each circuit in each package that can have it: complete, with two
  * random sets of capacitors and net names, with more capacitors before and after a move, and
@@ -25,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "recognise_board.h"
+#include "recognise_list.h"
 #include "../src/layout_obligation.h"
 #include "../src/recognise.h"
 
@@ -174,6 +177,11 @@ typedef struct {
     "U1|SOT-23|SYNCDOWN\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n.4|BST|passive|BST\n.5|VIN|power_in|HV\n" \
     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|100k\n.1||passive|+3V3\n.2||passive|FB\n" \
     "C3|C|100n\n.1||passive|BST\n.2||passive|SW\n"
+/* The same IC with an amplifier: "FB" is its output, and "INV" reads the output. */
+#define COMPENSATED \
+    "U1|SOT-23|SYNCDOWN\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|passive|CMP\n.4|INV|input|INV\n.5|VIN|power_in|HV\n" \
+    "R1|R|10k\n.1||passive|INV\n.2||passive|GND\nR2|R|100k\n.1||passive|+3V3\n.2||passive|INV\n" \
+    "R4|R|10k\n.1||passive|CMP\n.2||passive|RC\nC3|C|4n7\n.1||passive|RC\n.2||passive|INV\n"
 #define SYNC_UP \
     "U1|SOT-23|SYNCUP\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n.4|VIN|power_in|+3V3\n.5|VOUT|power_out|HV\n" \
     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|100k\n.1||passive|HV\n.2||passive|FB\n"
@@ -296,6 +304,8 @@ static const Pattern patterns[] = {
      "C1.1 U1.5 U1.2 C1.2", KIND_SWITCH},
     {"synchronous step-down converter with a diode", {{"GND", "SW"}, {"DET", "AUX"}}, SYNC_DOWN SUPPLY OUTPUT PROTECT,
      "C1.1 U1.5 U1.1 0C 0A C1.2", KIND_SWITCH},
+    {"synchronous step-down converter with a compensation pin", {{"GND", "DET"}, {"DET", "AUX"}},
+     COMPENSATED SUPPLY OUTPUT PROTECT, "C1.1 U1.5 U1.2 C1.2", KIND_SWITCH},
     {"synchronous step-up converter", {{"GND", "DET"}, {"DET", "AUX"}}, SYNC_UP SUPPLY OUTPUT PROTECT,
      "C1.1 U1.5 U1.2 C1.2", KIND_SWITCH},
     {"synchronous step-up converter with a diode", {{"SW", "HV"}, {"DET", "AUX"}}, SYNC_UP SUPPLY OUTPUT PROTECT,
@@ -993,6 +1003,10 @@ static void check_decoupling(const Circuit *circuit, const CpRecogMatch *match)
 static void check_matches(const Circuit *circuit, bool path)
 {
     char net[TEXT];
+    const char *unproven = test_find_unproven(&result, &board.index, &set);
+    if (unproven != NULL) {
+        fail(circuit, unproven, "");
+    }
     loops.count = 0U;
     for (size_t i = 0U; i < result.match_count; ++i) {
         const CpRecogMatch *match = &result.matches[i];

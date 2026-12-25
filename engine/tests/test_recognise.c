@@ -15,6 +15,7 @@
 #include "../src/board_workspace.h"
 #include "../src/layout_obligation_file.h"
 #include "../src/recognise.h"
+#include "../src/recognise_circuit.h"
 #include "../src/recognise_name.h"
 
 enum {
@@ -89,6 +90,13 @@ static void check_evidence(const char *label)
         check(item->object_count > 0U && item->statement[0] != '\0' && item->match[0] != '\0',
               label, "an obligation is empty");
     }
+}
+
+/* Each object of each obligation is a proven object of its match. */
+static void check_proven(const char *label, const CpBoardIndex *index)
+{
+    const char *text = test_find_unproven(&result, index, &set);
+    check(text == NULL, label, text == NULL ? "" : text);
 }
 
 /* ---- Objects of the obligations ---------------------------------------- */
@@ -246,6 +254,7 @@ static void check_case(const RecogniseCase *item)
     check(strcmp(found, item->expected) == 0, item->name, found);
     check(result.examined.unnamed == 0U, item->name, "an obligation has no usable objects");
     check_evidence(item->name);
+    check_proven(item->name, &board.index);
     for (unsigned i = 0U; i < recognise_objects_count; ++i) {
         if (strcmp(recognise_objects[i].name, item->name) == 0) {
             check_objects(item->name, recognise_objects[i].rule, recognise_objects[i].objects);
@@ -662,23 +671,28 @@ typedef struct {
     size_t matches;
     unsigned growth; /* The largest correct growth of the work for two times the size, in percent. */
     uint64_t limit;  /* The largest correct number of steps at the full size. */
+    unsigned runs;   /* 0 without a set. The last run then has the obligations of the ones before. */
 } Growth;
 
 /* The number of steps does not depend on the computer or on other processes. With two times
  * the size, proportional work has two times the steps, quadratic work four times and cubic
- * work eight times. Three boards have work that is a product of two numbers: the supply pins
- * and the capacitors of a net, the gates and the resistors of a net, and the nets and the pads
- * of a transistor. Their limits permit this work, but not one more factor. */
+ * work eight times. Some boards have work that is a product of two numbers: the supply pins and
+ * the pads of a net or the obligations of an earlier run, the gates and the resistors of a net,
+ * and the nets and the pads of a transistor. Their limits permit this work, but not one more
+ * factor. */
 static void test_growth(void)
 {
     static const Growth items[] = {
-        {"large board", make_ground_net, 100U, 300U, 350U, 12000000U},
-        {"parallel resistors", make_parallel_resistors, 1000U, 0U, 420U, 20000000U},
-        {"many pads on one net", make_pads_on_one_net, 10000U, 200U, 250U, 34000000U},
-        {"many pins with a return or mains name", make_return_pins, 6000U, 1U, 250U, 2500000U},
-        {"many supply pins with a capacitor", make_supply_pins, 10000U, 1U, 250U, 1500000U},
-        {"many transistors with many pads", make_transistors, 200U, 0U, 250U, 5000000U},
-        {"a transistor with many nets", make_sources, 1000U, 0U, 420U, 28000000U}
+        {"large board", make_ground_net, 100U, 300U, 350U, 12000000U, 0U},
+        {"parallel resistors", make_parallel_resistors, 1000U, 0U, 420U, 20000000U, 0U},
+        {"many pads on one net", make_pads_on_one_net, 10000U, 200U, 250U, 55000000U, 0U},
+        {"many pins with a return or mains name", make_return_pins, 6000U, 1U, 250U, 2500000U, 0U},
+        {"many supply pins with a capacitor", make_supply_pins, 10000U, 1U, 250U, 1500000U, 0U},
+        {"many transistors with many pads", make_transistors, 200U, 0U, 250U, 18000000U, 0U},
+        {"a transistor with many nets", make_sources, 1000U, 0U, 420U, 28000000U, 0U},
+        {"large board with a set", make_ground_net, 20U, 60U, 350U, 1000000U, 1U},
+        {"many supply pins with a set", make_supply_pins, 2000U, 1U, 420U, 20000000U, 1U},
+        {"many supply pins with the set of the first run", make_supply_pins, 2000U, 1U, 420U, 18000000U, 2U}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         uint64_t steps[2] = {0U, 0U};
@@ -686,8 +700,11 @@ static void test_growth(void)
         for (unsigned pass = 0U; pass < 2U; ++pass) {
             large_used = 0U;
             items[i].make(pass == 0U ? items[i].size / 2U : items[i].size);
-            good = (bool)(good && test_board_make(&board, large)
-                          && cp_recognise(&again, &board.index, NULL, &error));
+            good = (bool)(good && test_board_make(&board, large));
+            cp_obl_init(&set);
+            for (unsigned run_of = 0U; run_of < (items[i].runs == 0U ? 1U : items[i].runs); ++run_of) {
+                good = (bool)(good && cp_recognise(&again, &board.index, items[i].runs == 0U ? NULL : &set, &error));
+            }
             steps[pass] = again.steps;
         }
         check(good && again.match_count == items[i].matches, items[i].label, "the matches are wrong");
@@ -697,6 +714,7 @@ static void test_growth(void)
               "the work grows too fast");
         check(steps[1] <= items[i].limit, items[i].label, "the work is more than the limit");
     }
+    cp_obl_init(&set);
 }
 
 /* The facts of a match are the same with and without a set for the obligations. */
@@ -1061,7 +1079,11 @@ static void test_sentences(void)
          "The name of U1.6 does not say that it is a switch pin.", ""},
         {"a P-channel switch for a load with a diode and a filter is not a certain converter",
          "The names do not show that the IC of a converter drives Q1, so Q1 can switch a load.", ""},
-        {"relay with two contact sets", "LINE is also at the contacts.", "LOAD_L is also at the contacts."}
+        {"relay with two contact sets", "LINE is also at the contacts.", "LOAD_L is also at the contacts."},
+        {"step-down converter whose output pin reads the output, not its FB pin",
+         "No feedback pin of U1 reads the output of this converter.", ""},
+        {"step-down converter with two feedback pins that fit equally",
+         "Two feedback pins of U1 read the output, and nothing shows which one is correct.", ""}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         check(run(find_case(items[i][0])->board, NULL) && a_match_says(items[i][1])
@@ -1322,6 +1344,91 @@ static void test_crowded(void)
     check(test_board_make(&board, large) && cp_recognise(&result, &board.index, NULL, &error)
               && a_match_says("U1 has more circuits on one side"), "isolator with five circuits",
           "the sentence is missing");
+}
+
+/* The rules examine 256 pads of the net of a gate or a transistor. With more pads the match is only
+ * possible, and it says so. */
+static void test_crowded_net(void)
+{
+    static const char source[] =
+        "U1|QFN|LTC0038\n.1|VIN|power_in|+48V\n.2|VS|passive|SW\n.3|TG|output|TG\n.4|BG|output|BG\n"
+        ".5|PGND|power_in|GND\n.6|VFB|input|FB\n.91|BST|passive|BOOT\n"
+        "Q1|PowerPAK_SO-8|N\n.1|S|passive|SW\n.4|G|input|GX\n.5|D|passive|+48V\n"
+        "Q2|PowerPAK_SO-8|N\n.1|S|passive|GND\n.4|G|input|BG\n.5|D|passive|SW\n"
+        "R1|R|2R2\n.1||passive|TG\n.2||passive|GX\nL1|L|10u\n.1||passive|SW\n.2||passive|+12V\n"
+        "R2|R|100k\n.1||passive|+12V\n.2||passive|FB\nR3|R|10k\n.1||passive|FB\n.2||passive|GND\n"
+        "C1|C|10u\n.1||passive|+48V\n.2||passive|GND\nC2|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+        "C3|C|100n\n.1||passive|BOOT\n.2||passive|SW\n";
+    static const char *const text = " has more than 256 pads, and the rules did not examine all of them.";
+    for (unsigned more = 0U; more < 2U; ++more) {
+        const char *label = more == 1U ? "nets with more than 256 pads" : "nets with fewer than 256 pads";
+        size_t limited = 0U;
+        size_t certain = 0U;
+        large_used = 0U;
+        ADD_LARGE("%s", source);
+        for (unsigned i = 100U; i < (more == 1U ? 400U : 300U); ++i) {
+            ADD_LARGE("R%u|R|100k\n.1||passive|GX\n.2||passive|SW\n", i);
+        }
+        cp_obl_init(&set);
+        check(run(large, &set) && has_kind(CP_RECOG_CONVERTER) && has_kind(CP_RECOG_GATE_DRIVER), label,
+              "a match is missing");
+        for (size_t i = 0U; i < result.match_count; ++i) {
+            certain += !result.matches[i].possible && result.matches[i].kind != CP_RECOG_DECOUPLING ? 1U : 0U;
+            limited += strstr(result.matches[i].missing, text) != NULL ? 1U : 0U;
+        }
+        check(limited == (more == 1U ? 3U : 0U) && certain == (more == 1U ? 0U : 3U), label,
+              "the matches or their sentences are wrong");
+        check_proven(label, &board.index);
+    }
+    large_used = 0U;
+    cp_obl_init(&set);
+}
+
+/* The same for the pads of a transistor. */
+static void test_crowded_part(void)
+{
+    static const char *const text = "Q1 has more pads or gates than the rules examine.";
+    for (unsigned more = 0U; more < 2U; ++more) {
+        large_used = 0U;
+        ADD_LARGE("U1|QFN|LTC0038\n.1|VIN|power_in|+48V\n.2|SW|passive|SW\n.3|TG|output|TG\n.4|BG|output|BG\n"
+                  ".5|PGND|power_in|GND\n.6|VFB|input|FB\n.91|BST|passive|BOOT\n"
+                  "Q2|PowerPAK_SO-8|N\n.1|S|passive|GND\n.4|G|input|BG\n.5|D|passive|SW\n"
+                  "L1|L|10u\n.1||passive|SW\n.2||passive|+12V\n");
+        ADD_LARGE("C1|C|10u\n.1||passive|+48V\n.2||passive|GND\nC2|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+                  "C3|C|100n\n.1||passive|BOOT\n.2||passive|SW\nQ1|MODULE|N\n.1|S|passive|SW\n.4|G|input|TG\n");
+        for (unsigned i = 5U; i < (more == 1U ? 305U : 205U); ++i) {
+            ADD_LARGE(".%u|D|passive|+48V\n", i);
+        }
+        cp_obl_init(&set);
+        check(run(large, &set) && result.match_count > 0U && result.matches[0].kind == CP_RECOG_CONVERTER
+                  && result.matches[0].possible == (bool)(more == 1U) && a_match_says(text) == (bool)(more == 1U),
+              "a transistor with many pads", result.match_count > 0U ? result.matches[0].missing : "no match");
+    }
+    large_used = 0U;
+    cp_obl_init(&set);
+}
+
+/* No object follows the proof, and a full list of objects is an error. */
+static void test_objects(void)
+{
+    CpRcCircuit c = {0};
+    check(run(find_case("buck converter")->board, NULL), "objects", error.message);
+    c.r = &result;
+    c.board = &board.index;
+    c.error = &error;
+    result.object_count = 0U;
+    check(cp_rc_match_begin(&c, CP_RECOG_RESET, CP_BOARD_NONE, 0U), "objects", error.message);
+    cp_rc_prove_object(&c, (uint32_t)CP_RC_SLOT_LINE, cp_rc_item_net(0U));
+    cp_rc_match_prove(&c, UINT32_MAX, true);
+    check(cp_rc_match_certain(&c, CP_RC_LIST_RESET) && result.object_count == 1U && result.late == 0U, "objects",
+          "the object is not recorded");
+    cp_rc_prove_object(&c, (uint32_t)CP_RC_SLOT_LINE, cp_rc_item_net(1U));
+    check(result.object_count == 1U && result.late == 1U
+              && test_find_unproven(&result, &board.index, &set) != NULL, "objects", "an object follows the proof");
+    check(cp_rc_match_begin(&c, CP_RECOG_RESET, CP_BOARD_NONE, 0U), "objects", error.message);
+    result.object_count = (size_t)CP_RECOG_MAX_OBJECTS;
+    cp_rc_prove_object(&c, (uint32_t)CP_RC_SLOT_LINE, cp_rc_item_net(0U));
+    check(c.failed && strstr(error.message, "more objects") != NULL, "objects", "a full list is not an error");
 }
 
 /* A capacitor that is not fitted is no evidence and gets no obligation. */
@@ -1797,6 +1904,7 @@ static void check_board(const char *directory, const char *name)
     }
     printf("%s: %zu matches, %zu false, %zu missed\n", name, result.match_count, wrong, missed);
     check_evidence(name);
+    check_proven(name, &saved);
     keep_texts();
     check_repeat(name, &saved, (size_t)RUNS);
     check(changed_texts() == 0U, name, "a later run changed a text");
@@ -2026,6 +2134,9 @@ int main(int argc, char **argv)
     test_voltage_names();
     test_changed_pads();
     test_crowded();
+    test_crowded_net();
+    test_crowded_part();
+    test_objects();
     test_not_fitted();
     test_identity();
     test_copper_identity(argv[1]);

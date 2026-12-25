@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "../src/layout_obligation.h"
+#include "../src/recognise.h"
 
 enum {
     LINES_CAP = 65536,
@@ -26,5 +27,10 @@ bool test_same_lines(const char *left, const char *right);
 /* Write the board with its parts in another order: 0 the last part first, 1 the
  * second half first, 2 each second part first. */
 bool test_reorder(const char *source, unsigned order, char out[LINES_CAP]);
+
+/* Look at all obligations of this result. Each object of a certain match must be one of its proven
+ * objects, a possible match has none, and the feedback net of a converter must have a resistor
+ * to its output or to its supply. Return NULL, or the text of the first error. */
+const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *index, const CpOblSet *set);
 
 #endif
