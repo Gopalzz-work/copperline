@@ -402,18 +402,36 @@ for src in "${sources[@]}"; do
     echo "missing production source: $src" | tee -a "$log" >&2
     exit 1
   fi
-  name="$(printf '%s' "$src" | sed 's#[^A-Za-z0-9_.-]#_#g')"
-  file_log="$out/clang-tidy-${name}.log"
+done
+log_of() {
+  local name="${1//[^A-Za-z0-9_.-]/_}"
+  printf '%s/clang-tidy-%s.log' "$out" "$name"
+}
+# One clang-tidy for each processor. One after the other, the job needed 981
+# seconds (run 51660951512). The exit status is in a file, and a source without
+# this file fails below.
+tidy_one() {
+  local src="$1" file_log rc=0
+  file_log="$(log_of "$src")"
   {
     echo "file=${src}"
     echo "revision=${revision}"
     echo "command=clang-tidy -p ${build} --config-file=.clang-tidy --header-filter=/generated/ ${src}"
   } > "$file_log"
-  set +e
   clang-tidy -p "$build" --config-file=.clang-tidy \
-    --header-filter='/generated/' "$src" >> "$file_log" 2>&1
-  rc=$?
-  set -e
+    --header-filter='/generated/' "$src" >> "$file_log" 2>&1 || rc=$?
+  echo "$rc" > "${file_log%.log}.exit"
+}
+export out revision build
+export -f log_of tidy_one
+printf '%s\0' "${sources[@]}" |
+  xargs -0 -n 1 -P "$(getconf _NPROCESSORS_ONLN)" bash -c 'tidy_one "$1"' tidy
+for src in "${sources[@]}"; do
+  file_log="$(log_of "$src")"
+  if ! read -r rc < "${file_log%.log}.exit"; then
+    echo "clang-tidy did not end for ${src}" | tee -a "$log" >&2
+    exit 1
+  fi
   findings="$(grep -cE '(^|: )(warning|error):' "$file_log" || true)"
   printf 'clang-tidy %s: exit=%s findings=%s log=%s\n' \
     "$src" "$rc" "$findings" "$file_log" | tee -a "$log"

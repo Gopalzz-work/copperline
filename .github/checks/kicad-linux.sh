@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=packages.sh
+source "$(dirname "${BASH_SOURCE[0]}")/packages.sh"
 # Install the exact tested KiCad 10.0.9 CLI and official libraries on Ubuntu 24.04.
 # Prefer Launchpad; if its file store no longer keeps 10.0.9, use the same
 # checksum-pinned mirror. The installed command is verified below.
@@ -30,21 +32,11 @@ files=()
 for entry in "${packages[@]}"; do
   IFS='|' read -r file asset sha <<< "$entry"
   out="$work/$file"
-  if [[ ! -f "$out" ]] || ! echo "$sha  $out" | sha256sum -c --status; then
-    curl -fL --retry 3 --retry-delay 5 -o "$out" "$launchpad/$file" ||
-      curl -fL --retry 3 --retry-delay 5 -o "$out" "$mirror/$asset"
-    echo "$sha  $out" | sha256sum -c -
-  fi
+  cp_fetch "$out" "$sha" "$launchpad/$file" "$mirror/$asset"
   files+=("$out")
 done
 
-if [[ "$(id -u)" = 0 ]]; then
-  sudo_cmd=()
-else
-  sudo_cmd=(sudo)
-fi
-"${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update
-"${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${files[@]}"
+cp_install --no-recommends "${files[@]}"
 
 if ! plain="$(kicad-cli version --format plain)"; then
   echo 'kicad-cli version --format plain failed' >&2

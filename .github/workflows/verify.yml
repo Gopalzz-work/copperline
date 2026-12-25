@@ -40,8 +40,7 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libjq-dev ninja-build jq openssh-client
+          bash .github/checks/packages.sh libjq-dev ninja-build jq openssh-client
       - if: runner.os == 'macOS'
         run: |
           brew install jq ninja
@@ -311,8 +310,7 @@ jobs:
       - name: Install Ninja
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            sudo apt-get update
-            sudo apt-get install -y ninja-build openssh-client
+            bash .github/checks/packages.sh ninja-build openssh-client
           else
             brew install ninja
           fi
@@ -345,11 +343,16 @@ jobs:
         with:
           bun-version: 1.4.5
       - *trial
+      # These two tests do not use the build mode, so the shortest job runs them.
       - name: Test revision guard failure proofs
+        if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-test.ps1
       - name: Test PowerShell Actions wrapper exit propagation
+        if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-wrapper-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
+        # Run 51660951512 needed 22 seconds.
+        timeout-minutes: 8
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $env:MSYSTEM = 'UCRT64'
@@ -425,8 +428,7 @@ jobs:
       - name: Prepare hosted tools
         run: |
           mkdir evidence
-          sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev openssh-client
+          bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.9 for production verification
@@ -442,23 +444,26 @@ jobs:
       - name: Test revision guard failure proofs
         if: matrix.check == 'verify'
         run: bash .github/checks/revision-guard-test.sh
+      - name: Test the limits for slow package mirrors
+        if: matrix.check == 'verify'
+        run: bash .github/checks/packages-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
-          sudo apt-get install -y clang-tidy cppcheck ngspice
+          bash .github/checks/packages.sh clang-tidy cppcheck ngspice
           clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
             -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
           cppcheck --std=c11 --enable=warning,performance,portability \
             --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
             .github/checks/native-time.c
-          bash .github/checks/verify.sh
+          bash .github/checks/verify.sh local
       - if: matrix.check == 'coverage'
         run: |
-          sudo apt-get install -y llvm
+          bash .github/checks/packages.sh llvm
           bash .github/checks/coverage.sh
       - if: matrix.check == 'fuzz'
         run: |
-          sudo apt-get install -y afl++
+          bash .github/checks/packages.sh afl++
           bash .github/checks/fuzz.sh
       - name: Check out the prototype baseline
         if: matrix.check == 'performance'
@@ -512,8 +517,7 @@ jobs:
           repo=https://build.openmodelica.org/apt
           echo "deb [arch=amd64 signed-by=$key] $repo noble stable" |
             sudo tee /etc/apt/sources.list.d/openmodelica.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends omc ngspice
+          bash .github/checks/packages.sh --update --no-recommends omc ngspice
       - name: Complete schematic workflow with two KiCad releases
         if: matrix.check == 'engine-handoff'
         run: |
@@ -528,7 +532,7 @@ jobs:
           bash .github/checks/engine-simulate-system.sh --require-offline
       - if: matrix.check == 'engine-static'
         run: |
-          sudo apt-get install -y clang-tidy cppcheck
+          bash .github/checks/packages.sh clang-tidy cppcheck
           bash .github/checks/engine-static.sh
       - if: matrix.check == 'engine-sanitize'
         run: bash .github/checks/engine-sanitize.sh
@@ -539,11 +543,11 @@ jobs:
           bash .github/checks/engine-tsan.sh --force
       - if: matrix.check == 'engine-coverage'
         run: |
-          sudo apt-get install -y llvm
+          bash .github/checks/packages.sh llvm
           bash .github/checks/engine-coverage.sh
       - if: matrix.check == 'engine-fuzz'
         run: |
-          sudo apt-get install -y afl++
+          bash .github/checks/packages.sh afl++
           bash .github/checks/engine-fuzz-test.sh
           bash .github/checks/engine-fuzz.sh
       - if: matrix.check == 'engine-qualify'
@@ -562,7 +566,9 @@ jobs:
 
   production:
     runs-on: ubuntu-24.04
-    # Phase 1 needs up to 14 minutes. With the parts, the job needed 21 minutes.
+    # The job needed 29 minutes with the local verifier and two runs of the tests of
+    # the parts (run 51660951512). The job "engineering (verify)" now has the local
+    # verifier, and the tests of the parts run one time.
     timeout-minutes: 40
     env:
       CC: gcc
@@ -577,10 +583,9 @@ jobs:
         run: bash .github/checks/kicad-linux.sh
       - name: Prepare production build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev ngspice openssh-client
+          bash .github/checks/packages.sh ninja-build jq libjq-dev ngspice openssh-client
       - name: Build, install and verify the production inspection CLI
-        run: bash .github/checks/verify.sh
+        run: bash .github/checks/verify.sh production
       - name: Run the hosted scripts of engine/parts
         timeout-minutes: 15
         run: bash .github/checks/parts.sh hosted build/verify/copperline
@@ -597,12 +602,6 @@ jobs:
         with:
           name: production-evidence
           path: |
-            evidence/local.json
-            evidence/local-other.json
-            evidence/local-real-kicad.json
-            evidence/local-real-schematic.json
-            evidence/local.err
-            evidence/local-diagnostics.log
             evidence/production/
             evidence/parts/
           if-no-files-found: error
@@ -621,8 +620,7 @@ jobs:
           persist-credentials: false
       - name: Install Ninja
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
+          bash .github/checks/packages.sh ninja-build
       - name: Install the pinned packages without package scripts
         run: npm ci --ignore-scripts --prefix adapters/tscircuit
       - name: Test the optional tscircuit adapter in isolation

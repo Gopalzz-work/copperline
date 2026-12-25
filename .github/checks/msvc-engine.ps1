@@ -53,8 +53,13 @@ Invoke-Logged "configure" {
 }
 # One run shows the errors of all files. An error still fails the step.
 Invoke-Logged "build" { cmake --build $build -- -k 0 }
+# The runner has four processors. Three tests at a time leave one for the virus
+# scanner and the programs that a test starts. One after the other, the tests needed
+# 1307 seconds (run 51660951512). With three
+# at a time, they needed 686 seconds, and the slowest one, unit_cmake_config, 157 of
+# its 360 seconds (run 51683569045).
 Invoke-Logged "ctest" {
-  ctest --test-dir $build --no-tests=error --output-on-failure --output-junit $junitPath
+  ctest --test-dir $build --parallel 3 --no-tests=error --output-on-failure --output-junit $junitPath
 }
 Invoke-Logged "mandatory-cases" {
   cmake "-DJUNIT=$junitPath" -DPLATFORM=windows -DSYNTHETIC_ONLY=ON `

@@ -313,7 +313,8 @@ run_verify() {
   (
     cd "$copy"
     env VERIFY_PROPERTY_LOGDIR="$logdir" \
-      CANDIDATE_REVISION="$copy_revision" "$@" bash .github/checks/verify.sh
+      CANDIDATE_REVISION="$copy_revision" "$@" \
+      bash .github/checks/verify.sh "${verify_scope:-all}"
   ) >"$logdir/verify.stdout" 2>"$logdir/verify.stderr"
   status=$?
   set -e
@@ -559,8 +560,50 @@ scenario_lost() {
   printf 'PASS verify diagnostics: %s is in no part\n' "$case"
 }
 
+# The two jobs of the workflow each run one scope. "local" passes without a
+# production build, and still fails for a lost case. "production" does not run the
+# local verifier, and it fails if the production build fails.
+scenario_scopes() {
+  local copy="$tmp_root/scopes" logdir="$tmp_root/scopes-logs" expected verify_scope
+  new_copy "$copy"
+  printf 'cmake_minimum_required(VERSION 3.19)\nproject(copperline)\n%s\n%s\n' \
+    '# COPPERLINE_KICAD_BUILDS_FILE' 'message(FATAL_ERROR "production build reached")' |
+    cat - "$base/CMakeLists.txt" > "$copy/CMakeLists.txt"
+  git -C "$copy" add CMakeLists.txt
+  git -C "$copy" -c user.name="Copperline Property" \
+    -c user.email="copperline-property@example.invalid" \
+    -c commit.gpgsign=false commit -qm "expected property-test stop"
+  for verify_scope in local production other; do
+    rm -rf -- "$copy/evidence" "$copy/build"
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
+    case "$verify_scope" in
+      local) expected=0 ;;
+      production) expected=1 ;;
+      *) expected=2 ;;
+    esac
+    [[ "$(cat "$logdir/verify.exit")" -eq "$expected" ]] ||
+      fail "scope $verify_scope: exit status $(cat "$logdir/verify.exit")"
+    if [[ "$verify_scope" = local ]]; then
+      assert_exists "$copy/evidence/local-real-schematic.json"
+    else
+      assert_absent "$copy/evidence/local.json"
+    fi
+    if [[ "$verify_scope" = production ]]; then
+      assert_contains "$logdir/verify.stderr" "production build reached" "scope"
+    else
+      assert_not_contains "$logdir/verify.stderr" "production build reached" "scope"
+    fi
+  done
+  verify_scope=local
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+    VERIFY_PROPERTY_LOST_CASE=unit_path_join
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "scope local: a lost case passes"
+  printf 'PASS verify diagnostics: scopes local and production\n'
+}
+
 scenario_small
 scenario_large
+scenario_scopes
 scenario_lost unit_path_join
 scenario_lost installed_real_kicad
 scenario_lost installed_schematic_real_kicad
