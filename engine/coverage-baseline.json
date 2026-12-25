@@ -5,15 +5,15 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
   "measured_utc": "2026-12-25",
   "provenance": {
-   "measured_revision": "f12c68e67bdba76bc334cee461b8f2b45222d9cf",
-   "measured_tree": "0099fb45006837b981c13f717e204d5624d26a0d",
+   "measured_revision": "cd08844b7e32e2fea332f0604ffa7f8d721debfe",
+   "measured_tree": "7c1ce69e5d2f4f3f577f68e1a4cf8aa38254bd51",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "61234fa1faa634b9118e2f22ec70c5bf1c2c4376e80182e9c09e4189745ddd1d",
+   "export_sha256": "8e39ef92b9968f5755ecaa8457bd49ab137284c7195457591ac9fd6c45c2fcef",
    "profile_files": 17665,
    "test_count": 131,
    "source_sha256": {
@@ -356,8 +356,8 @@
    }
   },
   "total": {
-   "lines_count": 123464,
-   "lines_covered": 115644,
+   "lines_count": 123493,
+   "lines_covered": 115675,
    "lines_percent": 93.67,
    "branches_count": 74804,
    "branches_covered": 62576,
@@ -390,11 +390,11 @@
    },
    "engine/src/toolchain.c": {
     "lines_count": 912,
-    "lines_covered": 767,
-    "lines_percent": 84.1,
+    "lines_covered": 771,
+    "lines_percent": 84.54,
     "branches_count": 438,
-    "branches_covered": 338,
-    "branches_percent": 77.17
+    "branches_covered": 339,
+    "branches_percent": 77.4
    },
    "engine/src/kicad_adapter.c": {
     "lines_count": 753,
@@ -477,9 +477,9 @@
     "branches_percent": 83.71
    },
    "engine/src/text.c": {
-    "lines_count": 678,
-    "lines_covered": 624,
-    "lines_percent": 92.04,
+    "lines_count": 707,
+    "lines_covered": 653,
+    "lines_percent": 92.36,
     "branches_count": 576,
     "branches_covered": 453,
     "branches_percent": 78.65
@@ -3022,11 +3022,11 @@
    },
    "engine/src/platform/posix.c": {
     "lines_count": 2013,
-    "lines_covered": 1749,
-    "lines_percent": 86.89,
+    "lines_covered": 1747,
+    "lines_percent": 86.79,
     "branches_count": 1440,
-    "branches_covered": 1078,
-    "branches_percent": 74.86
+    "branches_covered": 1077,
+    "branches_percent": 74.79
    },
    "engine/src/platform/stop_posix.c": {
     "lines_count": 28,
