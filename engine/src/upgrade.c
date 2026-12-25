@@ -209,7 +209,7 @@ static bool copy_evidence(CpUpgrade *u, const char *file, CpEvidenceKind kind)
 bool cp_upgrade_read_recorded(CpUpgrade *u, const char *directory)
 {
     const CpCheckRequest request = {CP_CHECK_BASELINE, directory, NULL, NULL,
-                                    NULL};
+                                    NULL, false};
     cp_toolchain_pin(u->tools.candidates[u->source_index].path);
     const CpStatus status = cp_check_baseline(&request, u->context, u->check);
     cp_toolchain_pin(NULL);
@@ -329,6 +329,63 @@ static bool is_first_record(const CpUpgrade *u)
                   && c->comparison.blocking == 0U);
 }
 
+/* The board */
+
+/* KiCad examines the board of the project with both builds. Another board has no
+ * project file, so KiCad does not know its rules. */
+static bool prove_board(CpUpgrade *u)
+{
+    char source[CP_PATH_CAP];
+    char staged[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    char name[CP_NAME_CAP];
+    if (u->request->board == NULL
+        || !cp_copy(name, sizeof name, u->project)
+        || !cp_append(name, sizeof name, ".kicad_pcb")
+        || cp_project_files_find(&u->files, name) == u->files.count) {
+        return true;
+    }
+    if (!cp_path_join(source, u->directory, name)
+        || !cp_path_join(staged, u->preview, CP_PREVIEW_PROJECT)
+        || !cp_path_join(target, staged, name)) {
+        return io_failed(u, "A path of the preview is too long.");
+    }
+    const CpUpgradeBoardJob job = {source, target,
+        u->recorded.present && u->source_index < u->tools.candidate_count
+            ? u->tools.candidates[u->source_index].path : NULL,
+        u->tools.candidates[u->target_index].path};
+    (void)cp_copy(u->board_name, sizeof u->board_name, name);
+    u->request->board(&job, &u->board);
+    return true;
+}
+
+/* The new KiCad must examine the board with its rules, also if a person must
+ * look at the schematic. Without a verdict of the old KiCad, a board that
+ * Copperline itself refuses is no failure of the new one. */
+static bool board_stops(const CpUpgradeBoard *b)
+{
+    const bool refused = (bool)(b->error.status == CP_STATUS_INPUT
+                                || b->error.status == CP_STATUS_SCOPE);
+    return (bool)(b->rules_lost
+                  || (b->after == NULL && (b->before != NULL || !refused)));
+}
+
+/* A person must look at each difference of the board. */
+static const char *board_state(const CpUpgrade *u, const char *state)
+{
+    const CpUpgradeBoard *b = &u->board;
+    if (u->board_name[0] == '\0') {
+        return state;
+    }
+    if (board_stops(b)) {
+        return "blocked";
+    }
+    const bool same = (bool)(b->compared && b->complete && b->problems == 0U
+        && b->states.count == 0U && b->changed + b->added + b->resolved + b->unknown == 0U);
+    return same || !cp_text_is(state, "ready_for_confirmation")
+        ? state : "needs_review";
+}
+
 /* Only a complete check with an accepted source and a known result permits an
  * adoption. Each other result blocks it, also one that is new to this code. */
 static const char *adoption_state(const CpUpgrade *u, CpStatus status)
@@ -361,7 +418,8 @@ static bool compare(CpUpgrade *u)
         return io_failed(u, "A path of the preview is too long.");
     }
     const CpCheckRequest request = {CP_CHECK_UPGRADE, u->directory, target,
-        u->evidence == CP_EVIDENCE_NONE ? NULL : evidence, NULL};
+        u->evidence == CP_EVIDENCE_NONE ? NULL : evidence, NULL,
+        (bool)(u->board_name[0] != '\0')};
     const CpStatus status = cp_check_run(&request, u->context, c);
     if (c->error.status != CP_STATUS_OK && c->error.status != CP_STATUS_GATE
         && c->error.status != CP_STATUS_TOOL
@@ -370,7 +428,8 @@ static bool compare(CpUpgrade *u)
         return false;
     }
     u->checked = true;
-    return cp_copy(u->state, sizeof u->state, adoption_state(u, status));
+    return cp_copy(u->state, sizeof u->state,
+                   board_state(u, adoption_state(u, status)));
 }
 
 /* The files that the preview speaks about must still be the same. */
@@ -452,7 +511,8 @@ static bool read_source(CpUpgrade *u)
     }
     if (!cp_project_open_files(context, u->request->project,
                                CP_SHEET_FORMATS_UPGRADE, &u->error)
-        || !cp_project_files_have_sheets(&u->files, context, &u->error)) {
+        || !cp_project_files_have_sheets(&u->files, context, &u->error)
+        || !cp_upgrade_check_board(u)) {
         return false;
     }
     u->conversion = false;
@@ -475,64 +535,14 @@ static bool is_board_name(const char *name)
     return (bool)(length > tail && cp_text_is(&name[length - tail], suffix));
 }
 
-static size_t skip_blank(const char *text, size_t at)
-{
-    while (text[at] == ' ' || text[at] == '\t' || text[at] == '\r'
-           || text[at] == '\n') {
-        at++;
-    }
-    return at;
-}
-
-/* Return the place after the word, or 0. */
-static size_t skip_word(const char *text, size_t at, const char *word)
-{
-    size_t i = 0U;
-    while (word[i] != '\0' && text[at + i] == word[i]) {
-        i++;
-    }
-    return word[i] == '\0' ? at + i : 0U;
-}
-
-/* The format of a board is in its first line: (kicad_pcb (version N). */
-static bool board_ok(const CpUpgrade *u, const char *name)
-{
-    char path[CP_PATH_CAP];
-    char head[257];
-    size_t length = 0U;
-    CpPlatformFile file = {-1, NULL, false, {0}};
-    unsigned long version = 0UL;
-    if (!cp_path_join(path, u->directory, name)
-        || cp_platform_file_open(&file, u->directory, path) != CP_FILE_OK) {
-        return false;
-    }
-    const CpFileResult read = cp_platform_file_read(&file, head,
-                                                    sizeof head - 1U, &length);
-    if (!cp_platform_file_close(&file) || read != CP_FILE_OK) {
-        return false;
-    }
-    head[length] = '\0';
-    size_t at = skip_word(head, skip_blank(head, 0U), "(kicad_pcb");
-    at = at == 0U ? 0U : skip_word(head, skip_blank(head, at), "(version");
-    if (at == 0U) {
-        return false;
-    }
-    at = skip_blank(head, at);
-    for (size_t i = 0U; i < 9U && head[at] >= '0' && head[at] <= '9'; ++i) {
-        version = version * 10UL + (unsigned long)(head[at] - '0');
-        at++;
-    }
-    /* KiCad gives one format to boards and footprints. */
-    return (bool)(version == (unsigned long)cp_adapter_footprint_format()
-                  && !(head[at] >= '0' && head[at] <= '9'));
-}
-
 /* A copy with a board is only possible when nothing converts one of the two. */
 static bool check_boards(CpUpgrade *u)
 {
     for (size_t i = 0U; i < u->files.count; ++i) {
         const char *name = u->files.names[i];
-        if (is_board_name(name) && (u->conversion || !board_ok(u, name))) {
+        if (is_board_name(name) && (u->conversion
+                || cp_upgrade_format(u->directory, name)
+                    != cp_adapter_footprint_format())) {
             char message[CP_ERROR_CAP];
             CpText text;
             cp_text_init(&text, message, sizeof message);
@@ -556,6 +566,8 @@ static bool fill_preview(CpUpgrade *u)
     cp_toolchain_pin(u->tools.candidates[u->target_index].path);
     bool good = stage_project(u);
     CP_UPGRADE_STOP("staged");
+    good = (bool)(good && prove_board(u));
+    cp_toolchain_pin(u->tools.candidates[u->target_index].path);
     good = (bool)(good && compare(u) && files_stay(u));
     cp_toolchain_pin(NULL);
     if (!good || !cp_path_join(staged, u->preview, CP_PREVIEW_PROJECT)) {
@@ -576,9 +588,10 @@ static void set_status(CpUpgrade *u)
     }
 }
 
-bool cp_upgrade_preview(CpUpgrade *u)
+static bool make_preview(CpUpgrade *u)
 {
-    CpError ignored;
+    /* This is in the longest call paths. The engine has one thread. */
+    static CpError ignored; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     if (!cp_upgrade_find_tools(u, u->directory)
         || !cp_upgrade_choose_target(u) || !read_source(u)) {
         return false;
@@ -594,6 +607,7 @@ bool cp_upgrade_preview(CpUpgrade *u)
         cp_error_clear(&ignored);
         (void)cp_preview_discard(u->preview, &ignored);
         u->preview[0] = '\0';
+        u->board_name[0] = '\0';
         u->checked = false;
         u->state[0] = '\0';
         return cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "preview_failed",
@@ -602,6 +616,13 @@ bool cp_upgrade_preview(CpUpgrade *u)
     }
     set_status(u);
     return true;
+}
+
+/* The installer of a newer KiCad can have removed each supported one, so the
+ * explanation is also for a preview that found no KiCad. */
+bool cp_upgrade_preview(CpUpgrade *u)
+{
+    return (bool)(make_preview(u) || cp_upgrade_explain_newer(u));
 }
 
 static void start(CpUpgrade *u, const CpUpgradeRequest *request,
@@ -629,7 +650,8 @@ CpStatus cp_upgrade_run(const CpUpgradeRequest *request, CpContext *context,
     } else if (good && request->mode == CP_UPGRADE_ADOPT) {
         good = cp_upgrade_adopt(u);
     } else if (good) {
-        good = cp_upgrade_back(u);
+        good = request->from != NULL ? cp_upgrade_return(u)
+                                     : cp_upgrade_back(u);
     }
     cp_toolchain_pin(NULL);
     if (!good) {

@@ -258,7 +258,7 @@ bool cp_upgrade_record_read(CpUpgrade *u, const char *directory)
     if (!joined || cp_platform_entry_kind(path) == CP_ENTRY_NONE) {
         return cp_upgrade_refuse(u, CP_STATUS_INPUT, "not_upgraded",
             "The project is not a copy that 'copperline upgrade --adopt' made.",
-            "Give the directory of the upgraded copy.");
+            "Give the directory of the upgraded copy. If a newer KiCad saved this project, add --from with the directory of the last good revision.");
     }
     if (cp_project_read_bounded(directory, path, text, (size_t)RECORD_BYTES,
                                 &length) != CP_READ_OK
@@ -285,7 +285,8 @@ static bool find_original(CpUpgrade *u)
     }
     const bool other = cp_upgrade_has_build(u, tool);
     cp_text_init(&text, message, sizeof message);
-    cp_text_add(&text, "The original project is complete and unchanged, but its KiCad ");
+    cp_text_add(&text, u->request->from != NULL ? "The revision" : "The original project");
+    cp_text_add(&text, " is complete and unchanged, but its KiCad ");
     cp_text_add(&text, tool->version);
     cp_text_add(&text, " (commit ");
     cp_text_add(&text, tool->commit);
@@ -293,7 +294,7 @@ static bool find_original(CpUpgrade *u)
                              : ") is not installed.");
     return cp_upgrade_refuse(u, CP_STATUS_ENV, other
         ? "original_libraries_changed" : "original_not_installed", message,
-        "Install this build with its official libraries next to the new one, and run the command again. The newer copy stays as it is.");
+        "Install this build with its official libraries next to the new one, and run the command again. The newer project stays as it is.");
 }
 
 /* Read the original with its own KiCad, and prove that this changed nothing. */
@@ -312,7 +313,7 @@ static bool open_original(CpUpgrade *u)
     }
     return (bool)(cp_text_is(u->files.digest, u->record.source_digest)
         || cp_upgrade_refuse(u, CP_STATUS_SCOPE, "original_changed",
-            "A file of the original project changed during the command.",
+            "A file of the original project or the revision changed during the command.",
             "Close KiCad and run the command again."));
 }
 
@@ -334,6 +335,24 @@ static bool find_directory(CpUpgrade *u)
     return true;
 }
 
+bool cp_upgrade_open_kept(CpUpgrade *u)
+{
+    return (bool)(cp_upgrade_find_tools(u, u->output) && find_original(u)
+                  && open_original(u)
+                  && cp_copy(u->state, sizeof u->state, "original_ready"));
+}
+
+bool cp_upgrade_original_ready(CpUpgrade *u)
+{
+    const bool good = (bool)(cp_upgrade_record_read(u, u->directory)
+        && find_directory(u)
+        && cp_project_files_read(u->output, &u->staged, &u->error)
+        && cp_text_is(u->staged.digest, u->record.source_digest));
+    u->output[0] = '\0';
+    cp_error_clear(&u->error);
+    return good;
+}
+
 bool cp_upgrade_back(CpUpgrade *u)
 {
     char digest[CP_SHA256_CAP];
@@ -353,7 +372,5 @@ bool cp_upgrade_back(CpUpgrade *u)
             "The original project was changed after the upgrade, so it is not the revision that Copperline kept.",
             "Compare it with your version control. Copperline does not change either project.");
     }
-    return (bool)(cp_upgrade_find_tools(u, u->output) && find_original(u)
-                  && open_original(u)
-                  && cp_copy(u->state, sizeof u->state, "original_ready"));
+    return cp_upgrade_open_kept(u);
 }

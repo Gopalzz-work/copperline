@@ -32,6 +32,8 @@ typedef struct {
     const char *expectation;
     /* NULL, or the canonical directory that must hold all inputs. */
     const char *allowed_root;
+    /* The caller speaks about the board, so the summary does not. */
+    bool board_elsewhere;
 } CpCheckRequest;
 
 typedef enum {
@@ -121,6 +123,7 @@ typedef struct {
     CpConvertWork convert;
     CpCheckResult parts[CP_PART_COUNT];
     bool complete;
+    bool board_elsewhere;
     CpVerdict verdict;
     char summary[CP_SUMMARY_CAP];
     CpError error;
