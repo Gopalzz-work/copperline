@@ -1203,7 +1203,7 @@ static void test_pair_arcs(uint32_t item)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open with small arcs");
     expect_near(item, tight, tight, __LINE__);
-    CHECK(mt_judge_only(item)->measured.examined == 9U, "the outer arc of 4.24 mm");
+    CHECK(mt_judge_only(item)->measured.examined == 7U, "the inner arc of 3.14 mm, of D+");
 }
 
 /* ---- The places of a pair ------------------------------------------------------------------ */
@@ -1284,7 +1284,7 @@ static void test_wide_part(uint32_t item)
     CHECK(mt_open(), "open with a very large gap");
     expect_near(item, tight, tight, __LINE__);
     CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "a part has no value");
-    CHECK(mt_note_has(item, "13 mm of D- have no value: the cross-section is outside the range"),
+    CHECK(mt_note_has(item, "13 mm of D+ have no value: the cross-section is outside the range"),
           "the note");
 }
 

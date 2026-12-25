@@ -47,6 +47,21 @@ static Partner partner_at(const CpMeasureBeside *beside, const CpMeasureSpan *sp
     return partner;
 }
 
+/* The nearer partner. Between two that are equally near, the position decides, and then the width,
+ * so that the order of the tracks has no effect. */
+static bool is_nearer(const CpMeasureBeside *beside, const Partner *one, const Partner *two,
+                      uint32_t line)
+{
+    if (two->span == NULL || one->gap < two->gap || one->gap > two->gap) {
+        return (bool)(one->span != NULL && one->gap < two->gap);
+    }
+    const double x = one->other.x - two->other.x;
+    const double y = one->other.y - two->other.y;
+    const int32_t widths[2] = {beside->pieces[one->span->pieces[line]].width,
+                               beside->pieces[two->span->pieces[line]].width};
+    return (bool)(x < 0.0 || (!(x > 0.0) && (y < 0.0 || (!(y > 0.0) && widths[0] > widths[1]))));
+}
+
 /* The nearest trace of the other line beside this place. */
 static Partner find_partner(const CpMeasureBeside *beside, Place place)
 {
@@ -56,7 +71,7 @@ static Partner find_partner(const CpMeasureBeside *beside, Place place)
         const CpMeasureSpan *span = &beside->spans[i];
         if (span->counts && span->pieces[line] == place.piece) {
             const Partner next = partner_at(beside, span, line, place.position);
-            best = next.gap < best.gap ? next : best;
+            best = is_nearer(beside, &next, &best, 1U - line) ? next : best;
         }
     }
     return best;
@@ -164,15 +179,26 @@ static uint32_t trace_of(const CpMeasureTraces *traces, uint32_t net)
     return trace;
 }
 
-/* The sections of one line of the pair are sufficient. The order of the objects in the obligation
- * does not change which one it is. */
+/* The first name of a line, in the order of the letters. */
+static uint32_t first_net(const CpBoardIndex *index, const CpMeasureLineNets *line)
+{
+    uint32_t first = line->nets[0];
+    for (uint32_t i = 1U; i < line->count; ++i) {
+        first = cp_measure_name_before(index, line->nets[i], first) ? line->nets[i] : first;
+    }
+    return first;
+}
+
+/* The sections of one line of the pair are sufficient. The names of the nets decide which one it
+ * is, and not the order of the objects in the obligation or in the board file. */
 static bool add_pair(CpMeasure *m, const CpMeasureTraces *traces)
 {
     CpMeasureLineNets lines[2];
     if (!cp_measure_two_lines(m, lines) || !cp_measure_lines_beside(m, lines)) {
         return false;
     }
-    const uint32_t line = lines[1].nets[0] < lines[0].nets[0] ? 1U : 0U;
+    const uint32_t line = cp_measure_name_before(m->index, first_net(m->index, &lines[1]),
+                                                 first_net(m->index, &lines[0])) ? 1U : 0U;
     bool fits = true;
     for (uint32_t i = 0U; fits && i < m->beside.piece_count; ++i) {
         const CpMeasureStretch *piece = &m->beside.pieces[i];

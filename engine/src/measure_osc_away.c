@@ -144,7 +144,7 @@ static void compare_area(CpMeasure *m, const Connector *connector, CpMeasureGap 
             && (!gap->found || next.distance < gap->distance)) {
             const CpMeasureGap better = {true, next.distance, next.from, next.to,
                                          (CpBoardLayer)CP_BOARD_NO_LAYER, ref,
-                                         {CP_BOARD_KIND_FOOTPRINT, connector->part}};
+                                         {CP_BOARD_KIND_FOOTPRINT, connector->part}, false};
             *gap = better;
         }
     }

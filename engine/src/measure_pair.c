@@ -487,6 +487,12 @@ static void find_plane_height(CpMeasure *m, uint32_t layers)
     m->answer->facts.plane_height = known ? largest : 0;
 }
 
+/* The nets of the first line, and then those of the second one. */
+static uint32_t net_at(const CpMeasureLineNets lines[2], uint32_t place)
+{
+    return place < lines[0].count ? lines[0].nets[place] : lines[1].nets[place - lines[0].count];
+}
+
 static void pair_spacing(CpMeasure *m)
 {
     const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
@@ -499,12 +505,16 @@ static void pair_spacing(CpMeasure *m)
     }
     (void)cp_measure_lines_ready(m, lines);
     for (uint32_t i = 0U; i < lines[0].count + lines[1].count; ++i) {
-        const uint32_t net = i < lines[0].count ? lines[0].nets[i]
-                                                : lines[1].nets[i - lines[0].count];
+        const uint32_t net = net_at(lines, i);
         const CpMeasureNetSearch search = {net, all, all, true, 1U << CP_MEASURE_NET_SIGNAL};
         (void)cp_measure_nearest_net(m, &search, &gap);
         searched += m->index->nets[net].item_count;
         layers |= cp_measure_used_layers(m, net);
+    }
+    for (uint32_t i = 0U; gap.unknown && i < lines[0].count + lines[1].count; ++i) {
+        const CpMeasureNetSearch search = {net_at(lines, i), all, all, true,
+                                           1U << CP_MEASURE_NET_SIGNAL};
+        cp_measure_net_unknown(m, &search, &gap);
     }
     find_plane_height(m, layers);
     /* Not the objects that the search compared: their number depends on copper that is too far away

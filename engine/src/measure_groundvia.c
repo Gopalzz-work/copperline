@@ -100,14 +100,16 @@ static void look_at_vias(CpMeasure *m, const Search *search, Nearest *nearest)
         /* The box gives a distance that is never too large. The exact one is slow. */
         if (!cp_board_facts(m->index, ground->refs[i], &facts)
             || (nearest->distance >= 0
-                && cp_measure_box_gap(facts.box, search->hop->box) >= (double)nearest->distance)
+                && cp_measure_box_gap(facts.box, search->hop->box) > (double)nearest->distance)
             || !connects(ground, i, &search->link)
             || !cp_measure_gap(m, search->hop->ref, ground->refs[i], &gap) || !gap.found
-            || (nearest->distance >= 0 && gap.distance >= nearest->distance)) {
+            || (nearest->distance >= 0 && gap.distance > nearest->distance)) {
             continue;
         }
+        const int64_t error = cp_measure_gap_error(m, &gap);
+        const bool equal = (bool)(gap.distance == nearest->distance);
+        nearest->error = equal && nearest->error > error ? nearest->error : error;
         nearest->distance = gap.distance;
-        nearest->error = cp_measure_gap_error(m, &gap);
         nearest->ref = ground->refs[i];
     }
 }
@@ -166,12 +168,19 @@ static bool is_possible(const Grounds *grounds, const Link *link)
 /* Keep the worst link: one without a via, or else the farthest one. */
 static void keep_link(CpMeasureHop *hop, const Link *link, const Nearest *nearest)
 {
-    if (hop->missing || (nearest->distance >= 0 && nearest->distance <= hop->distance)) {
+    if (hop->missing) {
         return;
     }
+    if (nearest->distance >= 0 && nearest->distance <= hop->distance) {
+        /* The farthest one can also be this one, if its error is larger. */
+        const int64_t error = nearest->distance + nearest->error - hop->distance;
+        hop->error = error > hop->error ? error : hop->error;
+        return;
+    }
+    const int64_t before = hop->distance < 0 ? 0 : hop->distance + hop->error - nearest->distance;
     hop->missing = (bool)(nearest->distance < 0);
     hop->distance = nearest->distance;
-    hop->error = nearest->error;
+    hop->error = !hop->missing && before > nearest->error ? before : nearest->error;
     hop->ground = nearest->ref;
     hop->from = link->from;
     hop->to = link->to;
@@ -302,7 +311,7 @@ static void say_open(CpMeasure *m)
     for (uint32_t i = 0U; i < m->hops.count; ++i) {
         const CpMeasureHop *hop = &m->hops.list[i];
         bool open = false;
-        for (uint32_t k = 0U; k < m->index->copper_count; ++k) {
+        for (uint32_t k = 0U; !hop->unclear && k < m->index->copper_count; ++k) {
             open = (bool)(open || ((hop->layers & (1U << k)) != 0U
                                    && hop->spots[k][0].net == CP_BOARD_NONE
                                    && hop->spots[k][1].net == CP_BOARD_NONE));
@@ -367,6 +376,18 @@ static const CpMeasureHop *farthest_hop(const CpMeasure *m)
     return worst;
 }
 
+/* A layer change with a smaller distance and a larger error can be the farthest one too. */
+static int64_t error_of(const CpMeasure *m, const CpMeasureHop *worst)
+{
+    int64_t error = worst->error;
+    for (uint32_t i = 0U; i < m->hops.count; ++i) {
+        const CpMeasureHop *hop = &m->hops.list[i];
+        const int64_t other = hop->distance + hop->error - worst->distance;
+        error = hop->changes && !hop->missing && other > error ? other : error;
+    }
+    return error;
+}
+
 void cp_measure_via_distance(CpMeasure *m)
 {
     Grounds grounds;
@@ -382,7 +403,7 @@ void cp_measure_via_distance(CpMeasure *m)
         cp_measure_absent(m, "");
         (void)place_missing(m);
     } else {
-        const CpMeasureRange range = {worst->distance, worst->distance, worst->error};
+        const CpMeasureRange range = {worst->distance, worst->distance, error_of(m, worst)};
         cp_measure_value(m, range);
         say_hop(m, worst);
         cp_measure_say(m, ". The nearest ground via that connects them is ");

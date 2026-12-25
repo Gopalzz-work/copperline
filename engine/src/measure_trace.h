@@ -13,7 +13,8 @@ enum {
     CP_MEASURE_TRACES = 64, /* An obligation has at most this number of objects. */
     CP_MEASURE_HOPS = 2048,
     CP_MEASURE_OPENS = 8192,
-    CP_MEASURE_NEAR = 2 /* One plane layer above and one below can be equally near. */
+    CP_MEASURE_NEAR = 2, /* One plane layer above and one below can be equally near. */
+    CP_MEASURE_HOP_LINES = 4 /* The tracks of one layer that go to a layer change. */
 };
 
 /* Each net is one time in the list. */
@@ -51,16 +52,28 @@ typedef struct {
     uint32_t rank;
 } CpMeasureSpot;
 
+/* The trace beside a layer change on one layer. away has the other end of each track there, in no
+ * order. For each of these tracks, and for the plane above and below, spots has the nearest area
+ * of a plane. A spot with tied has another net at the same point. */
+typedef struct {
+    uint32_t count; /* It can be more than CP_MEASURE_HOP_LINES. */
+    CpBoardPoint away[CP_MEASURE_HOP_LINES];
+    CpMeasureSpot spots[CP_MEASURE_NEAR][CP_MEASURE_HOP_LINES];
+    bool tied[CP_MEASURE_NEAR][CP_MEASURE_HOP_LINES];
+} CpMeasureHopSide;
+
 /* A via or a plated pad of a trace that connects more layers. layers has the copper layers on
- * which other copper of the net touches it. away is the other end of the first track there. */
+ * which other copper of the net touches it. spots has the reference on each of them, or no net
+ * if unclear is set: the tracks there then have different ones. */
 typedef struct {
     CpBoardRef ref;
     uint32_t trace; /* The number of the net in CpMeasureTraces. */
     CpBoardPoint at;
     CpBoardBox box;
     uint32_t layers;
-    CpBoardPoint away[CP_GEOM_MAX_LAYERS];
+    CpMeasureHopSide sides[CP_GEOM_MAX_LAYERS];
     CpMeasureSpot spots[CP_GEOM_MAX_LAYERS][CP_MEASURE_NEAR];
+    bool unclear;
     bool changes; /* The reference is another plane. */
     bool missing; /* No ground via connects the two planes. */
     int64_t distance; /* To the farthest of the ground vias that it needs, or -1. */
@@ -72,7 +85,7 @@ typedef struct {
 
 typedef struct {
     uint32_t count;
-    CpMeasureHop list[CP_MEASURE_HOPS];
+    CpMeasureHop list[CP_MEASURE_HOPS + 1]; /* The last place is only for the search. */
 } CpMeasureHops;
 
 /* A straight part of the middle line of a track without a plane beneath it. from and to have

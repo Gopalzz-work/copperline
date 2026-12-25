@@ -373,7 +373,8 @@ bool cp_measure_text_near(const CpMeasure *m, CpBoardLayerSet layers, CpBoardBox
 /* ---- Distances (measure_near.c) ----------------------------------------------- */
 
 /* found is false without copper. from is on the first object. layer is CP_BOARD_NO_LAYER
- * if the two are not on one layer. */
+ * if the two are not on one layer. unknown is true if a search met copper that it perhaps cannot
+ * measure: see cp_measure_nearest_unknown. */
 typedef struct {
     bool found;
     int64_t distance;
@@ -382,6 +383,7 @@ typedef struct {
     CpBoardLayer layer;
     CpBoardRef one;
     CpBoardRef two;
+    bool unknown;
 } CpMeasureGap;
 /* The largest error of a straight distance: 2 nm for the rounding of the corners, or
  * CP_GEOM_ROUND_ERROR_NM for an object with an arc in its outline. */
@@ -419,6 +421,11 @@ typedef struct {
     unsigned kinds;
 } CpMeasureSearch;
 bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGap *gap);
+/* After the searches for all objects of the obligation: the copper that has no known shape and
+ * that can be as near as the result counts as skipped. Only the last distance shows this, so a
+ * search does not do it. Without it, the order of the objects would decide the state. */
+void cp_measure_nearest_unknown(CpMeasure *m, const CpMeasureSearch *search,
+                                const CpMeasureGap *gap);
 /* The nearest place of the board edge. two is the shape of the edge. The distance is 0 for
  * copper outside the board. */
 bool cp_measure_edge_gap(CpMeasure *m, CpBoardRef subject, CpMeasureGap *gap);
@@ -438,6 +445,10 @@ typedef struct {
     unsigned kinds;
 } CpMeasureNetSearch;
 size_t cp_measure_nearest_net(CpMeasure *m, const CpMeasureNetSearch *search, CpMeasureGap *gap);
+/* Call this for each net after cp_measure_nearest_net for all nets: see
+ * cp_measure_nearest_unknown. */
+void cp_measure_net_unknown(CpMeasure *m, const CpMeasureNetSearch *search,
+                            const CpMeasureGap *gap);
 /* The same for only one other net, of any kind. */
 size_t cp_measure_net_gap(CpMeasure *m, const CpMeasureNetSearch *search, uint32_t other,
                           CpMeasureGap *gap);

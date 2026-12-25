@@ -191,6 +191,11 @@ static void spacing(CpMeasure *m)
         (void)cp_measure_nearest_net(m, &search, &gap);
         searched += m->index->nets[search.net].item_count;
     }
+    for (uint32_t i = 0U; gap.unknown && net_next(m, &i); ++i) {
+        const CpMeasureNetSearch search = {m->objects[i].net, layers, layers, true,
+                                           (unsigned)SIGNAL};
+        cp_measure_net_unknown(m, &search, &gap);
+    }
     cp_measure_examined(m, searched);
     if (cp_measure_ground(m) == CP_BOARD_NONE) {
         cp_measure_say(m, "The obligation has no ground net, so supply nets also count.");

@@ -71,6 +71,9 @@ void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardB
 void mt_via(const char *name, CpBoardPoint at, const char *net);
 void mt_track(const char *layer, CpBoardPoint from, CpBoardPoint to, int32_t width,
               const char *net);
+/* Before mt_open: write the parts, tracks, vias, zones and shapes of the board in another order.
+ * Each seed gives one order. */
+void mt_shuffle(uint32_t seed);
 
 /* Write and open the board, and give it to the measurements. */
 bool mt_open(void);
@@ -171,6 +174,7 @@ void test_measure_valid(const char *fixtures);
 void test_measure_valid_more(void);
 void test_measure_valid_drop(const char *fixtures);
 void test_measure_missing(void);
+void test_measure_order(void);
 void test_measure_missing_two_layers(void);
 void test_measure_room(void);
 void test_measure_decoupling(void);

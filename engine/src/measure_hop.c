@@ -10,7 +10,11 @@
  * too, and it needs a ground via that is on both areas.
  *
  * The via is in a clearance hole of the plane. If that hole is a part of a slot, the plane has
- * no copper at the via. Then the first covered point of the trace gives the area. */
+ * no copper at the via. Then the first covered point of the trace gives the area.
+ *
+ * If more tracks go to the via on one layer, each of them gives an area. If these areas are
+ * different, the layer change has no result, and the answer is incomplete. The order of the tracks
+ * and of the nets in the file has no effect. */
 
 enum {
     RANKS = 6 /* The via itself, and this number of points of its trace minus 1. */
@@ -42,6 +46,22 @@ static CpBoardPoint far_end(const CpMeasure *m, const CpMeasureNode *node, CpBoa
                                                                          : track->end;
 }
 
+/* Add the other end of a track, one time. */
+static void add_line(CpMeasureHopSide *side, CpBoardPoint away)
+{
+    const uint32_t kept = side->count < (uint32_t)CP_MEASURE_HOP_LINES
+        ? side->count : (uint32_t)CP_MEASURE_HOP_LINES;
+    for (uint32_t i = 0U; i < kept; ++i) {
+        if (side->away[i].x == away.x && side->away[i].y == away.y) {
+            return;
+        }
+    }
+    if (side->count < (uint32_t)CP_MEASURE_HOP_LINES) {
+        side->away[side->count] = away;
+    }
+    side->count++;
+}
+
 /* Add the layers on which this node touches the via. */
 static void add_touch(CpMeasure *m, const CpMeasureNode *via, const CpMeasureNode *node,
                       CpMeasureHop *hop)
@@ -49,12 +69,30 @@ static void add_touch(CpMeasure *m, const CpMeasureNode *via, const CpMeasureNod
     const uint32_t layers = cp_measure_nodes_layers(m, via, node);
     const CpBoardPoint away = far_end(m, node, hop->at);
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        const bool first = (bool)((layers & (1U << i)) != 0U
-                                  && ((hop->layers & (1U << i)) == 0U
-                                      || square_apart(hop->away[i], hop->at) <= 0.0));
-        hop->away[i] = first ? away : hop->away[i];
+        if ((layers & (1U << i)) != 0U && square_apart(away, hop->at) > 0.0) {
+            add_line(&hop->sides[i], away);
+        }
     }
     hop->layers |= layers;
+}
+
+/* Start a layer change without a reference. */
+static void clear_spots(CpMeasureHop *hop)
+{
+    for (uint32_t i = 0U; i < (uint32_t)CP_GEOM_MAX_LAYERS; ++i) {
+        CpMeasureHopSide *side = &hop->sides[i];
+        if (side->count == 0U) {
+            side->away[0] = hop->at; /* Only the point of the via itself. */
+            side->count = 1U;
+        }
+        for (uint32_t k = 0U; k < (uint32_t)CP_MEASURE_NEAR; ++k) {
+            hop->spots[i][k] = no_spot;
+            for (uint32_t line = 0U; line < (uint32_t)CP_MEASURE_HOP_LINES; ++line) {
+                side->spots[k][line] = no_spot;
+                side->tied[k][line] = false;
+            }
+        }
+    }
 }
 
 static uint32_t count_bits(uint32_t bits)
@@ -67,33 +105,34 @@ static uint32_t count_bits(uint32_t bits)
 }
 
 /* A node of the net can be a via that changes the layer. */
-static bool read_hop(CpMeasure *m, uint32_t node, CpMeasureHop hop)
+static bool read_hop(CpMeasure *m, uint32_t node, uint32_t trace)
 {
     const CpMeasureNode *via = &m->join.nodes[node];
+    /* The place after the last one is for a via that is perhaps no layer change. */
+    CpMeasureHop *hop = &m->hops.list[m->hops.count];
     CpGeomLink link;
     if (!cp_geom_board_link(m->index, via->ref, &link)) {
         return true;
     }
-    hop.ref = via->ref;
-    hop.box = via->box;
-    hop.at = link.at;
+    cp_measure_zero(hop, sizeof *hop);
+    hop->trace = trace;
+    hop->distance = -1;
+    hop->ref = via->ref;
+    hop->box = via->box;
+    hop->at = link.at;
     for (uint32_t i = 0U; i < m->join.count; ++i) {
         if (i != node) {
-            add_touch(m, via, &m->join.nodes[i], &hop);
+            add_touch(m, via, &m->join.nodes[i], hop);
         }
     }
-    if (count_bits(hop.layers) < 2U) {
+    if (count_bits(hop->layers) < 2U) {
         return true;
     }
     if (m->hops.count >= (uint32_t)CP_MEASURE_HOPS) {
         cp_measure_incomplete(m, "The traces have more than 2048 layer changes.");
         return false;
     }
-    for (uint32_t i = 0U; i < (uint32_t)CP_GEOM_MAX_LAYERS; ++i) {
-        hop.spots[i][0] = no_spot;
-        hop.spots[i][1] = no_spot;
-    }
-    m->hops.list[m->hops.count] = hop;
+    clear_spots(hop);
     m->hops.count++;
     return true;
 }
@@ -108,15 +147,17 @@ static CpBoardPoint point_of_rank(CpGeomSide line, uint32_t rank)
         ? line.from : cp_geom_at(line, fmin(1.0, rank_distance[rank] / length));
 }
 
-/* Look if this net is the reference nearer than the one that is known. */
+/* Look if this net is the reference nearer than the one that is known, or equally near. */
 static void look_beneath(CpMeasure *m, const CpMeasureCover *cover, CpGeomSide line,
-                         CpMeasureSpot *spot)
+                         CpMeasureSpot *spot, bool *tied)
 {
-    for (uint32_t i = 0U; i < (uint32_t)RANKS && i < spot->rank; ++i) {
+    for (uint32_t i = 0U; i < (uint32_t)RANKS && i <= spot->rank; ++i) {
         const uint32_t piece = cp_measure_cover_piece(m, cover, point_of_rank(line, i));
         if (piece > 0U) {
             const CpMeasureSpot found = {cover->net, (uint32_t)cover->layer, piece, i};
+            *tied = (bool)(i == spot->rank);
             *spot = found;
+            return;
         }
     }
 }
@@ -127,12 +168,62 @@ static void look_at_plane(CpMeasure *m, const CpMeasureReference *reference,
 {
     const uint32_t bit = 1U << cover->layer;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        const CpGeomSide line = {hop->at, hop->away[i]};
-        if ((hop->layers & (1U << i)) != 0U && (reference->near[i] & bit) != 0U) {
-            /* The plane above comes before the plane below. */
-            look_beneath(m, cover, line,
-                         &hop->spots[i][(reference->near[i] & (bit - 1U)) != 0U ? 1U : 0U]);
+        CpMeasureHopSide *side = &hop->sides[i];
+        /* The plane above comes before the plane below. */
+        const uint32_t place = (reference->near[i] & (bit - 1U)) != 0U ? 1U : 0U;
+        if ((hop->layers & (1U << i)) == 0U || (reference->near[i] & bit) == 0U) {
+            continue;
         }
+        for (uint32_t k = 0U; k < side->count && k < (uint32_t)CP_MEASURE_HOP_LINES; ++k) {
+            const CpGeomSide line = {hop->at, side->away[k]};
+            look_beneath(m, cover, line, &side->spots[place][k], &side->tied[place][k]);
+        }
+    }
+}
+
+/* Find the one area that all tracks of a layer have. A track without an area does not count.
+ * Return false if there are two areas. */
+static bool settle_side(const CpMeasureHopSide *side, uint32_t place, CpMeasureSpot *spot)
+{
+    bool clear = (bool)(side->count <= (uint32_t)CP_MEASURE_HOP_LINES);
+    for (uint32_t i = 0U; i < side->count && i < (uint32_t)CP_MEASURE_HOP_LINES; ++i) {
+        const CpMeasureSpot *next = &side->spots[place][i];
+        if (next->net == CP_BOARD_NONE) {
+            continue;
+        }
+        clear = (bool)(clear && !side->tied[place][i]
+                       && (spot->net == CP_BOARD_NONE
+                           || (spot->net == next->net && spot->piece == next->piece)));
+        *spot = *next;
+    }
+    return clear;
+}
+
+/* Set the reference of each layer change. */
+static void settle_hops(CpMeasure *m)
+{
+    size_t unclear = 0U;
+    for (uint32_t i = 0U; i < m->hops.count; ++i) {
+        CpMeasureHop *hop = &m->hops.list[i];
+        for (uint32_t k = 0U; k < m->index->copper_count * (uint32_t)CP_MEASURE_NEAR; ++k) {
+            const uint32_t layer = k / (uint32_t)CP_MEASURE_NEAR;
+            const uint32_t place = k % (uint32_t)CP_MEASURE_NEAR;
+            const bool clear = (bool)((hop->layers & (1U << layer)) == 0U
+                || settle_side(&hop->sides[layer], place, &hop->spots[layer][place]));
+            hop->unclear = (bool)(hop->unclear || !clear);
+        }
+        for (uint32_t k = 0U; hop->unclear && k < m->index->copper_count; ++k) {
+            hop->spots[k][0] = no_spot;
+            hop->spots[k][1] = no_spot;
+        }
+        unclear += hop->unclear ? 1U : 0U;
+    }
+    if (unclear > 0U) {
+        cp_measure_say(m, "At ");
+        cp_measure_say_count(m, unclear, "layer change");
+        cp_measure_incomplete(m, ", more tracks go to one layer and have different reference "
+                                 "planes there. The check does not know which one the return "
+                                 "current uses.");
     }
 }
 
@@ -174,7 +265,6 @@ static bool look_at_layer(CpMeasure *m, const CpMeasureTraces *traces,
 
 static bool read_trace(CpMeasure *m, const CpMeasureTraces *traces, uint32_t number)
 {
-    const CpMeasureHop start = {.trace = number, .distance = -1};
     const uint32_t net = traces->list[number].net;
     /* A trace that is not there can have more layer changes. */
     (void)cp_measure_net_routed(m, net);
@@ -182,7 +272,7 @@ static bool read_trace(CpMeasure *m, const CpMeasureTraces *traces, uint32_t num
         return false;
     }
     for (uint32_t i = 0U; i < m->join.count; ++i) {
-        if (!read_hop(m, i, start)) {
+        if (!read_hop(m, i, number)) {
             return false;
         }
     }
@@ -214,5 +304,6 @@ bool cp_measure_read_hops(CpMeasure *m, const CpMeasureTraces *traces)
             return false;
         }
     }
+    settle_hops(m);
     return true;
 }

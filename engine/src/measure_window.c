@@ -255,13 +255,33 @@ static void add_neighbours(const CpMeasureField *field, Window *window, uint32_t
     }
 }
 
+/* The side has a smaller value. Between two equal values, the place decides, so that the order of
+ * the tracks has no effect. */
+static bool is_less(const CpMeasureField *field, uint32_t one, uint32_t two)
+{
+    const double first = value_of(field, one);
+    const double second = value_of(field, two);
+    const CpMeasureSection *own = &field->sections[one / 2U];
+    const CpMeasureSection *other = &field->sections[two / 2U];
+    if (first < second || first > second) {
+        return (bool)(first < second);
+    }
+    if (own->own.x != other->own.x) {
+        return (bool)(own->own.x < other->own.x);
+    }
+    if (own->own.y != other->own.y) {
+        return (bool)(own->own.y < other->own.y);
+    }
+    return (bool)(own->length > other->length
+                  || (!(own->length < other->length) && one % 2U < two % 2U));
+}
+
 /* Move the neighbour with the smallest value into the window. Return its value. */
 static double take_least(const CpMeasureField *field, Window *window)
 {
     uint32_t least = window->inside;
     for (uint32_t i = window->inside + 1U; i < window->count; ++i) {
-        least = value_of(field, window->sides[i]) < value_of(field, window->sides[least]) ? i
-                                                                                        : least;
+        least = is_less(field, window->sides[i], window->sides[least]) ? i : least;
     }
     const uint32_t side = window->sides[least];
     window->sides[least] = window->sides[window->inside];

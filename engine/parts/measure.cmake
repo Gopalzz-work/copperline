@@ -158,6 +158,7 @@ copperline_part(measure
       engine/tests/test_measure_mechanics_marks.c
       engine/tests/test_measure_mechanics_yard.c
       engine/tests/test_measure_missing.c
+      engine/tests/test_measure_order.c
       engine/tests/test_measure_oscillator.c
       engine/tests/test_measure_own.c
       engine/tests/test_measure_pair.c
@@ -291,6 +292,10 @@ copperline_part(measure
   CASE unit_measure_missing_two_layers
     RUN copperline-measure-tests
     ARGS "missing_two_layers" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_order
+    RUN copperline-measure-tests
+    ARGS "order" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_current_random
     RUN copperline-measure-tests

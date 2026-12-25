@@ -11,7 +11,8 @@ enum {
     ROUNDING = 10,
     SHORT = 1000000, /* 1/30 of a wavelength at 5 GHz. */
     TOUCH = 20000,   /* The calculator has no result for copper that almost touches. */
-    SPLITS = 16
+    SPLITS = 16,
+    NUMBERS = 4      /* That compare two sections. */
 };
 
 /* A split of a group removes the sections with a gap that is so near to the largest one. */
@@ -33,36 +34,39 @@ static int32_t whole_gap(const CpMeasureSection *section)
     return (section->gap + (int32_t)ROUNDING) / (int32_t)MICROMETRE;
 }
 
-/* The impedance grows with each gap. */
-static bool is_lower(const CpMeasureSection *one, const CpMeasureSection *two)
-{
-    const int32_t first = whole_gap(one);
-    const int32_t second = whole_gap(two);
-    return (bool)(first < second || (first == second && one->ground < two->ground));
-}
-
-static bool is_higher(const CpMeasureSection *one, const CpMeasureSection *two)
-{
-    const int32_t first = whole_gap(one);
-    const int32_t second = whole_gap(two);
-    return (bool)(first > second || (first == second && one->beside > two->beside));
-}
-
 /* The first number that differs decides. */
-static bool is_before(const double one[3], const double two[3])
+static bool is_before(const double one[NUMBERS], const double two[NUMBERS])
 {
     uint32_t i = 0U;
-    while (i < 2U && !(one[i] < two[i]) && !(one[i] > two[i])) {
+    while (i + 1U < (uint32_t)NUMBERS && !(one[i] < two[i]) && !(one[i] > two[i])) {
         i++;
     }
     return (bool)(one[i] < two[i]);
 }
 
+/* The impedance grows with each gap. These two functions compare all numbers that
+ * cp_measure_group_solve uses of the section, so the order of the tracks has no effect. */
+static bool is_lower(const CpMeasureSection *one, const CpMeasureSection *two)
+{
+    const double first[NUMBERS] = {(double)whole_gap(one), one->ground, one->edge,
+                                   (double)one->gap};
+    const double second[NUMBERS] = {(double)whole_gap(two), two->ground, two->edge,
+                                    (double)two->gap};
+    return is_before(first, second);
+}
+
+static bool is_higher(const CpMeasureSection *one, const CpMeasureSection *two)
+{
+    const double first[NUMBERS] = {(double)-whole_gap(one), -one->beside, (double)-one->gap, 0.0};
+    const double second[NUMBERS] = {(double)-whole_gap(two), -two->beside, (double)-two->gap, 0.0};
+    return is_before(first, second);
+}
+
 /* The lowest bound is where the gap and the distance to any other copper are the smallest. */
 static bool is_lowest(const CpMeasureSection *one, const CpMeasureSection *two)
 {
-    const double first[3] = {(double)whole_gap(one), one->beside, one->ground};
-    const double second[3] = {(double)whole_gap(two), two->beside, two->ground};
+    const double first[NUMBERS] = {(double)whole_gap(one), one->beside, one->ground, 0.0};
+    const double second[NUMBERS] = {(double)whole_gap(two), two->beside, two->ground, 0.0};
     return is_before(first, second);
 }
 
@@ -70,10 +74,11 @@ static bool is_lowest(const CpMeasureSection *one, const CpMeasureSection *two)
  * the plane has the nearest edges. */
 static bool is_highest(const CpMeasureSection *one, const CpMeasureSection *two)
 {
-    const double first[3] = {(double)-whole_gap(one), -one->ground, -one->edge};
-    const double second[3] = {(double)-whole_gap(two), -two->ground, -two->edge};
-    return (bool)(is_before(first, second)
-                  || (!is_before(second, first) && one->beside > two->beside));
+    const double first[NUMBERS] = {(double)-whole_gap(one), -one->ground, -one->edge,
+                                   -one->beside};
+    const double second[NUMBERS] = {(double)-whole_gap(two), -two->ground, -two->edge,
+                                    -two->beside};
+    return is_before(first, second);
 }
 
 /* Add the section to a group with the same layers and widths. */

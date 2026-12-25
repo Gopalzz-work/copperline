@@ -12,6 +12,7 @@
 enum {
     TEXT_CAP = 4194304,
     LINES_MAX = 64,
+    SPANS_MAX = 8192,
     MEASURED_MAX = CP_OBL_MAX_OBLIGATIONS
 };
 
@@ -349,6 +350,82 @@ void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardB
     }
     add_cells(layer, lines, holes, hole_count);
     mt_add(")\n");
+}
+
+/* ---- The order of the objects ---------------------------------------------------- */
+
+typedef struct {
+    size_t start;
+    size_t len;
+} Span;
+
+/* The end of the expression that starts here. */
+static size_t end_of(size_t at)
+{
+    size_t depth = 0U;
+    bool quoted = false;
+    for (; at < text_len; ++at) {
+        quoted = text[at] == '"' ? !quoted : quoted;
+        depth += !quoted && text[at] == '(' ? 1U : 0U;
+        depth -= !quoted && text[at] == ')' ? 1U : 0U;
+        if (depth == 0U && text[at] == ')') {
+            return at + 1U;
+        }
+    }
+    return at;
+}
+
+/* The objects of the board after its layers and its setup. */
+static bool is_object(size_t at)
+{
+    static const char *const starts[] = {"(segment", "(arc", "(via", "(zone", "(footprint", "(gr_"};
+    for (size_t i = 0U; i < sizeof starts / sizeof starts[0]; ++i) {
+        if (strncmp(text + at, starts[i], strlen(starts[i])) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void mt_shuffle(uint32_t seed)
+{
+    static Span spans[SPANS_MAX];
+    static char other[TEXT_CAP];
+    size_t count = 0U;
+    size_t len = 0U;
+    size_t first = text_len;
+    uint64_t random = seed + 1ULL;
+    for (size_t at = 1U; at < text_len; ++at) {
+        if (text[at] != '(') {
+            continue;
+        }
+        const size_t end = end_of(at);
+        if (is_object(at) && count < (size_t)SPANS_MAX) {
+            first = count == 0U ? at : first;
+            spans[count] = (Span){at, end - at};
+            count++;
+        } else {
+            CHECK(count == 0U, "the objects of a board are after all other expressions");
+        }
+        at = end - 1U;
+    }
+    for (size_t i = count; i > 1U; --i) {
+        random = random * 6364136223846793005ULL + 1442695040888963407ULL;
+        const size_t place = (size_t)((random >> 33U) % i);
+        const Span moved = spans[place];
+        spans[place] = spans[i - 1U];
+        spans[i - 1U] = moved;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        memcpy(other + len, text + spans[i].start, spans[i].len);
+        len += spans[i].len;
+        other[len] = '\n';
+        len++;
+    }
+    CHECK(count > 1U && count < (size_t)SPANS_MAX && first + len < sizeof text,
+          "another order of the objects");
+    memcpy(text + first, other, len);
+    text_len = first + len;
 }
 
 /* ---- The measurement ----------------------------------------------------------- */
