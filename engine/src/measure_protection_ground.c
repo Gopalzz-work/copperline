@@ -193,6 +193,7 @@ static void find_object(CpMeasure *m, const CpMeasureObject *object, Grounds *al
         const Ground pin = pin_ground(m, object, pad);
         add_pin(all, &pin);
         cp_measure_examined(m, 1U);
+        cp_measure_compared(m, object);
         found = true;
     }
     if (!found) {

@@ -277,6 +277,20 @@ bool cp_measure_is_supply(CpMeasure *m, uint32_t net);
  * is a list with a comma behind each word. */
 bool cp_measure_reference_is(const CpMeasure *m, uint32_t part, const char *words);
 
+/* ---- The account of the objects (measure_account.c) ---------------------------- */
+
+/* The rule compared this object, or the net of objects. Say it only after the comparison. */
+void cp_measure_compared(CpMeasure *m, const CpMeasureObject *object);
+void cp_measure_compared_net(CpMeasure *m, uint32_t net);
+/* The same for each object of this part with one of the roles, as bits. */
+void cp_measure_compared_part(CpMeasure *m, unsigned roles, uint32_t part);
+void cp_measure_account_start(CpMeasure *m);
+/* After the rule: each object that it did not compare counts as skipped. */
+void cp_measure_account(CpMeasure *m);
+/* Before the rule: a part of the circuit that is marked as "do not populate" does no work, so the
+ * rule has no answer. */
+bool cp_measure_all_fitted(CpMeasure *m);
+
 /* ---- The copper of the subjects (measure_subject.c) -------------------------- */
 
 /* Step through the copper that the subjects name: all pads of the parts and of the parts of
@@ -287,6 +301,8 @@ typedef struct {
     uint32_t item;
 } CpMeasureStep;
 bool cp_measure_copper_next(const CpMeasure *m, CpMeasureStep *step, CpBoardRef *ref);
+/* The subject with this number names at least one of them. */
+bool cp_measure_has_copper_of(const CpMeasure *m, uint32_t subject);
 /* The object is one of these. */
 bool cp_measure_is_subject_copper(const CpMeasure *m, CpBoardRef ref);
 bool cp_measure_is_subject_part(const CpMeasure *m, uint32_t part);

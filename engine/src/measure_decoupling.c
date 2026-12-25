@@ -56,6 +56,8 @@ static void capacitor_gaps(CpMeasure *m, uint32_t capacitor, CpMeasureGap *worst
             cp_measure_say(m, " has no pad on the net of the pin.");
         } else {
             cp_measure_examined(m, 1U);
+            cp_measure_compared(m, &m->objects[i]);
+            cp_measure_compared_part(m, (unsigned)SUBJECT, part.index);
             *worst = !worst->found || gap.distance > worst->distance ? gap : *worst;
         }
     }
@@ -226,6 +228,7 @@ static bool find_grounds(CpMeasure *m, uint32_t net, Ground *worst)
             continue;
         }
         cp_measure_examined(m, 1U);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, part);
         if (m->answer->value.incomplete) {
             return false; /* With copper that is not known, a nearer via is possibly there. */
         }

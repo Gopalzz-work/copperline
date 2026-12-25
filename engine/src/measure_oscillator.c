@@ -105,6 +105,9 @@ void cp_osc_check_nets(CpMeasure *m)
         if (m->objects[i].object->kind == CP_OBL_OBJECT_NET) {
             (void)cp_measure_routed(m, m->objects[i].net);
         }
+        if (cp_measure_has_copper_of(m, i)) {
+            cp_measure_compared(m, &m->objects[i]); /* The rule steps through this copper. */
+        }
     }
 }
 
@@ -264,6 +267,11 @@ static void longest_gap(CpMeasure *m, uint32_t skip, CpMeasureGap *worst)
             continue;
         }
         cp_measure_examined(m, 1U);
+        /* The obligation can also name the nets at both ends. */
+        cp_measure_compared(m, &m->objects[i]);
+        cp_measure_compared_part(m, (unsigned)SERVES, m->index->pads[gap.two.index].footprint);
+        cp_measure_compared_net(m, m->index->pads[pad].net);
+        cp_measure_compared_net(m, m->index->pads[gap.two.index].net);
         *worst = !worst->found || gap.distance > worst->distance ? gap : *worst;
     }
 }
@@ -384,6 +392,9 @@ static uint32_t find_chip(CpMeasure *m)
             cp_measure_incomplete(m, "The obligation has chips on both sides of the board.");
         }
         chip = chip == CP_BOARD_NONE ? part : chip;
+        if (part != CP_BOARD_NONE) {
+            cp_measure_compared(m, &m->objects[i]);
+        }
     }
     return chip;
 }
@@ -398,6 +409,8 @@ static void other_side(CpMeasure *m)
     const uint32_t chip = find_chip(m);
     for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
         const CpMeasureObject *object = &m->objects[i];
+        /* The nets of the oscillator have no side: each part is on its own side. */
+        cp_measure_compared(m, object);
         if (!cp_osc_is_part(object) || !cp_measure_first_of_part(m, (unsigned)SUBJECT, i)) {
             continue;
         }

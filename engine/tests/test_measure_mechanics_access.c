@@ -151,17 +151,35 @@ static void test_beneath(void)
         tm_end();
         expect(item, i == 0U ? 1 : 0, "a part near the via");
     }
-    /* A part on the other side, and a part that is not in the list of parts. */
+    /* A part on the other side, a test point, and a connector at the edge of the board. */
     mt_again();
     two_resistors();
     via("A", 20.0, "(tenting (front no) (back yes))");
     tm_bottom_part("U1", 20.0, 40.0, 0, "");
     tm_rect("B.CrtYd", yard);
     tm_end();
-    tm_part("G1", 20.0, 40.0, 0, "(attr exclude_from_bom)\n");
+    tm_part("TP1", 20.0, 40.0, 0, "(attr exclude_from_bom)\n");
     tm_rect("F.CrtYd", yard);
     tm_end();
     expect(item, 0, "no body above the via");
+    /* A shield that somebody buys apart is not in the list of parts, but it has a body. */
+    mt_again();
+    two_resistors();
+    via("A", 20.0, "(tenting (front no) (back yes))");
+    tm_part("G1", 20.0, 40.0, 0, "(attr exclude_from_bom)\n");
+    tm_rect("F.CrtYd", yard);
+    tm_end();
+    expect(item, 1, "a part that is not in the list of parts");
+    mt_again();
+    two_resistors();
+    via("A", 20.0, "(tenting (front no) (back yes))");
+    mt_add("(footprint \"T:EDGE\" (layer \"F.Cu\") (uuid J9) (at 20 40)\n"
+           "(property \"Reference\" \"J9\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type solid)) (fill no)"
+           " (layer \"F.CrtYd\") (uuid J9_y))\n"
+           "(pad \"1\" connect rect (at 0 1.5) (size 1 1) (layers \"F.Cu\" \"F.Mask\")"
+           " (uuid J9_1)))\n");
+    expect(item, 0, "a connector at the edge of the board");
 }
 
 /* The pins of a part with holes are free on its other side. */

@@ -96,7 +96,8 @@ static uint32_t count_named(const CpMeasure *m, uint32_t net)
     return count;
 }
 
-/* A net without a path. One pin of a part needs no other one, but a pin object does. */
+/* A net without a path. The nets of a part that the subject only serves need none: it is an end of
+ * the path of another net. */
 static bool has_path(CpMeasure *m, uint32_t net)
 {
     if (is_named(m, net) || count_named(m, net) > 1U) {
@@ -104,7 +105,8 @@ static bool has_path(CpMeasure *m, uint32_t net)
     }
     Named at = {0U, 0U};
     if (next_named(m, net, &at)
-        && m->objects[at.object].object->kind == CP_OBL_OBJECT_PIN) {
+        && (m->objects[at.object].object->kind == CP_OBL_OBJECT_PIN
+            || m->objects[at.object].object->role == CP_OBL_ROLE_SUBJECT)) {
         cp_measure_skipped(m, 1U);
         cp_measure_say_object(m, (CpBoardRef){CP_BOARD_KIND_PAD, at.pad});
         cp_measure_say(m, " is the only pin on ");
@@ -300,6 +302,7 @@ static bool find_ways(CpMeasure *m, uint32_t net, CpGeomNet *geom, bool thick)
     }
     find_open_ends(m, net);
     cp_measure_examined(m, m->passages.join_count);
+    cp_measure_compared_net(m, net);
     return (bool)(m->passages.join_count > 0U);
 }
 

@@ -98,6 +98,8 @@ static void edge_distance(CpMeasure *m)
         cp_measure_examined(m, compared);
         if (compared == 0U) {
             say_no_trace(m, net);
+        } else {
+            cp_measure_compared_net(m, net);
         }
     }
     if (!trace.found) {
@@ -170,6 +172,7 @@ static void layer_count(CpMeasure *m)
             say_no_trace(m, net);
         } else {
             cp_measure_examined(m, record->item_count - record->pad_count);
+            cp_measure_compared_net(m, net);
         }
     }
     if (most > 0U) {
@@ -190,6 +193,7 @@ static void spacing(CpMeasure *m)
         (void)cp_measure_routed(m, search.net);
         (void)cp_measure_nearest_net(m, &search, &gap);
         searched += m->index->nets[search.net].item_count;
+        cp_measure_compared_net(m, search.net);
     }
     for (uint32_t i = 0U; gap.unknown && net_next(m, &i); ++i) {
         const CpMeasureNetSearch search = {m->objects[i].net, layers, layers, true,
@@ -229,7 +233,11 @@ static void guard_ring_gaps(CpMeasure *m)
     for (uint32_t i = 0U; guard != CP_BOARD_NONE && net_next(m, &i); ++i) {
         const CpCriticalRing ring = {m->objects[i].net, guard};
         (void)cp_measure_routed(m, ring.input);
+        const size_t examined = m->answer->value.examined;
         count += cp_critical_ring_gaps(m, ring);
+        if (m->answer->value.examined > examined) {
+            cp_measure_compared_net(m, ring.input);
+        }
     }
     if (m->answer->value.examined > 0U) {
         cp_measure_count(m, count);

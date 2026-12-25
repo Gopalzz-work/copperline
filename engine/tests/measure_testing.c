@@ -151,6 +151,11 @@ void mt_add(const char *format, ...)
     text_len += (size_t)written;
 }
 
+const char *mt_text(void)
+{
+    return text;
+}
+
 void mt_again_empty(void)
 {
     track_number = 0U;

@@ -535,9 +535,14 @@ static void test_other_objects(void)
     CHECK(mt_open(), "open the board");
     /* Each part counts once. */
     const uint32_t twice = mt_obligation(CP_OBL_HEAT_SENSITIVE_DISTANCE,
-                                         "S:Q1 S:Q1.1 A:C1 A:C1.2 A:Q1", 3 * MM, -1);
+                                         "S:Q1 S:Q1.1 A:C1 A:C1.2", 3 * MM, -1);
     mt_expect(twice, CP_OBL_PASS, 4 * MM, 0);
     CHECK(mt_judge(twice)->measured.examined == 1U, "one pair");
+    /* A part has no distance to itself, so the check cannot do what the obligation wants. */
+    const uint32_t own = mt_obligation(CP_OBL_HEAT_SENSITIVE_DISTANCE, "S:Q1 A:C1 A:Q1", 3 * MM,
+                                       -1);
+    mt_expect_reason(own, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    CHECK(mt_note_has(own, "This check did not compare Q1."), "the hot part itself");
     const uint32_t net = mt_obligation(CP_OBL_HEAT_SENSITIVE_DISTANCE, "S:Q1 A:=OUT A:C1",
                                        3 * MM, -1);
     mt_expect_reason(net, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);

@@ -351,11 +351,14 @@ void cp_measure_thin(CpMeasure *m)
 {
     Thin thin = {0U, 0U, 0U};
     for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
-        if (m->objects[i].part != CP_BOARD_NONE
-            && cp_measure_first_of_part(m, (unsigned)SUBJECT, i)
-            && !find_thin(m, m->objects[i].part, &thin)) {
+        const uint32_t part = m->objects[i].part;
+        if (part == CP_BOARD_NONE || !cp_measure_first_of_part(m, (unsigned)SUBJECT, i)) {
+            continue;
+        }
+        if (!find_thin(m, part, &thin)) {
             return;
         }
+        cp_measure_compared_part(m, (unsigned)SUBJECT, part);
     }
     if (thin.without > 0U && thin.without == m->answer->value.examined) {
         cp_measure_none_found(m, "No pad of a capacitor has a via.");

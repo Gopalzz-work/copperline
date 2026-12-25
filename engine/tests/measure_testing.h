@@ -86,6 +86,9 @@ void mt_track(const char *layer, CpBoardPoint from, CpBoardPoint to, int32_t wid
  * Each seed gives one order. */
 void mt_shuffle(uint32_t seed);
 
+/* The text of the board up to here. A function in measure_changes.h writes it again with a change. */
+const char *mt_text(void);
+
 /* Write and open the board, and give it to the measurements. */
 bool mt_open(void);
 /* The same with a complete board file, which does not change. */
@@ -191,6 +194,7 @@ void test_measure_valid_rest(void);
 void test_measure_valid_drop(const char *fixtures);
 void test_measure_missing(void);
 void test_measure_order(void);
+void test_measure_account(void);
 void test_measure_doubles(void);
 void test_measure_missing_two_layers(void);
 void test_measure_room(void);

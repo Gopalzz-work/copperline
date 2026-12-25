@@ -124,9 +124,6 @@ static bool find_pads(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
                                  "net.");
         return false;
     }
-    if ((m->index->footprints[part].attributes & (uint32_t)CP_BOARD_FOOTPRINT_DNP) != 0U) {
-        return not_compared(m, part, " is marked as not fitted.");
-    }
     if (pin->net == CP_BOARD_NONE || pin->net == ground || part == pin->part
         || !find_supply(m, pin, part, pads) || !find_ground_pad(m, pads)) {
         return not_compared(m, part, " is not between the net of the pin and the ground net.");
@@ -235,6 +232,8 @@ static bool measure_one(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
         worst->most = sum.most;
     }
     worst->least = fmax(worst->least, sum.least);
+    cp_measure_compared(m, pin);
+    cp_measure_compared_part(m, (unsigned)SUBJECT, part);
     return true;
 }
 

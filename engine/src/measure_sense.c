@@ -15,6 +15,20 @@ enum {
 
 /* ---- The lines --------------------------------------------------------------------------- */
 
+/* The line goes from its pin to the pads of the resistor on its last net. */
+static void say_compared(CpMeasure *m, const CpMeasureSenseLine *line)
+{
+    const uint32_t net = cp_measure_sense_net(line);
+    cp_measure_compared(m, line->pin);
+    for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_SUBJECT, &i); ++i) {
+        for (uint32_t pad = 0U; cp_measure_pad_next(m, &m->objects[i], &pad); ++pad) {
+            if (m->index->pads[pad].net == net) {
+                cp_measure_compared(m, &m->objects[i]);
+            }
+        }
+    }
+}
+
 bool cp_measure_sense_lines(CpMeasure *m, CpMeasureSenseLines *lines)
 {
     bool good = true;
@@ -35,6 +49,7 @@ bool cp_measure_sense_lines(CpMeasure *m, CpMeasureSenseLines *lines)
             cp_measure_incomplete(m, "There are too many pins for this check.");
             return false;
         } else {
+            say_compared(m, line);
             lines->count++;
         }
     }

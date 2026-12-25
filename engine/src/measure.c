@@ -297,7 +297,11 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     measure->answer->value.ran = true;
     read_facts(measure);
     cp_measure_load_objects(measure);
-    run_family(measure, rule);
+    cp_measure_account_start(measure);
+    if (cp_measure_all_fitted(measure)) {
+        run_family(measure, rule);
+        cp_measure_account(measure);
+    }
 }
 
 /* No answer is silent: each one says at least how much it compared. */

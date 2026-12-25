@@ -166,13 +166,15 @@ typedef struct {
 
 /* An object of the current obligation. ref is the part, the first pad of a pin, the
  * track, the via or the zone. It has no kind for a net. net is CP_BOARD_NONE for a
- * part. part is the footprint of a part or pin. found is false if it is not there. */
+ * part. part is the footprint of a part or pin. found is false if it is not there. compared is
+ * true after the rule compared it: see measure_account.c. */
 typedef struct {
     const CpOblObject *object;
     CpBoardRef ref;
     uint32_t net;
     uint32_t part;
     bool found;
+    bool compared;
 } CpMeasureObject;
 
 /* The copper of one net. mesh i from first_mesh is copper layer i, with the objects of the text
@@ -513,6 +515,7 @@ typedef struct {
     uint8_t net_kinds[CP_MEASURE_NETS];
     uint32_t net_kind_list[CP_MEASURE_NETS]; /* The nets with a kind. */
     uint32_t net_kind_count;
+    uint64_t nets_compared[CP_MEASURE_NETS / 64]; /* One bit for each net that the rule compared. */
     CpText note;
     bool full; /* An array was too small. */
     bool alone; /* The functions for copper add nothing to the needs of the answer. */

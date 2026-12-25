@@ -657,7 +657,7 @@ static void test_objects(void)
                 "a chip without a ground pin");
     expect_open(mt_obligation(rule, "S:C1 V:U1 R:=GND", -1, NH),
                 "The loop needs the supply pin and the name of the ground net.", "no pin");
-    const uint32_t both = mt_obligation(rule, "S:C1.1 S:C1.2 S:C2 V:U1.1 R:=GND", -1, 9 * NH);
+    const uint32_t both = mt_obligation(rule, "S:C1.1 S:C1.2 S:C3 V:U1.1 R:=GND", -1, 9 * NH);
     CHECK(mt_judge(both)->state != CP_OBL_PASS, "one capacitor is not compared");
     CHECK(mt_judge(both)->measured.examined == 1U && mt_judge(both)->measured.skipped == 1U,
           "the number of loops");

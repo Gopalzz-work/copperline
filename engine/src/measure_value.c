@@ -109,10 +109,6 @@ static bool is_parallel(CpMeasure *m, uint32_t part, Ends *nets)
         skip(m, part, " is not in parallel with the other capacitors.");
         return false;
     }
-    if ((m->index->footprints[part].attributes & (uint32_t)CP_BOARD_FOOTPRINT_DNP) != 0U) {
-        skip(m, part, " is marked as not fitted.");
-        return false;
-    }
     return true;
 }
 
@@ -242,6 +238,8 @@ void cp_measure_value_ratio(CpMeasure *m)
             continue;
         }
         cp_measure_examined(m, 1U);
+        cp_measure_compared(m, pin);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, next->part);
         large = large == NULL || is_larger(next, large) ? next : large;
         small = small == NULL || is_larger(small, next) ? next : small;
     }
@@ -319,6 +317,8 @@ static bool read_order(CpMeasure *m, Capacitors *all)
             continue;
         }
         cp_measure_examined(m, 1U);
+        cp_measure_compared(m, pin);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, next.part);
         all->list[kept] = next;
         kept++;
     }
@@ -369,6 +369,10 @@ void cp_measure_value_order(CpMeasure *m)
 {
     Capacitors all;
     if (!read_order(m, &all)) {
+        return;
+    }
+    if (all.count < 2U && m->answer->value.skipped == 0U) {
+        cp_measure_incomplete(m, "The order needs at least two capacitors.");
         return;
     }
     cp_measure_count(m, count_wrong(&all));

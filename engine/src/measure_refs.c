@@ -241,6 +241,11 @@ bool cp_measure_traces(CpMeasure *m, CpMeasureTraces *traces)
                               && pair_by_way(m, traces, &traces->list[k])) || changed);
         }
     }
+    for (uint32_t i = 0U; i < traces->count; ++i) {
+        if (m->index->nets[traces->list[i].net].track_count > 0U) {
+            cp_measure_compared_net(m, traces->list[i].net); /* Without a track, it is no trace. */
+        }
+    }
     return (bool)(traces->count > 0U);
 }
 

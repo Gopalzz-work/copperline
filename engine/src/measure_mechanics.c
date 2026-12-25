@@ -60,6 +60,7 @@ static bool read_lock(CpMeasure *m, Lock *lock)
         } else {
             cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ALL);
         }
+        cp_measure_compared(m, &m->objects[i]);
         count++;
     }
     return (bool)(count == 1U && read_position(m, lock->ref, &lock->at)

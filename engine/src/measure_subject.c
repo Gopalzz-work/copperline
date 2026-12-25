@@ -69,6 +69,14 @@ bool cp_measure_copper_next(const CpMeasure *m, CpMeasureStep *step, CpBoardRef 
     return false;
 }
 
+bool cp_measure_has_copper_of(const CpMeasure *m, uint32_t subject)
+{
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    const bool found = copper_of(m, &m->objects[subject], 0U, &ref);
+    return (bool)(found && !(ref.kind == CP_BOARD_KIND_ZONE
+                             && m->index->zones[ref.index].rule_area));
+}
+
 bool cp_measure_is_subject_part(const CpMeasure *m, uint32_t part)
 {
     bool found = false;

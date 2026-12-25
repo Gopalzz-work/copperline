@@ -178,6 +178,11 @@ void cp_mech_overlaps(CpMeasure *m)
         return;
     }
     cp_measure_examined(m, count_parts(m));
+    for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
+        if (m->objects[i].part != CP_BOARD_NONE) {
+            cp_measure_compared(m, &m->objects[i]); /* A net has no courtyard. */
+        }
+    }
     while (overlap_next(m, &step)) {
         if (pairs == 0U) {
             say_overlap(m, &step);
@@ -449,6 +454,7 @@ static bool read_heights(CpMeasure *m, Heights *heights)
         good = (bool)(heights->sides != 0U && cp_yard_zone(m, ref.index) == CP_YARD_FOUND
                       && look_at_parts(m, heights));
         heights->areas++;
+        cp_measure_compared(m, &m->objects[i]);
     }
     return (bool)(good && heights->areas > 0U);
 }

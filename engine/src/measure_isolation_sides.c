@@ -214,6 +214,20 @@ static void find_subject_nets(CpMeasure *m)
     }
 }
 
+/* A subject goes across the barrier. One that does not is a mistake in the obligation. */
+static void say_compared(CpMeasure *m)
+{
+    for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
+        const uint32_t part = m->objects[i].part;
+        if (part != CP_BOARD_NONE && part_sides(m, part) == (unsigned)CP_ISO_BOTH) {
+            cp_measure_compared(m, &m->objects[i]);
+        }
+    }
+    for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)REFERENCE, &i); ++i) {
+        cp_measure_compared(m, &m->objects[i]);
+    }
+}
+
 bool cp_iso_read_sides(CpMeasure *m)
 {
     uint32_t i = 0U;
@@ -226,6 +240,7 @@ bool cp_iso_read_sides(CpMeasure *m)
         return false;
     }
     find_subject_nets(m);
+    say_compared(m);
     return true;
 }
 

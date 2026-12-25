@@ -455,6 +455,9 @@ static bool find_loop(CpMeasure *m, Ring *ring, Loop *best)
         return false;
     }
     cp_measure_examined(m, 1U);
+    for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
+        cp_measure_compared(m, &m->objects[i]); /* The ring has a pin of each one. */
+    }
     if (!best->found) {
         cp_measure_incomplete(m, "The copper does not connect the pads of the loop, or no "
                                  "capacitor of the loop is fitted.");
@@ -666,6 +669,7 @@ static bool add_area(CpMeasure *m, uint32_t net, CpBoardLayer layer, Area *sum)
         return true;
     }
     cp_measure_examined(m, 1U);
+    cp_measure_compared_net(m, net);
     cp_measure_place(m, &place);
     /* Lines take the place of round edges, and each corner is on a grid: see geom.h. */
     sum->error += outline.round * (double)CP_GEOM_ROUND_ERROR_NM

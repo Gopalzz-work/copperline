@@ -115,6 +115,7 @@ static bool read_pins(CpMeasure *m, Filter *filter)
             return false;
         }
     }
+    cp_measure_compared_part(m, (unsigned)SUBJECT | (unsigned)SERVES, filter->part);
     return true;
 }
 

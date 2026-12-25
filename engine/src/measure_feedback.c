@@ -545,6 +545,8 @@ static bool compare_all(CpMeasure *m, Feedback *work)
         good = (bool)((part ? compare_part(m, work, object->part)
                             : cp_measure_routed(m, object->net)
                               && compare_net(m, work, object->net)) && good);
+        cp_measure_compared(m, object);
+        cp_measure_compared_net(m, work->net);
     }
     return good;
 }

@@ -162,7 +162,10 @@ static void test_not_parallel(void)
            "(pad \"2\" smd rect (at 2 0) (size 1 1) (layers \"F.Cu\") (net \"GND\")"
            " (uuid C2_2)))\n");
     CHECK(mt_open(), "a part that is not fitted");
-    not_parallel("not fitted", "C2 is marked as not fitted.");
+    const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_VALUE_RATIO,
+                                        "S:C1.1 S:C2.1 V:U1.1 R:=GND", -1, 10 * MM);
+    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED
+          && mt_note_has(item, "C2 is marked as not fitted."), "not fitted");
 }
 
 /* One capacitor has the ratio 1. A part that is not on the board, or no part at all, never

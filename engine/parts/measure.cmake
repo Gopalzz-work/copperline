@@ -2,6 +2,7 @@
 copperline_part(measure
   SOURCES
     engine/src/measure.c
+    engine/src/measure_account.c
     engine/src/measure_answer.c
     engine/src/measure_area.c
     engine/src/measure_beside.c
@@ -128,6 +129,7 @@ copperline_part(measure
   PROGRAM copperline-measure-tests
     FILES
       engine/tests/test_measure.c
+      engine/tests/test_measure_account.c
       engine/tests/test_measure_base.c
       engine/tests/test_measure_critical.c
       engine/tests/test_measure_current.c
@@ -187,6 +189,7 @@ copperline_part(measure
       engine/tests/measure_all_cells.c
       engine/tests/measure_all_more.c
       engine/tests/measure_all_zones.c
+      engine/tests/measure_changes.c
       engine/tests/measure_testing.c
       engine/tests/board_index_helpers.c
 
@@ -298,6 +301,10 @@ copperline_part(measure
   CASE unit_measure_missing_two_layers
     RUN copperline-measure-tests
     ARGS "missing_two_layers" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_account
+    RUN copperline-measure-tests
+    ARGS "account" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_doubles
     RUN copperline-measure-tests

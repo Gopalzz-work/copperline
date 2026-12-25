@@ -102,6 +102,17 @@ static bool run_long_group(const char *group)
     return true;
 }
 
+/* What must be true for each rule. */
+static bool run_property(const char *group)
+{
+    if (strcmp(group, "account") == 0) {
+        test_measure_account();
+    } else {
+        return run_long_group(group);
+    }
+    return true;
+}
+
 /* All rules after edits. */
 static bool run_edits(const char *group)
 {
@@ -122,7 +133,7 @@ static bool run_edits(const char *group)
         test_measure_edits_layers();
         test_measure_fills();
     } else {
-        return run_long_group(group);
+        return run_property(group);
     }
     return true;
 }

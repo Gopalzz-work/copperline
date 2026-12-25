@@ -24,9 +24,13 @@ bool cp_measure_member_next(const CpMeasure *m, uint32_t *i, uint32_t *net)
     return false;
 }
 
-static bool count_net(CpMeasure *m, bool good)
+static bool count_net(CpMeasure *m, uint32_t net, bool good)
 {
     if (good) {
+        const CpBoardNet *record = &m->index->nets[net];
+        if (record->item_count > record->pad_count) {
+            cp_measure_compared_net(m, net); /* Pads alone are no trace. */
+        }
         cp_measure_examined(m, 1U);
     } else {
         cp_measure_skipped(m, 1U);
@@ -36,12 +40,13 @@ static bool count_net(CpMeasure *m, bool good)
 
 bool cp_measure_net_ready(CpMeasure *m, uint32_t net)
 {
-    return count_net(m, cp_measure_routed(m, net));
+    return count_net(m, net, cp_measure_routed(m, net));
 }
 
 bool cp_measure_net_length(CpMeasure *m, uint32_t net, CpMeasureLength *length)
 {
-    return count_net(m, (bool)(cp_measure_routed(m, net) && cp_measure_length(m, net, length)));
+    return count_net(m, net, (bool)(cp_measure_routed(m, net)
+                                    && cp_measure_length(m, net, length)));
 }
 
 static bool has_net(const CpMeasureLineNets *line, uint32_t net)

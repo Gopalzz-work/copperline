@@ -213,7 +213,19 @@ static Node read_node(CpMeasure *m, const Access *access, uint32_t net)
     return node;
 }
 
-/* The parts with a body. A test point and an edge connector are not in the list of parts. */
+/* Only a test point and an edge connector have no body: the equipment reaches their own pads. Each
+ * other part can have one, also if it is not in the list of parts. */
+static bool has_body(const CpMeasure *m, uint32_t part)
+{
+    const CpBoardFootprint *record = &m->index->footprints[part];
+    bool edge = (bool)(record->pad_count > 0U);
+    for (uint32_t i = 0U; edge && i < record->pad_count; ++i) {
+        edge = (bool)(m->index->pads[record->first_pad + i].type == CP_BOARD_PAD_CONNECT);
+    }
+    return (bool)(!edge && !cp_measure_reference_is(m, part, "TP,"));
+}
+
+
 static bool read_bodies(CpMeasure *m)
 {
     bool good = true;
@@ -222,8 +234,7 @@ static bool read_bodies(CpMeasure *m)
         const CpBoardFootprint *part = &m->index->footprints[i];
         const CpYardSide front = {i, false};
         const CpYardSide back = {i, true};
-        if ((part->attributes & (unsigned)CP_BOARD_FOOTPRINT_NOT_IN_BOM) != 0U
-            || cp_measure_reference_is(m, i, "TP,")) {
+        if (!has_body(m, i)) {
             continue;
         }
         const CpYardState one = cp_yard_read(m, front);
@@ -331,6 +342,7 @@ static void read_nodes(CpMeasure *m, Access *access)
         m->joined[net] = 0U;
         if (wanted) {
             const Node node = read_node(m, access, net);
+            cp_measure_compared_net(m, net);
             const bool one = (bool)((node.size[0] == 0) != (node.size[1] == 0));
             m->joined[net] = one ? (node.size[0] == 0 ? 2U : 1U) : 0U;
             add_node(m, access, &node);

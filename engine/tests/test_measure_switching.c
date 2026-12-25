@@ -211,7 +211,11 @@ static void test_turned(void)
            " (uuid C2_2)))\n");
     traces(47);
     CHECK(mt_open(), "pad 2 has the supply");
-    const uint32_t item = length_of(loop_text, 20 * MM);
+    /* No current flows through the part that the obligation names, also with C2 beside it. */
+    const uint32_t gone = length_of(loop_text, 20 * MM);
+    CHECK(mt_judge(gone)->state == CP_OBL_NOT_CHECKED
+          && mt_note_has(gone, "C1 is marked as not fitted."), "a named part is not fitted");
+    const uint32_t item = length_of("S:C2.2 S:U1.1 S:U1.2 S:U1.3 S:C2.1 V:=SW R:=GND", 20 * MM);
     mt_expect(item, CP_OBL_PASS, base_length - 4 * MM, 2);
     CHECK(mt_note_has(item, "The loop is C2.2, U1.1, U1.2, U1.3, C2.1."), "the pads of C2");
 }
@@ -274,7 +278,7 @@ static void test_no_loop(void)
     capacitor("C1", 45, "VIN", "GND", " dnp");
     traces(45);
     CHECK(mt_open(), "the only capacitor is not fitted");
-    expect_unknown(loop_text, "no capacitor of the loop is fitted");
+    expect_unknown(loop_text, "C1 is marked as not fitted.");
 }
 
 /* ---- The switch node --------------------------------------------------------------------- */

@@ -228,6 +228,8 @@ static void add_object(CpMeasure *m, CpProtectPins *pins, const CpMeasureObject 
         cp_measure_skipped(m, 1U);
         cp_measure_say_object(m, object->ref);
         cp_measure_say(m, " has no pin on a net of the protection part.");
+    } else {
+        cp_measure_compared(m, object);
     }
 }
 
@@ -247,6 +249,48 @@ static uint32_t protection_part(CpMeasure *m)
         cp_measure_incomplete(m, "The subjects must be the pins of one protection part.");
     }
     return good ? part : CP_BOARD_NONE;
+}
+
+/* A route from a pin of the connector ends on this net. */
+static bool is_reached(CpMeasure *m, const CpProtectPins *pins, uint32_t net)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < pins->count; ++i) {
+        found = (bool)(found || net_of(m, pins->pads[i]) == net);
+    }
+    for (uint32_t i = 0U; i < pins->count && !found; ++i) {
+        CpProtectRoute route;
+        cp_protect_route(m, pins, pins->pads[i], &route);
+        found = (bool)(route.found
+                       && net_of(m, route.hops[route.hop_count - 1U].to) == net);
+    }
+    return found;
+}
+
+/* Each net of the subject but the ground net is a line of the protection part. Without a pin of
+ * the connector for it, no rule compares this line. */
+static void check_lines(CpMeasure *m, const CpProtectPins *pins, const CpMeasureObject *object)
+{
+    uint32_t last = CP_BOARD_NONE;
+    size_t missing = 0U;
+    for (uint32_t pad = 0U; cp_measure_pad_next(m, object, &pad); ++pad) {
+        const uint32_t net = net_of(m, pad);
+        const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+        if (net == pins->ground || net == last
+            || (net == CP_BOARD_NONE && object->object->kind == CP_OBL_OBJECT_PART)) {
+            continue; /* A pin without a net has no line, but the obligation can name one. */
+        }
+        last = net;
+        if (net == CP_BOARD_NONE || !is_reached(m, pins, net)) {
+            missing++;
+            cp_measure_say_object(m, ref);
+            cp_measure_say(m, " has no pin of the connector on its net.");
+        }
+    }
+    cp_measure_skipped(m, missing);
+    if (missing == 0U) {
+        cp_measure_compared(m, object);
+    }
 }
 
 bool cp_protect_pins(CpMeasure *m, CpProtectPins *pins)
@@ -269,6 +313,9 @@ bool cp_protect_pins(CpMeasure *m, CpProtectPins *pins)
     if (pins->count == 0U) {
         cp_measure_incomplete(m, "The nets of the protection part have no connector.");
         return false;
+    }
+    for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
+        check_lines(m, pins, &m->objects[i]);
     }
     return true;
 }

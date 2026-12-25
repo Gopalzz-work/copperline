@@ -253,7 +253,7 @@ void cp_measure_load_objects(CpMeasure *m)
         CpMeasureObject *out = &m->objects[i];
         const CpMeasureObject empty = {
             cp_obl_object(m->set, m->item, i), {CP_BOARD_KIND_NONE, 0U}, CP_BOARD_NONE,
-            CP_BOARD_NONE, false};
+            CP_BOARD_NONE, false, false};
         *out = empty;
         out->found = (bool)(out->object != NULL && load_object(m, out));
         m->object_count++;

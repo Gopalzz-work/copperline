@@ -60,6 +60,7 @@ bool cp_measure_find_contact(CpMeasure *m, bool count, CpMeasureThermal *worst)
             continue;
         }
         cp_measure_examined(m, 1U);
+        cp_measure_compared(m, &m->objects[i]);
         const int64_t value = count ? (int64_t)contact.vias : contact.size.area;
         const int64_t least = count ? (int64_t)worst->contact.vias : worst->contact.size.area;
         if (!worst->found || value < least) {
@@ -305,6 +306,7 @@ static void measure_copper_area(CpMeasure *m)
             continue;
         }
         cp_measure_examined(m, 1U);
+        cp_measure_compared(m, &m->objects[i]);
         if (!worst.found || next.size.area < worst.size.area) {
             worst = next;
         }
@@ -372,6 +374,8 @@ static void compare_all(CpMeasure *m, uint32_t hot, CpMeasureGap *best)
             continue; /* The part itself, or one more pin of a part. */
         } else if (compare_parts(m, hot, part, best)) {
             cp_measure_examined(m, 1U);
+            cp_measure_compared_part(m, 1U << CP_OBL_ROLE_SUBJECT, hot);
+            cp_measure_compared_part(m, away, part);
         } else {
             cp_measure_skipped(m, 1U);
         }
@@ -431,6 +435,7 @@ static void measure_temperature(CpMeasure *m)
     size_t count = 0U;
     for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_SUBJECT, &i); ++i) {
         if (has_copper(m, &m->objects[i])) {
+            cp_measure_compared(m, &m->objects[i]);
             count++;
         } else {
             cp_measure_skipped(m, 1U);

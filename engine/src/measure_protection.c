@@ -99,28 +99,6 @@ typedef struct {
     int64_t most;
 } Reaches;
 
-/* A subject on a net without a pin of the connector was not compared. */
-static void check_lines(CpMeasure *m, const CpProtectPins *pins)
-{
-    for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
-        const CpMeasureObject *object = &m->objects[i];
-        bool found = (bool)(object->object->kind != CP_OBL_OBJECT_PIN
-                            || object->net == pins->ground);
-        for (uint32_t k = 0U; k < pins->count && !found; ++k) {
-            CpProtectRoute route;
-            cp_protect_route(m, pins, pins->pads[k], &route);
-            found = (bool)(m->index->pads[pins->pads[k]].net == object->net
-                || (route.found && m->index->pads[route.hops[route.hop_count - 1U].to].net
-                                       == object->net));
-        }
-        if (!found) {
-            cp_measure_skipped(m, 1U);
-            cp_measure_say_object(m, object->ref);
-            cp_measure_say(m, " has no pin of the connector on its net.");
-        }
-    }
-}
-
 static bool find_reaches(CpMeasure *m, Reaches *reaches)
 {
     CpProtectPins pins;
@@ -140,7 +118,6 @@ static bool find_reaches(CpMeasure *m, Reaches *reaches)
             reaches->most = reach.length + reach.error;
         }
     }
-    check_lines(m, &pins);
     return reaches->worst.found;
 }
 

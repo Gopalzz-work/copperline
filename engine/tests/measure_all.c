@@ -10,15 +10,15 @@
 
 enum {
     ONE = CP_OBL_SCALE,
-    ANY = MA_EMPTY | MA_NO_NET | MA_NO_COPPER,
     PADS = MA_NO_NET | MA_NO_COPPER /* The rule compares pads or parts, and needs no net. */
 };
 
 /* The last column has the cases in which the definition gives a value, so that a wide limit gives
  * PASS. In each other case the result must not be PASS. The comments are the reasons. */
 static const MaExample examples[] = {
-    /* The two pins have copper, so the straight distance is known. */
-    {CP_OBL_DECOUPLING_PIN_DISTANCE, "S:C1.1 V:U1.1 R:=GND", 3 * MM, PADS},
+    /* The two pins have copper, so the straight distance is known. A pin without a net is no
+     * ground net. */
+    {CP_OBL_DECOUPLING_PIN_DISTANCE, "S:C1.1 V:U1.1 R:=GND", 3 * MM, MA_NO_COPPER},
     {CP_OBL_DECOUPLING_LOOP_INDUCTANCE, "S:C1.1 V:U1.1 R:=GND", 4 * ONE, 0U},
     {CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", 2 * MM, 0U},
     {CP_OBL_DECOUPLING_THIN_CONNECTION, "S:C1", 2 * ONE, 0U},
@@ -33,7 +33,7 @@ static const MaExample examples[] = {
     /* The pads of the crystal are copper, also without a net. */
     {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, CRYSTAL, 2 * MM, MA_NO_NET},
     {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, CRYSTAL " R:=GND", MM, 0U},
-    {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, CRYSTAL " R:=GND", 5 * MM, MA_NO_NET},
+    {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, CRYSTAL " R:=GND", 5 * MM, 0U},
     {CP_OBL_OSCILLATOR_GROUND_GAPS, CRYSTAL " R:=GND", 0, 0U},
     {CP_OBL_OSCILLATOR_SIGNALS_BENEATH, CRYSTAL " R:=GND", 0, 0U},
     {CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, CRYSTAL " R:=GND", MM, 0U},
@@ -56,7 +56,7 @@ static const MaExample examples[] = {
     {CP_OBL_RETURN_GROUND_SPLITS, "R:=GND", 0, 0U},
     {CP_OBL_STACKUP_PLANE_DISTANCE, "R:=GND", 2 * MM, 0U},
     /* The copper of the empty layers is equal. */
-    {CP_OBL_STACKUP_ASYMMETRY, "R:=GND", 2 * ONE, ANY},
+    {CP_OBL_STACKUP_ASYMMETRY, "R:=GND", 2 * ONE, MA_EMPTY | MA_NO_COPPER},
     {CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "S:=CLK", 2 * MM, 0U},
     {CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, "S:=FB", 2 * MM, 0U},
     {CP_OBL_CRITICAL_LAYERS, "S:=CLK", 2 * ONE, 0U},

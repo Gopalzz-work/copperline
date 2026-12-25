@@ -173,6 +173,7 @@ static size_t connector_gap(CpMeasure *m, uint32_t skip, CpMeasureGap *gap)
                                .list = {.shapes = &area.shape, .shape_count = 1U}};
         if (cp_geom_box(&area.shape, &connector.box) == CP_GEOM_OK) {
             compare_area(m, &connector, gap);
+            cp_measure_compared_part(m, (unsigned)AWAY, i);
         }
     }
     return count;
