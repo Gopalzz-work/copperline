@@ -208,6 +208,15 @@ static void test_reviews(void)
     (void)cp_copy(upgrade.affected.reviews[0].problem,
                   sizeof upgrade.affected.reviews[0].problem,
                   "history_damaged");
+    /* A check that examined other objects in the new build. */
+    check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
+          "reviews", "board");
+    upgrade.checked = true;
+    upgrade.board.item_count = 1U;
+    upgrade.board.items[0].kind = "check_state";
+    upgrade.board.items[0].change = "changed";
+    upgrade.board.items[0].state_before = "examined";
+    upgrade.board.items[0].state_after = "no_objects";
     cp_sink_buffer(&sink, text, sizeof text - 1U);
     check(cp_upgrade_report_write(&upgrade, false, &sink), "reviews",
           "write");
@@ -216,6 +225,8 @@ static void test_reviews(void)
     check((bool)(human != NULL && strstr(human, "\"kind\":\"review\",\"result\":\"not_known\"") != NULL
                  && strstr(human, "\"problem\":\"history_damaged\"") != NULL),
           "reviews", text);
+    check(strstr(text, "\"state_before\":\"examined\",\"state_after\":\"no_objects\"") != NULL,
+          "check state", text);
 }
 
 typedef struct {
@@ -311,8 +322,7 @@ static void test_long_board(void)
     static CpCheck work;
     const LongSummary item = {0U, true, false, 9999999999ULL, false};
     CpUpgradeBoard *b = &upgrade.board;
-    cp_zero_bytes(&upgrade, sizeof upgrade);
-    cp_zero_bytes(&work, sizeof work);
+    /* upgrade has the values of test_long_summary. make_long sets each of them. */
     make_long(&work, &item);
     work.basis = CP_SOURCE_RECORDED;
     check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
@@ -366,9 +376,7 @@ static void test_longest_board(void)
     CpUpgradeBoard *b = &upgrade.board;
     static const CpUpgradeBoard empty = {0};
     size_t least = 0U;
-    /* The object is large, so each case sets only what changes. */
-    cp_zero_bytes(&upgrade, sizeof upgrade);
-    cp_zero_bytes(&work, sizeof work);
+    /* upgrade is large, so each case sets only what changes. */
     check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
           "longest board", "name");
     for (unsigned i = 0U; i < 256U; ++i) {
