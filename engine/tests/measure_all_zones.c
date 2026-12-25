@@ -82,6 +82,38 @@ static void add_openings(const Pour *pour)
     add_hole(pour, load);
 }
 
+/* The slot goes around from its lowest corner on the left. */
+static void add_slot(const Pour *pour)
+{
+    static int32_t corners[4][2];
+    const int32_t *slot = now->slot;
+    if (slot[2] <= slot[0] || slot[1] <= pour->min_y || slot[3] >= pour->max_y
+        || slot[0] <= pour->min_x || slot[2] >= pour->max_x
+        || (now->slot_layer != NULL && strcmp(now->slot_layer, pour->layer) != 0)) {
+        return;
+    }
+    for (size_t i = 0U; i < 4U; ++i) {
+        corners[i][0] = i < 2U ? slot[0] : slot[2];
+        corners[i][1] = i == 1U || i == 2U ? slot[1] : slot[3];
+    }
+    const Hole hole = {slot[0], slot[3], 0, (const int32_t (*)[2])corners, 4U};
+    add_hole(pour, hole);
+}
+
+bool ma_slot_is_free(const MaBoard *wanted)
+{
+    const int32_t *slot = wanted->slot;
+    size_t place = 0U;
+    MaDrill drill;
+    while (ma_next_drill(wanted, &place, &drill)) {
+        const int32_t radius = drill.radius + 2 * GAP;
+        if (drill.x > slot[0] - radius && drill.x < slot[2] + radius) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* The clearance holes of the other nets, of the holes without a net and of the cutout. */
 static void find_holes(const Pour *pour)
 {
@@ -112,6 +144,7 @@ static void find_holes(const Pour *pour)
         const Hole hole = {now->opening.x / UM, now->opening.y / UM, 1000, NULL, 0U};
         add_hole(pour, hole);
     }
+    add_slot(pour);
 }
 
 static int32_t beside(uint32_t *step)

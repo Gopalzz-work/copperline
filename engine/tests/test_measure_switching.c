@@ -473,7 +473,7 @@ static void test_plane(void)
     mt_again();
     below(&beside, NULL, false);
     CHECK(mt_open(), "an opening beside the trace");
-    mt_expect(item, CP_OBL_FAIL, 1775 * UM, 100 * UM);
+    mt_expect(item, CP_OBL_FAIL, 1775 * UM, 10 * UM);
     CHECK(mt_judge(item)->measured.low - mt_judge(item)->measured.error <= 1775 * UM
               && mt_judge(item)->measured.low + mt_judge(item)->measured.error >= 1775 * UM,
           "the range has the exact value");
@@ -508,8 +508,8 @@ static void test_plane_details(void)
     mt_again();
     below(&clearance, NULL, false);
     CHECK(mt_open(), "the same hole without the via");
-    /* The opening is above the edge of the trace, but the steps are 0.2 mm. */
-    mt_expect(item, CP_OBL_FAIL, 0, 40 * UM);
+    /* The opening is above the edge of the trace. */
+    mt_expect(item, CP_OBL_FAIL, 0, 10 * UM);
     CHECK(mt_judge(item)->measured.low <= mt_judge(item)->measured.error, "0 is in the range");
     /* A slot with two vias of one net is an opening, also for a net that comes first in the
      * file. */

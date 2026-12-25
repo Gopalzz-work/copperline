@@ -46,6 +46,9 @@ typedef struct {
     unsigned gone_via;
     CpBoardPoint opening; /* The ground plane has one hole more, if this is not 0, 0. */
     bool other_facts; /* A part has another value, height and polarity mark. */
+    int32_t slot[4];  /* A rectangle without copper in the planes, in micrometres: the smallest x
+                       * and y, and the largest ones. It must be free: see ma_slot_is_free. */
+    const char *slot_layer; /* Only the planes on this layer have the slot. NULL is all. */
 } MaBoard;
 
 enum {
@@ -69,6 +72,8 @@ typedef struct {
     int32_t radius; /* Of the copper. */
 } MaDrill;
 bool ma_next_drill(const MaBoard *wanted, size_t *place, MaDrill *drill);
+/* The slot of this board does not touch another hole of a plane or the way to it in its outline. */
+bool ma_slot_is_free(const MaBoard *wanted);
 
 /* The obligation of one rule on this board. known has the cases in which the rule has a value,
  * because its definition gives one there. */

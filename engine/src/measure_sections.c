@@ -5,7 +5,9 @@
 
 /* The places of the cross-sections along the traces.
  *
- * There is a section each 0.5 mm, and one at least for each track. A part of the trace in its
+ * There is a section for each 0.5 mm, and one at least for each track. Its place in this part changes
+ * from part to part, because holes or copper at equal distances could always be between places that
+ * have equal distances too. The golden ratio gives places that are nowhere far apart. A part of the trace in its
  * own pad or via has none. For a pair, a section is only where CP_OBL_PAIR_GAP measures the gap:
  * see measure_beside.c. */
 
@@ -13,6 +15,8 @@ enum {
     STEP = 500000,
     SMALL = 1000
 };
+
+static const double golden = 0.6180339887498949;
 
 /* ---- The other trace of a pair ------------------------------------------------------------ */
 
@@ -131,7 +135,10 @@ static bool add_track(CpMeasure *m, const CpMeasureStretch *piece, uint32_t numb
         section.narrow = piece->width;
         section.wide = piece->width;
         section.bare = m->index->tracks[piece->ref.index].mask_open;
-        const Place place = {number, ((double)i + 0.5) * section.length};
+        const double part = 0.5 + golden * (double)i;
+        const double inside = part - floor(part);
+        const Place place = {number, ((double)i + inside) * section.length};
+        section.shift = (0.5 - inside) * section.length;
         set_place(piece, place.position, &section);
         if (cp_measure_own_end(m, piece->net, section.layer, section.own) != CP_BOARD_NONE
             || (number != CP_BOARD_NONE && !add_partner(&m->beside, place, &section))) {

@@ -5,7 +5,11 @@
  *
  * Copper beside a trace or an opening of a plane changes the impedance only if it is longer than
  * about 1 mm along the trace, which is 1/30 of a wavelength at 5 GHz in the board. A trace has
- * many tracks, so the sections on both sides of a joint of two tracks are neighbours too. */
+ * many tracks, so the sections on both sides of a joint of two tracks are neighbours too.
+ *
+ * This is only valid for a few short parts. Many of them together, for example the openings of a
+ * plane with a grid, are a load along the trace. So all short parts of a trace together are also not
+ * longer than 1 mm, or they all count. */
 
 enum {
     SHORT = 1000000,
@@ -302,7 +306,8 @@ static double added_length(const CpMeasureField *field, const Window *window)
 }
 
 /* The smallest number that is not below the values of more than 1 mm of the trace around this
- * side. A complete trace that is shorter keeps its values. */
+ * side. A complete trace that is shorter keeps its values. The side keeps its value too if the window
+ * has too many sections, so that their order has no effect. */
 static double window_value(const CpMeasureField *field, uint32_t side)
 {
     Window window = {1U, 1U, {side}};
@@ -315,7 +320,36 @@ static double window_value(const CpMeasureField *field, uint32_t side)
         length += added_length(field, &window);
         add_neighbours(field, &window, window.sides[window.inside - 1U]);
     }
-    return value;
+    return window.count < (uint32_t)NEAR_COUNT ? value : value_of(field, side);
+}
+
+/* The length of the sections of a trace that lost their value on one of their sides. */
+static double dropped_length(const CpMeasureField *field, double *const lists[2], uint32_t trace)
+{
+    double length = 0.0;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        const bool dropped = (bool)(lists[0][i] > field->saved[0][i]
+                                    || lists[1][i] > field->saved[1][i]);
+        length += dropped && field->sections[i].trace == trace ? field->sections[i].length : 0.0;
+    }
+    return length;
+}
+
+/* Too many short parts of one trace all keep their values. */
+static void restore_many(CpMeasureField *field, double *const lists[2])
+{
+    uint32_t traces = 0U;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        traces = field->sections[i].trace >= traces ? field->sections[i].trace + 1U : traces;
+    }
+    for (uint32_t trace = 0U; trace < traces; ++trace) {
+        const bool many = (bool)(dropped_length(field, lists, trace) > (double)(SHORT + ROUNDED));
+        for (uint32_t i = 0U; many && i < field->count; ++i) {
+            const bool own = (bool)(field->sections[i].trace == trace);
+            lists[0][i] = own ? field->saved[0][i] : lists[0][i];
+            lists[1][i] = own ? field->saved[1][i] : lists[1][i];
+        }
+    }
 }
 
 void cp_measure_drop_short(CpMeasureField *field, double *const lists[2], double most)
@@ -328,4 +362,5 @@ void cp_measure_drop_short(CpMeasureField *field, double *const lists[2], double
             lists[i % 2U][i / 2U] = window_value(field, i);
         }
     }
+    restore_many(field, lists);
 }

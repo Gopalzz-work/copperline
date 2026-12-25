@@ -10,15 +10,20 @@
  * beside a slot is no plane.
  *
  * Without a plane between the layers the distance is exact. With a plane, the program looks
- * for a pair of places with an opening between them: it goes along the copper of both nets in
- * steps, and compares each place with the nearest place of the other net. */
+ * for a pair of places with an opening between them. It compares the middle of each piece of the
+ * copper of both nets with the nearest place of the other net. If the edge of the plane is so far
+ * from this line that it cannot come between for any other place of the piece, the plane hides the
+ * complete piece. If not, the program divides the piece, down to some micrometres. So it does not
+ * miss a narrow opening. */
 
 enum {
     SUBJECT = 1 << CP_OBL_ROLE_SUBJECT,
     AWAY = 1 << CP_OBL_ROLE_AWAY_FROM,
     MARGIN = 100000,
-    STEP = 200000,
-    STEPS = 64 /* The largest number of steps along a box. */
+    SMALL = 2500,   /* Half of the length of the smallest piece. */
+    LOOKS = 200000, /* For one plane and one direction. */
+    PIECES = 128,
+    CORNERS = 4
 };
 
 /* Some copper: a net, or the area of an inductor, which is above the copper of its side. */
@@ -139,65 +144,80 @@ static void compare_open(const Feedback *work, const Bodies *bodies, bool planes
     }
 }
 
-/* ---- Places on a shape ------------------------------------------------------------------ */
+/* ---- Pieces of a shape ------------------------------------------------------------------ */
 
-/* The places along the lines of a shape, and then on a grid in a filled shape. */
+/* A part of a line of a shape, or a square of a filled shape. The line is then the diagonal of the
+ * square. */
 typedef struct {
-    const CpGeomShape *shape;
-    CpBoardBox box;
-    double step;
-    uint32_t side;
-    double along;
-    CpBoardPoint grid;
-} Places;
+    CpGeomSide line;
+    bool square;
+} Piece;
 
-static Places start_places(const Body *body, uint32_t shape)
+/* The pieces of one shape that still need a look. */
+typedef struct {
+    Piece list[PIECES];
+    uint32_t count;
+} Pieces;
+
+static CpBoardPoint middle_of(const Piece *piece)
 {
-    const CpBoardBox box = body->boxes[shape];
-    const double wide = (double)box.max.x - (double)box.min.x;
-    const double high = (double)box.max.y - (double)box.min.y;
-    const Places places = {&body->shapes[shape], box,
-                           ceil(fmax((double)STEP, fmax(wide, high) / (double)STEPS)), 0U, 0.0,
-                           box.min};
-    return places;
+    return cp_geom_at(piece->line, 0.5);
 }
 
-static bool next_on_line(Places *places, CpBoardPoint *at)
+/* The distance from the middle of a piece to its farthest place. */
+static double reach_of(const Piece *piece)
 {
-    if (places->side >= cp_geom_side_count(places->shape)) {
-        return false;
-    }
-    const CpGeomSide side = cp_geom_shape_side(places->shape, places->side);
-    const double length = cp_geom_span(side);
-    *at = places->along >= length ? side.to : cp_geom_at(side, places->along / length);
-    if (places->along >= length) {
-        places->side++;
-        places->along = 0.0;
-    } else {
-        places->along += places->step;
-    }
-    return true;
+    return cp_geom_span(piece->line) / 2.0;
 }
 
-static bool next_place(Places *places, CpBoardPoint *at)
+/* The points must stay as long as the shape. */
+static CpGeomShape shape_of(const Piece *piece, int32_t radius, CpBoardPoint points[CORNERS])
 {
-    if (next_on_line(places, at)) {
-        return true;
+    const CpBoardPoint from = piece->line.from;
+    const CpBoardPoint to = piece->line.to;
+    const CpGeomShape line = {points, cp_geom_is_point(piece->line) ? 1U : 2U, radius, false};
+    const CpGeomShape square = {points, (uint32_t)CORNERS, 0, true};
+    points[0] = from;
+    points[1] = to;
+    if (!piece->square) {
+        return line;
     }
-    while (places->shape->filled && places->grid.y <= places->box.max.y) {
-        const CpGeomShape point = {at, 1U, 0, false};
-        CpGeomGap gap = {1, {0, 0}, {0, 0}};
-        *at = places->grid;
-        places->grid.x += (int32_t)places->step;
-        if (places->grid.x > places->box.max.x) {
-            places->grid.x = places->box.min.x;
-            places->grid.y += (int32_t)places->step;
-        }
-        if (cp_geom_distance(&point, places->shape, &gap) == CP_GEOM_OK && gap.distance == 0) {
-            return true;
-        }
+    points[1].y = from.y;
+    points[2] = to;
+    points[3].x = from.x;
+    points[3].y = to.y;
+    return square;
+}
+
+static bool touches(const CpGeomShape *one, const CpGeomShape *two)
+{
+    CpGeomGap gap = {1, {0, 0}, {0, 0}};
+    return (bool)(cp_geom_distance(one, two, &gap) == CP_GEOM_OK && gap.distance == 0);
+}
+
+static void add_piece(Pieces *pieces, CpGeomSide line, bool square)
+{
+    const Piece piece = {line, square};
+    if (pieces->count < (uint32_t)PIECES) {
+        pieces->list[pieces->count] = piece;
+        pieces->count++;
     }
-    return false;
+}
+
+/* Each piece on the list is half as long as the one before it, so the list is never full. */
+static void divide(Pieces *pieces, const Piece *piece)
+{
+    const CpBoardPoint from = piece->line.from;
+    const CpBoardPoint to = piece->line.to;
+    const CpBoardPoint middle = middle_of(piece);
+    add_piece(pieces, (CpGeomSide){middle, to}, piece->square);
+    if (piece->square) {
+        const CpGeomSide right = {{middle.x, from.y}, {to.x, middle.y}};
+        const CpGeomSide left = {{from.x, middle.y}, {middle.x, to.y}};
+        add_piece(pieces, right, true);
+        add_piece(pieces, left, true);
+    }
+    add_piece(pieces, (CpGeomSide){from, middle}, piece->square);
 }
 
 /* ---- Openings in a plane ----------------------------------------------------------------- */
@@ -208,10 +228,18 @@ typedef struct {
     CpBoardLayer one;
     CpBoardLayer two;
     bool failed;
+    uint32_t looks;
 } Search;
 
-/* The copper of the plane is beneath the complete line. */
-static bool is_hidden(CpMeasure *m, Search *search, CpGeomSide line)
+/* For the lines near one line: most is the largest distance of a shape that can have the nearest
+ * place for one of them, and more is the distance between the lines. */
+typedef struct {
+    double most;
+    double more;
+} Limits;
+
+/* The copper of the plane is beneath the complete line, and beneath all lines at this distance. */
+static bool is_hidden(CpMeasure *m, Search *search, CpGeomSide line, double more)
 {
     const CpBoardPoint points[2] = {line.from, line.to};
     const CpGeomShape shape = {points, cp_geom_is_point(line) ? 1U : 2U, 0, false};
@@ -221,7 +249,7 @@ static bool is_hidden(CpMeasure *m, Search *search, CpGeomSide line)
         search->failed = true;
         return true;
     }
-    return (bool)(found && gap.distance >= (int64_t)MARGIN);
+    return (bool)(found && (double)gap.distance >= (double)MARGIN + more);
 }
 
 /* An opening is so near to the shape that it can be between the shape and nearer copper. */
@@ -236,65 +264,152 @@ static bool can_be_open(CpMeasure *m, Search *search, const CpGeomShape *shape, 
     return (bool)(!found || is_nearer((double)gap.distance - (double)MARGIN, best));
 }
 
-/* The place on the other copper that is nearest to one place. radius is that of the shape
- * around the place. */
-static bool nearest_place(const Body *other, CpBoardLayer layer, const CpGeomShape *round,
-                          const Near *best, Near *next)
+/* The nearest place of the other copper on the layer to a part of the own copper. */
+static double nearest_shape(const Search *search, const Body *other, const CpGeomShape *own,
+                            Near *next)
 {
     CpBoardBox box = {{0, 0}, {0, 0}};
     *next = nothing;
-    if (cp_geom_box(round, &box) != CP_GEOM_OK) {
-        return false;
+    if (cp_geom_box(own, &box) != CP_GEOM_OK) {
+        return HUGE_VAL;
     }
     for (uint32_t i = 0U; i < other->count; ++i) {
-        const double about = cp_measure_box_gap(box, other->boxes[i]);
         CpGeomGap gap = {0, {0, 0}, {0, 0}};
-        if (layer_of(other, i) != layer || !counts(other, i) || !is_nearer(about, best)
-            || !is_nearer(about, next)
-            || cp_geom_distance(round, &other->shapes[i], &gap) != CP_GEOM_OK
+        if (layer_of(other, i) != search->two || !counts(other, i)
+            || !is_nearer(cp_measure_box_gap(box, other->boxes[i]), next)
+            || cp_geom_distance(own, &other->shapes[i], &gap) != CP_GEOM_OK
             || !is_nearer((double)gap.distance, next)) {
             continue;
         }
-        const CpMeasureGap nearer = {true, gap.distance, round->points[0], gap.to,
+        const CpMeasureGap nearer = {true, gap.distance, own->points[0], gap.to,
                                      (CpBoardLayer)CP_BOARD_NO_LAYER, {CP_BOARD_KIND_NONE, 0U},
                                      ref_of(other, i), false, true};
         next->gap = nearer;
     }
-    return (bool)(next->gap.found && is_nearer((double)next->gap.distance, best));
+    return next->gap.found ? (double)next->gap.distance : HUGE_VAL;
 }
 
-/* Compare one place with the nearest place of the other copper. */
-static void scan_place(CpMeasure *m, Search *search, const Bodies *bodies, uint32_t shape,
-                       const CpGeomShape *round, Near *best)
+/* A plane is beneath the lines from all places near the middle of a piece to this shape, or the
+ * shape is too far for the nearest place. No place is farther than more from the middle, so no line
+ * is farther than this from the line of the middle. */
+static bool hides_shape(CpMeasure *m, Search *search, const CpGeomShape *round,
+                        const CpGeomShape *shape, Limits limits)
 {
-    Near next;
-    if (!nearest_place(bodies->other, search->two, round, best, &next)) {
-        return;
+    CpGeomGap gap = {0, {0, 0}, {0, 0}};
+    if (cp_geom_distance(round, shape, &gap) != CP_GEOM_OK
+        || (double)gap.distance > limits.most) {
+        return true;
     }
-    const CpGeomSide line = {round->points[0], next.gap.to};
-    if (!is_hidden(m, search, line)) {
+    const CpGeomSide line = {round->points[0], gap.to};
+    return is_hidden(m, search, line, limits.more);
+}
+
+/* The same for each side of an outline, because each of them can have the nearest place. */
+static bool hides_sides(CpMeasure *m, Search *search, const CpGeomShape *round,
+                        const CpGeomShape *shape, Limits limits)
+{
+    const uint32_t count = shape->filled ? cp_geom_side_count(shape) : 0U;
+    bool hidden = true;
+    for (uint32_t i = 0U; hidden && i < count; ++i) {
+        const CpGeomSide side = cp_geom_shape_side(shape, i);
+        const CpBoardPoint ends[2] = {side.from, side.to};
+        const CpGeomShape line = {ends, 2U, shape->radius, false};
+        hidden = hides_shape(m, search, round, &line, limits);
+    }
+    return hidden;
+}
+
+/* A plane is between all places of the piece and their nearest places on the other copper. */
+static bool hides_all(CpMeasure *m, Search *search, const Body *other, const CpGeomShape *round,
+                      Limits limits)
+{
+    bool hidden = true;
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    if (cp_geom_box(round, &box) != CP_GEOM_OK) {
+        return false;
+    }
+    for (uint32_t i = 0U; hidden && i < other->count; ++i) {
+        hidden = (bool)(layer_of(other, i) != search->two || !counts(other, i)
+                        || cp_measure_box_gap(box, other->boxes[i]) > limits.most
+                        || (hides_shape(m, search, round, &other->shapes[i], limits)
+                            && hides_sides(m, search, round, &other->shapes[i], limits)));
+    }
+    return hidden;
+}
+
+/* Look at the middle of the piece. Return true if a smaller part of the piece can still be nearer
+ * without a plane between. */
+static bool look_at(CpMeasure *m, Search *search, const Bodies *bodies, uint32_t shape,
+                    const Piece *piece, Near *best)
+{
+    const CpGeomShape *own = &bodies->own->shapes[shape];
+    const double reach = reach_of(piece);
+    CpBoardPoint corners[CORNERS] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
+    const CpGeomShape part = shape_of(piece, own->radius, corners);
+    const CpBoardPoint middle = middle_of(piece);
+    const CpGeomShape round = {&middle, 1U, own->radius, false};
+    Near next;
+    if ((piece->square && !touches(&part, own))
+        || !is_nearer(nearest_shape(search, bodies->other, &part, &next) + (double)SMALL, best)) {
+        return false;
+    }
+    const double near = nearest_shape(search, bodies->other, &round, &next);
+    const Limits limits = {near + 2.0 * reach + (double)SMALL, reach};
+    if (hides_all(m, search, bodies->other, &round, limits)) {
+        return false;
+    }
+    /* The last piece is so small that the error of its place in the plane decides. */
+    const bool last = (bool)(reach <= (double)SMALL);
+    const CpGeomSide line = {middle, next.gap.to};
+    if ((!piece->square || touches(&round, own)) && is_nearer(near, best)
+        && (last || !is_hidden(m, search, line, 0.0))) {
+        next.gap.from = middle;
         next.gap.one = ref_of(bodies->own, shape);
+        next.steps = (double)(4 * SMALL);
         *best = next;
     }
+    return !last;
 }
 
-/* Compare the places of one body with the nearest places of the other one. */
+/* Look at all pieces of one line or square. */
+static void scan_piece(CpMeasure *m, Search *search, const Bodies *bodies, uint32_t shape,
+                       const Piece *first, Near *best)
+{
+    Pieces pieces = {.count = 0U};
+    add_piece(&pieces, first->line, first->square);
+    while (!search->failed && pieces.count > 0U) {
+        const Piece piece = pieces.list[pieces.count - 1U];
+        pieces.count--;
+        if (look_at(m, search, bodies, shape, &piece, best)) {
+            divide(&pieces, &piece);
+        }
+        search->looks++;
+        if (search->looks > (uint32_t)LOOKS && !search->failed) {
+            search->failed = true;
+            cp_measure_incomplete(m, "The plane has too many openings near the feedback net or the "
+                                     "switch node for this check.");
+        }
+    }
+}
+
+/* Compare all places of one body with the nearest places of the other one. */
 static void scan(CpMeasure *m, Search *search, const Bodies *bodies, Near *best)
 {
     const Body *own = bodies->own;
     for (uint32_t i = 0U; !search->failed && i < own->count; ++i) {
+        const CpGeomShape *shape = &own->shapes[i];
+        const CpBoardBox box = own->boxes[i];
         if (layer_of(own, i) != search->one || !counts(own, i)
-            || !can_be_open(m, search, &own->shapes[i], best)) {
+            || !can_be_open(m, search, shape, best)) {
             continue;
         }
-        Places places = start_places(own, i);
-        CpBoardPoint at = {0, 0};
-        while (!search->failed && next_place(&places, &at)) {
-            const CpGeomShape round = {&at, 1U, own->shapes[i].radius, false};
-            const Near before = *best;
-            scan_place(m, search, bodies, i, &round, best);
-            best->steps = best->gap.distance != before.gap.distance
-                || best->gap.found != before.gap.found ? places.step : before.steps;
+        const Piece square = {{box.min, box.max}, true};
+        if (shape->filled) {
+            scan_piece(m, search, bodies, i, &square, best);
+        }
+        for (uint32_t k = 0U; !search->failed && k < cp_geom_side_count(shape); ++k) {
+            const Piece line = {cp_geom_shape_side(shape, k), false};
+            scan_piece(m, search, bodies, i, &line, best);
         }
     }
 }
@@ -319,8 +434,8 @@ static bool search_plane(CpMeasure *m, const Feedback *work, const Bodies *bodie
     if (!cp_measure_cover(m, work->ground, plane, NULL, &cover)) {
         return false;
     }
-    Search first = {&cover, layers->one, layers->two, false};
-    Search second = {&cover, layers->two, layers->one, false};
+    Search first = {&cover, layers->one, layers->two, false, 0U};
+    Search second = {&cover, layers->two, layers->one, false, 0U};
     best->steps = -1.0;
     scan(m, &first, bodies, best);
     Near other = *best;
@@ -333,17 +448,17 @@ static bool search_plane(CpMeasure *m, const Feedback *work, const Bodies *bodie
     return (bool)(!first.failed && !second.failed);
 }
 
-/* The pair is also open for each other plane between the layers. */
+/* The pair is also open for these other planes between the layers. */
 static bool is_open_for_all(CpMeasure *m, const Feedback *work, const Near *pair, uint32_t planes)
 {
     const CpGeomSide line = {pair->gap.from, pair->gap.to};
     bool open = true;
     for (uint32_t i = 0U; open && i < m->index->copper_count; ++i) {
         CpMeasureCover cover;
-        Search search = {&cover, 0U, 0U, false};
+        Search search = {&cover, 0U, 0U, false, 0U};
         if ((planes & (1U << i)) != 0U) {
             open = (bool)(cp_measure_cover(m, work->ground, (CpBoardLayer)i, NULL, &cover)
-                          && !is_hidden(m, &search, line));
+                          && !is_hidden(m, &search, line, (double)SMALL));
         }
     }
     return open;
@@ -356,6 +471,7 @@ static bool search_layers(CpMeasure *m, Feedback *work, const Bodies *bodies,
                           const Search *layers, uint32_t planes)
 {
     Near widest = nothing;
+    uint32_t others = planes;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         Near next = work->sure;
         if ((planes & (1U << i)) == 0U) {
@@ -367,9 +483,12 @@ static bool search_layers(CpMeasure *m, Feedback *work, const Bodies *bodies,
         if (next.steps < 0.0) {
             return true;
         }
-        widest = !widest.gap.found || next.gap.distance > widest.gap.distance ? next : widest;
+        if (!widest.gap.found || next.gap.distance > widest.gap.distance) {
+            widest = next;
+            others = planes & ~(1U << i);
+        }
     }
-    if (is_open_for_all(m, work, &widest, planes)) {
+    if (is_open_for_all(m, work, &widest, others)) {
         work->sure = widest;
     } else if (is_nearer((double)widest.gap.distance, &work->perhaps)) {
         work->perhaps = widest;
@@ -390,7 +509,7 @@ static bool compare(CpMeasure *m, Feedback *work, const Bodies *bodies)
     }
     for (uint32_t i = 0U; i < m->index->copper_count * m->index->copper_count; ++i) {
         Search search = {NULL, (CpBoardLayer)(i / m->index->copper_count),
-                         (CpBoardLayer)(i % m->index->copper_count), false};
+                         (CpBoardLayer)(i % m->index->copper_count), false, 0U};
         const uint32_t planes = other->copper != NULL || search.two == other->side
             ? planes_between(work, other, search.one, search.two) : 0U;
         if (planes != 0U && !search_layers(m, work, bodies, &search, planes)) {

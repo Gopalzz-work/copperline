@@ -58,6 +58,7 @@ typedef struct {
     double y;
     double reach[2];
     double length; /* Of the part of the trace that it stands for. */
+    double shift;  /* From own to the middle of this part, in the direction of the track. */
     double beside;
     double ground;
     double edge;

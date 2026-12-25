@@ -9,7 +9,8 @@
 
 enum {
     /* A line that only touches a round hole can have such an opening: see measure_crossing.c. */
-    SHORT = 25000
+    SHORT = 25000,
+    MANY = 1000000 /* All openings along a trace. */
 };
 
 /* In heights of the trace above its plane. Farther away, an edge adds 0.3 % or less, and other
@@ -67,6 +68,51 @@ static void add_opening(CpMeasureField *field, const CpMeasureOpen *open, double
     }
 }
 
+/* Add the part of the trace that this section stands for. */
+static bool add_along(CpMeasure *m, uint32_t number, uint32_t plane)
+{
+    const CpMeasureSection *section = &m->field.sections[number];
+    CpMeasureSection along = *section;
+    along.x = section->y;
+    along.y = -section->x;
+    const CpMeasureOpen open = {.track = number, .trace = section->trace, .plane = plane,
+                                .from = across(&along, section->shift - section->length / 2.0),
+                                .to = across(&along, section->shift + section->length / 2.0),
+                                .end = section->length};
+    return cp_measure_open_add(m, &open);
+}
+
+/* The lines across the trace can miss a narrow opening. So this measures the openings beneath the
+ * middle of the trace along the trace. If they are longer than 1 mm together, each section with a part
+ * of them has no plane. */
+static bool find_many(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
+                      const CpMeasureLevel *level)
+{
+    CpMeasureField *field = &m->field;
+    double open[CP_MEASURE_TRACES] = {0.0};
+    m->opens.count = 0U;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        if (is_wanted(&field->sections[i], layer) && !add_along(m, i, level->plane)) {
+            return false;
+        }
+    }
+    if (!cp_measure_opens_cut(m, traces, level->plane, 0U)) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < m->opens.count; ++i) {
+        const CpMeasureOpen *part = &m->opens.list[i];
+        open[part->trace] += part->end - part->begin;
+    }
+    for (uint32_t i = 0U; i < m->opens.count; ++i) {
+        const CpMeasureOpen *part = &m->opens.list[i];
+        if (open[part->trace] > (double)MANY) {
+            field->sides[0][part->track] = -1.0;
+            field->sides[1][part->track] = -1.0;
+        }
+    }
+    return true;
+}
+
 /* Find these distances up to ten heights for the plane on one layer. */
 static bool find_sides(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
                        const CpMeasureLevel *level)
@@ -96,7 +142,7 @@ static bool find_sides(CpMeasure *m, const CpMeasureTraces *traces, uint32_t lay
     }
     double *const lists[2] = {field->sides[0], field->sides[1]};
     cp_measure_drop_short(field, lists, reach);
-    return true;
+    return find_many(m, traces, layer, level);
 }
 
 /* The part that the edges of a plane add to the impedance. The numbers are above all results of

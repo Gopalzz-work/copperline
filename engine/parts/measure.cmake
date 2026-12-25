@@ -176,6 +176,7 @@ copperline_part(measure
       engine/tests/test_measure_return.c
       engine/tests/test_measure_ringless.c
       engine/tests/test_measure_room.c
+      engine/tests/test_measure_samples.c
       engine/tests/test_measure_sense.c
       engine/tests/test_measure_speed.c
       engine/tests/test_measure_stackup.c
@@ -311,6 +312,10 @@ copperline_part(measure
   CASE unit_measure_worst
     RUN copperline-measure-tests
     ARGS "worst" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_samples
+    RUN copperline-measure-tests
+    ARGS "samples" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_doubles
     RUN copperline-measure-tests

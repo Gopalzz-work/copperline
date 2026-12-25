@@ -102,7 +102,8 @@ bool cp_measure_sections(CpMeasure *m, const CpMeasureTraces *traces, bool pair)
 /* Find the sections that follow each other over the joints of the tracks. */
 bool cp_measure_join_sections(CpMeasure *m);
 /* The two lists have a value for each side of each section. Drop the values below most that are
- * there for less than about 1 mm of the trace: use the larger ones around them. */
+ * there for less than about 1 mm of the trace: use the larger ones around them. All of them stay if
+ * they are there for more than 1 mm of the trace together. */
 void cp_measure_drop_short(CpMeasureField *field, double *const lists[2], double most);
 /* Find the copper beneath, above and beside each cross-section. */
 bool cp_measure_levels(CpMeasure *m, const CpMeasureTraces *traces,

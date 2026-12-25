@@ -236,9 +236,9 @@ static void ground_board(bool vias)
     for (int32_t x = 10; vias && x <= 50; ++x) {
         char name[8];
         (void)snprintf(name, sizeof name, "T%d", (int)x);
-        mt_via(name, (CpBoardPoint){x * MM, 19350 * UM}, "GND");
+        mt_via(name, (CpBoardPoint){x * MM, 19325 * UM}, "GND");
         (void)snprintf(name, sizeof name, "B%d", (int)x);
-        mt_via(name, (CpBoardPoint){x * MM, 20650 * UM}, "GND");
+        mt_via(name, (CpBoardPoint){x * MM, 20675 * UM}, "GND");
     }
 }
 
@@ -267,7 +267,7 @@ static void test_ground_beside(uint32_t item)
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_plane("GND", "F.Cu", (CpBoardBox){{MM, 20375 * UM}, {99 * MM, 79 * MM}},
-             &(CpBoardBox){{9 * MM, 20375 * UM}, {11500 * UM, 21 * MM}}, 1U);
+             &(CpBoardBox){{9 * MM, 20375 * UM}, {11200 * UM, 21 * MM}}, 1U);
     for (int32_t x = 10; x <= 50; x += 2) {
         char name[8];
         (void)snprintf(name, sizeof name, "B%d", (int)x);

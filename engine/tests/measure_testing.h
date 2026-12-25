@@ -196,6 +196,7 @@ void test_measure_missing(void);
 void test_measure_order(void);
 void test_measure_account(void);
 void test_measure_worst(void);
+void test_measure_samples(void);
 void test_measure_doubles(void);
 void test_measure_missing_two_layers(void);
 void test_measure_room(void);
