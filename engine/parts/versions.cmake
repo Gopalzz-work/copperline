@@ -26,6 +26,12 @@ copperline_part(versions
   CASE installed_versions_upgrade
     SCRIPT engine/tests/case_versions_upgrade.cmake
     TIMEOUT 240
+  CASE installed_versions_upgrade_gaps
+    SCRIPT engine/tests/case_versions_upgrade_gaps.cmake
+    TIMEOUT 240
+  CASE installed_versions_upgrade_checks
+    SCRIPT engine/tests/case_versions_upgrade_checks.cmake
+    TIMEOUT 240
   CASE installed_versions_upgrade_real
     SCRIPT engine/tests/case_versions_upgrade_real.cmake
     REAL_KICAD
