@@ -434,7 +434,7 @@ static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
     }
     if (!cp_project_file_hash(review->root, path, input->hash)) {
         return refuse(review, "unreadable_input",
-            "An input is not a file that can be read, or it is larger than 16 MiB.",
+            "An input is not a file that can be read, or it is larger than 16 MiB (128 MiB for a board).",
             input->path);
     }
     input->failed = (bool)!file_passed(review, path, input);

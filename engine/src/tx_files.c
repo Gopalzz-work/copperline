@@ -3,7 +3,7 @@
 
 enum {
     CHUNK = 16384,
-    CHUNK_STEPS = CP_MAX_TREE_FILE_BYTES / CHUNK + 2
+    CHUNK_STEPS = CP_MAX_TREE_BOARD_BYTES / CHUNK + 2
 };
 
 /* Too large for the stack. The engine has one thread. */
