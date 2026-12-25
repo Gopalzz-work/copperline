@@ -1,5 +1,5 @@
 # Run the tests of a sanitizer build, or one of the two parts of them. The scripts
-# engine-sanitize.sh and engine-tsan.sh read this file.
+# engine-sanitize.sh, engine-tsan.sh and engine-coverage.sh read this file.
 
 # sanitizer_part <arguments>: set "part" to 1, 2 or nothing.
 sanitizer_part() {

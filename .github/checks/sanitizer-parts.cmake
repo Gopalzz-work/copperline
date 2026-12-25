@@ -1,4 +1,4 @@
-# The two parts of the tests in the sanitizer jobs. One job for all tests needed
+# The two parts of the tests in the sanitizer jobs and in the coverage jobs. One job for all tests needed
 # 18.7 to 31.8 of its 35 minutes. The same tests needed 1.7 times more processor
 # time on the slowest runner, and four tests ran at a time in each run.
 #

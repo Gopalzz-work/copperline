@@ -2,13 +2,40 @@
 # Measure owned engine source coverage on a supported host and enforce the
 # reviewed line and branch thresholds from engine/coverage-baseline.json.
 # Missing/zero measurements, empty test runs and missing thresholds fail closed.
+# Usage:
+#   engine-coverage.sh
+#     The complete run: all tests, the merge of the profiles and both gates.
+#   engine-coverage.sh --part 1|2
+#     Only the tests of one part (sanitizer-parts.cmake). The merged profile and the
+#     report are in evidence/coverage-parts/<part>. No gate runs.
+#   engine-coverage.sh --merge <directory>
+#     No test runs. Require both parts in this directory, from this revision, merge
+#     their profiles and apply both gates.
+# The hosted jobs use the two parts, because one job needed 26 of its 35 minutes.
 set -euo pipefail
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 source "$repo_root/.github/checks/coverage-profiles.sh"
+source "$repo_root/.github/checks/sanitizer-parts.sh"
 out="$repo_root/evidence/coverage"
 build="$repo_root/build/coverage"
+parts=""
+part=""
+if [[ "${1:-}" == "--merge" ]]; then
+  if [[ $# -ne 2 || ! -d "$2" ]]; then
+    echo "usage: engine-coverage.sh [--part 1|2 | --merge <directory>]" >&2
+    exit 2
+  fi
+  parts="$(cd -P "$2" && pwd -P)"
+  if [[ "$parts/" == "$out/"* ]]; then
+    echo "the parts cannot be in ${out}, because this run removes it" >&2
+    exit 2
+  fi
+else
+  sanitizer_part "$@"
+  [[ -z "$part" ]] || out="$repo_root/evidence/coverage-parts/$part"
+fi
 rm -rf -- "$build" "$out"
 mkdir -p "$out"
 log="$out/coverage.log"
@@ -33,6 +60,7 @@ for tool in clang llvm-profdata llvm-cov; do
     fail "required coverage tool is missing: ${tool}"
   fi
 done
+tools="$(clang --version 2>&1 | head -n 1), $(llvm-profdata --version 2>&1 | head -n 1 | sed 's/^ *//')"
 {
   echo "revision=${revision}"
   echo "tree=${tree}"
@@ -49,26 +77,41 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
-run_logged coverage_self_test "$build" "$out/self-test" ||
-  fail "the self-test of the coverage profiles failed"
-
 junit="$out/junit.xml"
-export LLVM_PROFILE_FILE="$out/profraw-%m-%p.profraw"
-rm -f "$out"/profraw-*.profraw
-set +e
-ctest --test-dir "$build" --no-tests=error --output-on-failure \
-  --output-junit "$junit" 2>&1 | tee -a "$log"
-ctest_rc=${PIPESTATUS[0]}
-set -e
-if [[ "$ctest_rc" -ne 0 ]]; then
-  fail "CTest failed (${ctest_rc}); see ${log}"
-fi
-run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
-  "-DRESULT=$out/junit-check.json" -P .github/checks/check-junit.cmake
-
 rm -f -- "$out/coverage.profdata" "$out/coverage.json"
-run_logged coverage_merge "$out" "$out/profile-files.txt" "$out/coverage.profdata" ||
-  fail "a coverage profile is damaged or missing; see ${log}"
+if [[ -z "$parts" ]]; then
+  run_logged coverage_self_test "$build" "$out/self-test" ||
+    fail "the self-test of the coverage profiles failed"
+  # The raw profiles have about 7 GB. They stay in the build directory, because
+  # the merged profile has all their counts, and a reader needs only that.
+  profiles="$build/profiles"
+  mkdir "$profiles"
+  ctest_rc=0
+  LLVM_PROFILE_FILE="$profiles/profraw-%m-%p.profraw" \
+    sanitizer_tests "$build" "$out" "$log" || ctest_rc=$?
+  if [[ "$ctest_rc" -ne 0 ]]; then
+    fail "CTest failed (${ctest_rc}); see ${log}"
+  fi
+  run_logged sanitizer_check "$out"
+  run_logged coverage_merge "$profiles" "$out/profile-files.txt" "$out/coverage.profdata" ||
+    fail "a coverage profile is damaged or missing; see ${log}"
+else
+  junit="$parts"
+  ctest --test-dir "$build" --show-only > "$out/all-tests.txt"
+  run_logged cmake -DMODE=check "-DDIRECTORY=$parts" "-DREVISION=$revision" "-DTREE=$tree" \
+    "-DTOOLS=$tools" "-DTESTS=$out/all-tests.txt" "-DRESULT=$out/parts-check.json" \
+    -P .github/checks/coverage-parts.cmake ||
+    fail "the parts of the coverage run are not complete; see ${log}"
+  run_logged llvm-profdata merge -failure-mode=any -sparse \
+    "$parts"/*/coverage.profdata -o "$out/coverage.profdata" ||
+    fail "a merged profile is damaged; see ${log}"
+fi
+if [[ -n "$part" ]]; then
+  run_logged cmake -DMODE=write "-DPART=$part" "-DDIRECTORY=$out" "-DREVISION=$revision" \
+    "-DTREE=$tree" "-DTOOLS=$tools" -P .github/checks/coverage-parts.cmake
+  echo "PASS engine coverage tests, part ${part}: ${out}. The gates need both parts."
+  exit 0
+fi
 
 # This list is an existence check. It proves that each instrumented program was
 # built. It does not select what is measured: the export below takes its coverage
