@@ -26,7 +26,7 @@ endfunction()
 # A hash of 16 MiB needs 3 s with the sanitizers, and this test makes more than 40. There
 # the board is small, and unit_board_batch_size has a large one.
 set(lines 270000)
-if(NOT "${SANITIZER_FLAGS}" STREQUAL "")
+if("${SANITIZER_FLAGS}" MATCHES "-fsanitize")
   set(lines 100)
 endif()
 string(REPEAT "                                                               \n" ${lines} space)
@@ -103,5 +103,19 @@ if(lines EQUAL 270000)
       cp_fail("${command} wrote a copy")
     endif()
   endforeach()
+  # A proposal whose board changed from a small one. The merge cannot read the large one.
+  foreach(copy IN ITEMS now old)
+    file(MAKE_DIRECTORY "${root}/${copy}/amp")
+    file(COPY_FILE "${root}/amp/amp.kicad_pro" "${root}/${copy}/amp/amp.kicad_pro")
+    file(COPY_FILE "${root}/amp/amp.kicad_sch" "${root}/${copy}/amp/amp.kicad_sch")
+    file(COPY_FILE "${FIXTURES}/boards/kicad-10/current/all-objects.kicad_pcb"
+      "${root}/${copy}/amp/amp.kicad_pcb")
+  endforeach()
+  execute_process(COMMAND ${environment} "${CLI}" eval now/amp --baseline old/amp
+      --proposed amp --scope all WORKING_DIRECTORY "${root}"
+    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
+  cp_assert_eq("${result}" "2" "a proposal with a large board: ${out}${err}")
+  cp_json_assert_eq("${out}" "limit_exceeded" "a proposal with a large board" error reason)
+  cp_json_assert_match("${out}" "16 MiB" "the limit" error message)
 endif()
 message(STATUS "PASS installed_board_batch_large: ${size} bytes")
