@@ -378,9 +378,7 @@ static void test_size(void)
     memcpy(large, head, sizeof head - 1U);
     memcpy(large + end, tail, sizeof tail);
     start(large);
-    /* Two large boards. Each one alone is above the limit of the other files. */
-    put_sparse("p/z.kicad_pcb", (long)CP_MAX_TREE_FILE_BYTES + 1L);
-    check(run(edits, 1U) && batch.base_len == (size_t)LARGE && store(), "two large boards");
+    check(run(edits, 1U) && batch.base_len == (size_t)LARGE && store(), "a large board");
 }
 
 /* A board grows over the limit after a preview, and after its apply. Copperline
@@ -394,6 +392,10 @@ static void test_growth(void)
     char path[CP_PATH_CAP];
     unsigned long long size = 0ULL;
     check(cp_path_join(path, root, name), "path");
+    start(board_text);
+    /* The preview has a copy of a second board that is large. */
+    put_sparse("p/z.kicad_pcb", (long)CP_MAX_TREE_FILE_BYTES + 1L);
+    check(run(&edit, 1U) && store(), "a preview with a second large board");
     start(board_text);
     check(run(&edit, 1U) && store(), "a preview of a small board");
     put_sparse(name, above);
@@ -422,7 +424,6 @@ static bool list_files(void)
 /* The boards have a limit together, and are not in the total of the other files. */
 static void test_size_limits(void)
 {
-    static const char *const names[] = {"p/a.txt", "p/b.txt", "p/c.txt", "p/d.txt"};
     const long rest = (long)CP_MAX_TREE_BOARD_BYTES - (long)strlen(board_text);
     start(board_text);
     put_sparse("p/z.kicad_pcb", rest);
@@ -432,6 +433,12 @@ static void test_size_limits(void)
     put_sparse("p/p.kicad_pcb", (long)CP_MAX_TREE_BOARD_BYTES + 1L);
     check(cp_preview_take(root, "p/z.kicad_pcb", &error) && !list_files()
               && strcmp(error.reason, "limit_exceeded") == 0, "one board above the limit");
+}
+
+/* The other files keep their limits. */
+static void test_other_limits(void)
+{
+    static const char *const names[] = {"p/a.txt", "p/b.txt", "p/c.txt", "p/d.txt"};
     start(board_text);
     put_sparse(names[0], (long)CP_MAX_TREE_FILE_BYTES + 1L);
     check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "a large other file");
@@ -902,21 +909,25 @@ static void test_digest_undo(void)
 
 int main(int argc, char **argv)
 {
+    /* Three cases, because a hash of a large file is slow with the sanitizers. */
     const bool sizes = (bool)(argc == 3 && strcmp(argv[2], "sizes") == 0);
     const bool limits = (bool)(argc == 3 && strcmp(argv[2], "limits") == 0);
-    if ((argc != 2 && !sizes && !limits) || !cp_platform_canonical(root, argv[1])
+    const bool growth = (bool)(argc == 3 && strcmp(argv[2], "growth") == 0);
+    if ((argc != 2 && !sizes && !limits && !growth) || !cp_platform_canonical(root, argv[1])
         || !cp_path_join(directory, root, "p")
         || !cp_path_join(preview, root, "p.copperline-preview")) {
-        printf("usage: copperline-board-save-tests <directory> [sizes|limits]\n");
+        printf("usage: copperline-board-save-tests <directory> [sizes|limits|growth]\n");
         return 2;
     }
     toolchain.candidate_count = 1U;
-    if (sizes || limits) {
+    if (argc == 3) {
         if (sizes) {
             test_size();
-            test_growth();
-        } else {
+            test_other_limits();
+        } else if (limits) {
             test_size_limits();
+        } else {
+            test_growth();
         }
         cp_board_workspace_release(&board);
         printf("%d failures\n", failures);

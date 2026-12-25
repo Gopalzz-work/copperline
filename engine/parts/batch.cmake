@@ -82,6 +82,10 @@ copperline_part(batch
     RUN copperline-board-save-tests
     ARGS "@WORK@" "limits"
     TIMEOUT 120
+  CASE unit_board_batch_growth
+    RUN copperline-board-save-tests
+    ARGS "@WORK@" "growth"
+    TIMEOUT 120
   CASE installed_board_batch_cli
     SCRIPT engine/tests/case_board_batch_cli.cmake
     TIMEOUT 60
