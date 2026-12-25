@@ -2760,3 +2760,7 @@ decoupling.thin_connection | S:C1.1 S:C1.2
 ## a large pad at the side of a footprint with an unknown word is only a possible thermal pad
 ## a crystal between two ICs without the names of oscillator pins is only possible
 ## a memory whose data lines go to different parts gives only a possible lane
+## an IC whose input pin and output pin are not at the inductor is only a possible converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2

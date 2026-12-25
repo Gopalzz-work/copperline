@@ -2045,6 +2045,20 @@ static bool chip_element_known(const CpRcCircuit *c, const SwitchNode *node, uin
                   && !cp_rc_pin_other_channel(c, pad, &query) && (!drives || other));
 }
 
+/* True if the loop ends at the ground net of its capacitor. It can also end at another net
+ * with the name of a ground: then the match says that the connection is not known. */
+static bool joins_ground(const CpRcCircuit *c, const PowerLoop *loop)
+{
+    char name[CP_NAME_CAP];
+    const uint32_t nets[2] = {cp_rc_pad_of(c, loop->low)->net, cp_rc_pad_of(c, cp_rc_ground_pad(c, loop->cap))->net};
+    bool named = true;
+    for (size_t i = 0U; i < 2U; ++i) {
+        cp_rc_net_name(c, nets[i], name);
+        named = (bool)(named && cp_rc_name_ground(name));
+    }
+    return (bool)(loop->shunt || nets[0] == nets[1] || named);
+}
+
 /* True if the names prove both elements of the loop, and its capacitor was found. */
 static bool knows_loop(const CpRcCircuit *c, const SwitchNode *node)
 {
@@ -2062,7 +2076,7 @@ static bool knows_loop(const CpRcCircuit *c, const SwitchNode *node)
         diodes += type == CP_RC_PART_DIODE ? 1U : 0U;
     }
     /* Two diodes cannot switch. */
-    known = (bool)(known && diodes < 2U);
+    known = (bool)(known && diodes < 2U && joins_ground(c, &loop));
     return known;
 }
 
@@ -2075,6 +2089,21 @@ static bool measures_net(const CpRcCircuit *c, uint32_t chip, uint32_t net, uint
     return (bool)(pin_there(c, places[0], (uint32_t)CP_RC_PIN_POWER_OUT) != CP_BOARD_NONE
                   || pin_there(c, places[1], (uint32_t)CP_RC_PIN_POWER_OUT) != CP_BOARD_NONE
                   || measures(c, chip, nets, false));
+}
+
+/* True if the inductor of a step-up converter in one IC is at the input of the IC, directly or
+ * through a resistor, or if the IC has no input pin of its own, as one with three pins. */
+static bool feeds_inductor(const CpRcCircuit *c, const SwitchNode *node)
+{
+    static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_SUPPLY;
+    uint32_t pad = cp_rc_part_pin(c, node->chip, input, 0U);
+    bool found = (bool)(pad == CP_BOARD_NONE);
+    for (uint32_t i = 0U; i < cp_rc_part_of(c, node->chip)->pad_count && pad != CP_BOARD_NONE && !found; ++i) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        found = (bool)(net == node->out || net == node->far || linked(c, net, node->out, false));
+        pad = cp_rc_part_pin(c, node->chip, input, pad + 1U);
+    }
+    return found;
 }
 
 /* True if the IC of a step-up converter measures the supply behind the diode, or takes its
@@ -2119,7 +2148,8 @@ static bool knows_rail(const CpRcCircuit *c, const SwitchNode *node, bool two)
         return true; /* Only the switches use a pin such as "PMID". */
     }
     bool takes = (bool)(pin_there(c, place, input) != CP_BOARD_NONE);
-    return (bool)(pin_there(c, place, (uint32_t)CP_RC_PIN_POWER_OUT) != CP_BOARD_NONE
+    bool gives = (bool)(pin_there(c, place, (uint32_t)CP_RC_PIN_POWER_OUT) != CP_BOARD_NONE);
+    return (bool)((gives && (two || feeds_inductor(c, node)))
                   || (takes && (two || measures_net(c, node->chip, node->out, node->far))));
 }
 

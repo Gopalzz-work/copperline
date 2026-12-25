@@ -158,6 +158,14 @@ typedef struct {
     "U1|SOT-23|STEPDOWN\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n.4|BST|passive|BST\n.5|VIN|power_in|HV\n" \
     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|100k\n.1||passive|+3V3\n.2||passive|FB\n" \
     "C3|C|100n\n.1||passive|BST\n.2||passive|SW\n"
+#define SYNC_DOWN \
+    "U1|SOT-23|SYNCDOWN\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n.4|BST|passive|BST\n.5|VIN|power_in|HV\n" \
+    "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|100k\n.1||passive|+3V3\n.2||passive|FB\n" \
+    "C3|C|100n\n.1||passive|BST\n.2||passive|SW\n"
+#define SYNC_UP \
+    "U1|SOT-23|SYNCUP\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n.4|VIN|power_in|+3V3\n.5|VOUT|power_out|HV\n" \
+    "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|100k\n.1||passive|HV\n.2||passive|FB\n"
+#define PROTECT "R3|R|1k\n.1||passive|DET\n.2||passive|EN\n" AUXILIARY
 /* Controllers of a power path, with their KiCad pin names. */
 #define LTC4412(part, in, gate) \
     part "|TSOT-23-6|LTC4412\n.1|VIN|power_in|" in "\n.2|GND|power_in|GND\n.3|CTL|input|GND\n.4|STAT|open_collector|ST\n" \
@@ -272,6 +280,14 @@ static const Pattern patterns[] = {
     {"step-down controller with two diodes", {{"GND", "SW"}, {"GND", "SW"}},
      "Q9|SO-8|N\n.1|S|passive|SW\n.4|G|input|HO\n.5|D|passive|HV\n" CONTROLLER("HO|output|HO", "SW") SUPPLY OUTPUT,
      "C1.1 Q9.5 Q9.1 ?C ?A C1.2|U1.4 Q9.4 Q9.1 U1.5", KIND_SWITCH},
+    {"synchronous step-down converter", {{"GND", "DET"}, {"DET", "AUX"}}, SYNC_DOWN SUPPLY OUTPUT PROTECT,
+     "C1.1 U1.5 U1.2 C1.2", KIND_SWITCH},
+    {"synchronous step-down converter with a diode", {{"GND", "SW"}, {"DET", "AUX"}}, SYNC_DOWN SUPPLY OUTPUT PROTECT,
+     "C1.1 U1.5 U1.1 0C 0A C1.2", KIND_SWITCH},
+    {"synchronous step-up converter", {{"GND", "DET"}, {"DET", "AUX"}}, SYNC_UP SUPPLY OUTPUT PROTECT,
+     "C1.1 U1.5 U1.2 C1.2", KIND_SWITCH},
+    {"synchronous step-up converter with a diode", {{"SW", "HV"}, {"DET", "AUX"}}, SYNC_UP SUPPLY OUTPUT PROTECT,
+     "C1.1 0C 0A U1.1 U1.2 C1.2", KIND_SWITCH},
     {"two supplies with diodes before a filter", {{"BA", "SW"}, {"BB", "SW"}}, OUTPUT SOURCES, "", KIND_PATH}
 };
 
@@ -520,6 +536,22 @@ static bool has_role(const Pin *pin, int t, char role)
 static const int numbers[] = {0, 1, OWN};
 enum { NUMBERS = 3 };
 
+/* The pin of an object such as "Q1.5" on the net, or any pin with this number. */
+static const Pin *find_pin(const Circuit *circuit, const char *name)
+{
+    const char *dot = strchr(name, '.');
+    const Pin *found = NULL;
+    for (size_t i = 0U; dot != NULL && i < circuit->count; ++i) {
+        const Pin *pin = &circuit->pins[i];
+        if (strlen(pin->part) == (size_t)(dot - name) && strncmp(pin->part, name, (size_t)(dot - name)) == 0
+            && strcmp(pin->number, dot + 1) == 0) {
+            /* A pad with a net comes before one without. */
+            found = found == NULL || found->net[0] == '\0' ? pin : found;
+        }
+    }
+    return found;
+}
+
 /* True if a transistor in this IC connects its pins "SW" and "GND". The names of a step-down
  * converter with one transistor do not say that it needs a diode. Without a diode on the
  * board, the circuit is not complete, and the IC counts as one with two transistors. */
@@ -546,11 +578,16 @@ static bool is_element(const Circuit *circuit, const Pin *far, const Pin *near, 
         return false;
     }
     if (far->part[0] == 'U') {
-        if (strcmp(near->name, "SW") != 0 || strcmp(far->name, high ? "VIN" : "GND") != 0) {
+        /* An IC with the inductor at its output pin steps down: its names say no more. */
+        const Pin *output = find_pin(circuit, "U1.5");
+        const bool turned = (bool)(output != NULL && strcmp(output->name, "VOUT") == 0
+                                   && connects(circuit, 'L', near->net, output->net));
+        const bool up = (bool)(strstr(far->value, "UP") != NULL && !turned);
+        const bool both = (bool)(strncmp(far->value, "SYNC", 4U) == 0);
+        if (strcmp(near->name, "SW") != 0 || strcmp(far->name, high ? (up ? "VOUT" : "VIN") : "GND") != 0) {
             return false;
         }
-        return high ? (bool)(strcmp(far->value, "STEPDOWN") == 0)
-            : (bool)(strcmp(far->value, "STEPUP") == 0 || has_low_transistor(circuit, far, near->net));
+        return (bool)(both || (high ? !up : (up || has_low_transistor(circuit, far, near->net))));
     }
     for (size_t i = 0U; i < (size_t)NUMBERS; ++i) {
         const int t = numbers[i];
@@ -599,22 +636,6 @@ static bool is_bridge(const Circuit *circuit, const char *net)
         }
     }
     return (bool)(ends[0] > 0U && ends[1] > 0U && ends[0] + ends[1] > off);
-}
-
-/* The pin of an object such as "Q1.5" on the net, or any pin with this number. */
-static const Pin *find_pin(const Circuit *circuit, const char *name)
-{
-    const char *dot = strchr(name, '.');
-    const Pin *found = NULL;
-    for (size_t i = 0U; dot != NULL && i < circuit->count; ++i) {
-        const Pin *pin = &circuit->pins[i];
-        if (strlen(pin->part) == (size_t)(dot - name) && strncmp(pin->part, name, (size_t)(dot - name)) == 0
-            && strcmp(pin->number, dot + 1) == 0) {
-            /* A pad with a net comes before one without. */
-            found = found == NULL || found->net[0] == '\0' ? pin : found;
-        }
-    }
-    return found;
 }
 
 static void fail(const Circuit *circuit, const char *what, const char *detail)

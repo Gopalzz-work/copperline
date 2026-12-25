@@ -3807,7 +3807,17 @@ const RecogniseCase recognise_decoys[] = {
      "J6|Conn|X\n.1||passive|/D5\n"
      "J7|Conn|X\n.1||passive|/D6\n"
      "J8|Conn|X\n.1||passive|/D7\n",
-     "?memory_lane U2;"}
+     "?memory_lane U2;"},
+    {"an IC whose input pin and output pin are not at the inductor is only a possible converter",
+     "U1|QFN|TPS54\n.1|VIN|power_in|+12V\n.2|SW|output|SA\n.3|PGND|power_in|GND\n"
+     ".4|FB|input|F1\n.5|VOUT|input|+1V8\n"
+     "C1|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "L1|L|10u\n.1||passive|SA\n.2||passive|+3V3\n"
+     "C5|C|10u\n.1||passive|+3V3\n.2||passive|GND\n"
+     "C6|C|10u\n.1||passive|+1V8\n.2||passive|GND\n"
+     "R3|R|10k\n.1||passive|+1V8\n.2||passive|F1\n"
+     "R4|R|10k\n.1||passive|F1\n.2||passive|GND\n",
+     "?converter U1;decoupling U1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
