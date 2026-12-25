@@ -127,9 +127,11 @@ endfunction()
 # KiCad stays one of the candidates. A case that is registered with add_test and
 # without HOST_KICAD_HIDER, such as a real KiCad case, always sees it.
 #
-# On Windows the ProgramFiles setting of each command has the same effect. On
-# macOS, and in sanitizer and coverage builds, the host stays visible: each case
-# must give the same result with and without an installed KiCad.
+# On Windows the ProgramFiles setting of a command has no effect if the
+# environment has ProgramW6432, which is usual: Windows gives a new program the
+# value of ProgramW6432 as ProgramFiles. So the host stays visible there, and also
+# on macOS and in sanitizer and coverage builds: each case must give the same
+# result with and without an installed KiCad.
 if(NOT DEFINED CP_HOST_PRELOAD)
   set(CP_HOST_PRELOAD "$ENV{LD_PRELOAD}")
 endif()

@@ -1210,6 +1210,31 @@ static bool record_settings(const char *directory)
     return (bool)(fclose(out) == 0 && good);
 }
 
+/* pcb drc OPTIONS -o FILE BOARD OPTIONS, with a report that KiCad wrote before. */
+static bool run_board_command(const char *directory, int argc, char **argv,
+                              int *status)
+{
+    char answer[CP_PATH_CAP];
+    if (argc < 6 || !cp_text_is(argv[1], "pcb") || !cp_text_is(argv[2], "drc")
+        || !marker_present(directory, "stub-answers")) {
+        return false;
+    }
+    if (!answer_failure(directory, "drc", status)) {
+        int at = 3;
+        while (at + 2 < argc && !cp_text_is(argv[at], "-o")) {
+            at++;
+        }
+        *status = at + 2 < argc
+            && answer_path(directory, argv[at + 1], "board.json", answer)
+            && copy_answer(answer, argv[at + 1], argv[at + 2]) ? 0 : 2;
+        /* A board that KiCad did not save completely. */
+        if (*status == 0 && marker_present(directory, "stub-drc-damage")) {
+            *status = write_stub_text(argv[at + 2], "(kicad_pcb\n");
+        }
+    }
+    return true;
+}
+
 /* sch export netlist FORMAT -o FILE SHEET, sch erc SEVERITY FORMAT -o FILE
  * SHEET, sch export svg -o DIRECTORY SHEET, and sch upgrade --force SHEET. */
 static bool run_check_command(const char *directory, int argc, char **argv,
@@ -1272,7 +1297,8 @@ static int run_stub(const char *directory, int argc, char **argv)
     if (run_simple_modes(directory, &status)) {
         return status;
     }
-    if (run_check_command(directory, argc, argv, &status)) {
+    if (run_check_command(directory, argc, argv, &status)
+        || run_board_command(directory, argc, argv, &status)) {
         return status;
     }
     if (marker_present(directory, "stub-upgrade") && argc >= 2

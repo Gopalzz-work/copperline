@@ -226,7 +226,7 @@ CpStatus cp_bom_run(const char *project, const char *output, // NOLINT(bugprone-
     }
     char root[CP_PATH_CAP];
     const CpCheckRequest request = {CP_CHECK_BASELINE, project, NULL, NULL,
-                                    NULL};
+                                    NULL, false};
     cp_zero_bytes(bom->taken, sizeof bom->taken);
     bom->parts = 0U;
     bom->lines = 0U;

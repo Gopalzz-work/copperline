@@ -242,10 +242,82 @@ static CpProofCheckState state(const char *key)
     return result.states[cp_drc_check_find(key)];
 }
 
+static CpProofExtent extent(const char *key)
+{
+    return cp_proof_extent(&result, key);
+}
+
+/* The check that shows the gap of each code, and the extents that it can have.
+ * A NULL check is the subject of the problem, or a check with a limit of this
+ * constraint type. */
+static void check_extents(const char *label)
+{
+    enum {
+        OFF = 1U << CP_PROOF_EXTENT_IGNORED,
+        CUT = 1U << CP_PROOF_EXTENT_CUT,
+        OPEN = 1U << CP_PROOF_EXTENT_NOT_PROVEN,
+        LIBRARY = 1U << CP_PROOF_EXTENT_LIBRARY,
+        ADDED = 1U << CP_PROOF_EXTENT_NEW_CHECK
+    };
+    static const struct {
+        CpProofCode code;
+        const char *check;
+        unsigned extents;
+    } gaps[] = {
+        {CP_PROOF_RULES_NOT_LOADED, "clearance", OPEN | OFF | CUT},
+        {CP_PROOF_MANDATORY_IGNORED, NULL, OFF},
+        {CP_PROOF_LIST_CUT, NULL, CUT | OFF},
+        {CP_PROOF_PARITY_NOT_RUN, "extra_footprint", OPEN | OFF},
+        {CP_PROOF_RULES_NOT_UNDERSTOOD, "clearance", OPEN | OFF | CUT},
+        {CP_PROOF_RULE_ORDER, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_STRICTER_NOT_RUN, "clearance", OPEN | OFF | CUT},
+        {CP_PROOF_STRICTER_NOT_LOADED, "clearance", OPEN | OFF | CUT},
+        {CP_PROOF_FILLS_NOT_COPIED, "clearance", OPEN | OFF | CUT},
+        {CP_PROOF_ZONE_RULES, "clearance", OPEN | OFF | CUT},
+        {CP_PROOF_ZERO_CLEARANCE, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_TUNING_PROFILE, NULL, OFF},
+        {CP_PROOF_CLASS_PRIORITY, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_MICROVIA_SIZE, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_PAIR_CLEARANCE, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_NEGATIVE_CLEARANCE, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_NOT_EXAMINED, NULL, OPEN | OFF | CUT},
+        {CP_PROOF_LIBRARY_MISSING, NULL, LIBRARY | OPEN | OFF},
+        {CP_PROOF_UNKNOWN_CHECK, NULL, ADDED | OPEN | OFF | CUT}};
+    for (size_t i = 0U; i < result.examined_count; ++i) {
+        const CpProofExtent value = result.examined[i].extent;
+        check(value != CP_PROOF_EXTENT_UNKNOWN, label);
+        check(i >= result.check_count || result.states[i] != CP_PROOF_CHECK_PASSED
+              || value == CP_PROOF_EXTENT_ALL, label);
+    }
+    for (size_t i = 0U; i < result.problem_count; ++i) {
+        const CpProofProblem *item = &result.problems[i];
+        for (size_t k = 0U; k < sizeof gaps / sizeof gaps[0]; ++k) {
+            if (gaps[k].code != item->code) {
+                continue;
+            }
+            const char *name = gaps[k].check == NULL ? item->subject : gaps[k].check;
+            bool shown = false;
+            for (size_t c = 0U; c < result.examined_count; ++c) {
+                const CpProofExamined *entry = &result.examined[c];
+                shown = shown || (((1U << (unsigned)entry->extent) & gaps[k].extents) != 0U
+                                  && (cp_text_is(entry->key, name)
+                                      || cp_proof_type_limits(name, entry->key)));
+            }
+            if (!shown) {
+                printf("FAIL %s: no check shows %s of '%s'\n", label,
+                       cp_proof_code_name(item->code), item->subject);
+                failures++;
+            }
+            check(cp_proof_explained(&result, item) == shown, label);
+        }
+    }
+}
+
 static void expect(CpProofVerdict verdict, CpProofCode code, const char *subject,
                    const char *label)
 {
     cp_proof_judge(&input, &result);
+    check_extents(label);
     check(result.verdict == verdict, label);
     check(problem(code, subject) != NULL, label);
 }
@@ -544,6 +616,90 @@ static void test_ignored(void)
           && state("shorting_items") == CP_PROOF_CHECK_NOT_CHECKED, "with clearance");
     check(state("track_width") == CP_PROOF_CHECK_PASSED, "without clearance");
     ignored_list = "";
+}
+
+/* A new check has an extent, also if only a stricter report has it, and also if
+ * the report ignores it. A check that a rule can change is not proven if one
+ * needed report ignores it. */
+static void test_new_check_in_each_report(void)
+{
+    static const char *const lists[] = {
+        "{\"key\":\"future_check\",\"description\":\"x\"}",
+        "{\"key\":\"future_check\",\"description\":\"x\"},"
+        "{\"key\":\"later_check\",\"description\":\"x\"}"};
+    Sample *const samples[] = {&saved, &limits, &strictest};
+    for (size_t report = 0U; report < 3U; ++report) {
+        for (size_t kind = 0U; kind < 3U; ++kind) {
+            reset();
+            clean(&limits);
+            clean(&strictest);
+            input.reports.limits = &limits.report;
+            input.reports.strictest = &strictest.report;
+            if (kind < 2U) {
+                ignored_list = lists[kind];
+                clean(samples[report]);
+                ignored_list = "";
+            } else {
+                one_level(samples[report], "future_check", "warning", "");
+            }
+            expect(report == 0U ? CP_PROOF_FAIL : CP_PROOF_NOT_CHECKED,
+                   CP_PROOF_UNKNOWN_CHECK, "future_check", "a new check in one report");
+            const CpProofExtent got = extent("future_check");
+            check(got == (report == 0U && kind < 2U ? CP_PROOF_EXTENT_IGNORED
+                                                   : CP_PROOF_EXTENT_NEW_CHECK),
+                  "the extent of a new check");
+            check((extent("later_check") != CP_PROOF_EXTENT_UNKNOWN) == (kind == 1U),
+                  "each new check has an extent");
+            check_count(result.examined_count,
+                        cp_drc_check_count() + (kind == 1U ? 2U : 1U), "one time");
+        }
+    }
+    /* All reports have the same new check. */
+    reset();
+    ignored_list = lists[0];
+    clean(&saved);
+    clean(&limits);
+    clean(&strictest);
+    ignored_list = "";
+    input.reports.limits = &limits.report;
+    input.reports.strictest = &strictest.report;
+    cp_proof_judge(&input, &result);
+    check_count(result.examined_count, cp_drc_check_count() + 1U, "the same new check");
+}
+
+/* Each check that one of the three reports ignores. */
+static void test_ignored_in_each_report(void)
+{
+    Sample *const samples[] = {&saved, &limits, &strictest};
+    for (size_t i = 0U; i < cp_drc_check_count(); ++i) {
+        const CpDrcCheck *known = cp_drc_check_at(i);
+        for (size_t report = 0U; report < 3U; ++report) {
+            char list[128];
+            const int len = snprintf(list, sizeof list,
+                "{\"key\":\"%s\",\"description\":\"x\"}", known->key);
+            check(len > 0 && (size_t)len < sizeof list, known->key);
+            reset();
+            clean(&limits);
+            clean(&strictest);
+            input.reports.limits = &limits.report;
+            input.reports.strictest = &strictest.report;
+            ignored_list = list;
+            clean(samples[report]);
+            ignored_list = "";
+            cp_proof_judge(&input, &result);
+            check_extents(known->key);
+            const CpProofExtent got = extent(known->key);
+            if (report == 0U) {
+                check(got == CP_PROOF_EXTENT_IGNORED, known->key);
+            } else if (known->rule != CP_DRC_RULE_NONE
+                       || cp_text_is(known->key, "assertion_failure")) {
+                check(got == CP_PROOF_EXTENT_NOT_PROVEN, known->key);
+            } else {
+                /* No rule changes this check, so the saved report has its result. */
+                check(got != CP_PROOF_EXTENT_IGNORED, known->key);
+            }
+        }
+    }
 }
 
 static void compare(size_t same, size_t changed, size_t new_count, size_t resolved, // NOLINT(bugprone-easily-swappable-parameters)
@@ -1593,6 +1749,55 @@ static void test_not_examined(void)
     set_rules(V "(rule a (constraint disallow footprint))\n");
     judge_needs();
     check(state("items_not_allowed") == CP_PROOF_CHECK_UNPROVEN, "a rule for footprints");
+    /* A finding does not hide that KiCad left out an object. */
+    one_level(&saved, "hole_to_hole", "warning", "");
+    judge_needs();
+    check(state("hole_to_hole") == CP_PROOF_CHECK_WARNED
+          && extent("hole_to_hole") == CP_PROOF_EXTENT_LEFT_OUT, "a finding and a slot");
+    copy.slots = 0U;
+    judge_needs();
+    check(state("hole_to_hole") == CP_PROOF_CHECK_WARNED
+          && extent("hole_to_hole") == CP_PROOF_EXTENT_ALL, "a finding without a slot");
+}
+
+/* A missing library is a gap for each severity, and only the severity "error"
+ * changes the verdict. */
+static void test_library_extent(void)
+{
+    static const char *const levels[] = {"", "\"lib_footprint_mismatch\":\"warning\"",
+                                         "\"lib_footprint_mismatch\":\"error\""};
+    for (size_t i = 0U; i < 3U; ++i) {
+        reset();
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_clearance\":0.1},\"rule_severities\":{%s}}}}", levels[i]);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &input.project, &error), levels[i]);
+        cp_proof_judge(&input, &result);
+        check(extent("lib_footprint_mismatch") == CP_PROOF_EXTENT_SILENT, "a library");
+        one_level(&saved, "lib_footprint_issues", "warning", "");
+        cp_proof_judge(&input, &result);
+        check(extent("lib_footprint_mismatch") == CP_PROOF_EXTENT_LIBRARY
+              && state("lib_footprint_mismatch") == CP_PROOF_CHECK_UNPROVEN
+              && extent("lib_footprint_issues") == CP_PROOF_EXTENT_ALL, "no library");
+        check((result.verdict == CP_PROOF_PASS) == (i < 2U)
+              && (problem(CP_PROOF_LIBRARY_MISSING, NULL) != NULL) == (i == 2U),
+              "the severity of a missing library");
+        ignored_list = "{\"key\":\"lib_footprint_issues\",\"description\":\"\"}";
+        clean(&saved);
+        cp_proof_judge(&input, &result);
+        check(extent("lib_footprint_issues") == CP_PROOF_EXTENT_IGNORED
+              && extent("lib_footprint_mismatch") == CP_PROOF_EXTENT_LIBRARY,
+              "KiCad does not look for the library");
+    }
+    reset();
+    static const char text[] = "{\"board\":{\"design_settings\":{\"rule_severities\":"
+        "{\"clearance\":\"error\",\"silk_overlap\":\"ignore\",\"unknown\":\"ignore\"}}}}";
+    check(cp_proof_project_read(text, sizeof text - 1U, &work.pull, &project, &error),
+          "severities");
+    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
+        check(project.ignored[i] == (i == cp_drc_check_find("silk_overlap")),
+              "a check that the project ignores");
+    }
 }
 
 /* KiCad takes the width of a ring without its sign, so a hole that is not in the
@@ -3039,6 +3244,9 @@ int main(void)
     test_class_order();
     test_silk_range();
     test_not_examined();
+    test_library_extent();
+    test_new_check_in_each_report();
+    test_ignored_in_each_report();
     test_fill_values();
     test_open_holes();
     test_other_layers();

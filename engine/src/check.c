@@ -23,6 +23,7 @@ static void start(CpCheck *c, const CpCheckRequest *request,
     c->evidence_problem[0] = '\0';
     c->file_count = 0U;
     c->complete = false;
+    c->board_elsewhere = request->board_elsewhere;
     c->verdict = CP_VERDICT_INCOMPLETE;
     c->summary[0] = '\0';
     c->kicad.open = false;
