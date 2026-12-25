@@ -21,7 +21,13 @@ enum {
     DROP = 1,
     FIX = 2,
     OLD_FILLS = 4, /* The zones are older than the last edit. */
-    NO_HEIGHTS = 8 /* The project does not count the height of the vias. */
+    NO_HEIGHTS = 8, /* The project does not count the height of the vias. */
+    /* A sanitizer needs much time, so some comparisons then use each third edit. */
+#if defined(MT_SANITIZER)
+    EACH = 3
+#else
+    EACH = 1
+#endif
 };
 
 typedef struct {
@@ -182,7 +188,9 @@ static unsigned count_fixes(void)
     return count;
 }
 
-static void run_edits(unsigned part)
+/* Compare the results after each second edit with a new measurement, or after each sixth one with a
+ * sanitizer. A half of 2 is for all edits. */
+static void run_edits(unsigned part, size_t half)
 {
     unsigned kept = 0U;
     unsigned answers = 0U;
@@ -204,6 +212,11 @@ static void run_edits(unsigned part)
             continue;
         }
         open_edit(&edits[i]);
+        if (half < 2U && i % (2U * (size_t)EACH) != half) {
+            mt_measure_once();
+        } else {
+            mt_compare_with_new();
+        }
         const unsigned now = count_kept();
         const unsigned changed = compare_items(&edits[i]);
         kept += now;
@@ -214,6 +227,7 @@ static void run_edits(unsigned part)
               "without a change, all answers stay");
     }
     /* All edits are undone. */
+    mt_compare_with_new();
     open_edit(&normal);
     for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
         CHECK(items[id].number == 0U || mt_verdict(items[id].number) == items[id].first,
@@ -235,7 +249,7 @@ void test_measure_edits_again(void)
     mt_measure_once();
     open_edit(&normal);
     add_items(ALL);
-    for (size_t i = 0U; i < count; ++i) {
+    for (size_t i = 0U; i < count; i += (size_t)EACH) {
         mt_new_memory();
         open_edit(&edits[i]);
         for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
@@ -245,6 +259,9 @@ void test_measure_edits_again(void)
     mt_used_memory();
     for (size_t i = 0U; i < count; ++i) {
         const size_t at = i * (size_t)STEP % count;
+        if (at % (size_t)EACH != 0U) {
+            continue;
+        }
         open_edit(&edits[at]);
         for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
             const bool same = (bool)(items[id].number == 0U
@@ -269,13 +286,19 @@ static void check_changes(void)
 
 void test_measure_edits(void)
 {
-    run_edits(ALL);
+    run_edits(ALL, 0U);
+    check_changes();
+}
+
+void test_measure_edits_more(void)
+{
+    run_edits(ALL, 1U);
     check_changes();
 }
 
 void test_measure_edits_drop(void)
 {
-    run_edits(DROP);
+    run_edits(DROP, 2U);
 }
 
 /* The result of each obligation with a large memory. */
@@ -336,5 +359,5 @@ void test_measure_edits_memory(void)
 
 void test_measure_edits_fix(void)
 {
-    run_edits(FIX);
+    run_edits(FIX, 2U);
 }

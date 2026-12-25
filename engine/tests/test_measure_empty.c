@@ -185,6 +185,12 @@ static void test_kinds(void)
 {
     static const char *const subjects[] = {"=CLK", "U1", "U1.7", "-t22", "@v12", "#zone1", "#area"};
     enum { KINDS = sizeof subjects / sizeof subjects[0] };
+    /* A sanitizer needs much time. There are 7 kinds, so each kind is still there. */
+#if defined(MT_SANITIZER)
+    enum { EACH = 3 };
+#else
+    enum { EACH = 1 };
+#endif
     const MaBoard board = {.layers = 4U};
     char objects[TEXT];
     size_t count = 0U;
@@ -206,7 +212,7 @@ static void test_kinds(void)
         count++;
     }
     ma_flow(items[0]);
-    for (size_t i = 0U; i < count; ++i) {
+    for (size_t i = 0U; i < count; i += (size_t)EACH) {
         const CpOblResult *result = mt_judge(items[i]);
         results++;
         CHECK(!result->measured.object_missing, "each object is on the board");
@@ -265,8 +271,13 @@ void test_measure_empty(void)
 {
     test_boards();
     test_missing();
-    test_kinds();
-    test_open_questions();
     printf("%u results without something to compare, %u of them with a value of the definition\n",
            results, passes);
+}
+
+void test_measure_empty_kinds(void)
+{
+    test_kinds();
+    test_open_questions();
+    printf("%u results without something to compare\n", results);
 }

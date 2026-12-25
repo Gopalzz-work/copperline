@@ -287,6 +287,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "empty" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_empty_kinds
+    RUN copperline-measure-tests
+    ARGS "empty_kinds" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_missing
     RUN copperline-measure-tests
     ARGS "missing" "@WORK@/board.kicad_pcb"
@@ -331,6 +335,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "edits" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_edits_more
+    RUN copperline-measure-tests
+    ARGS "edits_more" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_edits_again
     RUN copperline-measure-tests
     ARGS "edits_again" "@WORK@/board.kicad_pcb"
@@ -374,6 +382,10 @@ copperline_part(measure
   CASE unit_measure_valid_more
     RUN copperline-measure-tests
     ARGS "valid_more" "@WORK@/board.kicad_pcb" "@SOURCE_DIR@/fixtures/boards"
+    TIMEOUT 120
+  CASE unit_measure_valid_rest
+    RUN copperline-measure-tests
+    ARGS "valid_rest" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_valid_drop
     RUN copperline-measure-tests

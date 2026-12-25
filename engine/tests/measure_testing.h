@@ -119,6 +119,8 @@ uint32_t mt_obligation_of(CpOblRuleId rule, const CpOblObject *objects, size_t c
 /* Do not compare each result with a new measurement, until the next mt_board. This is for a test
  * with many obligations and without an edit. */
 void mt_measure_once(void);
+/* Compare again from the next result on. */
+void mt_compare_with_new(void);
 /* After mt_open and before the first mt_judge: the answer from before the edit is still valid. */
 bool mt_is_kept(uint32_t number);
 /* A number that changes with each part of the result, and with its note. */
@@ -173,7 +175,9 @@ void test_measure_speed(void);
 void test_measure_speed_nets(void);
 void test_measure_trial(void);
 void test_measure_empty(void);
+void test_measure_empty_kinds(void);
 void test_measure_edits(void);
+void test_measure_edits_more(void);
 void test_measure_edits_again(void);
 void test_measure_edits_drop(void);
 void test_measure_edits_fix(void);
@@ -183,6 +187,7 @@ void test_measure_fills(void);
 void test_measure_edits_layers(void);
 void test_measure_valid(const char *fixtures);
 void test_measure_valid_more(void);
+void test_measure_valid_rest(void);
 void test_measure_valid_drop(const char *fixtures);
 void test_measure_missing(void);
 void test_measure_order(void);

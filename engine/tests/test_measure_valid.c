@@ -16,6 +16,7 @@
  *     mkdir /tmp/valid
  *     copperline-measure-tests valid /tmp/valid/board.kicad_pcb fixtures/boards
  *     copperline-measure-tests valid_more /tmp/valid/board.kicad_pcb
+ *     copperline-measure-tests valid_rest /tmp/valid/board.kicad_pcb
  *     for board in /tmp/valid/valid-*.kicad_pcb; do
  *         kicad-cli pcb drc --severity-error --exit-code-violations "$board"
  *     done
@@ -139,7 +140,12 @@ static void check_state(const Item *item, MaLimit kind, const char *name)
 
 static void measure_board(const char *name, const int shifts[SETS])
 {
+    /* A sanitizer needs much time, and a wide limit is the least important one for it. */
+#if defined(MT_SANITIZER)
+    static const MaLimit kinds[] = {MA_LIMIT_NONE, MA_LIMIT_STRICT};
+#else
     static const MaLimit kinds[] = {MA_LIMIT_NONE, MA_LIMIT_WIDE, MA_LIMIT_STRICT};
+#endif
     const int before = mt_failures();
     for (size_t run = 0U; run < sizeof kinds / sizeof kinds[0]; ++run) {
         add_items(shifts, kinds[run]);
@@ -179,10 +185,10 @@ static void open_file(const char *fixtures, const char *name)
     CHECK(mt_open_file(path), path);
 }
 
-/* Half of the boards, from the first one or the second one. */
+/* A third of the boards, from the first, second or third one. */
 static void test_made_boards(size_t first)
 {
-    for (size_t i = first; i < sizeof boards / sizeof boards[0]; i += 2U) {
+    for (size_t i = first; i < sizeof boards / sizeof boards[0]; i += 3U) {
         const int shifts[SETS] = {-1, (int)i};
         open_made(&boards[i]);
         measure_board(boards[i].name, shifts);
@@ -297,6 +303,12 @@ void test_measure_valid(const char *fixtures)
 void test_measure_valid_more(void)
 {
     test_made_boards(1U);
-    test_refill();
     check_examined();
+}
+
+void test_measure_valid_rest(void)
+{
+    test_made_boards(2U);
+    check_examined();
+    test_refill();
 }

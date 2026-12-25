@@ -741,6 +741,11 @@ void mt_measure_once(void)
     once = true;
 }
 
+void mt_compare_with_new(void)
+{
+    once = false;
+}
+
 bool mt_is_kept(uint32_t number)
 {
     const size_t place = cp_obl_find(&set, number);

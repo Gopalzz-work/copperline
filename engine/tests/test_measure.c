@@ -84,6 +84,8 @@ static bool run_long_group(const char *group)
 {
     if (strcmp(group, "empty") == 0) {
         test_measure_empty();
+    } else if (strcmp(group, "empty_kinds") == 0) {
+        test_measure_empty_kinds();
     } else if (strcmp(group, "missing") == 0) {
         test_measure_missing();
     } else if (strcmp(group, "missing_two_layers") == 0) {
@@ -105,6 +107,8 @@ static bool run_edits(const char *group)
 {
     if (strcmp(group, "edits") == 0) {
         test_measure_edits();
+    } else if (strcmp(group, "edits_more") == 0) {
+        test_measure_edits_more();
     } else if (strcmp(group, "edits_again") == 0) {
         test_measure_edits_again();
     } else if (strcmp(group, "edits_drop") == 0) {
@@ -137,6 +141,8 @@ static bool run_group(const char *group, const char *fixtures)
         test_measure_valid(fixtures);
     } else if (strcmp(group, "valid_more") == 0) {
         test_measure_valid_more();
+    } else if (strcmp(group, "valid_rest") == 0) {
+        test_measure_valid_rest();
     } else if (strcmp(group, "valid_drop") == 0) {
         test_measure_valid_drop(fixtures);
     } else {
