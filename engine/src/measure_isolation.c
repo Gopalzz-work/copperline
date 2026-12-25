@@ -33,7 +33,7 @@ static CpMeasureGap gap_of(const CpMeasure *m, const CpIsoGap *nearest)
     const CpBoardRef one = m->counted[0].refs[nearest->one];
     const CpBoardRef two = m->counted[1].refs[nearest->two];
     const CpMeasureGap gap = {true, nearest->gap.distance, nearest->gap.from, nearest->gap.to,
-                              common_layer(m, one, two), one, two, false};
+                              common_layer(m, one, two), one, two, false, true};
     return gap;
 }
 

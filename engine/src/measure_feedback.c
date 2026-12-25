@@ -118,7 +118,7 @@ static void compare_shapes(const Bodies *bodies, uint32_t i, uint32_t k, Near *b
     }
     const Near next = {{true, gap.distance, gap.from, gap.to,
                         one == layer_of(other, k) ? one : (CpBoardLayer)CP_BOARD_NO_LAYER,
-                        ref_of(own, i), ref_of(other, k), false}, 0.0};
+                        ref_of(own, i), ref_of(other, k), false, true}, 0.0};
     *best = next;
 }
 
@@ -257,7 +257,7 @@ static bool nearest_place(const Body *other, CpBoardLayer layer, const CpGeomSha
         }
         const CpMeasureGap nearer = {true, gap.distance, round->points[0], gap.to,
                                      (CpBoardLayer)CP_BOARD_NO_LAYER, {CP_BOARD_KIND_NONE, 0U},
-                                     ref_of(other, i), false};
+                                     ref_of(other, i), false, true};
         next->gap = nearer;
     }
     return (bool)(next->gap.found && is_nearer((double)next->gap.distance, best));

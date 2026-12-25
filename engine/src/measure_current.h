@@ -128,9 +128,10 @@ bool cp_measure_current_sections(CpMeasure *m, uint32_t net, CpGeomNet *geom);
 
 /* ---- The two rules for copper (measure_current.c) ---------------------------------------- */
 
-/* The narrowest way of all nets of the path. */
+/* The narrowest way of all nets of the path. all has the ways of the other nets too. */
 typedef struct {
     bool found;
+    CpMeasureSpread all;
     uint32_t net;
     CpBoardRef pads[2]; /* The first pad of each end. */
     CpMeasureNeck neck;

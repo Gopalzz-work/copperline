@@ -344,7 +344,7 @@ static void test_forms(void)
     open_again("a wedge");
     mt_expect(item, CP_OBL_NOT_CHECKED, 9073103, 1);
     CHECK(mt_judge(item)->reason == CP_OBL_REASON_UNDECIDED, "a wedge is not decided");
-    CHECK(llabs(mt_judge(item)->measured.error - 2073103) < 20, "the error of the wedge");
+    CHECK(llabs(mt_judge(item)->measured.error - 2074103) < 20, "the error of the wedge");
 }
 
 /* ---- Over the edge to the other face --------------------------------------------------------- */

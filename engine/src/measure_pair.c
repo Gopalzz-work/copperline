@@ -344,19 +344,22 @@ static void uncoupled_length(CpMeasure *m)
                             open_length(m, 1U, &lengths[1]) - coupled[1]};
     const uint32_t line = open[1] > open[0] ? 1U : 0U;
     const double value = fmax(0.0, open[line]);
-    double error = 0.0;
-    (void)cp_measure_line_length(m, line, &error);
-    /* KiCad rounds the length of each piece. */
-    const CpMeasureRange range = {rounded(value), rounded(value),
-                                  (int64_t)ceil(error) + (int64_t)ROUNDING
-                                      + (int64_t)m->beside.piece_count};
-    cp_measure_value(m, range);
+    CpMeasureSpread both = {.found = false};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        double error = 0.0;
+        (void)cp_measure_line_length(m, i, &error);
+        /* KiCad rounds the length of each piece. */
+        cp_measure_spread_add(&both, rounded(fmax(0.0, open[i])),
+                              (int64_t)ceil(error) + (int64_t)ROUNDING
+                                  + (int64_t)m->beside.piece_count);
+    }
+    cp_measure_value(m, cp_measure_spread_largest(&both));
     cp_measure_open_places(m, line);
     cp_measure_say_line(m, &lines[line]);
     cp_measure_say(m, " is ");
     cp_measure_say_mm(m, rounded(lengths[line]));
     cp_measure_say(m, " long. The other line is not parallel beside it for ");
-    cp_measure_say_mm(m, range.low);
+    cp_measure_say_mm(m, rounded(value));
     cp_measure_say(m, ".");
 }
 

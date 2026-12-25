@@ -284,7 +284,7 @@ static bool find_pin(CpMeasure *m, const CpProtectPads *subject, uint32_t pin, K
 typedef struct {
     Known known;
     Branch worst;
-    int64_t most; /* The upper limit of all branches with their errors. */
+    CpMeasureSpread all;
 } Branches;
 
 /* The pads of the circuit on one net. */
@@ -332,8 +332,8 @@ static void add_branch(CpMeasure *m, const Branch *next, Branches *branches)
     if (next->found && (!branches->worst.found || next->length > branches->worst.length)) {
         branches->worst = *next;
     }
-    if (next->found && next->length + next->error > branches->most) {
-        branches->most = next->length + next->error;
+    if (next->found) {
+        cp_measure_spread_add(&branches->all, next->length, next->error);
     }
 }
 
@@ -391,10 +391,9 @@ void cp_protect_side_branch(CpMeasure *m)
         cp_measure_say(m, "The line has no path to a pin of a circuit.");
         return;
     }
-    const CpMeasureRange range = {worst->length, worst->length, branches.most - worst->length};
     const CpMeasurePlace place = {worst->at.at, (CpBoardLayer)worst->at.layer,
                                   pad_ref(worst->pad), pad_ref(worst->circuit)};
-    cp_measure_value(m, range);
+    cp_measure_value(m, cp_measure_spread_largest(&branches.all));
     cp_measure_place(m, &place);
     cp_measure_say_object(m, pad_ref(worst->pad));
     if (worst->length == 0) {

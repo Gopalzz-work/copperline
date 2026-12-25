@@ -431,7 +431,7 @@ static bool compare_shape(const CpMeasure *m, uint32_t shape, bool same_layer, C
             && (!gap->found || next.distance < gap->distance)) {
             const CpMeasureGap better = {
                 true, next.distance, next.from, next.to, own->layers[shape], own->refs[shape],
-                other->refs[i], gap->unknown};
+                other->refs[i], gap->unknown, true};
             *gap = better;
         }
     }

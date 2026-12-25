@@ -469,15 +469,12 @@ static void say_pair(CpMeasure *m, const Pair *pair)
 typedef struct {
     Pair low;
     Pair high;
+    CpMeasureSpread all;
 } Extremes;
 
 static void answer_distance(CpMeasure *m, const Extremes *all)
 {
-    const int64_t errors[2] = {cp_measure_gap_error(m, &all->low.gap),
-                               cp_measure_gap_error(m, &all->high.gap)};
-    const CpMeasureRange range = {all->low.gap.distance, all->high.gap.distance,
-                                  errors[0] > errors[1] ? errors[0] : errors[1]};
-    cp_measure_value(m, range);
+    cp_measure_value(m, cp_measure_spread_both(&all->all));
     say_pair(m, &all->low);
     if (all->low.one != all->high.one || all->low.two != all->high.two) {
         say_pair(m, &all->high);
@@ -504,6 +501,7 @@ static void compare_others(CpMeasure *m, const CpMeasureObject *subject, Extreme
         cp_measure_examined(m, 1U);
         cp_measure_compared(m, subject);
         cp_measure_compared(m, next.two);
+        cp_measure_spread_add(&all->all, next.gap.distance, cp_measure_gap_error(m, &next.gap));
         const bool first = (bool)(all->low.one == NULL);
         all->low = first || next.gap.distance < all->low.gap.distance ? next : all->low;
         all->high = first || next.gap.distance > all->high.gap.distance ? next : all->high;

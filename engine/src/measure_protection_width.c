@@ -146,11 +146,10 @@ static Narrow ground_way(CpMeasure *m, const CpProtectPins *pins, const CpProtec
 
 /* ---- The rule ------------------------------------------------------------------------ */
 
-/* The narrowest place of all parts. least and most are the limits of its true width. */
+/* The narrowest place of all parts, and the limits of the widths of all parts. */
 typedef struct {
     Narrow worst;
-    int64_t least;
-    int64_t most;
+    CpMeasureSpread all;
 } Narrowest;
 
 static void compare(CpMeasure *m, const Narrow *narrow, Narrowest *all)
@@ -167,12 +166,8 @@ static void compare(CpMeasure *m, const Narrow *narrow, Narrowest *all)
         cp_measure_say(m, ".");
         return;
     }
-    const bool first = (bool)!all->worst.copper.found;
-    const int64_t least = narrow->copper.width - narrow->copper.error;
-    const int64_t most = narrow->copper.width + narrow->copper.error;
-    all->least = first || least < all->least ? least : all->least;
-    all->most = first || most < all->most ? most : all->most;
-    if (first || narrow->copper.width < all->worst.copper.width) {
+    cp_measure_spread_add(&all->all, narrow->copper.width, narrow->copper.error);
+    if (!all->worst.copper.found || narrow->copper.width < all->worst.copper.width) {
         all->worst = *narrow;
     }
 }
@@ -257,10 +252,7 @@ void cp_protect_trace_width(CpMeasure *m)
         const CpMeasureNarrow *worst = &all.worst.copper;
         const CpMeasurePlace place = {worst->at.at, (CpBoardLayer)worst->at.layer, worst->object,
                                       pad_ref(all.worst.pads.from)};
-        const int64_t low = worst->width - all.least;
-        const int64_t high = all.most - worst->width;
-        const CpMeasureRange range = {worst->width, worst->width, low > high ? low : high};
-        cp_measure_value(m, range);
+        cp_measure_value(m, cp_measure_spread_smallest(&all.all));
         cp_measure_place(m, &place);
         say_narrow(m, &all.worst);
     }

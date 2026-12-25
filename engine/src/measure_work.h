@@ -38,6 +38,23 @@ typedef struct {
     int64_t error;
 } CpMeasureRange;
 void cp_measure_value(CpMeasure *m, CpMeasureRange range);
+
+/* The worst value of all objects that a rule compares (measure_spread.c). Start with
+ * {.found = false}. smallest and largest have the limits of the smallest and of the largest true
+ * value. An object without a clear value gives the range of all possible ones. */
+typedef struct {
+    bool found;
+    int64_t low;
+    int64_t high;
+    int64_t smallest[2];
+    int64_t largest[2];
+} CpMeasureSpread;
+void cp_measure_spread_add(CpMeasureSpread *spread, int64_t value, int64_t error);
+void cp_measure_spread_range(CpMeasureSpread *spread, CpMeasureRange range);
+/* The smallest value for a minimum, the largest one for a maximum, or both. */
+CpMeasureRange cp_measure_spread_smallest(const CpMeasureSpread *spread);
+CpMeasureRange cp_measure_spread_largest(const CpMeasureSpread *spread);
+CpMeasureRange cp_measure_spread_both(const CpMeasureSpread *spread);
 void cp_measure_count(CpMeasure *m, size_t count);
 /* These also add the reason to the note. */
 void cp_measure_incomplete(CpMeasure *m, const char *reason);
@@ -390,7 +407,8 @@ bool cp_measure_text_near(const CpMeasure *m, CpBoardLayerSet layers, CpBoardBox
 
 /* found is false without copper. from is on the first object. layer is CP_BOARD_NO_LAYER
  * if the two are not on one layer. unknown is true if a search met copper that it perhaps cannot
- * measure: see cp_measure_nearest_unknown. */
+ * measure: see cp_measure_nearest_unknown. searched is true if it is the nearest one of many objects:
+ * another one with a curve can then be nearer by the error of this curve. */
 typedef struct {
     bool found;
     int64_t distance;
@@ -400,6 +418,7 @@ typedef struct {
     CpBoardRef one;
     CpBoardRef two;
     bool unknown;
+    bool searched;
 } CpMeasureGap;
 /* The largest error of a straight distance: 2 nm for the rounding of the corners, or
  * CP_GEOM_ROUND_ERROR_NM for an object with an arc in its outline. */

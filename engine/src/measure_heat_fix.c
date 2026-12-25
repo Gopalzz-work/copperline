@@ -430,12 +430,12 @@ void cp_measure_fix_heat(CpMeasure *m, CpOblRuleId rule, const CpOblLimit *limit
     if (rule == CP_OBL_HEAT_PAD_VIAS
         && limit->min <= (int64_t)CP_MEASURE_HEAT_VIAS * CP_OBL_SCALE) {
         const uint32_t wanted = (uint32_t)((limit->min + CP_OBL_SCALE - 1) / CP_OBL_SCALE);
-        found = (bool)(plan_vias(m, wanted, &after) && after.contact.vias >= wanted);
+        found = (bool)(plan_vias(m, wanted, &after) && after.contact.least >= wanted);
         m->fix.predicted = found ? (int64_t)after.contact.vias * CP_OBL_SCALE : 0;
     } else if (rule == CP_OBL_HEAT_PLANE_CONTACT) {
         /* One via is enough to reach a plane. */
         found = plan_vias(m, 1U, &after);
-        const CpMeasureRange range = cp_measure_area_value(&after.contact.size, 0);
+        const CpMeasureRange range = cp_measure_area_value(after.contact.range);
         found = (bool)(found && range.low - range.error >= limit->min);
         m->fix.predicted = range.low;
     } else {

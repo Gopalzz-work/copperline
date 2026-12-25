@@ -160,7 +160,7 @@ static bool is_repeated(const CpMeasure *m, const CpMeasureObject *object, uint3
 typedef struct {
     Ground worst;
     int64_t next; /* The largest distance of the others. */
-    int64_t most; /* The upper limit of all distances. */
+    CpMeasureSpread all; /* The limits of all distances. */
     bool absent;  /* The worst pin has no via. */
 } Grounds;
 
@@ -169,8 +169,8 @@ static void add_pin(Grounds *all, const Ground *pin)
     const bool first = (bool)(all->worst.pad == CP_BOARD_NONE);
     const bool worse = (bool)(!all->absent && (!pin->found || first
                                                || pin->length > all->worst.length));
-    if (pin->found && pin->length + pin->error > all->most) {
-        all->most = pin->length + pin->error;
+    if (pin->found) {
+        cp_measure_spread_add(&all->all, pin->length, pin->error);
     }
     if (worse) {
         all->next = first ? 0 : all->worst.length;
@@ -243,8 +243,7 @@ void cp_protect_ground_via(CpMeasure *m)
                              " reaches a ground plane.");
         return;
     }
-    const CpMeasureRange range = {worst->length, worst->length, all.most - worst->length};
-    cp_measure_value(m, range);
+    cp_measure_value(m, cp_measure_spread_largest(&all.all));
     place_ground(m, worst);
     cp_measure_say_object(m, pad_ref(worst->pad));
     if (worst->via.kind == CP_BOARD_KIND_NONE) {

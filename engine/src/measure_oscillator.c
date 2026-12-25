@@ -248,11 +248,18 @@ static bool subject_pad_next(const CpMeasure *m, uint32_t *object, uint32_t *pad
     return false;
 }
 
-/* The longest distance. If skip is a part, its pads do not count. */
-static void longest_gap(CpMeasure *m, uint32_t skip, CpMeasureGap *worst)
+/* The longest distance, and the limits of all of them. */
+typedef struct {
+    CpMeasureGap worst;
+    CpMeasureSpread all;
+} Longest;
+
+/* If skip is a part, its pads do not count. */
+static void longest_gap(CpMeasure *m, uint32_t skip, Longest *longest)
 {
+    const Longest none = {.worst = {.found = false}};
     uint32_t pad = 0U;
-    *worst = no_gap;
+    *longest = none;
     for (uint32_t i = 0U; subject_pad_next(m, &i, &pad); ++pad) {
         CpMeasureGap gap = no_gap;
         if (m->index->pads[pad].footprint == skip || !goes_to_chip(m, pad)) {
@@ -272,7 +279,9 @@ static void longest_gap(CpMeasure *m, uint32_t skip, CpMeasureGap *worst)
         cp_measure_compared_part(m, (unsigned)SERVES, m->index->pads[gap.two.index].footprint);
         cp_measure_compared_net(m, m->index->pads[pad].net);
         cp_measure_compared_net(m, m->index->pads[gap.two.index].net);
-        *worst = !worst->found || gap.distance > worst->distance ? gap : *worst;
+        cp_measure_spread_add(&longest->all, gap.distance, cp_measure_gap_error(m, &gap));
+        longest->worst = !longest->worst.found || gap.distance > longest->worst.distance
+            ? gap : longest->worst;
     }
 }
 
@@ -305,13 +314,14 @@ static bool has_chip(CpMeasure *m)
 
 static void chip_distance(CpMeasure *m)
 {
-    CpMeasureGap worst = no_gap;
+    Longest longest;
     if (!has_chip(m)) {
         return;
     }
-    longest_gap(m, CP_BOARD_NONE, &worst);
+    longest_gap(m, CP_BOARD_NONE, &longest);
+    const CpMeasureGap worst = longest.worst;
     if (worst.found) {
-        cp_osc_give_gap(m, &worst, cp_measure_gap_error(m, &worst));
+        cp_osc_give_gap(m, &worst, cp_measure_spread_largest(&longest.all).error);
         cp_osc_say_gap(m, &worst);
         cp_measure_say_object(m, worst.two);
         cp_measure_say(m, ".");
@@ -362,16 +372,18 @@ static bool make_pull(CpMeasure *m, uint32_t part, CpMeasurePull *pull)
 /* Move the part with the longest distance. The other parts stay, so they must be good. */
 static void fix_chip_distance(CpMeasure *m, const CpOblLimit *limit)
 {
-    CpMeasureGap worst = no_gap;
-    CpMeasureGap rest = no_gap;
+    Longest longest;
+    Longest others;
     CpMeasurePull pull = {.most = limit->max - (int64_t)CP_GEOM_ROUND_ERROR_NM};
     int64_t moved = 0;
-    longest_gap(m, CP_BOARD_NONE, &worst);
+    longest_gap(m, CP_BOARD_NONE, &longest);
+    const CpMeasureGap worst = longest.worst;
     if (!worst.found || !limit->has_max) {
         return;
     }
     const uint32_t part = m->index->pads[worst.one.index].footprint;
-    longest_gap(m, part, &rest);
+    longest_gap(m, part, &others);
+    const CpMeasureGap rest = others.worst;
     if ((!rest.found || rest.distance <= pull.most) && make_pull(m, part, &pull)
         && cp_measure_fix_pull(m, &pull, &moved)) {
         m->fix.predicted = rest.found && rest.distance > moved ? rest.distance : moved;

@@ -55,7 +55,8 @@ static bool fix_width(CpMeasure *m, int64_t least)
         if (!width.found) {
             return false;
         }
-        if (width.narrow.width - width.narrow.error >= least) {
+        const CpMeasureRange range = cp_measure_spread_smallest(&width.all);
+        if (range.low - range.error >= least) {
             m->fix.predicted = width.narrow.width;
             return true;
         }

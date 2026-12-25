@@ -14,7 +14,7 @@ static CpMeasureGap gap_of(const CpIsoWay *way)
     const CpBoardLayer none = (CpBoardLayer)CP_BOARD_NO_LAYER;
     const CpMeasureGap gap = {true, cp_geom_round(way->length), way->ends[0], way->ends[1],
                               way->layers[0] == way->layers[1] ? way->layers[0] : none,
-                              way->refs[0], way->refs[1], false};
+                              way->refs[0], way->refs[1], false, true};
     return gap;
 }
 

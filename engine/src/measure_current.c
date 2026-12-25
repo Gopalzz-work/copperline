@@ -44,11 +44,17 @@ static void compare_net(CpMeasure *m, uint32_t net, CpGeomNet *geom, CpMeasureWi
     width.pads[0] = m->passages.ends[join->one].pad;
     width.pads[1] = m->passages.ends[join->two].pad;
     cp_measure_passage_neck(m, join->passage, &width.neck);
-    if (!cp_measure_look_at_neck(m, net, &width.neck, &width.narrow)
-        || (best->found && width.narrow.width >= best->narrow.width)) {
+    if (!cp_measure_look_at_neck(m, net, &width.neck, &width.narrow)) {
+        cp_measure_skipped(m, 1U);
+        return;
+    }
+    const bool better = (bool)(best->found && width.narrow.width >= best->narrow.width);
+    cp_measure_spread_add(&best->all, width.narrow.width, width.narrow.error);
+    if (better) {
         return;
     }
     look_beside(m, join, &width);
+    width.all = best->all;
     *best = width;
 }
 
@@ -112,8 +118,7 @@ static void copper_width(CpMeasure *m)
     if (!width.found) {
         return;
     }
-    const CpMeasureRange range = {width.narrow.width, width.narrow.width, width.narrow.error};
-    cp_measure_value(m, range);
+    cp_measure_value(m, cp_measure_spread_smallest(&width.all));
     say_width(m, &width);
     place_neck(m, &width.neck, width.narrow.object, width.pads[1]);
     if (width.has_branch) {

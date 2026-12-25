@@ -326,10 +326,12 @@ static void test_two_areas(void)
     mt_board();
     two_pours(50.0);
     CHECK(mt_open(), "open the board");
-    const uint32_t vias = mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1", 3 * MM, -1);
+    const uint32_t vias = mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1", 4 * MM, -1);
     const uint32_t contact = mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1", 100 * MM, -1);
-    /* Both are 19.8 mm x 20 mm. The left one has two vias. */
+    /* Both are 19.8 mm x 20 mm, so it is not clear which one is larger. The left one has two vias,
+     * and the right one has one. */
     mt_expect(vias, CP_OBL_FAIL, 2 * MM, 0);
+    CHECK(mt_judge(vias)->measured.error == 1 * MM, "one or two vias");
     CHECK(mt_note_has(vias, "2 vias in the thermal pad U1.9 connect to 396 mm2 of GND on B.Cu."
                             " 1 via in it reaches only other copper."), "the note");
     mt_expect(contact, CP_OBL_PASS, 396 * MM, 0);

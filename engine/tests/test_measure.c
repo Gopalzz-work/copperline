@@ -107,6 +107,8 @@ static bool run_property(const char *group)
 {
     if (strcmp(group, "account") == 0) {
         test_measure_account();
+    } else if (strcmp(group, "worst") == 0) {
+        test_measure_worst();
     } else {
         return run_long_group(group);
     }

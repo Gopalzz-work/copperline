@@ -278,6 +278,7 @@ static void unpaired_length(CpMeasure *m)
 {
     CpMeasureSenseLines lines;
     Open worst = {-1.0, 0.0, 0.0};
+    CpMeasureSpread all = {.found = false};
     uint32_t number = 0U;
     if (!cp_measure_sense_two_lines(m, &lines)) {
         return;
@@ -289,14 +290,14 @@ static void unpaired_length(CpMeasure *m)
             return;
         }
         cp_measure_examined(m, 1U);
+        cp_measure_spread_add(&all, llround(next.open),
+                              (int64_t)ceil(next.error) + (int64_t)ROUNDING);
         if (next.open > worst.open) {
             worst = next;
             number = i;
         }
     }
-    const CpMeasureRange range = {llround(worst.open), llround(worst.open),
-                                  (int64_t)ceil(worst.error) + (int64_t)ROUNDING};
-    cp_measure_value(m, range);
+    cp_measure_value(m, cp_measure_spread_largest(&all));
     if (measure_open(m, &lines, number, &worst)) {
         cp_measure_open_places(m, 0U);
     }

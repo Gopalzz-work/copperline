@@ -106,8 +106,8 @@ bool cp_measure_in_pad(CpMeasure *m, const CpMeasurePad *pad, CpBoardPoint at);
 
 bool cp_measure_pad_vias(CpMeasure *m, const CpMeasurePad *pad, CpMeasureHeatVias *vias);
 
-/* The value for an area. more is the size of copper that possibly counts too. */
-CpMeasureRange cp_measure_area_value(const CpMeasureAreaSize *size, int64_t more);
+/* The value for a range in square nanometres. */
+CpMeasureRange cp_measure_area_value(CpMeasureRange area);
 
 /* ---- The two rules for a thermal pad (measure_heat_contact.c, measure_heat.c) ----------- */
 
@@ -117,10 +117,13 @@ typedef struct {
     CpBoardLayer layer;
     uint32_t area;
     CpMeasureAreaSize size;
-    uint32_t vias;    /* That connect to it. */
+    uint32_t vias;    /* That connect to it. least and most are the limits of this number, if it is
+                       * not clear which area is the largest one. */
+    uint32_t least;
+    uint32_t most;
     uint32_t spokes;  /* Those that connect only through spokes. */
     CpBoardRef first; /* One of them. */
-    int64_t narrow;   /* See cp_measure_narrow_area. */
+    CpMeasureRange range; /* Of the largest area, in square nanometres. */
 } CpMeasureContact;
 /* Compare the areas at these vias. Return false if a layer cannot be measured. */
 bool cp_measure_contact(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureHeatVias *vias,
@@ -133,6 +136,7 @@ typedef struct {
     CpMeasurePad pad;
     CpMeasureHeatVias vias;
     CpMeasureContact contact;
+    CpMeasureSpread all; /* The numbers or the areas of all subjects. */
 } CpMeasureThermal;
 /* The thermal pad of a part or pin. Without one, the answer is incomplete. */
 bool cp_measure_thermal_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasurePad *pad);

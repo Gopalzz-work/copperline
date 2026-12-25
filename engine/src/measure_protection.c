@@ -93,10 +93,10 @@ static Reach reach_of(CpMeasure *m, const CpProtectPins *pins, uint32_t pin)
     return reach;
 }
 
-/* The largest distance, and the upper limit of all with their errors. */
+/* The largest distance, and the limits of all of them. */
 typedef struct {
     Reach worst;
-    int64_t most;
+    CpMeasureSpread all;
 } Reaches;
 
 static bool find_reaches(CpMeasure *m, Reaches *reaches)
@@ -114,22 +114,19 @@ static bool find_reaches(CpMeasure *m, Reaches *reaches)
         if (!reaches->worst.found || reach.length > reaches->worst.length) {
             reaches->worst = reach;
         }
-        if (reach.length + reach.error > reaches->most) {
-            reaches->most = reach.length + reach.error;
-        }
+        cp_measure_spread_add(&reaches->all, reach.length, reach.error);
     }
     return reaches->worst.found;
 }
 
 static void connector_distance(CpMeasure *m)
 {
-    Reaches reaches = {{.found = false}, 0};
+    Reaches reaches = {.worst = {.found = false}};
     if (!find_reaches(m, &reaches)) {
         return;
     }
     const Reach *worst = &reaches.worst;
-    const CpMeasureRange range = {worst->length, worst->length, reaches.most - worst->length};
-    cp_measure_value(m, range);
+    cp_measure_value(m, cp_measure_spread_largest(&reaches.all));
     const CpProtectHop path = {worst->pin, worst->pad};
     place_pad(m, path);
     cp_measure_say_object(m, pad_ref(worst->pad));

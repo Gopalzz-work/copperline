@@ -105,6 +105,7 @@ copperline_part(measure
     engine/src/measure_solid.c
     engine/src/measure_solid_size.c
     engine/src/measure_splits.c
+    engine/src/measure_spread.c
     engine/src/measure_stack.c
     engine/src/measure_stackup.c
     engine/src/measure_stretch.c
@@ -183,6 +184,7 @@ copperline_part(measure
       engine/tests/test_measure_valid.c
       engine/tests/test_measure_value.c
       engine/tests/test_measure_voltage_drop.c
+      engine/tests/test_measure_worst.c
       engine/tests/measure_all.c
       engine/tests/measure_all_any.c
       engine/tests/measure_all_board.c
@@ -305,6 +307,10 @@ copperline_part(measure
   CASE unit_measure_account
     RUN copperline-measure-tests
     ARGS "account" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_worst
+    RUN copperline-measure-tests
+    ARGS "worst" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_doubles
     RUN copperline-measure-tests

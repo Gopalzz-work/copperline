@@ -61,6 +61,11 @@ bool cp_measure_find_contact(CpMeasure *m, bool count, CpMeasureThermal *worst)
         }
         cp_measure_examined(m, 1U);
         cp_measure_compared(m, &m->objects[i]);
+        /* The range of the number is that of all areas that can be the largest one. */
+        const uint32_t more = contact.most - contact.vias;
+        const uint32_t less = contact.vias - contact.least;
+        const CpMeasureRange number = {contact.vias, contact.vias, more > less ? more : less};
+        cp_measure_spread_range(&worst->all, count ? number : contact.range);
         const int64_t value = count ? (int64_t)contact.vias : contact.size.area;
         const int64_t least = count ? (int64_t)worst->contact.vias : worst->contact.size.area;
         if (!worst->found || value < least) {
@@ -152,7 +157,11 @@ static void measure_pad_vias(CpMeasure *m)
         return;
     }
     const uint32_t others = thermal.vias.count - thermal.contact.vias;
-    cp_measure_count(m, thermal.contact.vias);
+    CpMeasureRange range = cp_measure_spread_smallest(&thermal.all);
+    range.low *= (int64_t)CP_OBL_SCALE;
+    range.high *= (int64_t)CP_OBL_SCALE;
+    range.error *= (int64_t)CP_OBL_SCALE;
+    cp_measure_value(m, range);
     say_contact(m, &thermal);
     if (others > 0U && thermal.contact.found) {
         cp_measure_say(m, " ");
@@ -170,11 +179,10 @@ static void measure_pad_vias(CpMeasure *m)
     }
 }
 
-CpMeasureRange cp_measure_area_value(const CpMeasureAreaSize *size, int64_t more)
+CpMeasureRange cp_measure_area_value(CpMeasureRange area)
 {
-    const int64_t error = more > size->error ? more : size->error;
-    const int64_t value = size->area / AREA_UNIT;
-    const CpMeasureRange range = {value, value, error > 0 ? error / AREA_UNIT + 1 : 0};
+    const CpMeasureRange range = {area.low / AREA_UNIT, area.high / AREA_UNIT,
+                                  area.error > 0 ? area.error / AREA_UNIT + 1 : 0};
     return range;
 }
 
@@ -194,8 +202,7 @@ static void measure_plane_contact(CpMeasure *m)
         return;
     }
     const CpMeasureContact *contact = &thermal.contact;
-    cp_measure_value(m, cp_measure_area_value(&contact->size,
-                                              contact->narrow - contact->size.area));
+    cp_measure_value(m, cp_measure_area_value(cp_measure_spread_smallest(&thermal.all)));
     say_contact(m, &thermal);
     if (contact->spokes > 0U) {
         cp_measure_say(m, " ");
@@ -214,6 +221,7 @@ typedef struct {
     bool found;
     CpMeasurePad pad;
     CpMeasureAreaSize size;
+    CpMeasureRange range; /* In square nanometres. */
 } Copper;
 
 /* The copper of a pad on one layer. */
@@ -250,6 +258,7 @@ static bool measure_pad(CpMeasure *m, uint32_t pad, Copper *best)
     const CpBoardLayer side = cp_measure_pad_side(m, pad);
     const uint32_t end = plated ? m->index->copper_count : (uint32_t)side + 1U;
     const Copper none = {.found = false};
+    CpMeasureSpread layers = {.found = false};
     *best = none;
     for (uint32_t i = plated ? 0U : (uint32_t)side; i < end; ++i) {
         Copper next = {.found = true};
@@ -259,10 +268,12 @@ static bool measure_pad(CpMeasure *m, uint32_t pad, Copper *best)
         if (!measure_copper(m, &next)) {
             return false;
         }
+        cp_measure_spread_add(&layers, next.size.area, next.size.error);
         if (!best->found || next.size.area > best->size.area) {
             *best = next;
         }
     }
+    best->range = cp_measure_spread_largest(&layers);
     return best->found;
 }
 
@@ -271,6 +282,7 @@ static bool measure_subject(CpMeasure *m, const CpMeasureObject *object, Copper 
 {
     CpMeasureLargest largest;
     const Copper none = {.found = false};
+    CpMeasureSpread pads = {.found = false};
     *least = none;
     if (!is_subject(m, object)) {
         return false;
@@ -289,16 +301,19 @@ static bool measure_subject(CpMeasure *m, const CpMeasureObject *object, Copper 
         if (!measure_pad(m, i, &next)) {
             return false;
         }
+        cp_measure_spread_range(&pads, next.range);
         if (!least->found || next.size.area < least->size.area) {
             *least = next;
         }
     }
+    least->range = cp_measure_spread_smallest(&pads);
     return least->found;
 }
 
 static void measure_copper_area(CpMeasure *m)
 {
     Copper worst = {.found = false};
+    CpMeasureSpread all = {.found = false};
     for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_SUBJECT, &i); ++i) {
         Copper next;
         if (!measure_subject(m, &m->objects[i], &next)) {
@@ -307,6 +322,7 @@ static void measure_copper_area(CpMeasure *m)
         }
         cp_measure_examined(m, 1U);
         cp_measure_compared(m, &m->objects[i]);
+        cp_measure_spread_range(&all, next.range);
         if (!worst.found || next.size.area < worst.size.area) {
             worst = next;
         }
@@ -314,7 +330,7 @@ static void measure_copper_area(CpMeasure *m)
     if (!worst.found) {
         return;
     }
-    cp_measure_value(m, cp_measure_area_value(&worst.size, 0));
+    cp_measure_value(m, cp_measure_area_value(cp_measure_spread_smallest(&all)));
     cp_measure_say_object(m, worst.pad.ref);
     cp_measure_say(m, " has ");
     say_area(m, worst.size.area);

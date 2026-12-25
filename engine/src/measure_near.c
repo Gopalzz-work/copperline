@@ -98,22 +98,6 @@ static bool read_shapes(CpMeasure *m, CpBoardRef ref, CpGeomShapes *list)
     return true;
 }
 
-bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *gap)
-{
-    CpGeomGap next = no_gap;
-    bool found = false;
-    if (!read_shapes(m, one, &m->shapes) || !read_shapes(m, two, &m->others)
-        || !cp_measure_list_gap(m, &m->shapes, &m->others, &next, &found)) {
-        return false;
-    }
-    if (found && (!gap->found || next.distance < gap->distance)) {
-        const CpMeasureGap better = {
-            true, next.distance, next.from, next.to, common_layer(m, one, two), one, two, false};
-        *gap = better;
-    }
-    return true;
-}
-
 static bool is_custom(const CpMeasure *m, const CpBoardPad *pad)
 {
     bool custom = false;
@@ -131,11 +115,32 @@ static bool has_arcs(const CpMeasure *m, CpBoardRef ref)
                   || (ref.kind == CP_BOARD_KIND_PAD && is_custom(m, &m->index->pads[ref.index])));
 }
 
+bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *gap)
+{
+    CpGeomGap next = no_gap;
+    bool found = false;
+    if (!read_shapes(m, one, &m->shapes) || !read_shapes(m, two, &m->others)
+        || !cp_measure_list_gap(m, &m->shapes, &m->others, &next, &found)) {
+        return false;
+    }
+    if (found) {
+        /* The true distance to an object with a curve can be the smallest one. */
+        gap->searched = (bool)(gap->searched || has_arcs(m, one) || has_arcs(m, two));
+    }
+    if (found && (!gap->found || next.distance < gap->distance)) {
+        const CpMeasureGap better = {
+            true, next.distance, next.from, next.to, common_layer(m, one, two), one, two, false,
+            gap->searched};
+        *gap = better;
+    }
+    return true;
+}
+
 int64_t cp_measure_gap_error(const CpMeasure *m, const CpMeasureGap *gap)
 {
     enum { CORNERS = 2 };
-    return has_arcs(m, gap->one) || has_arcs(m, gap->two) ? (int64_t)CP_GEOM_ROUND_ERROR_NM
-                                                         : (int64_t)CORNERS;
+    return gap->searched || has_arcs(m, gap->one) || has_arcs(m, gap->two)
+        ? (int64_t)CP_GEOM_ROUND_ERROR_NM : (int64_t)CORNERS;
 }
 
 void cp_measure_gap_place(CpMeasure *m, const CpMeasureGap *gap)
@@ -204,7 +209,7 @@ static void compare(CpMeasure *m, Look *look, CpBoardRef other)
     look->compared = (bool)(look->compared || found);
     if (found && (!look->gap->found || next.distance < look->gap->distance)) {
         const CpMeasureGap better = {true, next.distance, next.from, next.to, look->layer,
-                                     look->search->subject, other, look->gap->unknown};
+                                     look->search->subject, other, look->gap->unknown, true};
         *look->gap = better;
     }
 }
@@ -377,7 +382,7 @@ bool cp_measure_edge_gap(CpMeasure *m, CpBoardRef subject, CpMeasureGap *gap)
         if (!gap->found || next.distance < gap->distance) {
             const CpMeasureGap better = {
                 true, next.distance, next.from, next.to, common_layer(m, subject, subject),
-                subject, {CP_BOARD_KIND_SHAPE, edge}, false};
+                subject, {CP_BOARD_KIND_SHAPE, edge}, false, true};
             *gap = better;
         }
     }
