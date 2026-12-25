@@ -188,9 +188,301 @@ cp_hosted_list_gaps("${verify_script}" 3 CP_MANDATORY_CASES_POSIX gaps)
 if(gaps)
   message(FATAL_ERROR "verify.sh does not check: ${gaps}")
 endif()
-if(NOT verify_script MATCHES "\nbash [.]github/checks/parts[.]sh run build/verify\n")
-  message(FATAL_ERROR "verify.sh does not run the tests of engine/parts")
+if(NOT verify_script MATCHES "\nbash [.]github/checks/parts[.]sh check build/verify \"[$]junit\"\n")
+  message(FATAL_ERROR "verify.sh does not require the tests of engine/parts")
 endif()
+# Each check runs in a job that the last job requires. verify.sh has two parts,
+# and each part must have its own job. A package comes only through packages.sh,
+# which ends early if a mirror is slow.
+# The steps of the workflow: step_<n>_job, step_<n>_if, and step_<n>_run with its
+# complete lines. A comment is no line. The characters of a cmake list are replaced.
+function(cp_read_steps text)
+  string(REPLACE ";" "<semicolon>" text "${text}")
+  string(REPLACE "[" "<open>" text "${text}")
+  string(REPLACE "]" "<close>" text "${text}")
+  string(REGEX REPLACE "\\\\\n" "<continue>\n" text "${text}")
+  string(REGEX REPLACE "(^|[ \t\n])#[^\n]*" "\\1" text "${text}")
+  string(REPLACE "\n" ";" lines "${text}")
+  set(job "")
+  set(jobs "")
+  set(count 0)
+  set(place top)
+  foreach(line IN LISTS lines)
+    string(REGEX REPLACE "[ \t\r]+$" "" line "${line}")
+    if(line STREQUAL "")
+      continue()
+    endif()
+    if(line MATCHES "^[^ ]")
+      set(place top)
+      if(line STREQUAL "jobs:")
+        set(place jobs)
+      endif()
+      string(APPEND header_top "${line}\n")
+      continue()
+    elseif(place STREQUAL "top")
+      string(APPEND header_top "${line}\n")
+      continue()
+    elseif(line MATCHES "^  ([^ ].*)$")
+      # Each name is a job, also a name that this test does not expect.
+      string(REGEX REPLACE ":.*$" "" job "${CMAKE_MATCH_1}")
+      list(APPEND jobs "${job}")
+      set(place header)
+      continue()
+    endif()
+    string(APPEND body_${job} "${line}\n")
+    if(line MATCHES "^    [^ -]" OR place STREQUAL "header")
+      string(APPEND header_${job} "${line}\n")
+      set(place header)
+      if(line STREQUAL "    steps:")
+        set(place steps)
+      endif()
+    elseif(line MATCHES "^      (- |  )([^ ].*)$")
+      set(key "${CMAKE_MATCH_2}")
+      if(line MATCHES "^      -")
+        math(EXPR count "${count} + 1")
+        set(step_${count}_job "${job}")
+        set(step_${count}_if "")
+        set(step_${count}_keys "")
+        set(step_${count}_run "")
+      endif()
+      set(in_run FALSE)
+      if(key MATCHES "^if: (.*)$")
+        set(step_${count}_if "${CMAKE_MATCH_1}")
+      elseif(key MATCHES "^run: ?(.*)$")
+        set(in_run TRUE)
+        if(NOT CMAKE_MATCH_1 STREQUAL "|")
+          list(APPEND step_${count}_run "${CMAKE_MATCH_1}")
+        endif()
+      endif()
+      string(REGEX MATCH "^[a-z-]+" key "${key}")
+      list(APPEND step_${count}_keys "${key}")
+    elseif(place STREQUAL "steps" AND in_run)
+      string(STRIP "${line}" line)
+      list(APPEND step_${count}_run "${line}")
+    endif()
+  endforeach()
+  foreach(number RANGE 1 ${count})
+    foreach(field IN ITEMS job if keys run)
+      set(step_${number}_${field} "${step_${number}_${field}}" PARENT_SCOPE)
+    endforeach()
+  endforeach()
+  foreach(name IN LISTS jobs ITEMS top)
+    set(header_${name} "${header_${name}}" PARENT_SCOPE)
+    set(body_${name} "${body_${name}}" PARENT_SCOPE)
+  endforeach()
+  set(jobs "${jobs}" PARENT_SCOPE)
+  set(step_count "${count}" PARENT_SCOPE)
+endfunction()
+
+# Each check: the job, the condition of its step, and the complete line. The line
+# must be in one step with this job and this condition. So a changed matrix value,
+# "|| true" or another end of the line removes the check.
+set(workflow_checks
+  "portable~matrix.mode == 'Release'~cmake --build checker"
+  "portable~matrix.mode == 'Release'~CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json <continue>"
+  "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.mode }}"
+  "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-test.ps1"
+  "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-wrapper-test.ps1"
+  "windows~~./.github/checks/msvc.ps1 -Mode \${{ matrix.mode }} -Build native"
+  "windows~matrix.mode != 'ASan'~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }}"
+  "windows~matrix.mode == 'Release'~./.github/checks/kicad.ps1"
+  "engineering~matrix.check == 'verify'~bash .github/checks/kicad-linux.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/verify-diagnostics-test.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/revision-guard-test.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/packages-test.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local"
+  "engineering~matrix.check == 'verify'~bun --no-install .agents/skills/copperline-spec/eligibility-test.mjs"
+  "engineering~matrix.check == 'verify'~clang-tidy .github/checks/native-time.c --config-file=.clang-tidy <continue>"
+  "engineering~matrix.check == 'verify'~cppcheck --std=c11 --enable=warning,performance,portability <continue>"
+  "engineering~matrix.check == 'coverage'~bash .github/checks/coverage.sh"
+  "engineering~matrix.check == 'fuzz'~bash .github/checks/fuzz.sh"
+  "engineering~matrix.check == 'performance'~bun --no-install .github/checks/performance-test.mjs"
+  "engineering~matrix.check == 'performance'~bun --no-install .github/checks/performance.mjs"
+  "engineering~matrix.check == 'performance'~bash .github/checks/kicad-linux.sh"
+  "engineering~matrix.check == 'performance'~bash .github/checks/engine-bench.sh engine-baseline"
+  "engineering~matrix.check == 'engine-handoff'~bash .github/checks/kicad-linux.sh"
+  "engineering~matrix.check == 'engine-handoff'~bash .github/checks/kicad-earlier.sh \"\$RUNNER_TEMP/kicad-10.0.8\""
+  "engineering~matrix.check == 'engine-handoff'~bash .github/checks/engine-handoff.sh --earlier \"\$RUNNER_TEMP/kicad-10.0.8\""
+  "engineering~matrix.check == 'simulate'~bash .github/checks/simulate.sh"
+  "engineering~matrix.check == 'simulate'~bash .github/checks/engine-simulate-system-test.sh"
+  "engineering~matrix.check == 'simulate'~bash .github/checks/engine-simulate-system.sh --require-offline"
+  "engineering~matrix.check == 'engine-static'~bash .github/checks/engine-static.sh"
+  "engineering~matrix.check == 'engine-sanitize'~bash .github/checks/engine-sanitize.sh"
+  "engineering~matrix.check == 'engine-tsan'~bash .github/checks/engine-tsan-test.sh"
+  "engineering~matrix.check == 'engine-tsan'~bash .github/checks/engine-tsan.sh"
+  "engineering~matrix.check == 'engine-tsan'~bash .github/checks/engine-tsan.sh --force"
+  "engineering~matrix.check == 'engine-coverage'~bash .github/checks/engine-coverage.sh"
+  "engineering~matrix.check == 'engine-fuzz'~bash .github/checks/engine-fuzz-test.sh"
+  "engineering~matrix.check == 'engine-fuzz'~bash .github/checks/engine-fuzz.sh"
+  "engineering~matrix.check == 'engine-qualify'~bash .github/checks/engine-qualify.sh"
+  "production~~bash .github/checks/kicad-linux.sh"
+  "production~~bash .github/checks/verify.sh production"
+  "production~~bash .github/checks/parts.sh hosted build/verify/copperline"
+  "production~~test \"\$(git rev-parse HEAD)\" = \"\$CANDIDATE_REVISION\""
+  "production~~-P .github/checks/production-evidence.cmake"
+  "authoring~~bash .github/checks/authoring.sh")
+
+function(cp_missing_checks text out_var)
+  cp_read_steps("${text}")
+  set(missing "")
+  foreach(check IN LISTS workflow_checks)
+    string(REPLACE "~" ";" check "${check}")
+    list(GET check 0 job)
+    list(GET check 1 condition)
+    list(GET check 2 command)
+    set(found 0)
+    foreach(number RANGE 1 ${step_count})
+      if(NOT step_${number}_job STREQUAL job OR NOT step_${number}_if STREQUAL condition
+          OR NOT command IN_LIST step_${number}_run)
+        continue()
+      endif()
+      math(EXPR found "${found} + 1")
+      # A step with a check must fail when the check fails. The step with the
+      # local verifier of the portable job reports each failure itself.
+      if("shell" IN_LIST step_${number}_keys
+          OR "continue-on-error" IN_LIST step_${number}_keys)
+        list(APPEND missing "status:${command}")
+      endif()
+      if(NOT job STREQUAL "portable")
+        foreach(line IN LISTS step_${number}_run)
+          # This loop builds the two prototypes, and it ends before the check.
+          if(line STREQUAL "for dir in baseline candidate<semicolon> do")
+            continue()
+          endif()
+          if(line MATCHES "^(if|while|until|for|case|function|set|trap|exit|exec|return|eval|alias|then|else|do|try|catch)([ <{(]|$)"
+              OR line MATCHES "^[(!]|[|][|]|&&|&$|<<|<semicolon>|ErrorAction(Preference)?|LASTEXITCODE|[(][)]")
+            list(APPEND missing "status:${command}")
+          endif()
+        endforeach()
+      endif()
+    endforeach()
+    if(NOT found EQUAL 1)
+      list(APPEND missing "${job}:${command}")
+    endif()
+  endforeach()
+  # Each value of a matrix makes a job.
+  set(linux_and_mac "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>ORDER<close>\n        mode: <open>Debug, Release<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n    runs-on:")
+  string(REPLACE "ORDER" "clang, gcc" matrix_portable "${linux_and_mac}")
+  string(REPLACE "ORDER" "gcc, clang" matrix_engine "${linux_and_mac}")
+  set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
+  set(matrix_engineering "        check:\n")
+  foreach(check IN ITEMS verify engine-static engine-sanitize engine-tsan
+      engine-coverage engine-fuzz engine-qualify coverage fuzz performance simulate
+      engine-handoff)
+    string(APPEND matrix_engineering "          - ${check}\n")
+  endforeach()
+  string(APPEND matrix_engineering "    env:\n")
+  foreach(job IN ITEMS portable engine windows engineering)
+    string(FIND "${header_${job}}" "      matrix:\n${matrix_${job}}" at)
+    if(at EQUAL -1)
+      list(APPEND missing "matrix:${job}")
+    endif()
+  endforeach()
+  # Only the last job has a condition, and it refuses each result but success. Its
+  # complete text is compared, because one more line can change its result.
+  if(header_top MATCHES "(^|\n)defaults:")
+    list(APPEND missing "defaults")
+  endif()
+  string(REPLACE "," ";" known_jobs "${expected_jobs}")
+  string(REPLACE "," ", " needs "${expected_jobs}")
+  set(last_env "")
+  set(last_run "")
+  foreach(job IN LISTS known_jobs)
+    string(TOUPPER "${job}" upper)
+    string(APPEND last_env "          ${upper}: \${{ needs.${job}.result }}\n")
+    string(APPEND last_run "          test \"\$${upper}\" = success\n")
+  endforeach()
+  string(CONCAT last_job
+    "    name: Copperline required checks\n    needs: <open>${needs}<close>\n"
+    "    if: always()\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n    steps:\n"
+    "      - name: Reject failure, cancellation or skipped jobs\n        env:\n${last_env}"
+    "        run: |\n${last_run}")
+  if(NOT body_required STREQUAL last_job)
+    list(APPEND missing "last_job")
+  endif()
+  foreach(job IN LISTS jobs)
+    if(job STREQUAL "required")
+      continue()
+    endif()
+    if(NOT job IN_LIST known_jobs)
+      list(APPEND missing "unknown_job:${job}")
+      continue()
+    endif()
+    if(header_${job} MATCHES "(^|\n)    (if|defaults|continue-on-error):")
+      list(APPEND missing "condition:${job}")
+    endif()
+    string(TOUPPER "${job}" upper)
+    if(NOT header_required MATCHES "needs: <open>[^\n]*[ >]?${job}(,|<close>)"
+        OR NOT text MATCHES "\n          ${upper}: [$]{{ needs[.]${job}[.]result }}\n"
+        OR NOT text MATCHES "\n          test \"[$]${upper}\" = success\n")
+      list(APPEND missing "required:${job}")
+    endif()
+  endforeach()
+  # A package comes only through packages.sh, which ends early if a mirror is slow.
+  if(text MATCHES "\n[^#\n]*(apt-get|apt install)")
+    list(APPEND missing "package_limit")
+  endif()
+  list(REMOVE_DUPLICATES missing)
+  set(${out_var} "${missing}" PARENT_SCOPE)
+endfunction()
+cp_missing_checks("${original}" missing)
+if(missing)
+  message(FATAL_ERROR "The workflow does not run: ${missing}")
+endif()
+# A changed text and a part of the expected answer.
+set(fuzz_line "          bash .github/checks/engine-fuzz.sh\n")
+set(guard_step "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'ASan'\n")
+set(sanitize_step "      - if: matrix.check == 'engine-sanitize'\n        run: bash .github/checks/engine-sanitize.sh\n")
+function(cp_policy_proof label from to expected)
+  string(REPLACE "${from}" "${to}" mutated "${original}")
+  if(mutated STREQUAL original)
+    message(FATAL_ERROR "The workflow has no text for the proof ${label}")
+  endif()
+  cp_missing_checks("${mutated}" missing)
+  if(NOT "${missing}" MATCHES "${expected}")
+    message(FATAL_ERROR "A missing check is not found: ${label}: ${expected} (${missing})")
+  endif()
+  message(STATUS "PASS workflow check proof ${label}")
+endfunction()
+cp_policy_proof("no ASan" "mode: [Debug, Release, ASan]" "mode: [Debug, Release]" "matrix:windows")
+cp_policy_proof("no Debug" "mode: [Debug, Release, ASan]" "mode: [Release, ASan]" "matrix:windows")
+cp_policy_proof("guard in no mode" "${guard_step}" "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'Asan2'\n" "windows:.*revision-guard-test.ps1")
+cp_policy_proof("guard without a condition" "${guard_step}" "      - name: Test revision guard failure proofs\n" "windows:.*revision-guard-test.ps1")
+foreach(change IN ITEMS " || true" " || :" " | cat" " &" " && true" " --detect-only x")
+  cp_policy_proof("line${change}" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh${change}\n" "engineering:.*engine-fuzz.sh")
+endforeach()
+cp_policy_proof("semicolon" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh; true\n" "engineering:.*engine-fuzz.sh")
+foreach(line IN ITEMS "set +e" "exit 0" "trap 'exit 0' EXIT" "if false" "bash() { true" "false || true")
+  cp_policy_proof("before: ${line}" "${fuzz_line}" "          ${line}\n${fuzz_line}" "status:.*engine-fuzz")
+endforeach()
+cp_policy_proof("continue" "${sanitize_step}" "${sanitize_step}        continue-on-error: true\n" "status:.*engine-sanitize")
+cp_policy_proof("shell" "${sanitize_step}" "${sanitize_step}        shell: bash {0}\n" "status:.*engine-sanitize")
+cp_policy_proof("defaults" "\njobs:\n" "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n" "defaults")
+cp_policy_proof("job condition" "\n  production:\n" "\n  production:\n    if: false\n" "condition:production")
+cp_policy_proof("other matrix value" "matrix.check == 'engine-sanitize'" "matrix.check == 'coverage'" "engineering:.*engine-sanitize.sh")
+cp_policy_proof("no matrix value" "          - engine-static\n" "" "matrix:engineering")
+cp_policy_proof("comment" "run: bash .github/checks/verify.sh production" "run: \"\" # bash .github/checks/verify.sh production" "production:.*verify.sh production")
+cp_policy_proof("other scope" "verify.sh local" "verify.sh production" "engineering:.*verify.sh local")
+cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = success\n" "" "required:windows")
+cp_policy_proof("result is changed" "WINDOWS: \${{ needs.windows.result }}" "WINDOWS: success" "required:windows")
+foreach(more IN ITEMS "exclude:\n          - mode: ASan" "include:\n          - mode: Other")
+  cp_policy_proof("windows matrix ${more}" "mode: [Debug, Release, ASan]\n" "mode: [Debug, Release, ASan]\n        ${more}\n" "matrix:windows")
+endforeach()
+set(parts_step "      - name: Run the hosted scripts of engine/parts\n")
+foreach(name IN ITEMS "production-parts" "production_parts" "\"parts2\"")
+  cp_policy_proof("new job ${name}" "${parts_step}" "  ${name}:\n    runs-on: ubuntu-24.04\n    steps:\n${parts_step}" "unknown_job:${name}")
+endforeach()
+cp_policy_proof("condition after the steps" "\n  authoring:\n" "\n    if: false\n  authoring:\n" "condition:production")
+set(last_step "      - name: Reject failure, cancellation or skipped jobs\n")
+foreach(key IN ITEMS "if: false" "continue-on-error: true" "shell: bash {0}")
+  cp_policy_proof("last step ${key}" "${last_step}" "${last_step}        ${key}\n" "last_job")
+endforeach()
+set(last_line "          test \"\$PORTABLE\" = success\n")
+foreach(line IN ITEMS "set +e" "exit 0")
+  cp_policy_proof("last step ${line}" "${last_line}" "          ${line}\n${last_line}" "last_job")
+endforeach()
+cp_policy_proof("last job condition" "    if: always()\n    runs-on" "    if: success()\n    runs-on" "last_job")
+cp_policy_proof("other package call" "bash .github/checks/packages.sh ninja-build jq" "sudo apt-get install -y ninja-build jq" "package_limit")
 foreach(proof "roundtrip.c|removed.c|roundtrip.c"
     "installed_roundtrip_integrity |removed |installed_roundtrip_integrity"
     "CTEST_PARALLEL_LEVEL=3 ||parallel_level"

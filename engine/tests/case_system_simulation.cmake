@@ -331,6 +331,40 @@ cp_json_assert_match("${out}" "^-" "fail: margin" tests 3 runs 0 margin value)
 cp_json_assert_eq("${out}" "pass" "fail: other test" tests 0 state)
 file(REMOVE_RECURSE "${base}/out/evidence")
 
+# Run a series that ends at a time limit, with the next limit until this many runs
+# have a result. The time starts before these runs, so on a slow computer it can
+# end earlier. The report must then be correct too: each run without a result has
+# the reason timeout.
+function(repeat_until_passed label variable expected)
+  foreach(limit IN LISTS ARGN)
+    file(REMOVE_RECURSE "${base}/out/evidence")
+    set(more_environment "${variable}=${limit}")
+    simulate("${label}" 6 "${base}/in/scenario-pass.json" --output evidence)
+    string(JSON kind TYPE "${out}" error)
+    if(NOT kind STREQUAL "NULL")
+      cp_json_assert_eq("${out}" "omc_timeout" "${label}: reason" error reason)
+      continue()
+    endif()
+    count_state(passed pass)
+    count_state(open not_checked)
+    math(EXPR all "${passed} + ${open}")
+    cp_assert_eq("${all}" "12" "${label}: runs")
+    foreach(number RANGE 1 12)
+      find_run(t r ${number})
+      string(JSON state GET "${out}" tests ${t} runs ${r} state)
+      if(state STREQUAL "not_checked")
+        check_run("${label}" ${number} not_checked timeout)
+      endif()
+    endforeach()
+    if(passed EQUAL expected)
+      set(out "${out}" PARENT_SCOPE)
+      return()
+    endif()
+    message(STATUS "${label}: ${passed} runs passed in ${limit} ms")
+  endforeach()
+  cp_fail("${label}: ${expected} runs did not pass before the limit: ${out}")
+endfunction()
+
 # One run without a result, and each other run with its result. Columns: the
 # mode, the exit status, the reason, and the role of a stored series.
 foreach(item IN ITEMS
@@ -349,10 +383,12 @@ foreach(item IN ITEMS
   set(mode "${name}@3")
   set(timeout "")
   if(name STREQUAL "run-hang")
-    set(timeout "5000")
+    # The limit is also for the compile and for the other runs.
+    repeat_until_passed("${name}" COPPERLINE_SIM_TIMEOUT_MS 11 5000 10000 20000)
+  else()
+    simulate("${name}" "${status}" "${base}/in/scenario-pass.json"
+      --output evidence)
   endif()
-  simulate("${name}" "${status}" "${base}/in/scenario-pass.json"
-    --output evidence)
   cp_json_assert_eq("${out}" "incomplete" "${name}" verdict)
   cp_json_assert_on("${out}" "${name}: ok" ok)
   cp_json_assert_off("${out}" "${name}: complete" complete)
@@ -490,10 +526,11 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   # The time of all programs together. Run 1 has a result, run 2 uses the rest
   # of the time, and no later program starts. The limit of one program is 60 s,
   # so without a limit of all programs cp_run stops the command.
-  set(more_environment "COPPERLINE_TEST_SIM_TOTAL_MS=8000")
+  # The first limit is always too short, so each computer repeats the series.
   set(mode "run-hang@2")
   set(timeout "60000")
-  simulate("total time" 6 "${base}/in/scenario-pass.json" --output evidence)
+  repeat_until_passed("total time" COPPERLINE_TEST_SIM_TOTAL_MS 1 1 8000 16000
+    24000)
   cp_json_assert_eq("${out}" "incomplete" "total time" verdict)
   check_run("total time" 1 pass "")
   foreach(number RANGE 2 12)

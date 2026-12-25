@@ -85,6 +85,22 @@ static int record_flood(const char *path)
     return ok ? 0 : 1;
 }
 
+/* Do not end for this time. Each step of 10 ms writes a line to the file of
+ * COPPERLINE_TEST_HANG_LOG. The number of lines shows how long this program lived.
+ * A slow computer makes this number smaller, never larger. */
+static void hang(unsigned milliseconds)
+{
+    char log_path[CP_PATH_CAP] = {0};
+    const bool log_enabled = (bool)(cp_platform_env_get(
+        "COPPERLINE_TEST_HANG_LOG", log_path, sizeof log_path) == CP_ENV_OK);
+    for (unsigned i = 0U; i < milliseconds / 10U; ++i) {
+        cp_platform_sleep_ms(10U);
+        if (log_enabled && record_flood(log_path) != 0) {
+            return;
+        }
+    }
+}
+
 static int print_flood(void)
 {
     static const char chunk[] =
@@ -203,7 +219,7 @@ static int run_hang_descendant(const char *argv0)
     if (!thread_ok || status != 0 || !process_ok) {
         return 1;
     }
-    cp_platform_sleep_ms(30000U);
+    hang(30000U);
     return 2;
 }
 #else
@@ -223,7 +239,7 @@ static int run_hang_descendant_posix(const char *pid_path)
         }
         return 1;
     }
-    cp_platform_sleep_ms(30000U);
+    hang(30000U);
     return 2;
 }
 
@@ -293,7 +309,7 @@ static bool run_control_modes(const char *directory, const char *argv0,
 static bool run_simple_modes(const char *directory, int *status)
 {
     if (marker_present(directory, "stub-hang")) {
-        cp_platform_sleep_ms(10000U);
+        hang(30000U);
         *status = 2;
         return true;
     }
