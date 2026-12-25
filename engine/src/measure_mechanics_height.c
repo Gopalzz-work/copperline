@@ -1,4 +1,5 @@
 #include "measure_mechanics.h"
+#include <string.h>
 
 /* The height of a part from its properties. KiCad has no field for it: the distributors and
  * the libraries use names such as "Height", "Height - Seated (Max)" or
@@ -91,6 +92,40 @@ static bool use_unit(const char *text, int64_t number, int64_t *height)
     return (bool)(text[0] == '\0' || has_word(text, "max"));
 }
 
+/* The length of the letters at the start of the text. */
+static size_t letters_of(const char *text)
+{
+    size_t len = 0U;
+    while (small(text[len]) >= 'a' && small(text[len]) <= 'z') {
+        len++;
+    }
+    return len;
+}
+
+/* The text has only numbers, units and "max". With anything else, such as a tolerance or "typ", the
+ * largest height is not known. A text without a number says nothing about the height. */
+static bool is_clear(const char *text)
+{
+    static const char *const words[] = {"mm", "mil", "mils", "in", "inch", "inches", "um", "max",
+                                        "maximum"};
+    static const char signs[] = " .,()/\"";
+    bool clear = true;
+    for (size_t i = 0U; clear && text[i] != '\0'; ++i) {
+        const size_t len = letters_of(&text[i]);
+        /* "0.5 mm - 1.5 mm" is a range. */
+        const bool range = (bool)(text[i] == '-' && i > 0U && text[i - 1U] == ' '
+                                  && text[i + 1U] == ' ');
+        bool known = (bool)(len == 0U && (is_digit(text[i]) || range
+                                          || strchr(signs, text[i]) != NULL));
+        for (size_t k = 0U; !known && len > 0U && k < sizeof words / sizeof words[0]; ++k) {
+            known = has_word(&text[i], words[k]);
+        }
+        clear = known;
+        i += len > 0U ? len - 1U : 0U;
+    }
+    return (bool)(clear || strpbrk(text, "0123456789") == NULL);
+}
+
 static bool is_mm(const char *text)
 {
     return has_word(text, "mm");
@@ -128,17 +163,19 @@ bool cp_mech_part_height(const CpMeasure *m, uint32_t part, int64_t *height)
 {
     const CpBoardFootprint *record = &m->index->footprints[part];
     bool found = false;
+    bool clear = true;
     for (uint32_t i = 0U; i < record->label_count; ++i) {
         const CpBoardLabel *label = &m->index->labels[record->first_label + i];
         char name[TEXT_CAP];
         char text[TEXT_CAP];
         int64_t next = 0;
         if (cp_board_text_copy(m->index, label->name, name, sizeof name) && names_height(name)
-            && cp_board_text_copy(m->index, label->text, text, sizeof text)
-            && read_height(text, &next)) {
-            *height = !found || next > *height ? next : *height;
-            found = true;
+            && cp_board_text_copy(m->index, label->text, text, sizeof text)) {
+            const bool read = read_height(text, &next);
+            clear = (bool)(clear && is_clear(text));
+            *height = read && (!found || next > *height) ? next : *height;
+            found = (bool)(found || read);
         }
     }
-    return found;
+    return (bool)(found && clear);
 }

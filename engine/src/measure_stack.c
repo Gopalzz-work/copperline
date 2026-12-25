@@ -27,6 +27,7 @@ typedef struct {
     RowKind kind;
     uint32_t copper;
     bool bottom;
+    bool typed; /* A copper layer has the type of one. */
     CpMeasureSheet sheet;
 } Row;
 
@@ -82,7 +83,7 @@ static bool read_length(Reader *reader, int32_t *length)
 
 static void start_row(Reader *reader)
 {
-    const Row empty = {ROW_OTHER, NO_LAYER, false, {0, 0.0, 0U}};
+    const Row empty = {ROW_OTHER, NO_LAYER, false, false, {0, 0.0, 0U}};
     reader->row = empty;
     next(reader);
     for (uint32_t i = 0U; i < reader->stack->copper_count; ++i) {
@@ -101,11 +102,16 @@ static void start_row(Reader *reader)
 }
 
 /* The file has the layers from top to bottom. Each copper layer must be there one
- * time and in its order. */
+ * time and in its order, with insulation between two of them. */
 static void end_copper(Reader *reader)
 {
     CpMeasureStack *stack = reader->stack;
-    if (reader->row.copper != reader->copper_seen || reader->row.sheet.thickness <= 0) {
+    const bool apart = (bool)(reader->copper_seen == 0U
+                              || (stack->sheet_count > 0U
+                                  && stack->sheets[stack->sheet_count - 1U].above + 1U
+                                      == reader->copper_seen));
+    if (reader->row.copper != reader->copper_seen || reader->row.sheet.thickness <= 0
+        || !reader->row.typed || !apart) {
         reader->broken = true;
         return;
     }
@@ -145,6 +151,11 @@ static void end_row(Reader *reader)
         end_sheet(reader);
     } else if (reader->row.kind == ROW_MASK) {
         reader->stack->mask[reader->row.bottom ? 1 : 0] = reader->row.sheet;
+    } else if (reader->copper_seen > 0U && reader->copper_seen < reader->stack->copper_count) {
+        /* Nobody knows what this is, but it is between two copper layers. */
+        reader->broken = true;
+    } else {
+        /* A layer outside, such as the silk screen. */
     }
 }
 
@@ -159,6 +170,7 @@ static void read_value(Reader *reader)
             && (is_word(reader, "core") || is_word(reader, "prepreg"))) {
             reader->row.kind = ROW_SHEET;
         }
+        reader->row.typed = (bool)(reader->row.typed || is_word(reader, "copper"));
     } else if (is_word(reader, "thickness")) {
         reader->broken = (bool)(!read_length(reader, &reader->row.sheet.thickness)
                                 || reader->broken);

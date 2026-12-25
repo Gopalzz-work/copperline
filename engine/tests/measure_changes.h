@@ -11,6 +11,8 @@
 
 /* Mark a part as "do not populate". Return false if the board does not have it. */
 bool mc_not_fitted(const char *part);
+/* Replace this text in each place. Return the number of them. */
+size_t mc_replace(const char *text, const char *other);
 /* Divide each straight track that is longer than two times this length at this distance from its start
  * and from its end. Return the number of new tracks. The copper stays the same. */
 size_t mc_divide_tracks(double millimetres);

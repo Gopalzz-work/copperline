@@ -143,6 +143,55 @@ static bool has_letter(const char *text, size_t length)
     return (bool)(strcspn(text, "pnuUm\xC2\xCE") < length);
 }
 
+static bool is_one_of(const char *text, size_t length, const char *const *words, size_t count)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < count; ++i) {
+        size_t k = 0U;
+        while (k < length && words[i][k] != '\0'
+               && (text[k] >= 'a' && text[k] <= 'z' ? text[k] - 'a' + 'A' : text[k]) == words[i][k]) {
+            k++;
+        }
+        found = (bool)(k == length && words[i][k] == '\0');
+    }
+    return found;
+}
+
+/* A number with a unit for the voltage or the tolerance, such as "50V", "6V3", "2kV" or "10%". */
+static bool is_rating(const char *text, size_t length)
+{
+    const size_t whole = strspn(text, "0123456789.");
+    const char *unit = &text[whole];
+    const size_t rest = whole < length ? length - whole : 0U;
+    static const char *const units[] = {"V", "KV", "VDC", "VAC", "%"};
+    const bool inside = (bool)(rest > 1U && (unit[0] == 'V' || unit[0] == 'v')
+                               && strspn(&unit[1], "0123456789") == rest - 1U);
+    return (bool)(whole > 0U && rest > 0U
+                  && (inside || is_one_of(unit, rest, units, sizeof units / sizeof units[0])));
+}
+
+/* The text behind the capacitance has only its voltage, tolerance, dielectric and size. Another text can
+ * change the capacitance, such as a second value in parallel or a number of parts. */
+static bool is_only_rating(const char *text)
+{
+    static const char marks[] = " /_,;()+-~\xC2\xB1";
+    static const char *const known[] = {
+        "C0G", "COG", "NP0", "NPO", "X5R", "X5S", "X6S", "X6T", "X7R", "X7S", "X7T", "X8R", "X8L",
+        "Y5V", "Z5U", "U2J", "CERAMIC", "MLCC", "TANT", "TANTALUM", "POLYMER", "ELECTROLYTIC", "FILM",
+        "B", "C", "D", "F", "G", "J", "K", "M", "Z", "01005", "0201", "0402", "0603", "0805", "1206",
+        "1210", "1808", "1812", "1825", "2010", "2220", "2225", "2512"};
+    bool good = true;
+    for (const char *at = text; good && *at != '\0';) {
+        const size_t gap = strspn(at, marks);
+        const size_t len = strcspn(&at[gap], marks);
+        good = (bool)(len == 0U || is_rating(&at[gap], len)
+                      || is_one_of(&at[gap], len, known, sizeof known / sizeof known[0]));
+        at += gap + len;
+    }
+    /* Two parts in parallel. */
+    return (bool)(good && strstr(text, "//") == NULL && strstr(text, "||") == NULL);
+}
+
 /* Read the value text of the part. Return false if it is not clearly a capacitance. */
 static bool read_value(const CpMeasure *m, Capacitor *capacitor)
 {
@@ -156,7 +205,7 @@ static bool read_value(const CpMeasure *m, Capacitor *capacitor)
             && (amount.unit != CP_AMOUNT_ANY || !has_letter(text, rest)))
         || amount.count == 0U || amount.count > (size_t)DIGITS_MAX
         || amount.exponent + (int)amount.count > (int)LARGEST_POWER
-        || amount.exponent < -(int)POWER_MAX) {
+        || amount.exponent < -(int)POWER_MAX || !is_only_rating(&text[rest])) {
         return false;
     }
     capacitor->digits = 0U;

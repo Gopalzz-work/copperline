@@ -48,6 +48,19 @@ bool mc_not_fitted(const char *part)
     return found;
 }
 
+size_t mc_replace(const char *text, const char *other)
+{
+    size_t count = 0U;
+    const char *from = take();
+    for (const char *at = strstr(from, text); at != NULL; at = strstr(from, text)) {
+        mt_add("%.*s%s", (int)(at - from), from, other);
+        from = at + strlen(text);
+        count++;
+    }
+    mt_add("%s", from);
+    return count;
+}
+
 /* ---- Tracks ---------------------------------------------------------------------------------- */
 
 typedef struct {

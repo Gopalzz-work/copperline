@@ -185,6 +185,7 @@ copperline_part(measure
       engine/tests/test_measure_stackup.c
       engine/tests/test_measure_switching.c
       engine/tests/test_measure_trial.c
+      engine/tests/test_measure_unknown.c
       engine/tests/test_measure_valid.c
       engine/tests/test_measure_value.c
       engine/tests/test_measure_voltage_drop.c
@@ -327,6 +328,10 @@ copperline_part(measure
   CASE unit_measure_same
     RUN copperline-measure-tests
     ARGS "same" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_unknown
+    RUN copperline-measure-tests
+    ARGS "unknown" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_doubles
     RUN copperline-measure-tests
