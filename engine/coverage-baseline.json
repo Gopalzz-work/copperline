@@ -3,17 +3,17 @@
  "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
  "baseline": {
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
-  "measured_utc": "2026-12-23",
+  "measured_utc": "2026-12-25",
   "provenance": {
-   "measured_revision": "f51dfb6914891139e0c0130d35ad215db5915c28",
-   "measured_tree": "65d2fc53f7f0ab2f8738d5d33ff808e69fee21b0",
+   "measured_revision": "19df2a319fe50c0b5ccd3cf6e2a35511b5cb24f2",
+   "measured_tree": "2001e5b0b4cef406eeaed9bdd6a397f66e6061fd",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "07a5e938da8f84f20fd884edd6c0d546f08be15d025fd1c780ce640b8e055b5d",
+   "export_sha256": "e3295a876fe1c2dd50bfebfeb71986d44ac05a34d56c5f8d26ad94be09b53148",
    "profile_files": 17662,
    "test_count": 125,
    "source_sha256": {
@@ -344,11 +344,11 @@
    }
   },
   "total": {
-   "lines_count": 119861,
-   "lines_covered": 112134,
+   "lines_count": 119884,
+   "lines_covered": 112146,
    "lines_percent": 93.55,
    "branches_count": 72592,
-   "branches_covered": 60556,
+   "branches_covered": 60558,
    "branches_percent": 83.42
   },
   "files": {
@@ -378,11 +378,11 @@
    },
    "engine/src/toolchain.c": {
     "lines_count": 912,
-    "lines_covered": 771,
-    "lines_percent": 84.54,
+    "lines_covered": 767,
+    "lines_percent": 84.1,
     "branches_count": 438,
-    "branches_covered": 339,
-    "branches_percent": 77.4
+    "branches_covered": 338,
+    "branches_percent": 77.17
    },
    "engine/src/kicad_adapter.c": {
     "lines_count": 753,
@@ -465,12 +465,12 @@
     "branches_percent": 83.71
    },
    "engine/src/text.c": {
-    "lines_count": 672,
-    "lines_covered": 618,
-    "lines_percent": 91.96,
-    "branches_count": 570,
-    "branches_covered": 448,
-    "branches_percent": 78.6
+    "lines_count": 684,
+    "lines_covered": 630,
+    "lines_percent": 92.11,
+    "branches_count": 572,
+    "branches_covered": 450,
+    "branches_percent": 78.67
    },
    "engine/src/requirements.c": {
     "lines_count": 851,
@@ -681,8 +681,8 @@
     "branches_percent": 94.68
    },
    "engine/src/mcp_server.c": {
-    "lines_count": 495,
-    "lines_covered": 489,
+    "lines_count": 496,
+    "lines_covered": 490,
     "lines_percent": 98.79,
     "branches_count": 264,
     "branches_covered": 232,
@@ -1097,9 +1097,9 @@
     "branches_percent": 86.22
    },
    "engine/src/pcb_files.c": {
-    "lines_count": 180,
+    "lines_count": 179,
     "lines_covered": 120,
-    "lines_percent": 66.67,
+    "lines_percent": 67.04,
     "branches_count": 106,
     "branches_covered": 57,
     "branches_percent": 53.77
@@ -1561,9 +1561,9 @@
     "branches_percent": 81.58
    },
    "engine/src/schem_files.c": {
-    "lines_count": 494,
+    "lines_count": 493,
     "lines_covered": 432,
-    "lines_percent": 87.45,
+    "lines_percent": 87.63,
     "branches_count": 286,
     "branches_covered": 193,
     "branches_percent": 67.48
@@ -1697,9 +1697,9 @@
     "branches_percent": 93.27
    },
    "engine/src/relayout_files.c": {
-    "lines_count": 369,
+    "lines_count": 368,
     "lines_covered": 302,
-    "lines_percent": 81.84,
+    "lines_percent": 82.07,
     "branches_count": 232,
     "branches_covered": 140,
     "branches_percent": 60.34
@@ -1809,9 +1809,9 @@
     "branches_percent": 85.0
    },
    "engine/src/kicad_run.c": {
-    "lines_count": 453,
-    "lines_covered": 393,
-    "lines_percent": 86.75,
+    "lines_count": 455,
+    "lines_covered": 394,
+    "lines_percent": 86.59,
     "branches_count": 296,
     "branches_covered": 194,
     "branches_percent": 65.54
@@ -1905,12 +1905,12 @@
     "branches_percent": 72.83
    },
    "engine/src/preview_files.c": {
-    "lines_count": 246,
-    "lines_covered": 206,
-    "lines_percent": 83.74,
-    "branches_count": 204,
+    "lines_count": 252,
+    "lines_covered": 207,
+    "lines_percent": 82.14,
+    "branches_count": 200,
     "branches_covered": 126,
-    "branches_percent": 61.76
+    "branches_percent": 63.0
    },
    "engine/src/command_text.c": {
     "lines_count": 50,
@@ -2089,9 +2089,9 @@
     "branches_percent": 95.45
    },
    "engine/src/sim_tool.c": {
-    "lines_count": 345,
+    "lines_count": 344,
     "lines_covered": 310,
-    "lines_percent": 89.86,
+    "lines_percent": 90.12,
     "branches_count": 234,
     "branches_covered": 155,
     "branches_percent": 66.24
@@ -2537,12 +2537,12 @@
     "branches_percent": 79.65
    },
    "engine/src/upgrade_adopt.c": {
-    "lines_count": 311,
-    "lines_covered": 270,
-    "lines_percent": 86.82,
-    "branches_count": 184,
+    "lines_count": 316,
+    "lines_covered": 269,
+    "lines_percent": 85.13,
+    "branches_count": 186,
     "branches_covered": 125,
-    "branches_percent": 67.93
+    "branches_percent": 67.2
    },
    "engine/src/upgrade_report.c": {
     "lines_count": 431,
@@ -2889,9 +2889,9 @@
     "branches_percent": 88.0
    },
    "engine/src/drawings_files.c": {
-    "lines_count": 230,
+    "lines_count": 229,
     "lines_covered": 200,
-    "lines_percent": 86.96,
+    "lines_percent": 87.34,
     "branches_count": 138,
     "branches_covered": 88,
     "branches_percent": 63.77
@@ -2913,12 +2913,12 @@
     "branches_percent": 57.81
    },
    "engine/src/platform/posix.c": {
-    "lines_count": 2011,
-    "lines_covered": 1745,
-    "lines_percent": 86.77,
+    "lines_count": 2013,
+    "lines_covered": 1747,
+    "lines_percent": 86.79,
     "branches_count": 1440,
-    "branches_covered": 1077,
-    "branches_percent": 74.79
+    "branches_covered": 1078,
+    "branches_percent": 74.86
    },
    "engine/src/platform/stop_posix.c": {
     "lines_count": 28,
