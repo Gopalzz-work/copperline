@@ -311,13 +311,13 @@ static void test_long_board(void)
     static CpCheck work;
     const LongSummary item = {0U, true, false, 9999999999ULL, false};
     CpUpgradeBoard *b = &upgrade.board;
+    cp_zero_bytes(&upgrade, sizeof upgrade);
+    cp_zero_bytes(&work, sizeof work);
+    make_long(&work, &item);
+    work.basis = CP_SOURCE_RECORDED;
+    check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
+          "long board", "name");
     for (size_t length = 8U; length <= 72U; length += 8U) {
-        cp_zero_bytes(&upgrade, sizeof upgrade);
-        cp_zero_bytes(&work, sizeof work);
-        make_long(&work, &item);
-        work.basis = CP_SOURCE_RECORDED;
-        check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
-              "long board", "name");
         b->before = "fail";
         b->after = "fail";
         b->compared = true;
@@ -358,6 +358,62 @@ static void test_long_board(void)
     }
 }
 
+/* All other sentences of a preview have their longest form. The statement about
+ * the board is never left out. */
+static void test_longest_board(void)
+{
+    static CpCheck work;
+    CpUpgradeBoard *b = &upgrade.board;
+    static const CpUpgradeBoard empty = {0};
+    size_t least = 0U;
+    /* The object is large, so each case sets only what changes. */
+    cp_zero_bytes(&upgrade, sizeof upgrade);
+    cp_zero_bytes(&work, sizeof work);
+    check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
+          "longest board", "name");
+    for (unsigned i = 0U; i < 256U; ++i) {
+        const LongSummary item = {(i & 1U) != 0U ? (size_t)CP_SUMMARY_CAP - 64U : 0U,
+            (i & 2U) != 0U, (i & 4U) != 0U, 9999999999ULL, (i & 8U) != 0U};
+        const bool compared = (i & 16U) != 0U;
+        const bool differs = (i & 32U) != 0U;
+        *b = empty;
+        make_long(&work, &item);
+        work.basis = (i & 64U) != 0U ? CP_SOURCE_RECORDED : CP_SOURCE_NONE;
+        upgrade.conversion = (i & 128U) != 0U;
+        for (size_t k = 0U; k + 1U < sizeof b->error.message; ++k) {
+            b->error.message[k] = 'e';
+        }
+        b->after = compared ? "fail" : NULL;
+        b->compared = compared;
+        b->rules_wrong = true;
+        b->same = 499U;
+        set_names(&b->gaps_here, 'h', 64U);
+        set_names(&b->gaps_usual, 'u', 64U);
+        set_names(&b->ignored_names, 'i', 64U);
+        if (differs) {
+            b->added = b->resolved = b->changed = b->unknown = 499U;
+            set_names(&b->found, 'f', 64U);
+            set_names(&b->states, 's', 64U);
+            set_names(&b->libraries, 'l', 64U);
+            set_names(&b->reasons, 'r', 64U);
+        }
+        cp_upgrade_describe(&upgrade);
+        const char *text = upgrade.summary;
+        check(strstr(text, !compared ? " the new KiCad did not examine the board: "
+                         : differs ? " Board: the two KiCad builds give different results."
+                                   : " Board: no difference found.") != NULL,
+              "longest board: statement", text);
+        check((bool)(strstr(text, " become obsolete: ") != NULL
+                     && strstr(text, " apply again: ") != NULL
+                     && (!item.unknown || strstr(text, " must examine") != NULL)),
+              "longest board: reviews", text);
+        check((bool)(!compared || strstr(text, " not complete") != NULL),
+              "longest board: complete", text);
+        least += compared && differs && strstr(text, "499 new") == NULL ? 1U : 0U;
+    }
+    check(least > 0U, "longest board", "the shortest text was not used");
+}
+
 int main(void)
 {
     test_argument();
@@ -377,6 +433,7 @@ int main(void)
     test_reviews();
     test_long_summary();
     test_long_board();
+    test_longest_board();
     check(cp_platform_rmdir(path), "cleanup", path);
     if (failures == 0 && printf("PASS unit_upgrade\n") < 0) {
         return 1;

@@ -68,25 +68,12 @@ static void note_name(CpUpgradeBoardNames *list, const char *name, const char *m
     list->count++;
 }
 
-/* Note the check of a finding that is not the same in both builds. */
-static void note_check(CpUpgradeBoardNames *list, const char *key)
-{
-    bool known = false;
-    for (size_t i = 0U; i < list->count && i < (size_t)CP_UPGRADE_BOARD_NAMES; ++i) {
-        known = (bool)(known || cp_text_is(list->names[i], key));
-    }
-    if (!known) {
-        note_name(list, key, "");
-    }
-}
-
 static CpUpgradeBoardItem *add_finding(const CpProofFinding *source,
                                        const char *change,
                                        CpUpgradeBoard *board)
 {
     const CpDrcFinding *finding = source->finding;
     CpUpgradeBoardItem *item = next_item(board);
-    note_check(&board->found, cp_drc_key(source->report, finding->check));
     if (item == NULL) {
         return NULL;
     }
@@ -133,15 +120,15 @@ static const char *level_name(const CpProofFinding *item, bool other_hidden)
 /* The severity of a check without a setting in the project is that of KiCad, and
  * a weaker rule can hide a finding in one build only. The proof compares neither
  * of them, so look at the pairs again. Both lists are sorted in the order that
- * made the pairs. */
-static void add_levels(const CpProofResult *result, CpUpgradeBoard *board)
+ * made the pairs. A pair with another severity is a change. */
+static void add_levels(CpProofResult *result, CpUpgradeBoard *board)
 {
-    const CpProofList *now = &result->findings;
+    CpProofList *now = &result->findings;
     const CpProofList *old = &result->earlier;
     size_t a = 0U;
     size_t b = 0U;
     while (a < now->count && b < old->count) {
-        const CpProofFinding *after = &now->items[a];
+        CpProofFinding *after = &now->items[a];
         const CpProofFinding *before = &old->items[b];
         const int order = cp_drc_order(after->report, after->finding,
                                        before->report, before->finding);
@@ -153,6 +140,7 @@ static void add_levels(const CpProofResult *result, CpUpgradeBoard *board)
             || cp_text_is(level, earlier)) {
             continue;
         }
+        after->change = CP_PROOF_CHANGED;
         board->same--;
         board->changed++;
         CpUpgradeBoardItem *item = add_finding(after, "changed", board);
@@ -335,14 +323,55 @@ static void note_gap(CpUpgradeBoard *board, const CpUpgradeBoardCheck *item,
     }
 }
 
-/* source is NULL if only the new KiCad examined the board. */
-static void add_check(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
-                      const char *key, CpUpgradeBoard *board)
+/* The place of a check in the list of a proof, or the length of the list. Both
+ * lists have the known checks in the same order, so the search starts at the place
+ * in the other list. */
+static size_t find_examined(const CpProofResult *result, const char *key, size_t first)
 {
-    const CpProofExtent after = cp_proof_extent(&target->result, key);
-    const CpProofExtent before = source == NULL
-        ? after : cp_proof_extent(&source->result, key);
+    for (size_t i = 0U; i < result->examined_count; ++i) {
+        const size_t at = (first + i) % result->examined_count;
+        if (cp_text_is(result->examined[at].key, key)) {
+            return at;
+        }
+    }
+    return result->examined_count;
+}
+
+static CpProofExtent extent_at(const CpProofResult *result, size_t at)
+{
+    return at < result->examined_count ? result->examined[at].extent
+                                       : CP_PROOF_EXTENT_UNKNOWN;
+}
+
+/* Both builds examined all objects of the check, but not the same objects. For
+ * example only the new KiCad has no filled area. */
+static void add_state(const char *key, CpProofExtent before, CpProofExtent after, // NOLINT(bugprone-easily-swappable-parameters)
+                      CpUpgradeBoard *board)
+{
+    CpUpgradeBoardItem *item = next_item(board);
+    note_name(&board->states, key, "");
+    if (item != NULL) {
+        item->kind = "check_state";
+        item->change = "changed";
+        (void)cp_copy(item->check, sizeof item->check, key);
+        item->state_before = extent_name(before);
+        item->state_after = extent_name(after);
+    }
+}
+
+/* source is NULL if only the new KiCad examined the board. at is the place of the
+ * check in one of the two lists. */
+static void add_check(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *key, size_t at, CpUpgradeBoard *board)
+{
+    const CpProofExtent after = extent_at(&target->result,
+                                          find_examined(&target->result, key, at));
+    const CpProofExtent before = source == NULL ? after
+        : extent_at(&source->result, find_examined(&source->result, key, at));
     if (cp_proof_extent_full(after) && cp_proof_extent_full(before)) {
+        if (before != after) {
+            add_state(key, before, after, board);
+        }
         return;
     }
     if (project_ignores(target, key)
@@ -363,27 +392,18 @@ static void add_check(const CpProofRun *source, const CpProofRun *target, // NOL
     }
 }
 
-static bool has_check(const CpProofResult *result, const char *key)
-{
-    bool found = false;
-    for (size_t i = 0U; !found && i < result->examined_count; ++i) {
-        found = cp_text_is(result->examined[i].key, key);
-    }
-    return found;
-}
-
 /* Each check that a report of one of the two proofs has. */
 static void add_checks(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
                        CpUpgradeBoard *board)
 {
     const CpProofResult *after = &target->result;
     for (size_t i = 0U; i < after->examined_count; ++i) {
-        add_check(source, target, after->examined[i].key, board);
+        add_check(source, target, after->examined[i].key, i, board);
     }
     for (size_t i = 0U; source != NULL && i < source->result.examined_count; ++i) {
         const char *key = source->result.examined[i].key;
-        if (!has_check(after, key)) {
-            add_check(source, target, key, board);
+        if (find_examined(after, key, i) == after->examined_count) {
+            add_check(source, target, key, i, board);
         }
     }
 }
@@ -467,6 +487,41 @@ static void add_problems(const CpProofResult *before, const CpProofResult *after
     }
 }
 
+static bool list_differs(const CpProofList *list, const char *key)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < list->count; ++i) {
+        const CpProofFinding *item = &list->items[i];
+        found = (bool)(item->change != CP_PROOF_SAME
+                       && item->change != CP_PROOF_NO_COMPARISON
+                       && cp_text_is(cp_drc_key(item->report, item->finding->check), key));
+    }
+    return found;
+}
+
+static void note_check(const CpProofResult *result, const char *key,
+                       CpUpgradeBoard *board)
+{
+    if (list_differs(&result->findings, key) || list_differs(&result->earlier, key)) {
+        note_name(&board->found, key, "");
+    }
+}
+
+/* Each check with a finding that is not the same in both builds, one time. */
+static void note_found(const CpProofResult *before, const CpProofResult *result, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpUpgradeBoard *board)
+{
+    for (size_t i = 0U; i < result->examined_count; ++i) {
+        note_check(result, result->examined[i].key, board);
+    }
+    for (size_t i = 0U; i < before->examined_count; ++i) {
+        const char *key = before->examined[i].key;
+        if (find_examined(result, key, i) == result->examined_count) {
+            note_check(result, key, board);
+        }
+    }
+}
+
 /* The codes for the summary. A result is there only if no finding shows it. */
 static void note_reasons(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
                          CpUpgradeBoard *board)
@@ -521,8 +576,9 @@ static void compare_findings(const CpProofRun *source, CpProofRun *target,
     add_findings(&result->earlier, CP_PROOF_RESOLVED, "resolved", board);
     add_findings(&result->findings, CP_PROOF_UNKNOWN, "unknown", board);
     add_findings(&result->earlier, CP_PROOF_UNKNOWN, "unknown", board);
-    add_levels(result, board);
     add_findings(&result->findings, CP_PROOF_CHANGED, "changed", board);
+    add_levels(result, board);
+    note_found(&source->result, result, board);
     note_reasons(result, &source->result, board);
     note_reasons(&source->result, result, board);
     note_shared(result, &source->result, board);

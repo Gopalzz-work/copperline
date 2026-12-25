@@ -381,7 +381,7 @@ static const char *board_state(const CpUpgrade *u, const char *state)
         return "blocked";
     }
     const bool same = (bool)(b->compared && b->complete && b->problems == 0U
-        && b->changed + b->added + b->resolved + b->unknown == 0U);
+        && b->states.count == 0U && b->changed + b->added + b->resolved + b->unknown == 0U);
     return same || !cp_text_is(state, "ready_for_confirmation")
         ? state : "needs_review";
 }

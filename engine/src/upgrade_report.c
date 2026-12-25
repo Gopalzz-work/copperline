@@ -168,14 +168,16 @@ static void add_count(CpText *out, const char *before, size_t count)
     cp_text_uint(out, (unsigned long long)count);
 }
 
-/* The summary becomes shorter until it fits. The numbers of the differences and
- * the sentences about reviews are always there. */
+/* The summary becomes shorter until it fits. It always says if the two builds give
+ * different results for the board, and it always has the sentences about reviews. */
 typedef enum {
     LENGTH_FULL = 0,
     /* The first sentence of the check, and one name of each list. */
     LENGTH_SHORT = 1,
     /* No name, and no list of equal gaps. */
-    LENGTH_NUMBERS = 2
+    LENGTH_NUMBERS = 2,
+    /* Only if there is a difference, and if the comparison is complete. */
+    LENGTH_LEAST = 3
 } Length;
 
 /* The first names of a list, and the number of the others. The report has all of
@@ -232,6 +234,9 @@ static void add_differences(const CpUpgradeBoard *b, Length length, CpText *out)
     } else {
         cp_text_add(out, " Board: the two KiCad builds give different results.");
     }
+    if (length == LENGTH_LEAST) {
+        return;
+    }
     if (b->added + b->resolved + b->changed + b->unknown > 0U) {
         add_count(out, " Findings: ", b->added);
         add_count(out, " new, ", b->resolved);
@@ -258,6 +263,10 @@ static void add_differences(const CpUpgradeBoard *b, Length length, CpText *out)
 /* The parts that no comparison shows. */
 static void add_gaps(const CpUpgradeBoard *b, Length length, CpText *out)
 {
+    if (length == LENGTH_LEAST) {
+        cp_text_add(out, b->complete ? "" : " The comparison is not complete.");
+        return;
+    }
     if (!b->complete) {
         cp_text_add(out, " The comparison of the board is not complete, so a difference can be missing.");
     }
@@ -282,7 +291,8 @@ static void add_board(const CpUpgrade *u, Length length, CpText *out)
         cp_text_add(out, cp_text_is(u->state, "blocked")
             ? " The upgrade stays blocked, because the new KiCad did not examine the board: "
             : " The new KiCad did not examine the board: ");
-        cp_text_add(out, b->error.message);
+        cp_text_add(out, length == LENGTH_LEAST ? "look at 'board' in the report."
+                                               : b->error.message);
     } else if (!b->compared) {
         cp_text_add(out, " Only the new KiCad examined the board, so its findings are not compared. Look at 'board' in the report.");
     } else {
@@ -376,7 +386,7 @@ void cp_upgrade_describe(CpUpgrade *u)
 {
     write_commands(u);
     if (!write_summary(u, LENGTH_FULL) && !write_summary(u, LENGTH_SHORT)
-        && !write_summary(u, LENGTH_NUMBERS)) {
+        && !write_summary(u, LENGTH_NUMBERS) && !write_summary(u, LENGTH_LEAST)) {
         (void)cp_copy(u->summary, sizeof u->summary, u->checked
             ? u->check->summary : u->error.message);
     }
@@ -583,6 +593,10 @@ static void write_board_item(CpJsonWriter *w, const CpUpgradeBoardItem *item)
     if (item->level_before != NULL) {
         cp_json_write_text(w, "severity_before", item->level_before);
         cp_json_write_text(w, "severity_after", item->level_after);
+    }
+    if (item->state_before != NULL) {
+        cp_json_write_text(w, "state_before", item->state_before);
+        cp_json_write_text(w, "state_after", item->state_after);
     }
     if (item->text[0] != '\0') {
         cp_json_write_checked(w, "description", item->text, strlen(item->text));

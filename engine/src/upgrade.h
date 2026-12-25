@@ -58,6 +58,9 @@ typedef struct {
      * is different. Otherwise NULL. */
     const char *level_before;
     const char *level_after;
+    /* The two states of a check for "check_state". Otherwise NULL. */
+    const char *state_before;
+    const char *state_after;
     /* A JSON string of KiCad, or "" if there is none or it is too long. */
     char text[CP_UPGRADE_BOARD_TEXT];
     char objects[CP_UPGRADE_BOARD_OBJECTS][CP_UUID_CAP];
@@ -91,8 +94,7 @@ typedef struct {
     CpUpgradeBoardCheck gaps[CP_UPGRADE_BOARD_CHECKS];
     size_t gap_count;
     /* What is different between the two builds: checks with a finding that is not
-     * the same (the count is not exact above CP_UPGRADE_BOARD_NAMES), checks with
-     * another state, footprints without a library in one build, and reasons
+     * the same, checks with another state, footprints without a library in one build, and reasons
      * against the proof of one build. */
     CpUpgradeBoardNames found;
     CpUpgradeBoardNames states;

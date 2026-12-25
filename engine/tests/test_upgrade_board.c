@@ -60,19 +60,26 @@ static void set_clean(CpProofRun *run)
     run->input.reports.saved = report;
     run->result.problem_count = 0U;
     run->result.findings.count = 0U;
-    run->result.examined_count = 0U;
     for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
         report->ignored[i] = false;
         run->input.project.ignored[i] = false;
     }
     for (size_t i = 0U; i < cp_drc_check_count(); ++i) {
-        set_extent(run, cp_drc_check_at(i)->key, CP_PROOF_EXTENT_ALL);
+        run->result.examined[i].key = cp_drc_check_at(i)->key;
+        run->result.examined[i].extent = CP_PROOF_EXTENT_ALL;
     }
+    run->result.examined_count = cp_drc_check_count();
+}
+
+static void clear_board(void)
+{
+    static const CpUpgradeBoard empty = {0};
+    board = empty;
 }
 
 static void compare(void)
 {
-    cp_zero_bytes(&board, sizeof board);
+    clear_board();
     libraries[0].known = true;
     libraries[1].known = true;
     cp_upgrade_board_compare(run_at(0U), run_at(1U), libraries, &board);
@@ -82,6 +89,7 @@ static void compare(void)
 static bool is_ready(void)
 {
     return (bool)(board.compared && board.complete && board.problems == 0U
+        && board.states.count == 0U
         && board.changed + board.added + board.resolved + board.unknown == 0U);
 }
 
@@ -99,7 +107,7 @@ static void set_check(size_t index, int extent, int sides, int deciders) // NOLI
         const int bit = side == 0U ? OLD : NEW;
         set_clean(run);
         if ((sides & bit) != 0) {
-            set_extent(run, cp_drc_check_at(index)->key, (CpProofExtent)extent);
+            run->result.examined[index].extent = (CpProofExtent)extent;
             run->sides[0].reports[0].ignored[index] =
                 (bool)(extent == (int)CP_PROOF_EXTENT_IGNORED);
         }
@@ -113,9 +121,20 @@ static void test_check(size_t index, int extent, int sides, int deciders) // NOL
     const bool decided = (bool)(extent == (int)CP_PROOF_EXTENT_IGNORED
                                 && sides == BOTH && deciders == BOTH);
     const bool full = is_full(extent);
+    /* Both builds examined all objects, but not the same ones. */
+    const bool other = (bool)(full && sides != BOTH && extent != (int)CP_PROOF_EXTENT_ALL);
     set_check(index, extent, sides, deciders);
     compare();
-    check((bool)(is_ready() == (full || decided)), key, "ready", extent);
+    check((bool)(is_ready() == ((full && !other) || decided)), key, "ready", extent);
+    check((bool)(board.complete == (full || decided)), key, "complete", extent);
+    check((bool)((board.states.count == 1U) == (sides != BOTH
+                     && extent != (int)CP_PROOF_EXTENT_ALL)), key, "state", extent);
+    check((bool)(board.item_count == 0U || !other
+                 || (cp_text_is(board.items[0].kind, "check_state")
+                     && cp_text_is(board.items[0].check, key)
+                     && !cp_text_is(board.items[0].state_before,
+                                    board.items[0].state_after))), key, "item", extent);
+    check((bool)(!other || board.item_count == 1U), key, "items", extent);
     check((bool)(board.gap_count == (full || decided ? 0U : 1U)), key, "gaps", extent);
     check((bool)(board.ignored_count == (decided ? 1U : 0U)), key, "ignored", extent);
     if (board.gap_count == 1U) {
@@ -215,21 +234,23 @@ static bool is_silent(size_t index)
     return (bool)(known->objects == 0U && known->constraint == NULL);
 }
 
-static void set_event(CpProofRun *run, size_t index, size_t which, Event event) // NOLINT(bugprone-easily-swappable-parameters)
+/* set: false gives back the values of set_reports. */
+static void set_event(CpProofRun *run, size_t index, size_t which, Event event, // NOLINT(bugprone-easily-swappable-parameters)
+                      bool set)
 {
     CpDrcReport *report = &run->sides[0].reports[which];
     const size_t place = event <= EVENT_NEW_IGNORED ? cp_drc_check_count() : index;
     if (event <= EVENT_NEW_IGNORED) {
-        report->new_count = 1U;
+        report->new_count = set ? 1U : 0U;
         check(cp_copy(report->new_keys[0], sizeof report->new_keys[0], "zz_new"),
               "reports", "key", 0);
     }
-    report->ignored[place] = (bool)(event != EVENT_CUT && event != EVENT_NEW);
-    report->listed[place] = event == EVENT_CUT ? cp_drc_limit(index) : 0U;
-    run->input.project.ignored[index] = (bool)(event == EVENT_DECIDED);
+    report->ignored[place] = (bool)(set && event != EVENT_CUT && event != EVENT_NEW);
+    report->listed[place] = set && event == EVENT_CUT ? cp_drc_limit(index) : 0U;
 }
 
-/* A project that ignores each silent check. All else examined all its objects. */
+/* A project that ignores each silent check. All else examined all its objects. A
+ * report has 2.7 MB, so each case changes only its values and gives them back. */
 static void set_reports(CpProofRun *run)
 {
     static CpRules rules; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -275,14 +296,17 @@ static void test_report(size_t index, size_t which, int sides, Event event) // N
     const char *key = event <= EVENT_NEW_IGNORED ? "zz_new" : known->key;
     for (size_t side = 0U; side < 2U; ++side) {
         CpProofRun *run = run_at(side);
-        set_reports(run);
+        const bool set = (bool)((sides & (side == 0U ? OLD : NEW)) != 0);
+        run->input.baseline.saved = NULL;
         run->input.project.ignored[index] = (bool)(event == EVENT_DECIDED);
-        if ((sides & (side == 0U ? OLD : NEW)) != 0) {
-            set_event(run, index, which, event);
-        }
+        set_event(run, index, which, event, set);
         cp_proof_judge(&run->input, &run->result);
     }
     compare();
+    for (size_t side = 0U; side < 2U; ++side) {
+        set_event(run_at(side), index, which, event, false);
+        run_at(side)->input.project.ignored[index] = false;
+    }
     /* The saved report has the result of a check that no rule can change. Some
      * checks need "clearance". */
     const bool same = (bool)(which > 0U && event >= EVENT_IGNORED
@@ -305,15 +329,24 @@ static void test_reports(void)
     compare();
     check((bool)(is_ready() && board.gap_count == 0U && board.ignored_count > 0U),
           "reports", "ready", (int)board.gap_count);
+    size_t cases = 0U;
     for (size_t i = 0U; i < cp_drc_check_count(); ++i) {
         for (size_t which = 0U; which < 3U && !is_silent(i); ++which) {
             for (int sides = OLD; sides <= BOTH; ++sides) {
                 for (int event = 0; event < (int)EVENTS; ++event) {
                     test_report(i, which, sides, (Event)event);
+                    cases++;
                 }
             }
         }
     }
+    /* No case left a value. */
+    cp_proof_judge(&run_at(0U)->input, &run_at(0U)->result);
+    run_at(1U)->input.baseline.saved = NULL;
+    cp_proof_judge(&run_at(1U)->input, &run_at(1U)->result);
+    compare();
+    check((bool)(is_ready() && cases >= (size_t)40U * 3U * 3U * 5U), "reports", "end",
+          (int)cases);
 }
 
 /* A code without a check that shows its gap makes the comparison incomplete. */
@@ -368,11 +401,38 @@ static void test_lists(void)
           (int)board.gaps_here.count);
 }
 
+/* Forty findings of each of six checks that only one build has. The list of the
+ * summary has each check one time. */
+static void test_found(void)
+{
+    static CpDrcFinding findings[240]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    const size_t checks[] = {0U, 1U, 2U, 3U, 4U, 5U};
+    for (size_t side = 0U; side < 2U; ++side) {
+        CpProofRun *run = run_at(side);
+        CpDrcReport *report = &run->sides[0].reports[0];
+        set_clean(run_at(0U));
+        set_clean(run_at(1U));
+        for (size_t i = 0U; i < 240U; ++i) {
+            findings[i].check = checks[i / 40U];
+            findings[i].severity = CP_DRC_ERROR;
+            report->findings[i] = findings[i];
+        }
+        report->count = 240U;
+        cp_proof_collect(&run->input.reports, &run->result.findings, &run->result);
+        compare();
+        check((bool)(board.added + board.resolved + board.unknown == 240U
+                     && board.found.count == 6U), "found", "checks",
+              (int)board.found.count);
+        report->count = 0U;
+        run->result.findings.count = 0U;
+    }
+}
+
 /* Only the new KiCad examined the board. */
 static void test_one_build(void)
 {
     set_check(0U, (int)CP_PROOF_EXTENT_SILENT, BOTH, 0);
-    cp_zero_bytes(&board, sizeof board);
+    clear_board();
     cp_upgrade_board_compare(NULL, run_at(1U), libraries, &board);
     check((bool)(!board.compared && board.gap_count == 1U
                  && board.gaps[0].before == NULL
@@ -414,7 +474,7 @@ static void test_libraries(void)
         for (int missing = 0; missing <= BOTH; ++missing) {
             set_clean(run_at(0U));
             set_clean(run_at(1U));
-            cp_zero_bytes(&board, sizeof board);
+            clear_board();
             for (size_t side = 0U; side < 2U; ++side) {
                 const int bit = side == 0U ? OLD : NEW;
                 libraries[side].known = (bool)((known & bit) != 0);
@@ -447,6 +507,7 @@ int main(void)
     test_reports();
     test_unexplained();
     test_lists();
+    test_found();
     test_one_build();
     test_codes();
     test_libraries();
