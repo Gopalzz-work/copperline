@@ -17,6 +17,9 @@ copperline_part(versions
   CASE unit_versions_names
     SCRIPT engine/tests/case_versions_names.cmake
     TIMEOUT 60
+  CASE unit_versions_records
+    SCRIPT engine/tests/case_versions_records.cmake
+    TIMEOUT 60
   CASE unit_versions_workflow
     SCRIPT engine/tests/case_versions_workflow.cmake
     TIMEOUT 60

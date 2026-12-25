@@ -250,7 +250,7 @@ An expectation of an earlier version of Copperline has no `inputs`. Each finding
 
 #### Inputs that are not sure
 
-Sometimes Copperline does not know an input, or only KiCad can read it. **The finding is then `unchanged` only if no file of the project that KiCad can read is different,** and KiCad and the fingerprint of its libraries are the same. These files do not count, because KiCad never reads them as a part of the design: `*.kicad_prl`, `fp-info-cache`, the lock files `~*.lck`, the backups `<project>-backups/*.zip`, the records `copperline-schematic.json`, `copperline-pins.json`, `copperline-toolchain.json` and `copperline-upgrade.json`, the [requests for a decision](board-requests.md) `<board>.requests/<number>.json`, and `copperline-review/*.svg`. Its text starts with "Copperline cannot find a new fault here, because", and `inputs` has a word for the reason and the digest of the files. After each edit, examine the finding in KiCad.
+Sometimes Copperline does not know an input, or only KiCad can read it. **The finding is then `unchanged` only if no file of the project that KiCad can read is different,** and KiCad and the fingerprint of its libraries are the same. These files do not count, because KiCad never reads them as a part of the design: `*.kicad_prl`, `fp-info-cache`, the lock files `~*.lck`, the backups `<project>-backups/*.zip`, and [the records of Copperline](#records-that-do-not-count). Its text starts with "Copperline cannot find a new fault here, because", and `inputs` has a word for the reason and the digest of the files. After each edit, examine the finding in KiCad.
 
 | `inputs` | Reason |
 | --- | --- |
@@ -262,6 +262,20 @@ Sometimes Copperline does not know an input, or only KiCad can read it. **The fi
 | `limit` | A sheet file is over [the numbers above](#findings-of-kicad), or it or the project file cannot be read |
 | `not_followed` | The object of KiCad is not in the sheet files at its place, or it has no UUID and can be on a child sheet. Save the project with KiCad one time to give each object a UUID |
 | `all_files` | The rule has the inputs "all files", or the finding has no object, for example a text of the drawing sheet |
+
+##### Records that do not count
+
+KiCad never reads these records of Copperline, so a new, changed or removed one changes no finding:
+
+| File | Place |
+| --- | --- |
+| `copperline-schematic.json`, `copperline-pins.json`, `copperline-toolchain.json`, `copperline-upgrade.json`, `copperline-constraints.json`, `copperline-review/*.svg` | The directory of the project |
+| [`<board>.obligations.jsonl` and `<board>.layout-profile.json`](layout-obligations.md#project-files) | Beside the board, in each directory |
+| [`<board>.requests/<number>.json`](board-requests.md), and `<number>.new` of a stopped command | Beside the board, in each directory |
+| [`<name>.review.json`](review.md), and `<number>.json`, `<number>.json.sig` and `<number>.new-<digit>` in `<name>.decisions/` | Each directory |
+| `*.copperline-stage/copy` of a stopped copy of a board | Each directory |
+
+Each other file counts, also a file with a name that you give, such as a picture of the board or an expectation. If it changes, examine the findings that are not sure again, or keep such files outside the project.
 
 #### The list of a net
 
@@ -346,7 +360,7 @@ These errors are about the input or the computer:
 | `limit_exceeded` | More than a [limit](#limits) |
 | `destination_exists`, `write_failed` | The output file exists or cannot be written |
 | `copy_failed`, `design_failed`, `check_failed` | A private copy, the design of a plan or the check stopped with an internal error |
-| `cleanup_failed` | The private directory cannot be removed. The error names it. On Windows, another program can have [a file of it open](roundtrip-cli.md#files-in-use-on-windows). |
+| `cleanup_failed` | The private directory cannot be removed. The error names it. If the error has no directory, the directory is removed, but a handle did not close or the environment is not as before. On Windows, another program can have [a file of it open](roundtrip-cli.md#files-in-use-on-windows). |
 
 Each of these gives `complete: false` and the verdict `incomplete`.
 

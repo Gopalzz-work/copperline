@@ -80,44 +80,106 @@ bool cp_project_file_is_local(const char *name)
                       || cp_text_is(base_of(name), "fp-info-cache")));
 }
 
-/* A request for a decision about a board: "<board>.requests/0001.json". */
-static bool is_request(const char *name)
+/* The records of Copperline in a project. KiCad never reads one of them. This is the
+ * only list. A new record must be in it, and unit_versions_records finds a new file
+ * name in the sources. A pattern has "*" only at the start of a part between two
+ * "/": it is one or more characters but not "/". "#" is one digit. A record beside a
+ * board can be in each directory, and the others are in that of the project. */
+typedef struct {
+    const char *pattern;
+    bool any_directory;
+} Record;
+
+static const Record unread_records[] = {
+    {"copperline-schematic.json", false},
+    {"copperline-pins.json", false},
+    {"copperline-toolchain.json", false},
+    {"copperline-upgrade.json", false},
+    {"copperline-constraints.json", false},
+    {"copperline-review/*.svg", false},
+    /* The obligations of a board, their profile, and the requests for a decision.
+     * A stopped command leaves the last one of a pair. */
+    {"*.obligations.jsonl", true},
+    {"*.layout-profile.json", true},
+    {"*.requests/####.json", true},
+    {"*.requests/####.new", true},
+    /* A review and the history of its decisions, with their signatures. */
+    {"*.review.json", true},
+    {"*.decisions/####.json", true},
+    {"*.decisions/####.json.sig", true},
+    {"*.decisions/####.new-#", true},
+    /* A stopped copy of a board. */
+    {"*.copperline-stage/copy", true}
+};
+
+static size_t part_length(const char *text)
 {
-    static const char directory[] = ".requests/";
-    enum { DIGITS = 4 };
-    const size_t length = sizeof directory - 1U;
-    const char *file = base_of(name);
-    const size_t start = (size_t)(file - name);
-    bool good = (bool)(start > length);
-    for (size_t i = 0U; i < length && good; ++i) {
-        good = (bool)(name[start - length + i] == directory[i]);
+    size_t length = 0U;
+    while (text[length] != '\0' && text[length] != '/') {
+        length++;
     }
-    for (size_t i = 0U; i < (size_t)DIGITS && good; ++i) {
-        good = (bool)(file[i] >= '0' && file[i] <= '9');
+    return length;
+}
+
+/* Compare one part of a name with one part of a pattern. */
+static bool same_part(const char *name, size_t length, const char *pattern,
+                      size_t wanted)
+{
+    const bool open = (bool)(pattern[0] == '*');
+    const size_t tail = open ? wanted - 1U : wanted;
+    if (open ? length <= tail : length != tail) {
+        return false;
     }
-    return (bool)(good && cp_text_is(&file[DIGITS], ".json"));
+    for (size_t i = 0U; i < tail; ++i) {
+        const char has = name[length - tail + i];
+        const char want = pattern[wanted - tail + i];
+        if (want == '#' ? has < '0' || has > '9' : has != want) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool matches(const char *name, const char *pattern)
+{
+    size_t n = 0U;
+    size_t p = 0U;
+    for (;;) {
+        const size_t length = part_length(&name[n]);
+        const size_t wanted = part_length(&pattern[p]);
+        if (!same_part(&name[n], length, &pattern[p], wanted)) {
+            return false;
+        }
+        n += length;
+        p += wanted;
+        if (name[n] == '\0' || pattern[p] == '\0') {
+            return (bool)(name[n] == pattern[p]);
+        }
+        n++;
+        p++;
+    }
+}
+
+static bool is_record(const char *name, const Record *record)
+{
+    bool found = matches(name, record->pattern);
+    for (size_t i = 0U; name[i] != '\0' && !found && record->any_directory; ++i) {
+        found = (bool)(name[i] == '/' && matches(&name[i + 1U], record->pattern));
+    }
+    return found;
 }
 
 bool cp_project_file_is_unread(const char *name)
 {
-    static const char *const records[] = {"copperline-schematic.json",
-        "copperline-pins.json", "copperline-toolchain.json",
-        "copperline-upgrade.json"};
-    static const char drawings[] = "copperline-review/";
-    size_t i = 0U;
     if (name == NULL) {
         return false;
     }
-    for (size_t k = 0U; k < sizeof records / sizeof records[0]; ++k) {
-        if (cp_text_is(name, records[k])) {
+    for (size_t i = 0U; i < sizeof unread_records / sizeof unread_records[0]; ++i) {
+        if (is_record(name, &unread_records[i])) {
             return true;
         }
     }
-    while (drawings[i] != '\0' && name[i] == drawings[i]) {
-        i++;
-    }
-    return (bool)((drawings[i] == '\0' && ends_with(name, ".svg"))
-                  || is_request(name) || cp_project_file_is_local(name));
+    return cp_project_file_is_local(name);
 }
 
 static bool is_board(const char *name)
