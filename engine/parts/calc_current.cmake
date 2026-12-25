@@ -22,6 +22,10 @@ copperline_part(calc_current
     FILES
       engine/tests/test_calc_copper_bridges.c
       engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-chains-tests
+    FILES
+      engine/tests/test_calc_copper_chains.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-density-tests
     FILES
       engine/tests/test_calc_copper_density.c
@@ -30,6 +34,10 @@ copperline_part(calc_current
     FILES
       engine/tests/test_calc_copper_gaps.c
       engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-ladders-tests
+    FILES
+      engine/tests/test_calc_copper_ladders.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-layout-tests
     FILES
       engine/tests/test_calc_copper_layout.c
@@ -37,6 +45,10 @@ copperline_part(calc_current
   PROGRAM copperline-calc-copper-limits-tests
     FILES
       engine/tests/test_calc_copper_limits.c
+      engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-local-tests
+    FILES
+      engine/tests/test_calc_copper_local.c
       engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-necks-tests
     FILES
@@ -73,17 +85,35 @@ copperline_part(calc_current
   CASE unit_calc_copper_bridges
     RUN copperline-calc-copper-bridges-tests
     TIMEOUT 60
+  CASE unit_calc_copper_chains_2
+    RUN copperline-calc-copper-chains-tests
+    ARGS "2"
+    TIMEOUT 60
+  CASE unit_calc_copper_chains_5
+    RUN copperline-calc-copper-chains-tests
+    ARGS "5"
+    TIMEOUT 60
+  CASE unit_calc_copper_chains_30
+    RUN copperline-calc-copper-chains-tests
+    ARGS "30"
+    TIMEOUT 60
   CASE unit_calc_copper_density
     RUN copperline-calc-copper-density-tests
     TIMEOUT 60
   CASE unit_calc_copper_gaps
     RUN copperline-calc-copper-gaps-tests
     TIMEOUT 60
+  CASE unit_calc_copper_ladders
+    RUN copperline-calc-copper-ladders-tests
+    TIMEOUT 60
   CASE unit_calc_copper_layout
     RUN copperline-calc-copper-layout-tests
     TIMEOUT 60
   CASE unit_calc_copper_limits
     RUN copperline-calc-copper-limits-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_local
+    RUN copperline-calc-copper-local-tests
     TIMEOUT 60
   CASE unit_calc_copper_necks
     RUN copperline-calc-copper-necks-tests

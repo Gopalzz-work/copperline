@@ -83,6 +83,9 @@ typedef struct {
     CpCalcResult drop[CP_SHEET_MAX_TERMINALS]; /* From the reference, in V. */
     CpCalcResult power;
     CpCalcResult density; /* The highest one in the layers. */
+    CpCopperRange density_guide; /* If density is NOT_CONVERGED: the values of the two
+                                    solutions. They can only guide. The real density can be
+                                    higher or lower. */
     CpBoardPoint density_at;
     uint32_t density_layer;
     CpCalcResult hole_density; /* The highest one in the plating of a hole. */

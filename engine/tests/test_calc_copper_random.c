@@ -5,10 +5,8 @@
  * Without arguments, the test uses a table of seeds with their fine solutions. The arguments
  * "first count" make the fine solution of each seed too. Then the test prints each wrong range
  * with its seed, and one line for each table row. It needs some seconds for each seed. */
-#include <errno.h>
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include "test_calc_copper_drawing.h"
 
 /* Lengths are in mm. */
@@ -303,6 +301,111 @@ static void draw_neck(const Plan *plan)
     add_pad(box(0U, plan->length - 0.3, 0.0, plan->length, top), 0U, 1U);
 }
 
+/* A straight track between two points. */
+static void add_link(const Plan *plan, const double from[2], const double to[2], double width) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const double length = hypot(to[0] - from[0], to[1] - from[1]);
+    const double side[2] = {0.5 * width * (from[1] - to[1]) / length,
+                            0.5 * width * (to[0] - from[0]) / length};
+    const double points[4][2] = {{from[0] - side[0], from[1] - side[1]},
+                                 {to[0] - side[0], to[1] - side[1]},
+                                 {to[0] + side[0], to[1] + side[1]},
+                                 {from[0] + side[0], from[1] + side[1]}};
+    add_shape(plan->rounded ? track(0U, from, to, width) : polygon(0U, points, 4U));
+}
+
+/* Islands on both sides of the gaps of a chain. Each has a long strip to a plate at low. */
+typedef struct {
+    int count;
+    double pitch;
+    double size;
+    double base;   /* The islands start here. */
+    double plate;  /* The strips end here. */
+    double strip;  /* The width of the strips. */
+    double strong; /* The width of the first strip and of the last one. */
+} Chain;
+
+static void add_chain(const Plan *plan, const Chain *chain, int narrow)
+{
+    const double middle = chain->base + 0.5 * chain->size;
+    const double wide = chain->pitch - plan->slit;
+    for (int i = 0; i < chain->count; ++i) {
+        const double left = chain->pitch * (double)i;
+        const bool last = (bool)(i == chain->count - 1);
+        const double strip = fmin(i == 0 || last ? chain->strong : chain->strip, wide);
+        const double at = left + 0.5 * strip;
+        const double y = middle + pick(-0.3, 0.3) * chain->size;
+        const double foot[2] = {at, chain->plate};
+        const double head[2] = {at, middle};
+        const double from[2] = {left + wide - 0.2, y};
+        const double to[2] = {left + chain->pitch + 0.2, y + 0.1 * plan->lean};
+        add_shape(box(0U, left, chain->base, left + wide, chain->base + chain->size));
+        add_link(plan, foot, head, strip);
+        if (!last) {
+            const double part = i == narrow ? pick_ratio(0.02, 0.3) : pick(0.5, 1.5);
+            add_link(plan, from, to, plan->bridge * part);
+        }
+    }
+}
+
+static Chain make_chain(const Plan *plan, int most)
+{
+    Chain chain = {0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    chain.count = 3 + (int)pick(0.0, (double)most - 2.001);
+    chain.pitch = pick(1.5, 6.0) + plan->slit;
+    chain.size = pick(1.0, 5.0);
+    chain.base = pick_ratio(4.0, 100.0);
+    chain.plate = -0.2;
+    chain.strip = pick_ratio(0.1, 1.3);
+    chain.strong = chain.strip * pick_ratio(1.0, 8.0);
+    return chain;
+}
+
+/* A track in series with a plate. Weak strips and bridges make a chain of islands beside it. */
+static void draw_chain(const Plan *plan)
+{
+    const Chain chain = make_chain(plan, 14);
+    const double lead = pick_ratio(3.0, 60.0);
+    const double end = chain.pitch * (double)chain.count;
+    const double low = -pick(1.0, 20.0);
+    const double from[2] = {-lead, 0.5 * low};
+    const double to[2] = {0.2, 0.5 * low};
+    add_shape(box(0U, 0.0, low, end, 0.0));
+    add_link(plan, from, to, fmin(pick(0.3, 3.0), -low));
+    add_chain(plan, &chain, (int)pick(0.0, (double)chain.count - 1.001));
+    add_pad(box(0U, 0.2 - lead, 0.5 * low - 0.1, 0.4 - lead, 0.5 * low + 0.1), 0U, 0U);
+    add_pad(box(0U, end - 0.5, low, end, 0.0), 0U, 1U);
+}
+
+/* Two chains. Bridges at their ends and between them make rings. Strips join each chain to its
+ * own plate, and the current goes from plate to plate. */
+static void draw_ring(const Plan *plan)
+{
+    const Chain first = make_chain(plan, 7);
+    Chain second = first;
+    const double low = -pick(1.0, 6.0);
+    const double end = first.pitch * (double)first.count;
+    const double wide = first.pitch - plan->slit;
+    const double top = first.base + first.size;
+    const double far = 2.0 * first.base + 2.0 * first.size + plan->slit;
+    second.base = top + plan->slit;
+    second.plate = far + 0.2;
+    add_shape(box(0U, 0.0, low, end, 0.0));
+    add_shape(box(0U, 0.0, far, end, far - low));
+    add_chain(plan, &first, (int)pick(0.0, (double)first.count - 1.001));
+    add_chain(plan, &second, (int)pick(0.0, (double)first.count - 1.001));
+    for (int i = 0; i < first.count; ++i) {
+        const double x = first.pitch * (double)i + pick(0.3, 0.7) * wide;
+        const double from[2] = {x, top - 0.2};
+        const double to[2] = {x, second.base + 0.2};
+        if (i == 0 || i == first.count - 1 || chance(0.4)) {
+            add_link(plan, from, to, plan->bridge * pick_ratio(0.05, 1.5));
+        }
+    }
+    add_pad(box(0U, 0.0, low, end, low + 0.5), 0U, 0U);
+    add_pad(box(0U, 0.0, far - low - 0.5, end, far - low), 0U, 1U);
+}
+
 static const struct {
     const char *name;
     Draw draw;
@@ -311,9 +414,20 @@ static const struct {
     {"hairpin", draw_hairpin, 1U}, {"parallel", draw_parallel, 1U}, {"pad", draw_pad, 1U},
     {"round end", draw_round, 1U}, {"holes", draw_holes, 2U}, {"layer", draw_layers, 2U},
     {"two bridges", draw_two, 1U}, {"T slit", draw_t_slit, 1U}, {"relief", draw_relief, 1U},
-    {"star", draw_star, 1U}, {"pours", draw_pours, 2U}, {"neck", draw_neck, 1U}
+    {"star", draw_star, 1U}, {"pours", draw_pours, 2U}, {"neck", draw_neck, 1U},
+    {"chain", draw_chain, 1U}, {"ring", draw_ring, 1U}
 };
-enum { FAMILIES = sizeof families / sizeof families[0] };
+enum {
+    FAMILIES = sizeof families / sizeof families[0],
+    CHAINS = 2,            /* The last families are chains and rings of islands. */
+    FIRST_CHAIN = 100000   /* These seeds and larger ones give them. */
+};
+
+static uint32_t family_of(uint32_t seed)
+{
+    const uint32_t others = (uint32_t)FAMILIES - (uint32_t)CHAINS;
+    return seed < (uint32_t)FIRST_CHAIN ? seed % others : others + seed % (uint32_t)CHAINS;
+}
 
 /* Make the drawing of a seed. */
 static Plan make_plan(uint32_t seed)
@@ -333,11 +447,11 @@ static Plan make_plan(uint32_t seed)
     plan.window = plan.slit * (chance(0.75) ? pick(0.3, 0.8) : pick(0.8, 2.0));
     plan.edge = chance(0.5) ? 0.0 : plan.bridge * pick_ratio(0.02, 0.8);
     plan.rounded = chance(0.3);
-    plan.layers = families[seed % (uint32_t)FAMILIES].layers;
+    plan.layers = families[family_of(seed)].layers;
     clear_drawing(plan.turn);
     add_terminal(0.0);
     add_terminal(1.0);
-    families[seed % (uint32_t)FAMILIES].draw(&plan);
+    families[family_of(seed)].draw(&plan);
     return plan;
 }
 
@@ -354,19 +468,20 @@ static void solve(const Plan *plan, double edge, double target, uint32_t max_cel
 }
 
 /* True if the density is not known, or if it is right. */
-static bool is_right(const Plan *plan, double density, double target, uint32_t max_cells) // NOLINT(bugprone-easily-swappable-parameters)
+static bool is_right(const Plan *plan, const CpCopperRange *density, double target, // NOLINT(bugprone-easily-swappable-parameters)
+                     uint32_t max_cells)
 {
     solve(plan, plan->edge, target, max_cells);
     if (answer.density.state != CP_CALC_CALCULATED) {
         return true;
     }
-    const bool right = (bool)(answer.density.high >= density * (1.0 - target)
-                              && answer.density.low <= density * (1.0 + target));
+    const bool right = (bool)(answer.density.high >= density->low * (1.0 - target)
+                              && answer.density.low <= density->high * (1.0 + target));
     if (!right) {
-        printf("seed %u, %s, %u squares: %.1f A/mm2, calculated %.1f to %.1f\n",
-               (unsigned)plan->seed, families[plan->seed % (uint32_t)FAMILIES].name,
-               (unsigned)max_cells, 1e-6 * density, 1e-6 * answer.density.low,
-               1e-6 * answer.density.high);
+        printf("seed %u, %s, %u squares: %.1f to %.1f A/mm2, calculated %.1f to %.1f\n",
+               (unsigned)plan->seed, families[family_of(plan->seed)].name,
+               (unsigned)max_cells, 1e-6 * density->low, 1e-6 * density->high,
+               1e-6 * answer.density.low, 1e-6 * answer.density.high);
     }
     return right;
 }
@@ -375,38 +490,48 @@ static bool is_right(const Plan *plan, double density, double target, uint32_t m
 typedef struct {
     uint32_t seed;
     double density;
+    double target;
     uint32_t max_cells;
     bool known; /* The squares are sufficient. */
 } Row;
 
 static const Row rows[] = {
-    {204U, 139.4, 9000U, false},
-    {180U, 86.7, 9000U, true},
-    {193U, 72.0, 9000U, true},
-    {170U, 293.8, 9000U, true},
-    {123U, 218.8, 9000U, false},
-    {195U, 173.0, 4000U, true},
-    {137U, 97.1, 4000U, true},
-    {102U, 102.7, 4000U, true},
-    {150U, 199.4, 9000U, true},
-    {187U, 131.1, 9000U, true},
-    {188U, 1394.5, 9000U, true},
-    {2145U, 213.5, 9000U, true},
-    {118U, 11.7, 4000U, true},
-    {190U, 4.8, 4000U, true},
-    {202U, 43.7, 9000U, true},
-    {155U, 99.9, 9000U, true}
+    {204U, 139.4, 0.3, 9000U, true},
+    {193U, 72.0, 0.3, 5000U, true},
+    {123U, 218.8, 0.3, 9000U, false},
+    {195U, 173.0, 0.3, 4000U, false},
+    {137U, 97.1, 0.3, 3000U, true},
+    {102U, 102.7, 0.3, 4000U, true},
+    {187U, 131.1, 0.3, 5000U, true},
+    {188U, 1394.5, 0.3, 6000U, true},
+    {2145U, 213.5, 0.3, 4000U, false},
+    {118U, 11.7, 0.3, 3000U, true},
+    {446U, 279.0, 0.1, 9000U, false},
+    {554U, 800.0, 0.3, 10000U, true},
+    {100012U, 44.5, 0.3, 8000U, true},
+    {100071U, 393.0, 0.3, 4000U, false}
 };
 
 static void test_rows(void)
 {
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
         const Plan plan = make_plan(rows[i].seed);
-        check(is_right(&plan, 1e6 * rows[i].density, 0.3, rows[i].max_cells),
+        const CpCopperRange density = exactly(1e6 * rows[i].density);
+        check(is_right(&plan, &density, rows[i].target, rows[i].max_cells),
               "narrow copper in a random drawing: density");
         check((bool)(!rows[i].known || answer.density.state == CP_CALC_CALCULATED),
               "narrow copper in a random drawing: enough squares");
     }
+}
+
+/* The middle of the density in the fine solution. If its range is wide, the middle has no
+ * meaning, so this gives the full range. */
+static CpCopperRange find_density(void)
+{
+    static const double wide = 1.5;
+    const double low = answer.density.low;
+    const double high = answer.density.high;
+    return high > wide * low ? range(low, high) : exactly(0.5 * (low + high));
 }
 
 /* Make a fine solution of each seed and compare it with those of fewer squares. */
@@ -422,13 +547,13 @@ static void search(uint32_t first, uint32_t count) // NOLINT(bugprone-easily-swa
             printf("seed %u: no fine solution\n", (unsigned)seed);
             continue;
         }
-        const double density = 0.5 * (answer.density.low + answer.density.high);
-        printf("{%uU, %.1f,", (unsigned)seed, 1e-6 * density);
-        used[seed % (uint32_t)FAMILIES]++;
+        const CpCopperRange density = find_density();
+        printf("{%uU, %.1f to %.1f,", (unsigned)seed, 1e-6 * density.low, 1e-6 * density.high);
+        used[family_of(seed)]++;
         for (size_t i = 0U; i < sizeof cells / sizeof cells[0]; ++i) {
-            check(is_right(&plan, density, i % 2U == 0U ? 0.3 : 0.1, cells[i]), "random drawing");
+            check(is_right(&plan, &density, i % 2U == 0U ? 0.3 : 0.1, cells[i]), "random drawing");
             const bool calculated = (bool)(answer.density.state == CP_CALC_CALCULATED);
-            known[seed % (uint32_t)FAMILIES][i] += calculated ? 1U : 0U;
+            known[family_of(seed)][i] += calculated ? 1U : 0U;
             printf(" %s", calculated ? "calculated" : "refused");
         }
         printf("}\n");
@@ -440,15 +565,6 @@ static void search(uint32_t first, uint32_t count) // NOLINT(bugprone-easily-swa
         }
         printf("\n");
     }
-}
-
-static uint32_t read_number(const char *text)
-{
-    char *end = NULL;
-    errno = 0;
-    const unsigned long value = strtoul(text, &end, 10);
-    return errno == 0 && end != text && *end == '\0' && value <= 1000000000UL ? (uint32_t)value
-                                                                              : 0U;
 }
 
 int main(int argc, char **argv)

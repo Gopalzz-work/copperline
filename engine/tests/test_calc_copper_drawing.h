@@ -50,5 +50,7 @@ void add_terminal(double current);
 void clear_drawing(double turn);
 /* Copper with a sheet resistance of 1 mohm: 20 degC and 17.241 um. */
 CpCopperNet make_net(uint32_t layers, double target);
+/* A number from the command line, or 0. */
+uint32_t read_number(const char *text);
 
 #endif

@@ -1,7 +1,9 @@
 #include "test_calc_copper_drawing.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 const double test_pi = 3.14159265358979323846;
 
@@ -142,4 +144,13 @@ CpCopperNet make_net(uint32_t layers, double target)
     net.window_nm = 100000;
     net.target = target;
     return net;
+}
+
+uint32_t read_number(const char *text)
+{
+    char *end = NULL;
+    errno = 0;
+    const unsigned long value = strtoul(text, &end, 10);
+    return errno == 0 && end != text && *end == '\0' && value <= 1000000000UL ? (uint32_t)value
+                                                                              : 0U;
 }

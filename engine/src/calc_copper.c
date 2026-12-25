@@ -101,6 +101,11 @@ static const double sum_tolerance = 1e-6;
 /* The squares in a layer can be too large if its density is lower than this part of
  * the highest one. */
 static const double quiet_part = 0.25;
+/* If the density of a layer is more than this many times the highest one in the second network,
+ * the squares at the highest place are too rough. The real density can then be above the values
+ * of both networks: the first one has a wider narrow place there, and the second one has less
+ * current. */
+static const double most_rough = 3.0;
 /* The name of the missing input tells the user what can help. */
 static const char narrow_text[] =
     "squares for narrow copper: use a larger window, a smaller edge tolerance or more squares";
@@ -354,6 +359,9 @@ void cp_copper_start(const CpCopperNet *net, CpCopperAnswer *answer)
     answer->density_at.x = 0;
     answer->density_at.y = 0;
     answer->density_layer = 0U;
+    answer->density_guide.given = false;
+    answer->density_guide.low = 0.0;
+    answer->density_guide.high = 0.0;
     answer->sheet.status = CP_SHEET_INVALID;
     answer->sheet.loss_count = 0U;
 }
@@ -440,6 +448,10 @@ static bool accept(CpCalcResult *result, const CpSheetResult *sheet)
     case CP_SHEET_BESIDE:
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "hole without copper");
         return false;
+    case CP_SHEET_TOO_MANY_EDGES:
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT,
+                       "copper edges: at most 1048576 in all layers and pads");
+        return false;
     case CP_SHEET_INVALID:
     default:
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "copper drawing");
@@ -452,16 +464,16 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
 {
     double low = 0.0;
     double high = 0.0;
-    double thin = 0.0;
+    bool unresolved = false;
     bool found = false;
     bool settled = true;
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
         const CpSheetPeak *peak = &answer->sheet.density[i];
         const CpCopperRange *thickness = &net->sheets[i].thickness;
+        unresolved = (bool)(unresolved || peak->unresolved);
         if (!peak->found) {
             continue;
         }
-        thin = fmax(thin, peak->thin / thickness->low);
         low = fmax(low, peak->low / thickness->high);
         if (!found || peak->high / thickness->low > high) {
             high = peak->high / thickness->low;
@@ -472,17 +484,9 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
     }
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
         const CpSheetPeak *peak = &answer->sheet.density[i];
-        settled = (bool)(settled && (peak->settled || !peak->found
+        settled = (bool)(settled && (!peak->found
+            || (peak->settled && peak->high <= most_rough * peak->worst)
             || peak->high / net->sheets[i].thickness.low < quiet_part * high));
-    }
-    if (thin > high) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED, narrow_text);
-        return;
-    }
-    if (!settled) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
-                       "squares for the density window");
-        return;
     }
     if (!found) {
         cp_calc_refuse(&answer->density, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
@@ -491,6 +495,13 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
     high *= low < one_side * high ? 1.0 + one_side_error : 1.0;
     low *= 1.0 - window_error;
     high *= 1.0 + window_error;
+    if (unresolved || !settled) {
+        const CpCopperRange guide = {true, low, high};
+        answer->density_guide = guide;
+        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
+                       unresolved ? narrow_text : "squares for the density window");
+        return;
+    }
     (void)cp_calc_finish(&answer->density, 0.5 * (low + high), low, high);
 }
 

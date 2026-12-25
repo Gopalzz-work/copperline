@@ -113,6 +113,7 @@ static void check_window(const CpSheetWork *work, int64_t x, int64_t y, CpSheetS
         peak->at = here;
     }
     peak->low = fmax(peak->low, fmin(best, worst));
+    peak->worst = fmax(peak->worst, worst);
     peak->found = true;
 }
 

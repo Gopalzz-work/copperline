@@ -823,8 +823,9 @@ void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem, CpSheetRes
         result->status = CP_SHEET_BESIDE;
         return;
     }
-    if (!problem->board) {
-        cp_thin_prepare(work, problem);
+    if (!problem->board && !cp_thin_prepare(work, problem)) {
+        result->status = CP_SHEET_TOO_MANY_EDGES;
+        return;
     }
     work->hopeful = false;
     work->smallest = false;

@@ -98,20 +98,22 @@ typedef enum {
     CP_SHEET_UNBOUNDED = 3,     /* There is a path, but no upper limit. */
     CP_SHEET_TOO_LARGE = 4,
     CP_SHEET_NOT_CONVERGED = 5,
-    CP_SHEET_BESIDE = 6         /* A hole touches no copper, or copper is beside the
+    CP_SHEET_BESIDE = 6,        /* A hole touches no copper, or copper is beside the
                                    board. It would be ignored. */
+    CP_SHEET_TOO_MANY_EDGES = 7 /* The shapes and contacts have more than CP_LOCAL_ENTRIES. */
 } CpSheetStatus;
 
 typedef struct {
     double low;
     double high;
+    double worst; /* Of a density: the highest value of CP_SHEET_WORST. */
     CpBoardPoint at;
     uint32_t layer;
     bool found;
     bool settled; /* Of a density: the squares are small enough at each place that
                      can have it. */
-    double thin;  /* The highest density that narrow copper can have in a place where the
-                     squares are too large to show it. 0 if it is not above high. */
+    bool unresolved; /* Of a density: there can be copper that is narrower than its
+                        squares. */
 } CpSheetPeak;
 
 typedef struct {
@@ -187,14 +189,9 @@ typedef struct {
     double heat[CP_TREE_MAX_CELLS];
     double error[CP_TREE_MAX_CELLS]; /* Range of the power from each cell. */
     CpSheetTile tiles[CP_TREE_MAX_CELLS];
-    float thin[CP_TREE_MAX_CELLS]; /* The field that narrow copper in a square can have,
-                                      or 0. */
+    bool split[CP_TREE_MAX_CELLS]; /* Smaller squares can show narrow copper or a slit. */
     uint64_t examined[CP_TREE_MAX_CELLS]; /* One bit for each layer: narrow has an answer. */
     uint64_t narrow[CP_TREE_MAX_CELLS];   /* Narrow copper can go through the square. */
-    uint32_t group[CP_TREE_MAX_CELLS];    /* Squares that narrow copper can connect. */
-    CpSheetSpan group_span[CP_SHEET_KINDS][CP_TREE_MAX_CELLS]; /* The potentials around them. */
-    bool group_known[CP_TREE_MAX_CELLS]; /* A square without a group has its range. */
-    double strongest;              /* The highest field in all layers. */
     CpSheetSpots spots[CP_COPPER_MAX_LAYERS];
     int32_t window_nm;
     double current[CP_NET_MAX_NODES];

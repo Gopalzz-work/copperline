@@ -6,8 +6,9 @@
 /* The drawn copper around one square. The answer comes from the shapes and not from the
  * squares, so it is also right if the squares are larger than the gaps in the copper. */
 
-/* Sort the edges of all shapes and contacts by their place. */
-void cp_local_prepare(CpSheetWork *work, const CpSheetProblem *problem);
+/* Sort the edges of all shapes and contacts by their place. False if there are more than
+ * CP_LOCAL_ENTRIES. */
+bool cp_local_prepare(CpSheetWork *work, const CpSheetProblem *problem);
 /* What the drawn copper is in and around a square. */
 typedef enum {
     CP_LOCAL_PLAIN = 0,  /* No narrow copper has an edge in the square. */
