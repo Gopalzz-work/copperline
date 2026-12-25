@@ -5,15 +5,15 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
   "measured_utc": "2026-12-23",
   "provenance": {
-   "measured_revision": "abac4a743eb7a8994daebc2dbc66b0483d0ae28a",
-   "measured_tree": "77170984f3ef4fba7110a536dffa72e5c097bc55",
+   "measured_revision": "f12c68e67bdba76bc334cee461b8f2b45222d9cf",
+   "measured_tree": "0099fb45006837b981c13f717e204d5624d26a0d",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "73bea37a615c8ccc575f1e700a2638d29d6eef5c283d9e498c457313b31a49a4",
+   "export_sha256": "61234fa1faa634b9118e2f22ec70c5bf1c2c4376e80182e9c09e4189745ddd1d",
    "profile_files": 17665,
    "test_count": 131,
    "source_sha256": {
@@ -356,12 +356,12 @@
    }
   },
   "total": {
-   "lines_count": 123316,
-   "lines_covered": 115504,
+   "lines_count": 123452,
+   "lines_covered": 115640,
    "lines_percent": 93.67,
-   "branches_count": 74680,
-   "branches_covered": 62453,
-   "branches_percent": 83.63
+   "branches_count": 74800,
+   "branches_covered": 62569,
+   "branches_percent": 83.65
   },
   "files": {
    "engine/src/main.c": {
@@ -1797,12 +1797,12 @@
     "branches_percent": 70.49
    },
    "engine/src/check_rules.c": {
-    "lines_count": 307,
-    "lines_covered": 268,
-    "lines_percent": 87.3,
-    "branches_count": 170,
-    "branches_covered": 114,
-    "branches_percent": 67.06
+    "lines_count": 310,
+    "lines_covered": 271,
+    "lines_percent": 87.42,
+    "branches_count": 172,
+    "branches_covered": 116,
+    "branches_percent": 67.44
    },
    "engine/src/sheet_pins.c": {
     "lines_count": 592,
@@ -1837,20 +1837,20 @@
     "branches_percent": 91.46
    },
    "engine/src/object_inputs.c": {
-    "lines_count": 367,
-    "lines_covered": 356,
-    "lines_percent": 97.0,
-    "branches_count": 240,
-    "branches_covered": 217,
-    "branches_percent": 90.42
+    "lines_count": 391,
+    "lines_covered": 380,
+    "lines_percent": 97.19,
+    "branches_count": 254,
+    "branches_covered": 228,
+    "branches_percent": 89.76
    },
    "engine/src/project_inputs.c": {
-    "lines_count": 264,
-    "lines_covered": 262,
-    "lines_percent": 99.24,
-    "branches_count": 192,
-    "branches_covered": 183,
-    "branches_percent": 95.31
+    "lines_count": 353,
+    "lines_covered": 351,
+    "lines_percent": 99.43,
+    "branches_count": 280,
+    "branches_covered": 270,
+    "branches_percent": 96.43
    },
    "engine/src/rule_inputs.c": {
     "lines_count": 17,
@@ -1997,12 +1997,12 @@
     "branches_percent": 79.63
    },
    "engine/src/project_files.c": {
-    "lines_count": 251,
-    "lines_covered": 224,
-    "lines_percent": 89.24,
-    "branches_count": 164,
-    "branches_covered": 130,
-    "branches_percent": 79.27
+    "lines_count": 271,
+    "lines_covered": 244,
+    "lines_percent": 90.04,
+    "branches_count": 180,
+    "branches_covered": 146,
+    "branches_percent": 81.11
    },
    "engine/src/preview_binding.c": {
     "lines_count": 164,
