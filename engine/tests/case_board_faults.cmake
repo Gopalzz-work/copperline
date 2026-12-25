@@ -317,6 +317,7 @@ foreach(moment AFTER_CREATE BEFORE_PUBLISH)
       cp_fail("swap ${moment}: the other directory is not there (${stage})")
     endif()
     cp_json_assert_match("${out}" "failed.*'${stage}' cannot be removed" "swap ${moment}" error message)
+    cp_json_assert_match("${out}" "^Remove the directory '[^']+[/\\]${stage}' after" "swap ${moment}" error recovery)
     file(GLOB entries "${base}/out/${stage}/*")
     cp_assert_eq("${entries}" "" "the other directory stays empty")
     file(REMOVE_RECURSE "${base}/out/${stage}" "${base}/aside-${moment}")
@@ -326,6 +327,15 @@ cp_fault(identity "COPPERLINE_TEST_STAGE_IDENTITY_FAIL=1")
 cp_expect_error("${res}" "${out}" 1 io_error cleanup_failed "unknown staging identity")
 cp_assert_absent("${copy}" "unknown staging identity")
 cp_json_assert_match("${out}" "'identity.kicad_pcb.copperline-stage'" "unknown staging identity" error message)
+cp_json_assert_match("${out}" "^Remove the directory '[^']+[/\\]identity.kicad_pcb.copperline-stage' after" "unknown staging identity" error recovery)
+
+# The handles do not close either. The directory stays, so the error still names it.
+cp_fault(identity-close "COPPERLINE_TEST_STAGE_IDENTITY_FAIL=1" "COPPERLINE_TEST_FAIL_DIR_CLOSE=1")
+cp_expect_error("${res}" "${out}" 1 io_error cleanup_failed "unknown identity and a handle")
+if(NOT IS_DIRECTORY "${copy}.copperline-stage")
+  cp_fail("unknown identity and a handle: the directory does not stay")
+endif()
+cp_json_assert_match("${out}" "emove the directory '[^']+[/\\]identity-close.kicad_pcb.copperline-stage' after" "unknown identity and a handle" error recovery)
 
 # A stopped copy with a long name leaves a directory that does not have this name.
 # The next copy names it and does not change it. A name with another letter case

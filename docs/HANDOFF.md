@@ -45,9 +45,14 @@
 
 ## Next
 
-1. Start from the approved foundation revision on `main`. Keep the experimental branch separate.
-2. Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) to start [issue #2](https://github.com/Gopalzz-work/copperline/issues/2), the only unblocked child at handoff. Deliver read-only inspection and KiCad prerequisite checks.
-3. Replace the verifier-only host with the production CMake target and test that target in CI. Require `Copperline required checks` and independent review in GitHub rules before merge. The local profile does not require the missing GCC sanitizer libraries.
+Version 1.0.0 is prepared, and not released. These steps are open, in this order. The decisions and the signature are those of a person. [The release review](release-review.md) has each command.
+
+1. Take `copperline.exe` and the package from one hosted run of a revision that has version 1.0.0.
+2. Examine the package, make one edit in KiCad, and make the package again.
+3. Approve and sign the new package.
+4. Decide about [the exceptions](release-exceptions-1.0.0.md), then about the merge of `integration/phase-1` into `main`, and then about the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). An agent can do the merge or the publication only after a separate yes for that step.
+
+Work on boards is in [Phase 2](specs/2026-12-22-phase-2-pcb.md). Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) for each ticket, and keep the experimental branch separate.
 
 ## Gotchas
 

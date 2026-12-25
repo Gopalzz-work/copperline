@@ -340,7 +340,7 @@ static void test_source_changed(void)
     static const char *const notes = "p/sub/deep/notes.txt";
     static char grown[LARGE];
     CpBoardOp edit = edit_of(CP_EDIT_MOVE, ID "01");
-    for (size_t i = 0U; i < 6U; ++i) {
+    for (size_t i = 0U; i < 7U; ++i) {
         start(board_text);
         check(run(&edit, 1U), "one edit");
         cp_error_clear(&error);
@@ -358,11 +358,17 @@ static void test_source_changed(void)
             save.current.hashes[at][0] = 'x';
         } else if (i == 4U) {
             put(notes, grown, sizeof grown);
+        } else if (i == 6U) {
+            /* Without its marker, the directory of the preview stays. */
+            put_text(notes, "others\n");
+            check(cp_preview_take(save.preview, CP_PREVIEW_MARKER, &error), "take the marker");
         }
         const bool good = cp_board_save_finish(&request, &save, &error);
         check(good == (i == 5U), "a changed project is refused");
-        check(good || (strcmp(error.reason, "source_changed") == 0 && !exists(preview)),
-              "source_changed without a preview");
+        check(good || (strcmp(error.reason, "source_changed") == 0
+                       && exists(preview) == (i == 6U)
+                       && (strstr(error.recovery, save.preview) != NULL) == (i == 6U)),
+              "source_changed without a preview, or with the name of one that stays");
     }
 }
 

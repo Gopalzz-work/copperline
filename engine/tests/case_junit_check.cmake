@@ -19,6 +19,25 @@ set(base "${WORK}/junit-check")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 
+# required_cases.cmake reads and checks all files of engine/parts, and this needs
+# much more time than a proof. So the list is read here one time. The first proof
+# uses the check at its place, with the complete list. The other proofs use a copy
+# of the same check beside a file with the values of this list.
+get_filename_component(checks "${CHECK_SCRIPT}" DIRECTORY)
+set(copy "${base}/copy")
+file(COPY "${CHECK_SCRIPT}" "${checks}/sanitizer-parts.cmake"
+  DESTINATION "${copy}/.github/checks")
+set(values "")
+foreach(name IN ITEMS CP_MANDATORY_CASES_POSIX CP_MANDATORY_CASES_POSIX_SYNTHETIC
+    CP_MANDATORY_CASES_WINDOWS CP_PART_CASES_POSIX CP_PART_CASES_WINDOWS
+    CP_PART_CASES_REAL_KICAD)
+  if("${${name}}" STREQUAL "")
+    message(FATAL_ERROR "The list ${name} is empty")
+  endif()
+  string(APPEND values "set(${name} \"${${name}}\")\n")
+endforeach()
+file(WRITE "${copy}/engine/tests/required_cases.cmake" "${values}")
+
 function(cp_case_tags out_var cases_list skip_name skip_status)
   set(tags "")
   set(count 0)
@@ -93,6 +112,9 @@ endfunction()
 cp_case_tags(tags_ok "${cases}" "" "")
 cp_write_report("${base}/valid.xml" "${tags_ok_count}" "${tags_ok}" "")
 cp_expect_check("positive" "${base}/valid.xml" TRUE "")
+get_filename_component(check_name "${CHECK_SCRIPT}" NAME)
+set(CHECK_SCRIPT "${copy}/.github/checks/${check_name}")
+cp_expect_check("positive_copy" "${base}/valid.xml" TRUE "")
 
 cp_write_report("${base}/empty.xml" 0 "" "")
 file(WRITE "${base}/empty.xml" "")
@@ -138,7 +160,6 @@ cp_expect_check("failed_case" "${base}/failed.xml" FALSE "failed_case")
 
 # The two parts of the sanitizer jobs. Each test of the build is in the report of
 # one part only. A test that is not mandatory yet must also run.
-get_filename_component(checks "${CHECK_SCRIPT}" DIRECTORY)
 include("${checks}/sanitizer-parts.cmake")
 set(cases ${CP_MANDATORY_CASES_POSIX_SYNTHETIC})
 foreach(name IN LISTS CP_SANITIZER_INSTALLED_1)

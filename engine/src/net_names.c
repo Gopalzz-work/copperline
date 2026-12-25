@@ -280,6 +280,7 @@ static bool add_finding(const Names *n, size_t from, size_t first, // NOLINT(bug
     finding->rule = n->s->findings[from].rule;
     finding->severity = n->s->findings[from].severity;
     finding->sheet = n->s->findings[from].sheet;
+    finding->state = n->s->findings[from].state;
     set_finding(n, n->s->finding_count - 1U, first, other);
     return true;
 }
@@ -384,10 +385,10 @@ static void read_pairs(const Names *n)
 }
 
 /* Only the findings of KiCad are read. An added finding needs no other step. */
-static void settle_lines(const Names *n, CpRvKind line)
+static void settle_lines(const Names *n, CpRvLines lines)
 {
     CpNetNames *w = n->w;
-    w->count = cp_rv_follow(&w->map, line);
+    w->count = cp_rv_follow(&w->map, lines);
     cp_index_order(w->order, w->count, order_driver, NULL);
     list_names(n);
     list_places(n);
@@ -423,6 +424,6 @@ void cp_net_names_settle(CpNetNames *names, CpSnapshot *snapshot,
         return;
     }
     const Names n = {names, snapshot, sheet};
-    settle_lines(&n, CP_RV_WIRE);
-    settle_lines(&n, CP_RV_BUS);
+    settle_lines(&n, CP_RV_WIRES);
+    settle_lines(&n, CP_RV_BUSES);
 }

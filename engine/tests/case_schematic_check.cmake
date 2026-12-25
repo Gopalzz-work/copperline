@@ -263,10 +263,10 @@ edit_answer(rules.json "Input Power pin not driven by any Output Power pins"
 design("german" 0 pass 0)
 cp_json_assert_eq("${out}" "2" "german" findings unchanged)
 
-# The same number of findings, but one is on another pin.
+# The same number of findings, but one is on a pin of another net.
 fresh()
 edit_answer(rules.json "b9c64bd3-bfac-5e24-9364-f90a4ef6929c"
-  "ca63dc78-2599-52f5-92ba-17804ace6eb3" "109.22" "109.22")
+  "ca63dc78-2599-52f5-92ba-17804ace6eb3" "50.8" "66.04")
 design("other finding" 3 fail 1)
 cp_json_assert_eq("${out}" "1" "other finding: new" findings new)
 cp_json_assert_eq("${out}" "1" "other finding: fixed" findings fixed)

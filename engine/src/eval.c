@@ -232,7 +232,8 @@ static bool make_preview(CpEval *e)
             "The preview is in the libraries of KiCad.",
             "Name another directory with --preview.");
     }
-    /* A refused command keeps the earlier preview. */
+    /* A refusal by this check of the sizes keeps the earlier preview. A later
+     * refusal does not, because a new preview replaces the earlier one. */
     if (!cp_roundtrip_permits(current->directory, &e->error)
         || !cp_preview_create(&place, e->preview, &e->error)) {
         return false;
@@ -407,9 +408,12 @@ static void clean(CpEval *e, bool good)
         return;
     }
     cp_error_clear(&error);
-    if (!cp_preview_discard(e->preview, &error)
-        && e->error.status == CP_STATUS_OK) {
-        e->error = error;
+    if (!cp_preview_discard(e->preview, &error)) {
+        if (e->error.status == CP_STATUS_OK) {
+            e->error = error;
+        } else {
+            cp_error_add_directory(&e->error, e->preview);
+        }
     }
     e->preview_made = false;
 }

@@ -288,7 +288,9 @@ bool cp_board_save_finish(const CpBoardSaveRequest *request, CpBoardSave *save,
         return true;
     }
     cp_error_clear(&save->ignored);
-    (void)cp_preview_discard(save->preview, &save->ignored);
+    if (!cp_preview_discard(save->preview, &save->ignored)) {
+        cp_error_add_directory(error, save->preview);
+    }
     return false;
 }
 

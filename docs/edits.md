@@ -38,7 +38,7 @@ The position of each part, the wires, the notes, the fields and the references o
 | `state` | Exit | Meaning |
 | --- | ---: | --- |
 | `ready_for_confirmation` | 0 | The preview can be applied. |
-| `needs_review` | 3 | The same, but the rules check of KiCad has a new finding or other settings. The digest covers the report that shows it, so the apply with this digest is the statement that you saw it. |
+| `needs_review` | 3 | The same, but the rules check of KiCad has a new finding or other settings, or a finding needs a look in KiCad ([when](#design-changes-and-findings)). The digest covers the report that shows it, so the apply with this digest is the statement that you saw it. |
 | `needs_reconciliation` | 3 | An item needs a decision. The preview cannot be applied. |
 | `blocked` | 3 | The result is not correct. `blocked_by` has the reason. The preview cannot be applied. |
 | `no_change` | 0 | The project already has the requested state. There is no preview directory. |
@@ -143,7 +143,9 @@ Only a decision about a part, a sheet or a complete sheet file permits that a pi
 
 `design_changes` compares what KiCad reads from the current project and from the result. That is exactly what the apply changes. A change has `"requested": true` only if the proposal has the same change, or if your decision for the proposal makes it. Copperline examines each kind of change: also the class and the name of a net, and the type of a pin. A change with `"requested": false` blocks the preview (`unexpected_change`), except a net class that you accepted in `net_class_changes`. Only a new reference or a new name of a sheet or net does not block. A requested change that the result does not have blocks the preview too (`requested_change_missing`), except if the person changed the same item, removed its part or its sheet, or decided against it.
 
-`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion, a rule that is now ignored and another setting of the rules check (`rule_setting_changed`) each give `needs_review`, because a setting can hide a finding. KiCad takes the pin of a symbol off the grid and the second name of a net at random. Copperline makes [these findings](schematic-check.md#findings-of-kicad) depend on the files only. **For [some other rules](schematic-check.md#findings-of-kicad), KiCad still takes the items at random.** With such a finding, the same change of the same files can give another state and digest. It can also hide a new fault: if a net or a pin stack already has a finding of such a rule, a new faulty object on it can show as `unchanged`, and the state can be `ready_for_confirmation`. Thus examine these nets in KiCad before you apply the change.
+`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion, a rule that is now ignored and another setting of the rules check (`rule_setting_changed`) each give `needs_review`, because a setting can hide a finding. KiCad takes some items of a finding at random. Copperline makes [these findings](schematic-check.md#findings-of-kicad) depend on the files only.
+
+**A finding is `unchanged` only if [each input that KiCad reads for its rule](schematic-check.md#the-inputs-of-a-rule) is the same,** because the report of KiCad does not say which object, unit or text has the fault. So a change of an input gives `needs_review`, with a `new` and a `fixed` finding, for example each change of a net with a finding of this net. A harmless change of the net, for example a new correct pin, has the same effect. A change of another part or net does not, and neither does a net that only moves. If [an input is not sure](schematic-check.md#inputs-that-are-not-sure), for example because a text names a field of another part, the finding gives `needs_review` in each preview. [KiCad does not report some faults](schematic-check.md#faults-that-kicad-does-not-report), and Copperline does not see them. For three of the rules, KiCad examines only one object of the net, so a `fixed` finding of `net_not_bus_member`, `bus_to_bus_conflict` or `no_connect_connected` also gives `needs_review`.
 
 ### Reviews
 
@@ -166,5 +168,8 @@ The limits of [the inspection CLI](inspect-cli.md) apply. The project can have 1
 | Test | Contents |
 | --- | --- |
 | `unit_eval` | The nets that two changes and a decision together give, the pairs of findings and the next command |
-| `installed_eval` | Recorded answers of KiCad: each refusal, conflicts with three values, decisions, line ends, links, places of the preview, an apply that stops at each step with its recovery, and the decisions of two reviews before the change, after it and after its undo |
+| `installed_eval` | Recorded answers of KiCad: each refusal, an edit of a value, a proposal, conflicts with three values, line ends and places of the preview |
+| `installed_eval_merge` | Recorded answers of KiCad: decisions beside a lost connection, scopes with a reference, variants, net classes and directives |
+| `installed_eval_parts` | Recorded answers of KiCad: values from the project settings, and new and removed parts, places and connections |
+| `installed_eval_apply` | Recorded answers of KiCad: new and removed units, the sources and the records of a preview, links, an apply that stops at each step with its recovery, and the decisions of two reviews before the change, after it and after its undo |
 | `installed_eval_real_kicad` | KiCad 10: a moved channel, a note, a field, a reference and a fitted state stay after a regeneration (H3), and one value in one of two similar channels changes one sheet only (H4) |

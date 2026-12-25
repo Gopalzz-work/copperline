@@ -157,9 +157,9 @@ bool cp_output_close(CpOutputStage *stage, CpError *error)
         stage->path, &stage->root, &stage->owned);
     good = (bool)(close_refs(stage) && good);
     if (!good) {
-        cp_error_set(error, CP_STATUS_INTERNAL, "internal", "cleanup_failed",
+        cp_error_cleanup(error, "internal",
             "The staging directory cannot be removed after a failure.",
-            "Remove the directory '<output>" STAGE_SUFFIX "' after you check who owns it.");
+            stage->path, "");
     }
     return good;
 }

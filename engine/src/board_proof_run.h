@@ -75,8 +75,6 @@ typedef struct {
     CpBoardResult heading;
     char refused[CP_PATH_CAP + CP_SHEET_FILE_CAP];
     char measured[CP_NAME_CAP];
-    /* The private directory cannot be removed. */
-    bool stays;
 } CpProofRun;
 
 /* Prove one board. CP_STATUS_OK: the verdict is pass. CP_STATUS_GATE without an
