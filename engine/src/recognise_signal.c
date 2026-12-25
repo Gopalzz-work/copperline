@@ -46,7 +46,7 @@ static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_LAYERS, "The clock uses few layers.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS,
                             "The trace does not cross a split of its plane.");
-        cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, net)));
+        cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, &net, 1U)));
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_SPACING, "The clock is away from other signals.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change has a ground via.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
@@ -66,12 +66,14 @@ typedef struct {
     uint32_t pads[2];
     uint32_t pins[2];  /* The pins of the chip. */
     uint32_t loads[2]; /* The load capacitors. */
-    uint32_t ground;   /* A ground net at the load capacitors or the case. */
+    uint32_t ground;   /* The ground net at the load capacitors, the case or the module. */
     uint32_t supply;   /* The supply net of an oscillator module. */
     size_t net_count;
     bool named;
     bool module;       /* An oscillator with a supply. */
+    bool pins_named;   /* The pins of the IC have the names of an oscillator. */
     bool two_outputs;  /* An oscillator module with a differential output. */
+    bool two_grounds;  /* The case and the load capacitors do not have one ground net. */
 } Crystal;
 
 /* The next load capacitor on a net from the pad at the place at, or
@@ -104,6 +106,26 @@ static bool is_supply_pin(const CpRcCircuit *c, uint32_t pad)
                   && (cp_text_is(type, "POWER_IN") || (cp_rc_pad_bits(c, pad) & supply) != 0U));
 }
 
+static void add_ground(Crystal *x, uint32_t net)
+{
+    x->two_grounds = (bool)(x->two_grounds || (x->ground != CP_BOARD_NONE && x->ground != net));
+    x->ground = net;
+}
+
+/* Find the first load capacitor of a net, and the ground of each one. */
+static void find_loads(const CpRcCircuit *c, Crystal *x, size_t side)
+{
+    uint32_t at = 0U;
+    uint32_t ground = CP_BOARD_NONE;
+    uint32_t pads = cp_rc_net_pads(c, x->nets[side]);
+    uint32_t part = load_capacitor(c, x->nets[side], &at, &ground);
+    x->loads[side] = part;
+    for (uint32_t i = 0U; i < pads && part != CP_BOARD_NONE; ++i) {
+        add_ground(x, ground);
+        part = load_capacitor(c, x->nets[side], &at, &ground);
+    }
+}
+
 /* Find the ground and the supply of the part. A supply shows an oscillator
  * module. */
 static bool find_supply_nets(const CpRcCircuit *c, Crystal *x)
@@ -113,7 +135,7 @@ static bool find_supply_nets(const CpRcCircuit *c, Crystal *x)
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         uint32_t net = cp_rc_pad_of(c, pad)->net;
         if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
-            x->ground = net;
+            add_ground(x, net);
         }
         if (is_supply_pin(c, pad)) {
             x->supply = net;
@@ -266,7 +288,8 @@ static void propose_lengths(CpRcCircuit *c, const Crystal *x)
 static void propose_crystal(CpRcCircuit *c, const Crystal *x)
 {
     uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
-    uint32_t ground = x->ground != CP_BOARD_NONE ? x->ground : cp_rc_return_net(c, x->nets[0]);
+    uint32_t ground = x->ground != CP_BOARD_NONE ? x->ground : cp_rc_return_net(c, x->nets, x->net_count);
+    ground = x->two_grounds ? CP_BOARD_NONE : ground;
     cp_rc_draft_begin(c);
     for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(x->pads[i]));
@@ -338,26 +361,37 @@ static bool reaches_chip(const CpRcCircuit *c, const Crystal *x)
                               == cp_rc_pad_of(c, x->pins[1])->footprint)));
 }
 
-/* True if an IC with another number than chip has a pad on the net. */
+/* True if the part has a pad on a signal net of the crystal, also behind a resistor in
+ * series. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool has_other_chip(const CpRcCircuit *c, uint32_t net, uint32_t chip)
+static bool on_side(const CpRcCircuit *c, const Crystal *x, uint32_t part, size_t side)
 {
+    return (bool)(cp_rc_part_pad_on(c, part, x->nets[side]) != CP_BOARD_NONE
+                  || cp_rc_part_pad_on(c, part, cp_rc_pad_of(c, x->pins[side])->net) != CP_BOARD_NONE);
+}
+
+/* True if no other IC on the net can be the one of the crystal. With the names of oscillator
+ * pins, an IC on only one of the two nets only listens. Without them, and at the output of a
+ * module, nothing shows which IC is the correct one. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool only_chip_on(const CpRcCircuit *c, const Crystal *x, uint32_t net, size_t side)
+{
+    uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
     uint32_t pads = cp_rc_net_pads(c, net);
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        if (part != chip && cp_rc_class_of(c, part) == CP_RC_PART_IC) {
-            return true;
+        if (part != chip && cp_rc_class_of(c, part) == CP_RC_PART_IC
+            && (x->module || !x->pins_named || on_side(c, x, part, 1U - side))) {
+            return false;
         }
     }
-    return false;
+    return true;
 }
 
-/* True if no other IC is on the signal nets of the crystal itself. */
 static bool only_chip(const CpRcCircuit *c, const Crystal *x)
 {
-    uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
-    for (size_t i = 0U; i < x->net_count && i < 2U && !x->module; ++i) {
-        if (has_other_chip(c, x->nets[i], chip)) {
+    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
+        if (!only_chip_on(c, x, x->nets[i], i) || !only_chip_on(c, x, cp_rc_pad_of(c, x->pins[i])->net, i)) {
             return false;
         }
     }
@@ -382,7 +416,7 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
 {
     Crystal x = {part, {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE},
                  {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE}, CP_BOARD_NONE,
-                 CP_BOARD_NONE, 0U, false, false, false};
+                 CP_BOARD_NONE, 0U, false, false, false, false, false};
     char value[CP_NAME_CAP];
     cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
     x.named = (bool)(cp_rc_name_contains(value, "HZ")
@@ -391,22 +425,21 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
     x.module = module;
     collect_nets(c, &x);
     bool usable = module ? pick_output(c, &x) : (bool)(x.net_count == 2U);
-    bool pins_named = (bool)(usable && find_chip_pins(c, &x));
+    x.pins_named = (bool)(usable && find_chip_pins(c, &x));
     if (x.two_outputs && !reaches_chip(c, &x)) {
         x.net_count = 1U;
     }
     for (size_t i = 0U; usable && !module && i < 2U; ++i) {
-        uint32_t at = 0U;
-        x.loads[i] = load_capacitor(c, x.nets[i], &at, &x.ground);
+        find_loads(c, &x, i);
     }
     bool reached = (bool)(usable && reaches_chip(c, &x));
     bool loads = (bool)(x.loads[0] != CP_BOARD_NONE && x.loads[1] != CP_BOARD_NONE);
-    unsigned evidence = (x.named ? 1U : 0U) + (pins_named ? 1U : 0U) + (loads || module ? 1U : 0U);
+    unsigned evidence = (x.named ? 1U : 0U) + (x.pins_named ? 1U : 0U) + (loads || module ? 1U : 0U);
     if (!cp_rc_match_begin(c, CP_RECOG_CRYSTAL, part, CP_BOARD_NONE)) {
         return;
     }
-    crystal_facts(c, &x, (bool)(reached && pins_named));
-    bool one = (bool)(reached && (pins_named || only_chip(c, &x)));
+    crystal_facts(c, &x, (bool)(reached && x.pins_named));
+    bool one = (bool)(reached && only_chip(c, &x));
     if (!one || evidence < 2U) {
         cp_rc_match_lacks(c, CP_RC_PROOF_NAME | CP_RC_PROOF_ENDS,
                           one ? "$1 has no frequency, oscillator pins or load capacitors."
@@ -622,7 +655,7 @@ static void propose_lane(CpRcCircuit *c, const Lane *lane)
     cp_rc_draft_propose(c, CP_OBL_MATCHING_VIA_DIFFERENCE, "The lines of the lane have equal numbers of vias.");
     cp_rc_draft_propose(c, CP_OBL_MATCHING_LAYERS, "The lines of the lane are on the same layer.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "No line of the lane crosses a split of its plane.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, lane->data[0])));
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, lane->data, (size_t)LANE_BITS)));
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the lane has a ground via.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                         "Each ground via is close to the layer change of the lane.");

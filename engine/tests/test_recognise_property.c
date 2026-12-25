@@ -11,7 +11,10 @@
  * are closed: each pin of each capacitor, transistor, diode, resistor and IC is the next
  * one on the path of the current. A board without a change must have exactly the loops of
  * its table, thus a rule that always says "possible" also fails. The power path circuits
- * must have no certain match. --all prints each failure. */
+ * must have no certain match. Some boards have more capacitors at each supply, to three
+ * ground nets, and a second run with the obligations of the first one. Each obligation of a
+ * capacitor must then name the capacitor between the supply pin and a ground of its IC.
+ * --all prints each failure. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +24,7 @@
 #include "../src/recognise.h"
 
 enum {
-    PINS = 96,
+    PINS = 128,
     NETS = 32,
     TEXT = 16,
     BOARD_CAP = 16384,
@@ -31,7 +34,10 @@ enum {
     OWN = 9,            /* The number of the transistor or diode of a pattern. */
     RANDOM_BOARDS = 24, /* Of each circuit in each package. */
     PACKAGE_STEP = 2,   /* Each package has one of so many nets and names at its pins. */
-    CHANGE_STEP = 6     /* The same for the pins of the other parts. */
+    CHANGE_STEP = 6,    /* The same for the pins of the other parts. */
+    SUPPLY_BOARDS = 3,  /* Boards of each circuit with more capacitors at each supply. */
+    GROUND_BOARDS = 4,  /* Boards of each circuit with its pins on several grounds. */
+    MORE = 3            /* More capacitors at one supply, at most. */
 };
 
 /* A pin of a board. t is the transistor or diode and role its function: G, S, D or K, the
@@ -298,7 +304,9 @@ static CpError error;
 static size_t failures = 0U;
 static size_t boards = 0U;
 static size_t certain = 0U;
+static size_t supplies = 0U; /* Certain matches for decoupling. */
 static bool print_all = false;
+static bool second_run = false; /* The next run has the obligations of the last one. */
 static char label[256];
 
 /* ---- Boards ------------------------------------------------------------ */
@@ -423,7 +431,9 @@ static bool run(const Circuit *circuit)
         }
     }
     boards++;
-    cp_obl_init(&set);
+    if (!second_run) {
+        cp_obl_init(&set);
+    }
     return (bool)(test_board_make(&board, text) && cp_recognise(&result, &board.index, &set, &error));
 }
 
@@ -448,9 +458,26 @@ static bool connects(const Circuit *circuit, char kind, const char *left, const 
     return false;
 }
 
+static const char *const grounds[] = {"GND", "PGND", "AGND"};
+enum { GROUNDS = 3 };
+
 static bool is_ground(const char *net)
 {
-    return (bool)(strcmp(net, "GND") == 0);
+    bool found = false;
+    for (size_t i = 0U; i < (size_t)GROUNDS; ++i) {
+        found = (bool)(found || strcmp(net, grounds[i]) == 0);
+    }
+    return found;
+}
+
+/* True if a capacitor connects the net to one of the grounds. */
+static bool has_ground_capacitor(const Circuit *circuit, const char *net)
+{
+    bool found = false;
+    for (size_t i = 0U; i < (size_t)GROUNDS; ++i) {
+        found = (bool)(found || connects(circuit, 'C', net, grounds[i]));
+    }
+    return found;
 }
 
 /* True if the gate has a fixed voltage: ground, the switch net itself, or a supply. A
@@ -462,7 +489,20 @@ static bool is_fixed(const Circuit *circuit, const char *gate, const char *net)
         driven = (bool)(driven || (on(&circuit->pins[i], gate) && strcmp(circuit->pins[i].type, "output") == 0));
     }
     return (bool)((net[0] != '\0' && strcmp(gate, net) == 0) || is_ground(gate)
-                  || (!driven && connects(circuit, 'C', gate, "GND")));
+                  || (!driven && has_ground_capacitor(circuit, gate)));
+}
+
+/* True if this part connects the two nets. */
+static bool connects_part(const Circuit *circuit, const char *part, const char *left, const char *right)
+{
+    bool ends[2] = {false, false};
+    for (size_t i = 0U; i < circuit->count; ++i) {
+        if (strcmp(circuit->pins[i].part, part) == 0) {
+            ends[0] = (bool)(ends[0] || on(&circuit->pins[i], left));
+            ends[1] = (bool)(ends[1] || on(&circuit->pins[i], right));
+        }
+    }
+    return (bool)(ends[0] && ends[1]);
 }
 
 /* True if a part of this kind has a pin on the net. */
@@ -525,7 +565,7 @@ static bool to_ground(const Circuit *circuit, const char *net)
 /* True for a net with a capacitor to ground. */
 static bool is_supply(const Circuit *circuit, const char *net)
 {
-    return (bool)(!is_ground(net) && connects(circuit, 'C', net, "GND"));
+    return (bool)(!is_ground(net) && has_ground_capacitor(circuit, net));
 }
 
 static bool has_role(const Pin *pin, int t, char role)
@@ -778,7 +818,7 @@ static void check_gate_loop(const Circuit *circuit, const Pin *const *pins, size
     at = through_resistor(pins, count, at + 2U, &net);
     check_source(circuit, pins[0], source, t);
     if (at != count - 1U || !on(back, net) || strcmp(back->part, pins[0]->part) != 0
-        || !is_return(pins[0]->name, back->name, connects(circuit, 'C', source->net, "GND"))) {
+        || !is_return(pins[0]->name, back->name, has_ground_capacitor(circuit, source->net))) {
         fail(circuit, "the gate loop has a wrong return pin:", back->name);
     }
     if (!is_switch(circuit, t)) {
@@ -874,6 +914,73 @@ static void check_switches(const Circuit *circuit, const CpRecogMatch *match, co
     }
 }
 
+/* The object of an obligation with this role, or NULL. at is its place among them. */
+static const CpOblObject *object_at(const CpObligation *item, CpOblRole role, size_t at)
+{
+    for (size_t i = 0U; i < item->object_count; ++i) {
+        const CpOblObject *object = cp_obl_object(&set, item, i);
+        if (object->role == role && at-- == 0U) {
+            return object;
+        }
+    }
+    return NULL;
+}
+
+/* True if the IC has a ground pin on the net. */
+static bool has_ground_pin(const Circuit *circuit, const char *part, const char *net)
+{
+    for (size_t i = 0U; i < circuit->count; ++i) {
+        const Pin *pin = &circuit->pins[i];
+        if (strcmp(pin->part, part) == 0 && on(pin, net)
+            && (strcmp(pin->type, "power_in") == 0 || strncmp(pin->name, "VSS", 3U) == 0)) {
+            return is_ground(net);
+        }
+    }
+    return false;
+}
+
+/* The capacitor for a supply pin goes from the net of this pin to a ground of the same IC. The
+ * obligations for its vias must name the same capacitor and the same ground. */
+static void check_decoupling(const Circuit *circuit, const CpRecogMatch *match)
+{
+    char caps[LOOPS][TEXT];
+    size_t count = 0U;
+    for (size_t pass = 0U; pass < 2U; ++pass) {
+        for (size_t i = 0U; i < match->number_count; ++i) {
+            const CpObligation *item = &set.items[result.numbers[match->first_number + i] - 1U];
+            const bool supply = (bool)(item->rule == CP_OBL_DECOUPLING_PIN_DISTANCE
+                                       || item->rule == CP_OBL_DECOUPLING_LOOP_INDUCTANCE);
+            const CpOblObject *served = object_at(item, CP_OBL_ROLE_SERVES, 0U);
+            const CpOblObject *ground = object_at(item, CP_OBL_ROLE_REFERENCE, 0U);
+            const Pin *cap = find_pin(circuit, object_at(item, CP_OBL_ROLE_SUBJECT, 0U)->name);
+            const Pin *pin = served == NULL ? NULL : find_pin(circuit, served->name);
+            const char *net = ground == NULL ? "" : net_of(circuit, ground->name);
+            bool good = (bool)(cap != NULL && cap->part[0] == 'C');
+            if (supply != (bool)(pass == 0U)) {
+                continue;
+            }
+            if (supply) {
+                good = (bool)(good && pin != NULL && on(cap, pin->net) && is_ground(net)
+                              && connects_part(circuit, cap->part, cap->net, net)
+                              && has_ground_pin(circuit, pin->part, net));
+                copy(caps[count % (size_t)LOOPS], good ? cap->part : "", good ? strlen(cap->part) : 0U);
+                count++;
+            }
+            bool same = supply;
+            for (size_t k = 0U; k < count && k < (size_t)LOOPS && good; ++k) {
+                same = (bool)(same || strcmp(caps[k], cap->part) == 0);
+            }
+            if (!good || !same || (item->rule == CP_OBL_DECOUPLING_OWN_GROUND_VIA && !on(cap, net))) {
+                fail(circuit, "an obligation for decoupling has a wrong object:",
+                     object_at(item, CP_OBL_ROLE_SUBJECT, 0U)->name);
+            }
+        }
+    }
+    if (count == 0U) {
+        fail(circuit, "a certain match has no capacitor:", match->name);
+    }
+}
+
 /* Look at each match that is not marked as possible. path: there must be none. */
 static void check_matches(const Circuit *circuit, bool path)
 {
@@ -882,6 +989,10 @@ static void check_matches(const Circuit *circuit, bool path)
     for (size_t i = 0U; i < result.match_count; ++i) {
         const CpRecogMatch *match = &result.matches[i];
         bool gate = (bool)(match->kind == CP_RECOG_GATE_DRIVER);
+        if (match->kind == CP_RECOG_DECOUPLING && !match->possible) {
+            supplies++;
+            check_decoupling(circuit, match);
+        }
         if ((match->kind != CP_RECOG_CONVERTER && !gate) || match->net == CP_BOARD_NONE) {
             continue;
         }
@@ -1178,6 +1289,91 @@ static void change_at_random(const Family *family)
     }
 }
 
+/* Give each capacitor another place. The other parts are near the first one. */
+static void move_capacitors(Circuit *circuit)
+{
+    for (size_t i = 0U; i < circuit->count; ++i) {
+        char *head = circuit->heads[i];
+        if (head[0] == 'C') {
+            (void)snprintf(head, sizeof circuit->heads[0], "%s|C|%s|s1|%zu|%zu|0", circuit->pins[i].part,
+                           circuit->pins[i].value, next_random(60U) * 1000U, next_random(60U) * 1000U);
+        }
+    }
+}
+
+/* Add up to three capacitors to each net that has one to ground. first is the first ground
+ * that they can have. */
+static void add_capacitors(Circuit *circuit, size_t first)
+{
+    const size_t own = circuit->count;
+    unsigned number = 30U;
+    for (size_t i = 0U; i + 1U < own; ++i) {
+        if (circuit->heads[i][0] != 'C' || !is_ground(circuit->pins[i + 1U].net)) {
+            continue;
+        }
+        for (size_t k = 1U + next_random((size_t)MORE); k > 0U && circuit->count + 2U <= (size_t)PINS; --k) {
+            for (size_t side = 0U; side < 2U; ++side) {
+                Pin *pin = &circuit->pins[circuit->count];
+                *pin = circuit->pins[i + side];
+                (void)snprintf(pin->part, sizeof pin->part, "C%u", number);
+                circuit->heads[circuit->count][0] = side == 0U ? 'C' : '\0';
+                circuit->heads[circuit->count][1] = '\0';
+                circuit->count++;
+            }
+            const char *ground = grounds[first + next_random((size_t)GROUNDS - first)];
+            copy(circuit->pins[circuit->count - 1U].net, ground, strlen(ground));
+            number++;
+        }
+    }
+    move_capacitors(circuit);
+}
+
+/* Put each ground pin on one of the three grounds. */
+static void change_grounds(Circuit *circuit)
+{
+    for (size_t i = 0U; i < circuit->count; ++i) {
+        const char *ground = grounds[next_random((size_t)GROUNDS)];
+        if (is_ground(circuit->pins[i].net)) {
+            copy(circuit->pins[i].net, ground, strlen(ground));
+        }
+    }
+}
+
+/* Boards with several capacitors and several grounds for each supply. The capacitors to a
+ * ground that the circuit does not use change nothing, at each place. A second run keeps the
+ * obligations of the first one, also if a capacitor moves. If the ground pins of the circuit
+ * change, no obligation can keep a capacitor to a wrong ground. */
+static void change_supplies(const Family *family)
+{
+    static Circuit changed;
+    for (size_t i = 0U; i < (size_t)SUPPLY_BOARDS; ++i) {
+        changed = family->circuit;
+        add_capacitors(&changed, 1U);
+        (void)snprintf(label, sizeof label, "%s, more capacitors %zu", family->name, i);
+        check_circuit(&changed, family->package, family->pattern, STATE_COMPLETE);
+        move_capacitors(&changed);
+        second_run = true;
+        (void)snprintf(label, sizeof label, "%s, capacitors moved %zu", family->name, i);
+        check_circuit(&changed, family->package, family->pattern, STATE_COMPLETE);
+        second_run = false;
+        if (result.added != 0U) {
+            fail(&changed, "a second run adds an obligation", "");
+        }
+    }
+    for (size_t i = 0U; i < (size_t)GROUND_BOARDS; ++i) {
+        changed = family->circuit;
+        add_capacitors(&changed, 0U);
+        change_grounds(&changed);
+        (void)snprintf(label, sizeof label, "%s, several grounds %zu", family->name, i);
+        check_circuit(&changed, family->package, family->pattern, STATE_CHANGED);
+        change_grounds(&changed);
+        second_run = true;
+        (void)snprintf(label, sizeof label, "%s, other grounds %zu", family->name, i);
+        check_circuit(&changed, family->package, family->pattern, STATE_CHANGED);
+        second_run = false;
+    }
+}
+
 static void check_pattern(const Package *package, const Pattern *pattern, size_t phase)
 {
     static Family family;
@@ -1199,6 +1395,7 @@ static void check_pattern(const Package *package, const Pattern *pattern, size_t
     change_names(&family, phase);
     change_roles(&family);
     change_at_random(&family);
+    change_supplies(&family);
 }
 
 int main(int argc, char **argv)
@@ -1213,6 +1410,6 @@ int main(int argc, char **argv)
             check_pattern(&packages[i], &patterns[k], i);
         }
     }
-    printf("%zu boards, %zu complete matches, %zu failures\n", boards, certain, failures);
-    return failures == 0U && boards > 10000U && certain > 10000U ? 0 : 1;
+    printf("%zu boards, %zu complete matches, %zu for decoupling, %zu failures\n", boards, certain, supplies, failures);
+    return failures == 0U && boards > 10000U && certain > 10000U && supplies > 10000U ? 0 : 1;
 }

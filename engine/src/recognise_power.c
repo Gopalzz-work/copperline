@@ -13,7 +13,8 @@ enum {
     TAB_FACTOR = 2,
     MAX_PADS_SORT = 4096,
     GATES_COMPARED = 16, /* On one gate net, for a pair of switches. */
-    LINE_PADS = 256      /* On one net of a rectifier or transistor. A larger net is no such net. */
+    LINE_PADS = 256,     /* On one net of a rectifier or transistor. A larger net is no such net. */
+    SUPPLY_GROUNDS = 8   /* Grounds of one IC with a capacitor from one supply net. */
 };
 
 /* ---- Converters -------------------------------------------------------- */
@@ -1362,32 +1363,6 @@ static uint32_t low_pad(const CpRcCircuit *c, const SwitchNode *node)
     return low == CP_BOARD_NONE && !controller ? element_pad(c, node, CP_BOARD_NONE) : low;
 }
 
-/* The end of the loop: the shunt, if there is one, and the ground pad of the
- * capacitor. The low element and the capacitor can be on two ground nets. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static void add_loop_end(CpRcCircuit *c, uint32_t low, uint32_t shunt, uint32_t cap)
-{
-    uint32_t from = cp_rc_pad_of(c, low)->net;
-    uint32_t end = cp_rc_ground_pad(c, cap);
-    uint32_t to = cp_rc_pad_of(c, end)->net;
-    uint32_t part = shunt;
-    if (part == CP_BOARD_NONE && from != to) {
-        part = ground_shunt(c, from);
-        part = part != CP_BOARD_NONE && cp_rc_part_across(c, part, from) == to ? part : CP_BOARD_NONE;
-    }
-    if (part != CP_BOARD_NONE) {
-        uint32_t far = other_ground_pad(c, part, from);
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, part, from)));
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(far));
-        from = far == CP_BOARD_NONE ? to : cp_rc_pad_of(c, far)->net;
-    }
-    if (from != to) {
-        cp_rc_match_missing(c, "The loop goes from one ground net to another at $1. It does not name their connection.",
-                            cp_rc_item_pad(end));
-    }
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(end));
-}
-
 /* The pad on the switch net of the element that has this pad at its other end, or
  * CP_BOARD_NONE if the names do not show it. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -1418,21 +1393,40 @@ typedef struct {
     uint32_t cap;
     uint32_t high;
     uint32_t low;
-    bool shunt; /* The low element has the sense resistor of the node. */
+    uint32_t shunt;  /* A sense resistor between the low element and the ground, or none. */
+    uint32_t ground; /* The ground net where the switched current goes back to the capacitor. */
 } PowerLoop;
+
+/* Find the capacitor between the supply and the ground of the switched current. The low
+ * element can be at this ground, or a sense resistor can be between them. */
+static void close_loop(const CpRcCircuit *c, const SwitchNode *node, PowerLoop *loop)
+{
+    uint32_t foot = cp_rc_pad_of(c, loop->low)->net;
+    CpRcItem sw = cp_rc_item_net(node->sw);
+    CpRcPlace place = {node->hot, foot, loop->high};
+    if (cp_rc_net_class(c, foot) == CP_RC_NET_GROUND) {
+        loop->ground = foot;
+        loop->cap = cp_rc_select_capacitor(c, CP_OBL_SWITCHING_LOOP_LENGTH, sw, &place);
+    }
+    if (loop->cap == CP_BOARD_NONE) {
+        loop->shunt = node->shunt != CP_BOARD_NONE && foot == node->foot ? node->shunt : ground_shunt(c, foot);
+        place.ground = loop->shunt == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_part_across(c, loop->shunt, foot);
+        loop->ground = place.ground == CP_BOARD_NONE ? loop->ground : place.ground;
+        loop->cap = cp_rc_select_capacitor(c, CP_OBL_SWITCHING_LOOP_LENGTH, sw, &place);
+    }
+}
 
 static PowerLoop find_loop(const CpRcCircuit *c, const SwitchNode *node)
 {
-    PowerLoop loop = {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, false};
+    PowerLoop loop = {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE};
     if (node->hot == CP_BOARD_NONE) {
         return loop;
     }
     loop.high = element_pad(c, node, node->top == CP_BOARD_NONE ? node->hot : node->head);
     loop.low = low_pad(c, node);
-    loop.shunt = (bool)(loop.low != CP_BOARD_NONE && node->shunt != CP_BOARD_NONE
-                        && cp_rc_pad_of(c, loop.low)->net == node->foot);
-    loop.cap = loop.high == CP_BOARD_NONE ? CP_BOARD_NONE
-        : cp_rc_select_capacitor(c, CP_OBL_SWITCHING_LOOP_LENGTH, cp_rc_item_net(node->sw), node->hot, loop.high);
+    if (loop.high != CP_BOARD_NONE && loop.low != CP_BOARD_NONE) {
+        close_loop(c, node, &loop);
+    }
     return loop;
 }
 
@@ -1464,7 +1458,9 @@ static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(end_pad(c, loop.low, node->sw)));
     }
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(loop.low));
-    add_loop_end(c, loop.low, loop.shunt ? node->shunt : CP_BOARD_NONE, loop.cap);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, loop.shunt, cp_rc_pad_of(c, loop.low)->net)));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, loop.shunt, loop.ground)));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, loop.cap, loop.ground)));
     cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, sw);
     cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LENGTH, length_text);
     cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LAYERS, layer_text);
@@ -2028,6 +2024,24 @@ static KnownSwitch know_switches(const CpRcCircuit *c, const SwitchNode *node)
     return all;
 }
 
+/* True if the pin is the only ground pin of the IC that can have the switched current.
+ * Another ground pin that fits as well must be on the same net. */
+static bool only_return(const CpRcCircuit *c, const SwitchNode *node, uint32_t pad)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, node->chip);
+    CpRcPinQuery query = {node->chip, CP_BOARD_NONE, true, (uint32_t)CP_RC_PIN_GROUND, node->channel, CP_BOARD_NONE};
+    unsigned best = cp_rc_pin_score(c, pad, &query);
+    if ((cp_rc_pad_bits(c, pad) & weak_switch) != 0U) {
+        return true; /* The pin of the transistor itself. */
+    }
+    for (uint32_t other = fp->first_pad; other < fp->first_pad + fp->pad_count; ++other) {
+        if (cp_rc_pad_of(c, other)->net != cp_rc_pad_of(c, pad)->net && cp_rc_pin_score(c, other, &query) >= best) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* True if the pin of the IC at this net has the name of the necessary function. An IC with
  * the outputs for external transistors has no transistor of its own at this side. */
 static bool chip_element_known(const CpRcCircuit *c, const SwitchNode *node, uint32_t pad, bool high)
@@ -2042,21 +2056,8 @@ static bool chip_element_known(const CpRcCircuit *c, const SwitchNode *node, uin
     bool other = high ? (bool)(has_pin_name(c, chip, low_outputs) && !has_pin_name(c, chip, cp_rc_high_outputs))
         : (bool)(has_pin_name(c, chip, cp_rc_high_outputs) && !has_pin_name(c, chip, low_outputs));
     return (bool)(chip == node->chip && (cp_rc_pad_bits(c, pad) & wanted) != 0U
-                  && !cp_rc_pin_other_channel(c, pad, &query) && (!drives || other));
-}
-
-/* True if the loop ends at the ground net of its capacitor. It can also end at another net
- * with the name of a ground: then the match says that the connection is not known. */
-static bool joins_ground(const CpRcCircuit *c, const PowerLoop *loop)
-{
-    char name[CP_NAME_CAP];
-    const uint32_t nets[2] = {cp_rc_pad_of(c, loop->low)->net, cp_rc_pad_of(c, cp_rc_ground_pad(c, loop->cap))->net};
-    bool named = true;
-    for (size_t i = 0U; i < 2U; ++i) {
-        cp_rc_net_name(c, nets[i], name);
-        named = (bool)(named && cp_rc_name_ground(name));
-    }
-    return (bool)(loop->shunt || nets[0] == nets[1] || named);
+                  && !cp_rc_pin_other_channel(c, pad, &query) && (!drives || other)
+                  && (high || only_return(c, node, pad)));
 }
 
 /* True if the names prove both elements of the loop, and its capacitor was found. */
@@ -2076,8 +2077,7 @@ static bool knows_loop(const CpRcCircuit *c, const SwitchNode *node)
         diodes += type == CP_RC_PART_DIODE ? 1U : 0U;
     }
     /* Two diodes cannot switch. */
-    known = (bool)(known && diodes < 2U && joins_ground(c, &loop));
-    return known;
+    return (bool)(known && diodes < 2U);
 }
 
 /* True if the IC has a feedback pin that measures the net, or its output pin on the net. */
@@ -2091,13 +2091,44 @@ static bool measures_net(const CpRcCircuit *c, uint32_t chip, uint32_t net, uint
                   || measures(c, chip, nets, false));
 }
 
+/* True for a pin with an unknown name that is a signal: an input, an output or an enable. */
+static bool is_signal(const CpRcCircuit *c, uint32_t pad)
+{
+    char type[CP_NAME_CAP];
+    char name[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->pin_type, type);
+    cp_rc_pad_function(c, pad, name);
+    return (bool)(cp_rc_name_starts(type, "INPUT") || cp_rc_name_starts(type, "OUTPUT")
+                  || cp_rc_name_starts(type, "OPEN_") || cp_rc_name_starts(type, "TRI_STATE")
+                  || cp_rc_name_has(name, " EN* SD~ NSD~ SHDN* DIS* FAULT* FLT* DT~ NC PG~ PGOOD "));
+}
+
+/* True if the names show that no pin of the IC is its input. A pin with an unknown name on
+ * another net than ground can be the input. */
+static bool has_no_input(const CpRcCircuit *c, uint32_t chip)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
+    static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_SWITCH_SUPPLY
+        | (uint32_t)CP_RC_PIN_SUPPLY;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        uint32_t bits = cp_rc_pad_bits(c, pad);
+        bool open = (bool)(cp_rc_net_real(c, net) && cp_rc_net_class(c, net) != CP_RC_NET_GROUND);
+        if ((bits & input) != 0U || (open && bits == 0U && !is_signal(c, pad))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* True if the inductor of a step-up converter in one IC is at the input of the IC, directly or
- * through a resistor, or if the IC has no input pin of its own, as one with three pins. */
+ * through a resistor, or if the names show that the IC has no input pin, as one with three
+ * pins. */
 static bool feeds_inductor(const CpRcCircuit *c, const SwitchNode *node)
 {
     static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_SUPPLY;
     uint32_t pad = cp_rc_part_pin(c, node->chip, input, 0U);
-    bool found = (bool)(pad == CP_BOARD_NONE);
+    bool found = has_no_input(c, node->chip);
     for (uint32_t i = 0U; i < cp_rc_part_of(c, node->chip)->pad_count && pad != CP_BOARD_NONE && !found; ++i) {
         uint32_t net = cp_rc_pad_of(c, pad)->net;
         found = (bool)(net == node->out || net == node->far || linked(c, net, node->out, false));
@@ -2122,8 +2153,9 @@ static bool raises_voltage(const CpRcCircuit *c, const SwitchNode *node)
 }
 
 /* True if the switched current has one supply. A transistor or a diode at the switch net
- * goes there. If not, the IC has both transistors: then its input pin is there and it
- * measures the voltage behind the inductor, or its output pin is there. two: the inductor
+ * goes there, or the pin of the transistor in the IC. If not, the IC has both transistors:
+ * then its input pin is there and it measures the voltage behind the inductor, or its
+ * output pin is there and its input is at the inductor. two: the inductor
  * has two switch nodes, so its two ends show nothing. */
 static bool knows_rail(const CpRcCircuit *c, const SwitchNode *node, bool two)
 {
@@ -2143,9 +2175,6 @@ static bool knows_rail(const CpRcCircuit *c, const SwitchNode *node, bool two)
     if (node->pin == node->output
         && (node->top != CP_BOARD_NONE || pin_there(c, place, weak_switch) != CP_BOARD_NONE)) {
         return true;
-    }
-    if (pin_there(c, place, (uint32_t)CP_RC_PIN_SWITCH_SUPPLY) != CP_BOARD_NONE) {
-        return true; /* Only the switches use a pin such as "PMID". */
     }
     bool takes = (bool)(pin_there(c, place, input) != CP_BOARD_NONE);
     bool gives = (bool)(pin_there(c, place, (uint32_t)CP_RC_PIN_POWER_OUT) != CP_BOARD_NONE);
@@ -2192,6 +2221,20 @@ static bool is_inverting(const CpRcCircuit *c, const SwitchNode *node)
     return (bool)(cp_rc_name_ground(name) && !node->to_ground && node->rail != CP_BOARD_NONE);
 }
 
+/* Say if the supply of the switched current has capacitors only to another ground. */
+static bool prove_loop(CpRcCircuit *c, const SwitchNode *node)
+{
+    if (knows_loop(c, node)) {
+        return true;
+    }
+    const PowerLoop loop = find_loop(c, node);
+    if (loop.ground != CP_BOARD_NONE && loop.cap == CP_BOARD_NONE) {
+        cp_rc_match_lacks(c, CP_RC_PROOF_LOOP, "The switched current returns to $1, but no capacitor connects its supply to this net.",
+                          cp_rc_item_net(loop.ground));
+    }
+    return false;
+}
+
 /* Prove the conditions of the switch nodes. Return true for a certain match. */
 static bool prove_nodes(CpRcCircuit *c, const SwitchNode *nodes, size_t count, bool bridge)
 {
@@ -2206,7 +2249,7 @@ static bool prove_nodes(CpRcCircuit *c, const SwitchNode *nodes, size_t count, b
         all.ends = (bool)(all.ends && own.ends);
         all.driven = (bool)(all.driven && own.driven);
         rail = (bool)(rail && knows_rail(c, node, (bool)(count > 1U)));
-        loop = (bool)(loop && knows_loop(c, node) && (node->second == CP_BOARD_NONE || knows_loop(c, &other)));
+        loop = (bool)(loop && prove_loop(c, node) && (node->second == CP_BOARD_NONE || prove_loop(c, &other)));
         unknown = unknown == CP_BOARD_NONE ? unknown_part(c, node, bridge) : unknown;
         node_lacks(c, node);
     }
@@ -2675,18 +2718,6 @@ static bool supplies_output(const CpRcCircuit *c, uint32_t output, uint32_t pad)
                   || !several_nets(c, cp_rc_pad_of(c, pad)->footprint, (uint32_t)CP_RC_PIN_SUPPLY));
 }
 
-/* True for a pin with an unknown name that is a signal: an input, an output or an enable. */
-static bool is_signal(const CpRcCircuit *c, uint32_t pad)
-{
-    char type[CP_NAME_CAP];
-    char name[CP_NAME_CAP];
-    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->pin_type, type);
-    cp_rc_pad_function(c, pad, name);
-    return (bool)(cp_rc_name_starts(type, "INPUT") || cp_rc_name_starts(type, "OUTPUT")
-                  || cp_rc_name_starts(type, "OPEN_") || cp_rc_name_starts(type, "TRI_STATE")
-                  || cp_rc_name_has(name, " EN* SD~ NSD~ SHDN* DIS* FAULT* FLT* DT~ NC PG~ PGOOD "));
-}
-
 /* True for a pin where the current of a high output returns. */
 static bool is_high_pin(const CpRcCircuit *c, uint32_t pad)
 {
@@ -2990,11 +3021,12 @@ static void check_gate(CpRcCircuit *c, uint32_t gate)
     propose_gate(c, &drive, &loop);
     if (find_other_output(c, &drive, &other)) {
         const GateLoop second = find_gate_loop(c, &other);
-        gate_facts(c, &other);
-        if (second.back == loop.back && second.source == loop.source) {
+        if (second.back == loop.back && second.source == loop.source && is_driver(c, other.output)
+            && knows_supply(c, &other, second.back)) {
+            gate_facts(c, &other);
             propose_gate(c, &other, &second);
         } else {
-            cp_rc_match_missing(c, "The return pin for $1 is not clear, so its loop has no obligation.",
+            cp_rc_match_missing(c, "The return pin or the supply for $1 is not clear, so its loop has no obligation.",
                                 cp_rc_item_pad(other.output));
         }
     }
@@ -3438,51 +3470,138 @@ static uint32_t next_supply_pin(const CpRcCircuit *c, uint32_t part, uint32_t ne
     return CP_BOARD_NONE;
 }
 
-static void propose_decoupling(CpRcCircuit *c, uint32_t pin)
+/* The ground nets of an IC that have a capacitor from one of its supply nets. */
+typedef struct {
+    uint32_t nets[SUPPLY_GROUNDS];
+    uint64_t domains[SUPPLY_GROUNDS]; /* One bit for each domain of the ground pins on the net. */
+    size_t count;
+    bool more;
+} SupplyGrounds;
+
+/* The domain in the name of a supply or ground pin: "A" for "AVDD", "VDDA", "AGND" and
+ * "VSSA", and none for "VDD" and "GND". The result is one bit. */
+static uint64_t pin_domain(const CpRcCircuit *c, uint32_t pad)
 {
-    uint32_t net = cp_rc_pad_of(c, pin)->net;
+    static const uint32_t bits = (uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_GROUND;
+    char name[CP_NAME_CAP];
+    char domain = cp_rc_pin_channel(c, pad, bits);
+    cp_rc_pad_function(c, pad, name);
+    if (cp_rc_name_has(name, " AVDD* AVCC* AVSS* AGND* ")) {
+        domain = 'A';
+    } else if (cp_rc_name_has(name, " DVDD* DVCC* DVSS* DGND* ")) {
+        domain = 'D';
+    } else if (cp_rc_name_has(name, " PVDD* PVCC* PVIN* PVSS* PGND* ")) {
+        domain = 'P';
+    }
+    return domain == '\0' ? 1U : UINT64_C(1) << (((unsigned)(unsigned char)domain % 63U) + 1U);
+}
+
+/* True if the current of a supply can go back through this pin. An input at ground says
+ * nothing about it. */
+static bool returns_current(const CpRcCircuit *c, uint32_t pad)
+{
+    char type[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->pin_type, type);
+    return (bool)(cp_rc_net_class(c, cp_rc_pad_of(c, pad)->net) == CP_RC_NET_GROUND
+                  && ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GROUND) != 0U || cp_rc_name_starts(type, "POWER_IN")));
+}
+
+/* Collect the grounds that the IC and a capacitor of the supply net have in common. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static SupplyGrounds supply_grounds(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    SupplyGrounds found = {{CP_BOARD_NONE}, {0U}, 0U, false};
+    uint32_t without = CP_BOARD_NONE; /* The last ground net without a capacitor. */
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t ground = cp_rc_pad_of(c, pad)->net;
+        size_t at = 0U;
+        if (ground == without || !returns_current(c, pad)) {
+            continue;
+        }
+        while (at < found.count && found.nets[at] != ground) {
+            at++;
+        }
+        if (at == found.count && !has_capacitor(c, net, ground)) {
+            without = ground;
+            continue;
+        }
+        if (at == (size_t)SUPPLY_GROUNDS) {
+            found.more = true;
+            break;
+        }
+        found.nets[at] = ground;
+        found.domains[at] |= pin_domain(c, pad);
+        found.count += at == found.count ? 1U : 0U;
+    }
+    return found;
+}
+
+/* The ground net of the capacitor for this supply pin, or CP_BOARD_NONE. If the supply has
+ * capacitors to several grounds of the IC, the names of the pins must show which one. */
+static uint32_t pin_ground(const CpRcCircuit *c, const SupplyGrounds *grounds, uint32_t pin)
+{
+    uint32_t found = CP_BOARD_NONE;
+    size_t count = 0U;
+    if (grounds->count == 1U && !grounds->more) {
+        return grounds->nets[0];
+    }
+    const uint64_t domain = pin_domain(c, pin);
+    for (size_t i = 0U; i < grounds->count; ++i) {
+        if ((grounds->domains[i] & domain) != 0U) {
+            found = grounds->nets[i];
+            count++;
+        }
+    }
+    return count == 1U && !grounds->more ? found : CP_BOARD_NONE;
+}
+
+/* Propose the obligations of the capacitor between the supply pin and this ground net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void propose_decoupling(CpRcCircuit *c, uint32_t pin, uint32_t ground)
+{
+    const CpRcPlace place = {cp_rc_pad_of(c, pin)->net, ground, pin};
     CpRcItem serves = cp_rc_item_pad(pin);
-    uint32_t cap = cp_rc_select_capacitor(c, CP_OBL_DECOUPLING_PIN_DISTANCE, serves, net, pin);
+    uint32_t cap = cp_rc_select_capacitor(c, CP_OBL_DECOUPLING_PIN_DISTANCE, serves, &place);
     if (cap == CP_BOARD_NONE) {
         return;
     }
-    uint32_t supply = cp_rc_part_pad_on(c, cap, net);
-    uint32_t ground = cp_rc_ground_pad(c, cap);
-    CpRcItem plane = cp_rc_item_net(cp_rc_pad_of(c, ground)->net);
+    CpRcItem supply = cp_rc_item_pad(cp_rc_part_pad_on(c, cap, place.net));
+    CpRcItem end = cp_rc_item_pad(cp_rc_part_pad_on(c, cap, ground));
+    CpRcItem plane = cp_rc_item_net(ground);
     cp_rc_match_fact(c, "$1 serves $2 and connects to $3.", cp_rc_item_part(cap), serves, plane);
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(supply));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, supply);
     cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, serves);
     cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, plane);
     cp_rc_draft_propose(c, CP_OBL_DECOUPLING_PIN_DISTANCE, "The capacitor is close to the supply pin.");
     cp_rc_draft_propose(c, CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
                         "The loop through the capacitor has a low inductance.");
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(ground));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, end);
     cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, plane);
     cp_rc_draft_propose(c, CP_OBL_DECOUPLING_OWN_GROUND_VIA,
                         "The ground pad of the capacitor has its own via close to it.");
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(supply));
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(ground));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, supply);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, end);
     cp_rc_draft_propose(c, CP_OBL_DECOUPLING_THIN_CONNECTION,
                         "No thin trace is between a pad of the capacitor and its via.");
 }
 
-/* True if a capacitor of the net goes to a ground net that the IC also has. */
+/* Say why nothing shows the capacitor for a supply. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool grounds_agree(const CpRcCircuit *c, uint32_t part, uint32_t net)
+static void supply_missing(CpRcCircuit *c, uint32_t net, size_t grounds)
 {
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    uint32_t last = CP_BOARD_NONE;
-    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        uint32_t ground = cp_rc_pad_of(c, pad)->net;
-        if (ground != last && cp_rc_net_class(c, ground) == CP_RC_NET_GROUND && has_capacitor(c, net, ground)) {
-            return true;
-        }
-        last = ground;
+    CpRcItem item = cp_rc_item_net(net);
+    if (cp_rc_net_capacitors(c, net) == 0U) {
+        cp_rc_match_lacks(c, CP_RC_PROOF_ENDS | CP_RC_PROOF_RETURN, "No capacitor connects $1 to ground.", item);
+    } else if (grounds == 0U) {
+        cp_rc_match_lacks(c, CP_RC_PROOF_RETURN, "No capacitor of $1 has its ground at a ground pin of the IC.", item);
+    } else {
+        cp_rc_match_lacks(c, CP_RC_PROOF_RETURN, "The capacitors of $1 go to several grounds of the IC, and the pin names do not show which one is correct.",
+                          item);
     }
-    return false;
 }
 
 static void check_supply(CpRcCircuit *c, uint32_t part, uint32_t first)
@@ -3493,29 +3612,28 @@ static void check_supply(CpRcCircuit *c, uint32_t part, uint32_t first)
     }
     cp_rc_match_fact(c, "$1 takes power from $2.", cp_rc_item_pad(first), cp_rc_item_net(net),
                      cp_rc_item_none());
-    bool capacitor = (bool)(cp_rc_net_capacitors(c, net) > 0U);
-    bool ground = (bool)(capacitor && grounds_agree(c, part, net));
-    if (!capacitor) {
-        cp_rc_match_lacks(c, CP_RC_PROOF_ENDS | CP_RC_PROOF_RETURN, "No capacitor connects $1 to ground.",
-                          cp_rc_item_net(net));
-    } else if (!ground) {
-        cp_rc_match_lacks(c, CP_RC_PROOF_RETURN, "No capacitor of $1 has its ground at a pin of the IC.",
-                          cp_rc_item_net(net));
+    const uint32_t pads = cp_rc_part_of(c, part)->pad_count;
+    const SupplyGrounds grounds = supply_grounds(c, part, net);
+    bool known = true;
+    uint32_t pin = first;
+    for (uint32_t i = 0U; i < pads && pin != CP_BOARD_NONE && known; ++i) {
+        known = (bool)(pin_ground(c, &grounds, pin) != CP_BOARD_NONE);
+        pin = grounds.count == 1U ? CP_BOARD_NONE : next_supply_pin(c, part, net, pin + 1U);
+    }
+    if (!known) {
+        supply_missing(c, net, grounds.count);
     }
     cp_rc_match_prove(c, CP_RC_PROOF_NAME, supply_pin(c, first));
-    cp_rc_match_prove(c, CP_RC_PROOF_ENDS, capacitor);
-    cp_rc_match_prove(c, CP_RC_PROOF_RETURN, ground);
+    cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(cp_rc_net_capacitors(c, net) > 0U));
+    cp_rc_match_prove(c, CP_RC_PROOF_RETURN, known);
     if (!cp_rc_match_certain(c, CP_RC_LIST_DECOUPLING)) {
         return;
     }
-    uint32_t pads = cp_rc_part_of(c, part)->pad_count;
-    uint32_t pin = first;
     /* Without a set, the pins behind the last fact change nothing. */
-    if (c->set == NULL && pads > (uint32_t)CP_RECOG_FACTS) {
-        pads = (uint32_t)CP_RECOG_FACTS + 1U;
-    }
-    for (uint32_t i = 0U; i < pads && pin != CP_BOARD_NONE && !c->failed; ++i) {
-        propose_decoupling(c, pin);
+    const uint32_t shown = c->set == NULL && pads > (uint32_t)CP_RECOG_FACTS ? (uint32_t)CP_RECOG_FACTS + 1U : pads;
+    pin = first;
+    for (uint32_t i = 0U; i < shown && pin != CP_BOARD_NONE && !c->failed; ++i) {
+        propose_decoupling(c, pin, pin_ground(c, &grounds, pin));
         pin = next_supply_pin(c, part, net, pin + 1U);
     }
 }

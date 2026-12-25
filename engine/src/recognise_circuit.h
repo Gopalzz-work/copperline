@@ -150,10 +150,8 @@ bool cp_rc_same_sheet(const CpRcCircuit *c, uint32_t left, uint32_t right);
 uint64_t cp_rc_pad_distance(const CpRcCircuit *c, uint32_t left, uint32_t right);
 /* The width times the height of the copper of a pad. */
 uint64_t cp_rc_pad_area(const CpRcCircuit *c, uint32_t pad);
-/* The capacitor from the net to a ground net that is nearest to the pad. The
- * capacitors on the sheet of the pad come first. CP_BOARD_NONE if there is
- * none. */
-uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pad);
+/* The ground net at the other end of a capacitor on this net, or CP_BOARD_NONE. */
+uint32_t cp_rc_capacitor_ground(const CpRcCircuit *c, uint32_t part, uint32_t net);
 
 /* The names of the pins where the current of a high-side gate drive returns. */
 extern const char cp_rc_high_returns[];
@@ -207,10 +205,10 @@ uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
 bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part);
 /* True if the letters before the number of the reference are in the list. */
 bool cp_rc_reference_has(const CpRcCircuit *c, uint32_t part, const char *list);
-/* The return net of a signal: the ground net with the most pads of an IC on the
- * net, or else of a connector, or else of the board. CP_BOARD_NONE if the board
- * has no ground net. */
-uint32_t cp_rc_return_net(const CpRcCircuit *c, uint32_t net);
+/* The return net of a signal on these nets: the only ground net that all their ICs,
+ * connectors and oscillators have. A part without a ground net does not count. Without such a part, it is
+ * the only ground net of the board. CP_BOARD_NONE if there is none or more than one. */
+uint32_t cp_rc_return_net(const CpRcCircuit *c, const uint32_t *nets, size_t count);
 /* True if the name of the left net comes first, in the order of its bytes. */
 bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right);
 /* The same for the references of two parts, and then for their UUIDs. */
@@ -321,14 +319,22 @@ void cp_rc_draft_rank(CpRcCircuit *c, uint16_t rank);
  * after the name of the match. If two circuits need the same obligation, the
  * first one gives its texts, thus each run gives the same texts. */
 void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text);
-/* The capacitor from the net to ground for an obligation with this rule. serves
- * is its only object with the role SERVES, and the capacitor is its first
+/* The two nets of a capacitor for an obligation, and the pad that it is for. The rule that
+ * proves the circuit also proves which ground net is the correct one. */
+typedef struct {
+    uint32_t net;
+    uint32_t ground;
+    uint32_t pad;
+} CpRcPlace;
+
+/* The capacitor between the two nets of the place, for an obligation with this rule.
+ * serves is its only object with the role SERVES, and the capacitor is its first
  * subject. If an earlier run selected a capacitor that still fits, it stays:
  * a move of parts then does not change the obligation. This is also true for an
  * obligation that an engineer removed: it then stays removed. Otherwise it is
- * the capacitor that is nearest to the pad. */
+ * the capacitor that is nearest to the pad. CP_BOARD_NONE if there is none. */
 uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves,
-                                uint32_t net, uint32_t pad);
+                                const CpRcPlace *place);
 
 /* ---- Finders ----------------------------------------------------------- */
 

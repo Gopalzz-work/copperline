@@ -382,21 +382,20 @@ static void classify_nets(CpRcCircuit *c)
     }
 }
 
-/* The ground net with the most pads. */
-static uint32_t find_main_ground(const CpRcCircuit *c)
+/* The ground net of a board with only one. */
+static uint32_t find_only_ground(const CpRcCircuit *c)
 {
-    uint32_t best = CP_BOARD_NONE;
-    uint32_t most = 0U;
+    uint32_t found = CP_BOARD_NONE;
     for (uint32_t net = 0U; net < c->board->net_count; ++net) {
-        uint32_t pads = cp_rc_net_pads(c, net);
-        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND
-            && (pads > most || (pads == most && best != CP_BOARD_NONE
-                                && cp_rc_net_before(c, net, best)))) {
-            best = net;
-            most = pads;
+        if (cp_rc_net_class(c, net) != CP_RC_NET_GROUND || cp_rc_net_pads(c, net) == 0U) {
+            continue;
         }
+        if (found != CP_BOARD_NONE) {
+            return CP_BOARD_NONE;
+        }
+        found = net;
     }
-    return best;
+    return found;
 }
 
 static void count_pads(CpRcCircuit *c)
@@ -451,7 +450,7 @@ void cp_rc_circuit_classify(CpRcCircuit *c)
         }
     }
     classify_nets(c);
-    c->r->main_ground = find_main_ground(c);
+    c->r->only_ground = find_only_ground(c);
     count_pads(c);
 }
 

@@ -158,8 +158,7 @@ uint32_t cp_rc_part_across(const CpRcCircuit *c, uint32_t part, uint32_t net)
     return ends[0] == net ? ends[1] : ends[0];
 }
 
-/* The ground net of a capacitor on this net, or CP_BOARD_NONE. */
-static uint32_t capacitor_ground(const CpRcCircuit *c, uint32_t part, uint32_t net)
+uint32_t cp_rc_capacitor_ground(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     if (cp_rc_class_of(c, part) != CP_RC_PART_CAPACITOR) {
         return CP_BOARD_NONE;
@@ -227,22 +226,30 @@ uint64_t cp_rc_pad_distance(const CpRcCircuit *c, uint32_t left, uint32_t right)
     return x * x / 2U + y * y / 2U;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pad)
+/* True if this part is a capacitor between the two nets of the place. */
+static bool fits_place(const CpRcCircuit *c, uint32_t part, const CpRcPlace *place)
+{
+    return (bool)(part != CP_BOARD_NONE && place->ground != CP_BOARD_NONE
+                  && cp_rc_capacitor_ground(c, part, place->net) == place->ground);
+}
+
+/* The capacitor of the place that is nearest to its pad. The capacitors on the sheet of
+ * the pad come first. */
+static uint32_t nearest_capacitor(const CpRcCircuit *c, const CpRcPlace *place)
 {
     uint32_t best = CP_BOARD_NONE;
     uint64_t best_distance = 0U;
     bool best_sheet = false;
-    uint32_t home = cp_rc_pad_of(c, pad)->footprint;
-    uint32_t pads = cp_rc_net_pads(c, net);
+    uint32_t home = cp_rc_pad_of(c, place->pad)->footprint;
+    uint32_t pads = cp_rc_net_pads(c, place->net);
     for (uint32_t i = 0U; i < pads; ++i) {
-        uint32_t other = cp_rc_net_pad(c, net, i);
+        uint32_t other = cp_rc_net_pad(c, place->net, i);
         uint32_t part = cp_rc_pad_of(c, other)->footprint;
-        if (part == CP_BOARD_NONE || capacitor_ground(c, part, net) == CP_BOARD_NONE) {
+        if (!fits_place(c, part, place)) {
             continue;
         }
         bool sheet = cp_rc_same_sheet(c, home, part);
-        uint64_t distance = cp_rc_pad_distance(c, pad, other);
+        uint64_t distance = cp_rc_pad_distance(c, place->pad, other);
         if (best == CP_BOARD_NONE || (sheet && !best_sheet)
             || (sheet == best_sheet && distance < best_distance)) {
             best = part;
@@ -317,69 +324,80 @@ uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
     return CP_BOARD_NONE;
 }
 
-/* The number of pads of the part on the net. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static uint32_t pads_on(const CpRcCircuit *c, uint32_t part, uint32_t net)
-{
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    uint32_t count = 0U;
-    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        count += cp_rc_pad_of(c, fp->first_pad + i)->net == net ? 1U : 0U;
-    }
-    return count;
-}
+/* The ground nets of one part. */
+typedef struct {
+    uint32_t nets[GROUND_TRIES];
+    size_t count;
+    bool more; /* The part has more ground nets than this list. */
+} Grounds;
 
-/* The ground net with the most pads of the part, or CP_BOARD_NONE. count
- * receives the number of pads. */
-static uint32_t main_ground(const CpRcCircuit *c, uint32_t part, uint32_t *count)
+static Grounds find_grounds(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    uint32_t best = CP_BOARD_NONE;
-    uint32_t tried = 0U;
-    *count = 0U;
-    for (uint32_t i = 0U; i < fp->pad_count && tried < (uint32_t)GROUND_TRIES; ++i) {
+    Grounds found = {{CP_BOARD_NONE}, 0U, false};
+    for (uint32_t i = 0U; i < fp->pad_count && !found.more; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
-        if (net == best || cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
-            continue;
+        bool known = (bool)(cp_rc_net_class(c, net) != CP_RC_NET_GROUND);
+        for (size_t k = 0U; k < found.count && !known; ++k) {
+            known = (bool)(found.nets[k] == net);
         }
-        uint32_t pads = pads_on(c, part, net);
-        tried++;
-        if (pads > *count || (pads == *count && cp_rc_net_before(c, net, best))) {
-            best = net;
-            *count = pads;
+        found.more = (bool)(!known && found.count == (size_t)GROUND_TRIES);
+        if (!known && !found.more) {
+            found.nets[found.count] = net;
+            found.count++;
         }
     }
-    return best;
+    return found;
 }
 
-/* The ground net with the most pads of one part of this class on the net. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static uint32_t ground_of_parts(const CpRcCircuit *c, uint32_t net, CpRcPartClass type)
+/* Keep only the ground nets that the part also has. A part without a ground says
+ * nothing. */
+static void keep_grounds(const CpRcCircuit *c, uint32_t part, Grounds *all)
 {
-    uint32_t best = CP_BOARD_NONE;
-    uint32_t most = 0U;
+    size_t kept = 0U;
+    if (cp_rc_ground_pad(c, part) == CP_BOARD_NONE) {
+        return;
+    }
+    for (size_t i = 0U; i < all->count; ++i) {
+        if (cp_rc_part_pad_on(c, part, all->nets[i]) != CP_BOARD_NONE) {
+            all->nets[kept] = all->nets[i];
+            kept++;
+        }
+    }
+    all->count = kept;
+}
+
+/* Keep the ground nets that the ICs, connectors and oscillators of the net have. The first
+ * part with a ground starts the list. */
+static void look_at_grounds(const CpRcCircuit *c, uint32_t net, Grounds *all, bool *started)
+{
     uint32_t pads = cp_rc_net_pads(c, net);
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        uint32_t count = 0U;
-        uint32_t ground = cp_rc_class_of(c, part) == type ? main_ground(c, part, &count)
-            : CP_BOARD_NONE;
-        if (count > most || (count == most && ground != CP_BOARD_NONE
-                             && cp_rc_net_before(c, ground, best))) {
-            best = ground;
-            most = count;
+        CpRcPartClass type = cp_rc_class_of(c, part);
+        if (type != CP_RC_PART_IC && type != CP_RC_PART_CONNECTOR && type != CP_RC_PART_CRYSTAL) {
+            continue;
+        }
+        if (*started) {
+            keep_grounds(c, part, all);
+        } else {
+            *all = find_grounds(c, part);
+            *started = (bool)(all->count > 0U);
         }
     }
-    return best;
 }
 
-uint32_t cp_rc_return_net(const CpRcCircuit *c, uint32_t net)
+uint32_t cp_rc_return_net(const CpRcCircuit *c, const uint32_t *nets, size_t count)
 {
-    uint32_t best = ground_of_parts(c, net, CP_RC_PART_IC);
-    if (best == CP_BOARD_NONE) {
-        best = ground_of_parts(c, net, CP_RC_PART_CONNECTOR);
+    Grounds all = {{CP_BOARD_NONE}, 0U, false};
+    bool started = false;
+    for (size_t i = 0U; i < count; ++i) {
+        look_at_grounds(c, nets[i], &all, &started);
     }
-    return best == CP_BOARD_NONE ? c->r->main_ground : best;
+    if (!started) {
+        return c->r->only_ground;
+    }
+    return all.count == 1U && !all.more ? all.nets[0] : CP_BOARD_NONE;
 }
 
 /* The position of a pad in the footprint, before its rotation. */
@@ -796,7 +814,7 @@ static bool has_roles(CpRcCircuit *c, CpOblRuleId id)
     if (rule == NULL || (roles & rule->roles) == rule->roles) {
         return true;
     }
-    cp_rc_match_missing(c, "The board has no ground net, so some obligations are not proposed.",
+    cp_rc_match_missing(c, "Nothing shows one ground net for the return, so some obligations are not proposed.",
                         cp_rc_item_none());
     return false;
 }
@@ -904,7 +922,7 @@ static uint32_t first_subject(const CpRcCircuit *c, const CpObligation *item)
 }
 
 uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves,
-                                uint32_t net, uint32_t pad)
+                                const CpRcPlace *place)
 {
     size_t count = c->set == NULL ? 0U : c->set->count;
     for (size_t i = 0U; i < count; ++i) {
@@ -913,10 +931,9 @@ uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem
             continue;
         }
         uint32_t part = first_subject(c, item);
-        if (part != CP_BOARD_NONE && cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR
-            && capacitor_ground(c, part, net) != CP_BOARD_NONE) {
+        if (fits_place(c, part, place)) {
             return part;
         }
     }
-    return cp_rc_nearest_capacitor(c, net, pad);
+    return nearest_capacitor(c, place);
 }

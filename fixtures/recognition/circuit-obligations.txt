@@ -344,15 +344,6 @@ decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.20 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
 ## oscillator that can also use a pair
-oscillator.chip_distance | S:X1.3 V:U1.D5
-general.trace_length | S:OSC_A
-general.trace_length | S:REFCLK_P
-oscillator.other_side | S:X1 V:REFCLK_P V:OSC_A V:U1
-oscillator.board_edge_distance | S:X1 V:REFCLK_P V:OSC_A
-oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:REFCLK_P V:OSC_A R:GND
-oscillator.connector_distance | S:X1 V:REFCLK_P V:OSC_A
-critical.clock_edge_distance critical.layers return.plane_crossings | S:OSC_A
-critical.spacing return.missing_ground_via return.ground_via_distance | S:OSC_A R:GND
 pair.width pair.gap pair.uncoupled_length pair.unpaired_vias matching.pair_skew impedance.differential | S:REFCLK_P S:REFCLK_N
 pair.spacing | S:REFCLK_P S:REFCLK_N R:GND
 return.plane_crossings | S:REFCLK_P S:REFCLK_N
@@ -519,6 +510,7 @@ return.missing_ground_via return.ground_via_distance | S:/DDR1_DQS0_P S:/DDR1_DQ
 ## charger with the input of its switches on PMID
 switching.loop_length switching.loop_layers | S:C2.1 S:U1.23 S:U1.17 S:C2.2 V:Net-(U1-SW-Pad19)
 switching.node_area | S:Net-(U1-SW-Pad19)
+general.person_check | S:U1.24 A:Net-(U1-SW-Pad19) A:L1
 current.copper_width current.density current.via_count | S:Net-(U1-PMID)
 current.copper_width current.density current.via_count | S:Net-(U1-SW-Pad19)
 current.copper_width current.density current.via_count | S:VSYS
@@ -531,6 +523,7 @@ decoupling.thin_connection | S:C2.1 S:C2.2
 ## converter with BVIN beside the USB input
 switching.loop_length switching.loop_layers | S:C1.1 S:U1.12 S:U1.21 S:C1.2 V:SW1
 switching.node_area | S:SW1
+switching.feedback_distance | S:FBN A:SW1 A:L1
 current.copper_width current.density current.via_count | S:VSYS
 current.copper_width current.density current.via_count | S:SW1
 current.copper_width current.density current.via_count | S:+1V8
@@ -1303,12 +1296,6 @@ decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.5 R:GND
 ## half bridge with two ground nets and a net tie
-switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW
-switching.node_area | S:SW
-current.copper_width current.density current.via_count | S:+24V
-current.copper_width current.density current.via_count | S:SW
-switching.loop_length switching.loop_layers | S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
-current.copper_width current.density | S:HG
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
@@ -2199,7 +2186,6 @@ current.copper_width current.density | S:G9
 decoupling.pin_distance decoupling.loop_inductance | S:C99.1 V:U1.5 R:GND
 decoupling.own_ground_via | S:C99.2 R:GND
 decoupling.thin_connection | S:C99.1 S:C99.2
-decoupling.pin_distance decoupling.loop_inductance | S:C99.1 V:U3.99 R:GND
 ## module with two gates and pins without the names of a transistor
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
@@ -2377,6 +2363,114 @@ oscillator.other_side | S:Y1 S:C1 S:C2 S:XA S:XB V:U1
 oscillator.board_edge_distance | S:Y1 S:C1 S:C2 S:XA S:XB
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:Y1 S:C1 S:C2 S:XA S:XB R:GND
 oscillator.connector_distance | S:Y1 S:C1 S:C2 S:XA S:XB
+## amplifier with a nearer capacitor to another ground
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.5 R:AGND
+decoupling.own_ground_via | S:C1.2 R:AGND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## converter from analog to digital with one supply and two grounds
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:AGND
+decoupling.own_ground_via | S:C2.2 R:AGND
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.2 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## step-down converter with a nearer capacitor to the analog ground
+switching.loop_length switching.loop_layers | S:C2.1 S:U1.5 S:U1.2 S:C2.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+3V3
+## step-up converter with two grounds at its output
+switching.loop_length switching.loop_layers | S:C2.1 S:D1.1 S:D1.2 S:U1.1 S:U1.2 S:C2.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+3V3
+decoupling.pin_distance decoupling.loop_inductance | S:C3.1 V:U1.5 R:GND
+decoupling.own_ground_via | S:C3.2 R:GND
+decoupling.thin_connection | S:C3.1 S:C3.2
+## half bridge with a sense resistor between two grounds
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R9.1 S:R9.2 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.5 S:Q2.4 S:Q2.1 S:U1.4
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:PGND
+decoupling.own_ground_via | S:C2.2 R:PGND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## crystal whose clock another IC also uses
+oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.2 V:U1.6
+general.trace_length | S:XA
+general.trace_length | S:XB
+oscillator.other_side | S:Y1 S:C1 S:C2 S:XA S:XB V:U1
+oscillator.board_edge_distance | S:Y1 S:C1 S:C2 S:XA S:XB
+oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:Y1 S:C1 S:C2 S:XA S:XB R:GND
+oscillator.connector_distance | S:Y1 S:C1 S:C2 S:XA S:XB
+## crystal with its load capacitors on two grounds
+oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.2 V:U1.6
+general.trace_length | S:XA
+general.trace_length | S:XB
+oscillator.other_side | S:Y1 S:C1 S:C2 S:XA S:XB V:U1
+oscillator.board_edge_distance oscillator.connector_distance | S:Y1 S:C1 S:C2 S:XA S:XB
+## oscillator behind a series resistor
+oscillator.chip_distance | S:X1.3 V:U1.5
+general.trace_length | S:OSC_A
+general.trace_length | S:REFCLK
+oscillator.other_side | S:X1 V:REFCLK V:OSC_A V:U1
+oscillator.board_edge_distance | S:X1 V:REFCLK V:OSC_A
+oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:REFCLK V:OSC_A R:GND
+oscillator.connector_distance | S:X1 V:REFCLK V:OSC_A
+critical.clock_edge_distance critical.layers return.plane_crossings | S:OSC_A
+critical.spacing return.missing_ground_via return.ground_via_distance | S:OSC_A R:GND
+critical.clock_edge_distance critical.layers return.plane_crossings | S:REFCLK
+critical.spacing return.missing_ground_via return.ground_via_distance | S:REFCLK R:GND
+## clock between two parts without a common ground
+critical.clock_edge_distance critical.layers return.plane_crossings critical.spacing | S:BCLK
+## two outputs for one gate, one without a known supply
+switching.loop_length switching.loop_layers | S:U1.1 S:R1.1 S:R1.2 S:Q1.1 S:Q1.2 S:U1.3
+current.copper_width current.density | S:G
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## pair whose two ends have no common ground
+pair.width pair.gap pair.uncoupled_length pair.unpaired_vias matching.pair_skew impedance.differential pair.spacing | S1:BUS_D+ S2:BUS_D- S1:USB_D+ S2:USB_D-
+return.plane_crossings | S:BUS_D+ S:BUS_D- S:USB_D+ S:USB_D-
+## clock between two parts with two common grounds
+critical.clock_edge_distance critical.layers return.plane_crossings critical.spacing | S:BCLK
+## clock between two parts without a ground beside two grounds
+critical.clock_edge_distance critical.layers return.plane_crossings critical.spacing | S:BCLK
+## crystal without load capacitors beside an IC with another ground
+oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.2 V:U1.6
+general.trace_length | S:XA
+general.trace_length | S:XB
+oscillator.other_side | S:Y1 S:XA S:XB V:U1
+oscillator.board_edge_distance oscillator.connector_distance | S:Y1 S:XA S:XB
+## crystal with two load capacitors on one net and two grounds
+oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.2 V:U1.6
+general.trace_length | S:XA
+general.trace_length | S:XB
+oscillator.other_side | S:Y1 S:C1 S:C2 S:C3 S:XA S:XB V:U1
+oscillator.board_edge_distance oscillator.connector_distance | S:Y1 S:C1 S:C2 S:C3 S:XA S:XB
+## gate driver with an amplifier output at the same gate
+switching.loop_length switching.loop_layers | S:U1.1 S:R1.1 S:R1.2 S:Q1.1 S:Q1.2 S:U1.3
+current.copper_width current.density | S:G
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## clock of an oscillator with one ground at an IC with two
+oscillator.chip_distance | S:X1.3 V:U1.5
+general.trace_length | S:CLK25
+oscillator.other_side | S:X1 V:CLK25 V:U1
+oscillator.board_edge_distance | S:X1 V:CLK25
+oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:CLK25 R:GND
+oscillator.connector_distance | S:X1 V:CLK25
+critical.clock_edge_distance critical.layers return.plane_crossings | S:CLK25
+critical.spacing return.missing_ground_via return.ground_via_distance | S:CLK25 R:GND
 ## a switched supply with a capacitor and an IC with a pin SW is not a half bridge
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
@@ -2764,3 +2858,26 @@ decoupling.thin_connection | S:C1.1 S:C1.2
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## an amplifier whose only capacitor goes to the ground of its input is only possible
+## a supply with capacitors to two grounds of its IC is only possible
+## a step-down converter with its input capacitor at another ground is only possible
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.5 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a step-down converter with two equal ground pins on two nets is only possible
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.5 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a charger whose output has no known pin is only possible
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.23 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## a step-up converter with an unknown pin beside its output is only possible
+## an oscillator whose output goes to two ICs is only possible
+## a crystal at the oscillator pins of two ICs is only possible
+## a supply with an analog pin and no analog ground is only possible
+## a supply with capacitors to nine grounds of its IC is only possible
+## an oscillator at two ICs with one oscillator pin is only possible

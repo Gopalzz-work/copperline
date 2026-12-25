@@ -412,7 +412,11 @@ static void add_pair(CpRcCircuit *c, const Chain *chain, bool ranks)
 
 static void propose_pair(CpRcCircuit *c, const Chain *chain)
 {
-    CpRcItem ground = cp_rc_item_net(cp_rc_return_net(c, chain->nets[0][0]));
+    uint32_t nets[CHAIN_CAP * 2];
+    for (size_t i = 0U; i < chain->count * 2U; ++i) {
+        nets[i] = chain->nets[i / 2U][i % 2U];
+    }
+    CpRcItem ground = cp_rc_item_net(cp_rc_return_net(c, nets, chain->count * 2U));
     if (chain->unclear) {
         cp_rc_match_missing(c, "The names do not show which nets after the choke belong to $1, so nothing compares the two lines.",
                             cp_rc_item_net(chain->nets[0][0]));

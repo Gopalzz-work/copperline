@@ -429,6 +429,93 @@ static void test_moved(void)
           "a new set does not use the nearest capacitor");
 }
 
+/* A circuit whose supply has a capacitor C1 to the correct ground and C2 to another one. */
+typedef struct {
+    const char *name;
+    const char *board;
+    const char *supply;
+    const char *ground;
+    const char *other;
+    CpOblRuleId rule;
+} TwoGrounds;
+
+/* Write the board. near is the part beside the IC. With exchanged, C1 has the wrong ground. */
+static void two_ground_board(const TwoGrounds *item, unsigned variant, bool exchanged, char out[LIST_CAP])
+{
+    const bool near = (bool)((variant & 1U) != 0U);
+    const bool last = (bool)((variant & 2U) != 0U);
+    const char *grounds[2] = {exchanged ? item->other : item->ground, exchanged ? item->ground : item->other};
+    char caps[2][160];
+    for (unsigned i = 0U; i < 2U; ++i) {
+        (void)snprintf(caps[i], sizeof caps[i], "C%u|C|10u|s1|%s|0|0\n.1||passive|%s\n.2||passive|%s\n", i + 1U,
+                       (bool)(i == 0U) == near ? "1000" : "30000", item->supply, grounds[i]);
+    }
+    (void)snprintf(out, (size_t)LIST_CAP, "%s%s%s%s", (variant & 4U) != 0U ? caps[last ? 1U : 0U] : "", item->board,
+                   caps[last ? 0U : 1U], (variant & 4U) != 0U ? "" : caps[last ? 1U : 0U]);
+}
+
+/* Each obligation of the last run names C1, and none names C2. */
+static void check_first_capacitor(const TwoGrounds *item, const char *step)
+{
+    char found[LIST_CAP];
+    size_t named = 0U;
+    size_t rules = 0U;
+    for (size_t i = 0U; i < result.number_count; ++i) {
+        const CpObligation *obligation = &set.items[result.numbers[i] - 1U];
+        (void)test_list_objects(&set, obligation, found, sizeof found);
+        check(strstr(found, "C2") == NULL, item->name, step);
+        named += strstr(found, "C1.") != NULL ? 1U : 0U;
+        rules += obligation->rule == item->rule && strstr(found, "C1.1") != NULL ? 1U : 0U;
+    }
+    check(named > 0U && rules == 1U, item->name, step);
+}
+
+/* The obligations name the capacitor that the condition proves: at each place, in each order
+ * of the file, after a move, and in a run after one on a board with exchanged grounds. */
+static void test_two_grounds(void)
+{
+    static const TwoGrounds items[] = {
+        {"amplifier with two grounds",
+         "U1|SOT-23-5|MCP6001|s1|0|0|0\n.1|OUT|output|OUT\n.2|V-|power_in|AGND\n.3|+|input|INP\n.4|-|input|OUT\n"
+         ".5|V+|power_in|+5V\n"
+         "J1|Conn|P\n.1|1|passive|+5V\n.2|2|passive|GND\n.3|3|passive|GND\n.4|4|passive|AGND\n", "+5V", "AGND", "GND", CP_OBL_DECOUPLING_PIN_DISTANCE},
+        {"amplifier with an input at another ground",
+         "U1|SOT-23-5|MCP6001|s1|0|0|0\n.1|OUT|output|OUT\n.2|V-|power_in|GND\n.3|+|input|AGND\n.4|-|input|OUT\n"
+         ".5|V+|power_in|+5V\n"
+         "J1|Conn|P\n.1|1|passive|+5V\n.2|2|passive|GND\n.3|3|passive|GND\n.4|4|passive|AGND\n", "+5V", "GND", "AGND", CP_OBL_DECOUPLING_PIN_DISTANCE},
+        {"input of a step-down converter with two grounds",
+         "U1|SOT-23|BUCK|s1|0|0|0\n.1|SW|output|SW\n.2|PGND|power_in|PGND\n.3|FB|input|FB\n.4|AGND|power_in|AGND\n"
+         ".5|VIN|power_in|+12V\nL1|L|10u\n.1||passive|SW\n.2||passive|+3V3\nR1|R|10k\n.1||passive|FB\n"
+         ".2||passive|AGND\nR2|R|33k\n.1||passive|+3V3\n.2||passive|FB\nC4|C|22u\n.1||passive|+3V3\n.2||passive|PGND\n",
+         "+12V", "PGND", "AGND", CP_OBL_SWITCHING_LOOP_LENGTH},
+        {"output of a step-up converter with two grounds",
+         "U1|SOT-23|BOOST|s1|0|0|0\n.1|SW|output|SW\n.2|PGND|power_in|PGND\n.3|FB|input|FB\n.4|AGND|power_in|AGND\n"
+         ".5|VIN|power_in|+3V3\nD1|D_SMA|SS34\n.1|K|passive|+12V\n.2|A|passive|SW\nL1|L|10u\n.1||passive|+3V3\n"
+         ".2||passive|SW\nR1|R|10k\n.1||passive|FB\n.2||passive|AGND\nR2|R|100k\n.1||passive|+12V\n.2||passive|FB\n"
+         "C4|C|10u\n.1||passive|+3V3\n.2||passive|PGND\n", "+12V", "PGND", "AGND", CP_OBL_SWITCHING_LOOP_LENGTH}
+    };
+    char source[LIST_CAP];
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        for (unsigned variant = 0U; variant < 8U; ++variant) {
+            two_ground_board(&items[i], variant, false, source);
+            cp_obl_init(&set);
+            check(run(source, &set), items[i].name, error.message);
+            check_first_capacitor(&items[i], "another capacitor");
+            test_board_move(&board, "C1", (variant & 1U) != 0U ? 30000L : 1000L, 0L);
+            test_board_move(&board, "C2", (variant & 1U) != 0U ? 1000L : 30000L, 0L);
+            check(cp_recognise(&result, &board.index, &set, &error) && result.added == 0U, items[i].name,
+                  "a move changed the obligations");
+            check_first_capacitor(&items[i], "another capacitor after a move");
+            two_ground_board(&items[i], variant, true, source);
+            cp_obl_init(&set);
+            check(run(source, &set) && set.count > 0U, items[i].name, error.message);
+            two_ground_board(&items[i], variant, false, source);
+            check(run(source, &set) && result.added > 0U, items[i].name, error.message);
+            check_first_capacitor(&items[i], "the capacitor of an old obligation stays at a wrong ground");
+        }
+    }
+}
+
 /* The other side of the board, and another angle: no text and no obligation
  * changes. */
 static void test_flipped(void)
@@ -494,7 +581,7 @@ static void test_large(void)
             ADD_LARGE(".%u|VSS_%u|power_in|GND\n", pad, pad);
         }
     }
-    for (unsigned i = 1U; i <= 2000U; ++i) {
+    for (unsigned i = 1U; i <= 3000U; ++i) {
         ADD_LARGE("C%u|Capacitor_SMD:C_0402|100n|s1|%u|9000|0\n.1||passive|+3V3\n.2||passive|GND\n", i, i);
     }
     cp_obl_init(&set);
@@ -659,7 +746,9 @@ static void test_incomplete(void)
     } items[] = {
         {"inverting converter in one IC", "an inverting converter"},
         {"boost converter with three pins", "feedback pin"},
-        {"clock through a series resistor", "no ground net"}
+        {"clock through a series resistor", "Nothing shows one ground net"},
+        {"clock between two parts without a common ground", "Nothing shows one ground net"},
+        {"crystal with its load capacitors on two grounds", "Nothing shows one ground net"}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         check(run(find_case(items[i].name)->board, &set)
@@ -930,7 +1019,7 @@ static void test_sentences(void)
         {"buck-boost controller with four transistors and one shunt", "Q3.5 is on a switch net", ""},
         {"tab of the low transistor on a switch net with a voltage in its name", "Q2.5 is on a switch net", ""},
         {"gate driver whose return pin has an unknown name", "The return pin of the driver for Q1.1 was not found", ""},
-        {"half bridge with two ground nets and a net tie", "The loop goes from one ground net to another at C1.2.",
+        {"half bridge with two ground nets and a net tie", "The switched current returns to PGND, but no capacitor connects its supply to this net.",
          "The return pin of the driver for Q2.4 was not found"},
         {"memory lane with a short circuit", "One net connects to two lines of the lane at U2.", ""},
         {"optocoupler with two outputs on two grounds", "U1 connects to more than two circuits.", ""},
@@ -1888,6 +1977,7 @@ int main(int argc, char **argv)
     test_removed();
     test_memory();
     test_moved();
+    test_two_grounds();
     test_flipped();
     test_large();
     test_large_nets();

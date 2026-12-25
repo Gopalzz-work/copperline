@@ -335,7 +335,7 @@ const RecogniseCase recognise_circuits[] = {
      ".4|VDD|power_in|+3V3\nR1|Resistor_SMD:R_0402|0R|s1|3000|0|0\n.1||passive|OSC_A\n.2||passive|REFCLK_P\n"
      "U1|Package_BGA:BGA-256|FPGA|s1|9000|0|0\n.D5|IO_1|bidirectional|REFCLK_P\n.E5|IO_2|bidirectional|REFCLK_N\n"
      "U2|Package_DFN_QFN:QFN-44|CLKGEN|s1|9000|9000|0\n.19|OUT0+|output|REFCLK_P\n.20|OUT0-|output|REFCLK_N\n",
-     "crystal X1;pair REFCLK_P;"},
+     "?crystal X1;pair REFCLK_P;"},
     {"oscillator module with a series resistor",
      "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n" ".1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n.5|XTAL_IN|input|CLKR\n"
      "X1|Oscillator:Oscillator_SMD_4Pin|25MHz|s1|8000|0|0\n" ".2|GND|power_in|GND\n.3|OUT|output|MOUT\n.4|VDD|power_in|+3V3\n"
@@ -458,7 +458,7 @@ const RecogniseCase recognise_circuits[] = {
      "converter PHA;gate_driver U1;gate_driver U1;decoupling U1;"},
     {"clock between two parts with an analog and a digital ground",
      "U1|Package_QFP:LQFP-32|CODEC|s1|0|0|0\n" ".1|AGND|power_in|AGND\n.2|DGND|power_in|GND\n.3|DGND|power_in|GND\n.5|BCLK|output|BCLK\n"
-     "J1|Connector:Conn_01x04|CONN|s1|9000|0|0\n" ".1|1|passive|BCLK\n.2|2|passive|EARTH\n.3|3|passive|EARTH\n.4|4|passive|EARTH\n",
+     "J1|Connector:Conn_01x04|CONN|s1|9000|0|0\n" ".1|1|passive|BCLK\n.2|2|passive|GND\n",
      "clock BCLK;"},
     {"crystal on a board with a connector that has another reference",
      "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n" ".1|VSS|power_in|GND\n.5|XIN|input|XI\n.6|XOUT|output|XO\n"
@@ -540,6 +540,7 @@ const RecogniseCase recognise_circuits[] = {
      ".17|PGND|power_in|GND\n.18|PGND|passive|GND\n.19|SW|power_out|Net-(U1-SW-Pad19)\n"
      ".20|SW|passive|Net-(U1-SW-Pad19)\n.21|BTST|passive|Net-(U1-BTST)\n"
      ".22|REGN|power_out|Net-(U1-REGN)\n.23|PMID|power_out|Net-(U1-PMID)\n"
+     ".24|VFB|input|VSYS\n"
      "L1|Inductor_SMD:L_Taiyo-Yuden_MD-5050|2.2uH|s1|5000|0|0\n.1||passive|Net-(U1-SW-Pad19)\n"
      ".2||passive|VSYS\nC1|Capacitor_SMD:C_0603|1uF|s1|-5000|0|0\n.1||passive|VBUS\n"
      ".2||passive|GND\nC2|Capacitor_SMD:C_0805|10uF|s1|-1000|-3000|0\n.1||passive|Net-(U1-PMID)\n"
@@ -550,7 +551,7 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|Net-(U1-REGN)\n.2||passive|GND\n",
      "converter U1;decoupling U1;decoupling U1;"},
     {"converter with BVIN beside the USB input",
-     "U1|Package_DFN_QFN:QFN-20|PMIC0002|s1|0|0|0\n.7|BUCK_FB|input|FBN\n.12|BVIN|power_in|VSYS\n"
+     "U1|Package_DFN_QFN:QFN-20|PMIC0002|s1|0|0|0\n.7|FB|input|FBN\n.12|BVIN|power_in|VSYS\n"
      ".13|SW|power_out|SW1\n.17|BAT|passive|+BATT\n.18|VOUT|power_out|VSYS\n"
      ".20|VBUS|power_in|VBUS\n.21|GND|power_in|GND\nL1|Inductor_SMD:L_1210|10u|s1|5000|0|0\n"
      ".1||passive|SW1\n.2||passive|+1V8\nC1|Capacitor_SMD:C_0805|10u|s1|0|5000|0\n"
@@ -1435,7 +1436,7 @@ const RecogniseCase recognise_circuits[] = {
      "J1|CONN|M\n.1||passive|SW\n"
      "J8|Conn|IN\n.1||passive|H\n.2||passive|L\n"
      "C91|C|100n\n.1||passive|VB\n.2||passive|SW\n",
-     "converter SW;gate_driver U1;?gate_driver U1;decoupling U1;"},
+     "?converter SW;?gate_driver U1;?gate_driver U1;decoupling U1;"},
     {"memory lane with a short circuit",
      "U1|BGA|SOC\n.A1|DRAM_D00|bidirectional|DDR3_DQ0\n"
      ".A2|DRAM_D01|bidirectional|DDR3_DQ1\n.A3|DRAM_D02|bidirectional|DDR3_DQ2\n"
@@ -2628,7 +2629,7 @@ const RecogniseCase recognise_circuits[] = {
      "C91|C|100n\n.1||passive|B\n.2||passive|SW\n"
      "J8|Conn|IN\n.1||passive|PWM_IN\n"
      "C99|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
-     "converter L1;gate_driver U1;gate_driver U3;decoupling U1;decoupling U3;"},
+     "converter L1;gate_driver U1;gate_driver U3;decoupling U1;?decoupling U3;"},
     {"module with two gates and pins without the names of a transistor",
      "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
      ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
@@ -2858,7 +2859,114 @@ const RecogniseCase recognise_circuits[] = {
      ".3|3|passive|XB\n.4|4|passive|GND\n"
      "C1|C|12p\n.1||passive|XA\n.2||passive|GND\n"
      "C2|C|12p\n.1||passive|XB\n.2||passive|GND\n",
-     "crystal Y1;"}
+     "crystal Y1;"},
+    {"amplifier with a nearer capacitor to another ground",
+     "U1|SOT-23-5|MCP6001|s1|0|0|0\n.1|OUT|output|OUT\n.2|V-|power_in|AGND\n.3|+|input|INP\n"
+     ".4|-|input|OUT\n.5|V+|power_in|+5V\n"
+     "J1|Conn|P\n.1|1|passive|+5V\n.2|2|passive|GND\n.3|3|passive|GND\n.4|4|passive|AGND\n"
+     "C1|C|100n|s1|9000|0|0\n.1||passive|+5V\n.2||passive|AGND\n"
+     "C2|C|100n|s1|1000|0|0\n.1||passive|+5V\n.2||passive|GND\n",
+     "decoupling U1;"},
+    {"converter from analog to digital with one supply and two grounds",
+     "U1|SOIC-8|ADC0001|s1|0|0|0\n.1|AVDD|power_in|+3V3\n.2|DVDD|power_in|+3V3\n.3|AGND|power_in|AGND\n"
+     ".4|DGND|power_in|GND\n.5|SDO|output|SD\n"
+     "C1|C|100n|s1|1000|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
+     "C2|C|100n|s1|9000|0|0\n.1||passive|+3V3\n.2||passive|AGND\n",
+     "decoupling U1;"},
+    {"step-down converter with a nearer capacitor to the analog ground",
+     "U1|SOT-23|BUCK|s1|0|0|0\n.1|SW|output|SW\n.2|PGND|power_in|PGND\n.3|FB|input|FB\n.4|AGND|power_in|GND\n"
+     ".5|VIN|power_in|+12V\n.6|EN|input|+12V\n"
+     "L1|L|10u|s1|3000|0|0\n.1||passive|SW\n.2||passive|+3V3\n"
+     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|33k\n.1||passive|+3V3\n.2||passive|FB\n"
+     "C4|C|22u|s1|5000|0|0\n.1||passive|+3V3\n.2||passive|PGND\n"
+     "C1|C|10u|s1|1000|0|0\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|10u|s1|9000|0|0\n.1||passive|+12V\n.2||passive|PGND\n",
+     "converter U1;?decoupling U1;"},
+    {"step-up converter with two grounds at its output",
+     "U1|SOT-23|BOOST|s1|0|0|0\n.1|SW|output|SW\n.2|PGND|power_in|PGND\n.3|FB|input|FB\n.4|AGND|power_in|GND\n"
+     ".5|VIN|power_in|+3V3\n"
+     "D1|D_SMA|SS34|s1|3000|0|0\n.1|K|passive|+12V\n.2|A|passive|SW\n"
+     "L1|L|10u|s1|5000|0|0\n.1||passive|+3V3\n.2||passive|SW\n"
+     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|100k\n.1||passive|+12V\n.2||passive|FB\n"
+     "C1|C|10u|s1|3000|1000|0\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|10u|s1|9000|9000|0\n.1||passive|+12V\n.2||passive|PGND\n"
+     "C3|C|10u|s1|1000|9000|0\n.1||passive|+3V3\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"half bridge with a sense resistor between two grounds",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+15V\n.2|HIN|input|H\n.3|LIN|input|L\n"
+     ".4|COM|power_in|PGND\n.5|LO|output|LG\n.6|VS|passive|SW\n.7|HO|output|HG\n.8|VB|passive|VB\n"
+     "Q1|SO8|N\n.4|G|input|HG\n.5|D|passive|+24V\n.1|S|passive|SW\n"
+     "Q2|SO8|N\n.4|G|input|LG\n.5|D|passive|SW\n.1|S|passive|PGND\n"
+     "R9|R_2512|5m\n.1||passive|PGND\n.2||passive|GND\n"
+     "C1|C|10u\n.1||passive|+24V\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|PGND\n"
+     "C3|C|100n\n.1||passive|VB\n.2||passive|SW\nC4|C|10u\n.1||passive|+24V\n.2||passive|AGND\n"
+     "J1|CONN|M\n.1||passive|SW\nJ8|Conn|IN\n.1||passive|H\n.2||passive|L\n",
+     "converter SW;gate_driver U1;gate_driver U1;?sense_resistor R9;decoupling U1;"},
+    {"crystal whose clock another IC also uses",
+     "U1|QFP|MCU\n.1|VSS|power_in|GND\n.5|XIN|input|XA\n.6|XOUT|output|XB\n"
+     "U2|QFP|LOGIC\n.1|GND|power_in|GND\n.7|CLK0|input|XB\n"
+     "Y1|Crystal:Crystal_SMD_3225|16MHz\n.1|1|passive|XA\n.2|2|passive|XB\n"
+     "C1|C|12p\n.1||passive|XA\n.2||passive|GND\nC2|C|12p\n.1||passive|XB\n.2||passive|GND\n",
+     "crystal Y1;"},
+    {"crystal with its load capacitors on two grounds",
+     "U1|QFP|MCU\n.1|VSS|power_in|GND\n.2|VSSA|power_in|AGND\n.5|XIN|input|XA\n.6|XOUT|output|XB\n"
+     "Y1|Crystal:Crystal_SMD_3225|16MHz\n.1|1|passive|XA\n.2|2|passive|XB\n"
+     "C1|C|12p\n.1||passive|XA\n.2||passive|AGND\nC2|C|12p\n.1||passive|XB\n.2||passive|GND\n",
+     "crystal Y1;?isolation U1;"},
+    {"oscillator behind a series resistor",
+     "X1|Oscillator:Oscillator_SMD_4Pin|25MHz\n.2|GND|power_in|GND\n.3|OUT|output|OSC_A\n.4|VDD|power_in|+3V3\n"
+     "R1|R|22R\n.1||passive|OSC_A\n.2||passive|REFCLK\n"
+     "U1|BGA|FPGA\n.1|GND|power_in|GND\n.5|IO_1|bidirectional|REFCLK\n",
+     "crystal X1;clock REFCLK;"},
+    {"clock between two parts without a common ground",
+     "U1|QFP|CODEC\n.1|AGND|power_in|AGND\n.2|DGND|power_in|GND\n.5|BCLK|output|BCLK\n"
+     "J1|Conn|CONN\n.1|1|passive|BCLK\n.2|2|passive|EARTH\n",
+     "clock BCLK;"},
+    {"two outputs for one gate, one without a known supply",
+     "U1|SOIC-16|DRV0002\n.1|OUTA|output|GA\n.2|OUTB|output|GB\n.3|GND|power_in|GND\n.4|VDDA|power_in|+12V\n.5|VDDB|passive|\n"
+     ".6|INA|input|IA\n.7|INB|input|IA\n"
+     "R1|R|2R2\n.1||passive|GA\n.2||passive|G\nR2|R|4R7\n.1||passive|GB\n.2||passive|G\n"
+     "Q1|SO8|N\n.1|G|input|G\n.2|S|passive|GND\n.3|D|passive|LOAD\n"
+     "J1|Conn|X\n.1||passive|LOAD\n.2||passive|IA\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"pair whose two ends have no common ground",
+     "U1|QFP|MCU\n.1|GND|power_in|GND\n.5|USB_DP|bidirectional|USB_D+\n.6|USB_DM|bidirectional|USB_D-\n"
+     "R1|R|22R\n.1||passive|USB_D+\n.2||passive|BUS_D+\nR2|R|22R\n.1||passive|USB_D-\n.2||passive|BUS_D-\n"
+     "J1|Conn|USB\n.1|D+|bidirectional|BUS_D+\n.2|D-|bidirectional|BUS_D-\n.3|GND|power_in|EARTH\n.4|GND|power_in|EARTH\n",
+     "pair BUS_D+;"},
+    {"clock between two parts with two common grounds",
+     "U1|QFP|CODEC\n.1|AGND|power_in|AGND\n.2|DGND|power_in|GND\n.5|BCLK|output|BCLK\n"
+     "U2|QFP|MCU\n.1|VSS|power_in|GND\n.2|VSS|power_in|AGND\n.5|IO|input|BCLK\n",
+     "clock BCLK;"},
+    {"clock between two parts without a ground beside two grounds",
+     "U1|QFP|CODEC\n.5|BCLK|output|BCLK\n"
+     "U2|QFP|MCU\n.5|IO|input|BCLK\n"
+     "J1|Conn|P\n.1||passive|GND\n.2||passive|GND\n.3||passive|AGND\n.4||passive|AGND\n",
+     "clock BCLK;"},
+    {"crystal without load capacitors beside an IC with another ground",
+     "U1|QFP|MCU\n.1|VSS|power_in|GND\n.5|XIN|input|XA\n.6|XOUT|output|XB\n"
+     "U2|QFP|LOGIC\n.1|GND|power_in|EARTH\n.2|GND|power_in|EARTH\n.7|CLK0|input|XB\n"
+     "Y1|Crystal:Crystal_SMD_3225|16MHz\n.1|1|passive|XA\n.2|2|passive|XB\n",
+     "crystal Y1;"},
+    {"crystal with two load capacitors on one net and two grounds",
+     "U1|QFP|MCU\n.1|VSS|power_in|GND\n.5|XIN|input|XA\n.6|XOUT|output|XB\n"
+     "Y1|Crystal:Crystal_SMD_3225|16MHz\n.1|1|passive|XA\n.2|2|passive|XB\n"
+     "C1|C|12p\n.1||passive|XA\n.2||passive|GND\nC2|C|12p\n.1||passive|XB\n.2||passive|GND\nC3|C|2p\n.1||passive|XB\n.2||passive|EARTH\n"
+     "J1|Conn|P\n.1||passive|EARTH\n",
+     "crystal Y1;"},
+    {"gate driver with an amplifier output at the same gate",
+     "U1|SOIC-16|DRV0003\n.1|LO|output|GA\n.2|OUT|output|GB\n.3|GND|power_in|GND\n.4|VCC|power_in|+12V\n.5|LIN|input|IA\n.6|IN+|input|IP\n.7|IN-|input|IM\n"
+     "R1|R|2R2\n.1||passive|GA\n.2||passive|G\nR2|R|4R7\n.1||passive|GB\n.2||passive|G\n"
+     "Q1|SO8|N\n.1|G|input|G\n.2|S|passive|GND\n.3|D|passive|LOAD\n"
+     "J1|Conn|X\n.1||passive|LOAD\n.2||passive|IA\n.3||passive|IP\n.4||passive|IM\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"clock of an oscillator with one ground at an IC with two",
+     "X1|Oscillator:Oscillator_SMD_4Pin|25MHz\n.2|GND|power_in|GND\n.3|OUT|output|CLK25\n.4|VDD|power_in|+3V3\n"
+     "U1|QFP|MCU\n.1|VSS|power_in|GND\n.2|VSSA|power_in|AGND\n.5|IO|input|CLK25\n"
+     "J1|Conn|P\n.1||passive|AGND\n",
+     "crystal X1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -3817,7 +3925,81 @@ const RecogniseCase recognise_decoys[] = {
      "C6|C|10u\n.1||passive|+1V8\n.2||passive|GND\n"
      "R3|R|10k\n.1||passive|+1V8\n.2||passive|F1\n"
      "R4|R|10k\n.1||passive|F1\n.2||passive|GND\n",
-     "?converter U1;decoupling U1;"}
+     "?converter U1;decoupling U1;"},
+    {"an amplifier whose only capacitor goes to the ground of its input is only possible",
+     "U1|SOT-23-5|MCP6001\n.1|OUT|output|OUT\n.2|V-|power_in|AGND\n.3|+|input|GND\n"
+     ".4|-|input|OUT\n.5|V+|power_in|+5V\n"
+     "C2|C|100n\n.1||passive|+5V\n.2||passive|GND\n",
+     "?decoupling U1;"},
+    {"a supply with capacitors to two grounds of its IC is only possible",
+     "U1|SOIC-8|CHIP\n.1|VDD|power_in|+3V3\n.2|GND|power_in|GND\n.3|VSS|power_in|GNDD\n"
+     "C1|C|100n\n.1||passive|+3V3\n.2||passive|GND\nC2|C|100n\n.1||passive|+3V3\n.2||passive|GNDD\n",
+     "?decoupling U1;"},
+    {"a step-down converter with its input capacitor at another ground is only possible",
+     "U1|SOT-23|BUCK|s1|0|0|0\n.1|SW|output|SW\n.2|PGND|power_in|PGND\n.3|FB|input|FB\n.4|AGND|power_in|GND\n"
+     ".5|VIN|power_in|+12V\n.6|EN|input|+12V\n"
+     "L1|L|10u|s1|3000|0|0\n.1||passive|SW\n.2||passive|+3V3\n"
+     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|33k\n.1||passive|+3V3\n.2||passive|FB\n"
+     "C4|C|22u|s1|5000|0|0\n.1||passive|+3V3\n.2||passive|PGND\n"
+     "C1|C|10u\n.1||passive|+12V\n.2||passive|GND\n",
+     "?converter U1;decoupling U1;"},
+    {"a step-down converter with two equal ground pins on two nets is only possible",
+     "U1|SOT-23|BUCK\n.1|SW|output|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n.4|VSS|power_in|GNDD\n.5|VIN|power_in|+12V\n"
+     "L1|L|10u\n.1||passive|SW\n.2||passive|+3V3\n"
+     "R1|R|10k\n.1||passive|FB\n.2||passive|GND\nR2|R|33k\n.1||passive|+3V3\n.2||passive|FB\n"
+     "C4|C|22u\n.1||passive|+3V3\n.2||passive|GND\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\n",
+     "?converter U1;decoupling U1;"},
+    {"a charger whose output has no known pin is only possible",
+     "U1|WQFN-24|CHG0001\n.1|VBUS|power_in|VBUS\n.15|SYS|passive|VSYS\n.17|PGND|power_in|GND\n.19|SW|power_out|SW\n"
+     ".23|PMID|power_out|PM\n"
+     "L1|L|2u2\n.1||passive|SW\n.2||passive|VSYS\n"
+     "C1|C|1u\n.1||passive|VBUS\n.2||passive|GND\nC2|C|10u\n.1||passive|PM\n.2||passive|GND\nC3|C|22u\n.1||passive|VSYS\n.2||passive|GND\n",
+     "?converter U1;decoupling U1;decoupling U1;"},
+    {"a step-up converter with an unknown pin beside its output is only possible",
+     "U1|SOT-89|STEPUP\n.1|GND|power_in|GND\n.2|VOUT|power_out|+3V3\n.3|LX|passive|SW\n.4|XYZ|passive|VX\n"
+     "L1|L|47u\n.1||passive|SW\n.2||passive|VBAT\n"
+     "C1|C|10u\n.1||passive|VBAT\n.2||passive|GND\nC2|C|22u\n.1||passive|+3V3\n.2||passive|GND\nR1|R|10k\n.1||passive|VX\n.2||passive|VCTL\n",
+     "?converter U1;"},
+    {"an oscillator whose output goes to two ICs is only possible",
+     "X1|Oscillator:Oscillator_SMD_4Pin|25MHz\n.2|GND|power_in|GND\n.3|OUT|output|OSC\n.4|VDD|power_in|+3V3\n"
+     "U1|BGA|FPGA\n.1|GND|power_in|GND\n.5|IO_1|bidirectional|OSC\n"
+     "U2|QFN|PHY\n.1|GND|power_in|GND\n.9|IO_7|bidirectional|OSC\n",
+     "?crystal X1;"},
+    {"a crystal at the oscillator pins of two ICs is only possible",
+     "U1|QFP|MCU\n.1|VSS|power_in|GND\n.5|XIN|input|XA\n.6|XOUT|output|XB\n"
+     "U2|QFP|MCU\n.1|VSS|power_in|GND\n.5|XIN|input|XA\n.6|XOUT|output|XB\n"
+     "Y1|Crystal:Crystal_SMD_3225|16MHz\n.1|1|passive|XA\n.2|2|passive|XB\n",
+     "?crystal Y1;"},
+    {"a supply with an analog pin and no analog ground is only possible",
+     "U1|SOIC-8|CHIP\n.1|VDD|power_in|+3V3\n.2|AVDD|power_in|+3V3\n.3|GND|power_in|GND\n.4|DGND|power_in|GNDD\n"
+     "C1|C|100n\n.1||passive|+3V3\n.2||passive|GND\nC2|C|100n\n.1||passive|+3V3\n.2||passive|GNDD\n",
+     "?decoupling U1;"},
+    {"a supply with capacitors to nine grounds of its IC is only possible",
+     "U1|SOIC-16|CHIP\n.20|VDD|power_in|+3V3\n"
+     ".1|VSS1|power_in|GND1\n"
+     ".2|VSS2|power_in|GND2\n"
+     ".3|VSS3|power_in|GND3\n"
+     ".4|VSS4|power_in|GND4\n"
+     ".5|VSS5|power_in|GND5\n"
+     ".6|VSS6|power_in|GND6\n"
+     ".7|VSS7|power_in|GND7\n"
+     ".8|VSS8|power_in|GND8\n"
+     ".9|VSS9|power_in|GND9\n"
+     "C1|C|1u\n.1||passive|+3V3\n.2||passive|GND1\n"
+     "C2|C|1u\n.1||passive|+3V3\n.2||passive|GND2\n"
+     "C3|C|1u\n.1||passive|+3V3\n.2||passive|GND3\n"
+     "C4|C|1u\n.1||passive|+3V3\n.2||passive|GND4\n"
+     "C5|C|1u\n.1||passive|+3V3\n.2||passive|GND5\n"
+     "C6|C|1u\n.1||passive|+3V3\n.2||passive|GND6\n"
+     "C7|C|1u\n.1||passive|+3V3\n.2||passive|GND7\n"
+     "C8|C|1u\n.1||passive|+3V3\n.2||passive|GND8\n"
+     "C9|C|1u\n.1||passive|+3V3\n.2||passive|GND9\n",
+     "?decoupling U1;"},
+    {"an oscillator at two ICs with one oscillator pin is only possible",
+     "X1|Oscillator:Oscillator_SMD_4Pin|25MHz\n.2|GND|power_in|GND\n.3|OUT|output|OSC\n.4|VDD|power_in|+3V3\n"
+     "U1|QFP|MCU\n.1|GND|power_in|GND\n.5|XIN|input|OSC\n"
+     "U2|QFN|PHY\n.1|GND|power_in|GND\n.9|IO_7|bidirectional|OSC\n",
+     "?crystal X1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
@@ -3983,7 +4165,7 @@ const RecogniseObjects recognise_objects[] = {
      "S:CLKR"},
     {"input of the third channel and a logic supply", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:C1.1 S:U1.12 S:U1.40 S:C1.2 V:LXC"},
-    {"oscillator that can also use a pair", CP_OBL_CRITICAL_LAYERS,
+    {"oscillator behind a series resistor", CP_OBL_CRITICAL_LAYERS,
      "S:OSC_A"},
     {"clock through a series resistor", CP_OBL_CRITICAL_LAYERS,
      "S:CKA"},
@@ -4165,7 +4347,25 @@ const RecogniseObjects recognise_objects[] = {
     {"two separate diodes with other pairs in one part of a step-up converter", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:C3.1 S:D1.4 S:D1.3 S:U1.1 S:U1.2 S:C3.2 V:SW"},
     {"isolated gate driver with a floating side", CP_OBL_SWITCHING_LOOP_LENGTH,
-     "S:U1.6 S:R1.1 S:R1.2 S:Q1.4 S:Q1.1 S:U1.8"}
+     "S:U1.6 S:R1.1 S:R1.2 S:Q1.4 S:Q1.1 S:U1.8"},
+    {"amplifier with a nearer capacitor to another ground", CP_OBL_DECOUPLING_PIN_DISTANCE,
+     "S:C1.1 V:U1.5 R:AGND"},
+    {"amplifier with a nearer capacitor to another ground", CP_OBL_DECOUPLING_OWN_GROUND_VIA,
+     "S:C1.2 R:AGND"},
+    {"amplifier with a nearer capacitor to another ground", CP_OBL_DECOUPLING_THIN_CONNECTION,
+     "S:C1.1 S:C1.2"},
+    {"converter from analog to digital with one supply and two grounds", CP_OBL_DECOUPLING_PIN_DISTANCE,
+     "S:C2.1 V:U1.1 R:AGND"},
+    {"converter from analog to digital with one supply and two grounds", CP_OBL_DECOUPLING_PIN_DISTANCE,
+     "S:C1.1 V:U1.2 R:GND"},
+    {"step-down converter with a nearer capacitor to the analog ground", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:U1.5 S:U1.2 S:C2.2 V:SW"},
+    {"step-up converter with two grounds at its output", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:D1.1 S:D1.2 S:U1.1 S:U1.2 S:C2.2 V:SW"},
+    {"half bridge with a sense resistor between two grounds", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R9.1 S:R9.2 S:C1.2 V:SW"},
+    {"clock between two parts without a common ground", CP_OBL_RETURN_PLANE_CROSSINGS,
+     "S:BCLK"}
 };
 
 const unsigned recognise_objects_count =
