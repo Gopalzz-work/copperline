@@ -30,8 +30,15 @@ static void test_stop(size_t copied)
 static bool read_file(CpHandoff *h, const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
                       size_t *length)
 {
-    return (bool)(cp_project_read_bounded(root, path, h->text,
-                      (size_t)CP_MAX_TREE_FILE_BYTES, length) == CP_READ_OK
+    const CpReadStatus status = cp_project_read_bounded(root, path, h->text,
+        (size_t)CP_MAX_TREE_FILE_BYTES, length);
+    /* A review can have a larger board. */
+    if (status == CP_READ_LIMIT) {
+        return cp_handoff_refuse(h, CP_STATUS_INPUT, "limit_exceeded",
+            "A file of the review has more than 16 MiB, so a package cannot have it.",
+            "Use a review of a copy of the project without this file.");
+    }
+    return (bool)(status == CP_READ_OK
         || cp_handoff_refuse(h, CP_STATUS_INPUT, "file_changed",
             "A file of the review cannot be read again.", changed_again));
 }

@@ -13,7 +13,7 @@
     "engine/src/board_batch_input.c": {"line_percent": 98.0, "branch_percent": 88.0, "measured_line_percent": 99.54, "measured_branch_percent": 90.07},
     "engine/src/board_batch_library.c": {"line_percent": 93.0, "branch_percent": 85.0, "measured_line_percent": 94.86, "measured_branch_percent": 86.54},
     "engine/src/board_batch_report.c": {"line_percent": 97.0, "branch_percent": 88.0, "measured_line_percent": 99.15, "measured_branch_percent": 89.87},
-    "engine/src/board_batch_save.c": {"line_percent": 89.0, "branch_percent": 75.0, "measured_line_percent": 91.02, "measured_branch_percent": 76.60},
+    "engine/src/board_batch_save.c": {"line_percent": 89.0, "branch_percent": 75.0, "measured_line_percent": 91.02, "measured_branch_percent": 76.06},
     "engine/src/board_batch_stage.c": {"line_percent": 82.0, "branch_percent": 68.0, "measured_line_percent": 83.72, "measured_branch_percent": 69.77},
     "engine/src/board_batch_survey.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 98.99, "measured_branch_percent": 90.27},
     "engine/src/board_object_box.c": {"line_percent": 81.0, "branch_percent": 62.0, "measured_line_percent": 83.24, "measured_branch_percent": 64.06},

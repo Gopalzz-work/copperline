@@ -7,6 +7,7 @@ typedef struct {
     char dirs[CP_MAX_PROJECT_DIRS + 1][CP_SHEET_FILE_CAP];
     size_t count;
     unsigned long long bytes;
+    unsigned long long board_bytes;
     char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
 } Walk;
 
@@ -79,6 +80,17 @@ bool cp_project_file_is_local(const char *name)
                       || cp_text_is(base_of(name), "fp-info-cache")));
 }
 
+static bool is_board(const char *name)
+{
+    return ends_with(name, ".kicad_pcb");
+}
+
+size_t cp_project_file_limit(const char *name)
+{
+    return name != NULL && is_board(name) ? (size_t)CP_MAX_TREE_BOARD_BYTES
+                                          : (size_t)CP_MAX_TREE_FILE_BYTES;
+}
+
 bool cp_project_file_hash(const char *root, const char *path,
                           char out[CP_SHA256_CAP])
 {
@@ -87,11 +99,11 @@ bool cp_project_file_hash(const char *root, const char *path,
     CpPlatformFile file = {-1, NULL, false, {0}};
     CpSha256 hash;
     bool complete = false;
-    const size_t steps = (size_t)CP_MAX_TREE_FILE_BYTES / sizeof chunk + 2U;
     if (root == NULL || path == NULL || out == NULL
         || cp_platform_file_open(&file, root, path) != CP_FILE_OK) {
         return false;
     }
+    const size_t steps = cp_project_file_limit(path) / sizeof chunk + 2U;
     cp_sha256_init(&hash);
     for (size_t i = 0U; i < steps && !complete; ++i) {
         size_t got = 0U;
@@ -136,6 +148,18 @@ static bool add_directory(Walk *walk, const char *name, CpError *error)
     return true;
 }
 
+/* A board can be larger than the other files. */
+static bool add_size(Walk *walk, bool board, unsigned long long size)
+{
+    if (board) {
+        walk->board_bytes += size;
+        return (bool)(walk->board_bytes <= (unsigned long long)CP_MAX_TREE_BOARD_BYTES);
+    }
+    walk->bytes += size;
+    return (bool)(size <= (unsigned long long)CP_MAX_TREE_FILE_BYTES
+                  && walk->bytes <= (unsigned long long)CP_MAX_TREE_TOTAL_BYTES);
+}
+
 static bool add_file(Walk *walk, CpProjectFiles *files, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *name, const char *path, CpError *error)
 {
@@ -150,10 +174,8 @@ static bool add_file(Walk *walk, CpProjectFiles *files, const char *root, // NOL
         return refuse(error, "unreadable_project",
                       "A file of the project cannot be read.");
     }
-    walk->bytes += size;
     if (files->count >= (size_t)CP_MAX_TREE_FILES
-        || size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
-        || walk->bytes > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES
+        || !add_size(walk, is_board(name), size)
         || !cp_copy(files->names[files->count], sizeof files->names[0],
                     name)) {
         return refuse(error, "limit_exceeded",
@@ -164,7 +186,7 @@ static bool add_file(Walk *walk, CpProjectFiles *files, const char *root, // NOL
                       "A file of the project cannot be read.");
     }
     files->board_present = (bool)(files->board_present
-                                  || ends_with(name, ".kicad_pcb"));
+                                  || is_board(name));
     files->count++;
     return true;
 }
@@ -296,6 +318,7 @@ bool cp_project_files_read(const char *directory, CpProjectFiles *files,
     cp_zero_bytes(files, sizeof *files);
     walk.count = 1U;
     walk.bytes = 0ULL;
+    walk.board_bytes = 0ULL;
     walk.dirs[0][0] = '\0';
     for (size_t i = 0U; i < walk.count; ++i) {
         if (!read_directory(&walk, files, directory, walk.dirs[i], error)) {

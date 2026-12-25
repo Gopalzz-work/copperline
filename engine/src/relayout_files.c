@@ -1,5 +1,6 @@
 #include "library_guard.h"
 #include "relayout.h"
+#include "roundtrip.h"
 #include "text.h"
 
 /* The copy of the project. All files are written to a private directory next to
@@ -120,16 +121,19 @@ static bool add_folder(CpRelayout *run, const char *path, const char *name, // N
 static bool add_file(CpRelayout *run, const char *path, const char *full, // NOLINT(bugprone-easily-swappable-parameters)
                      size_t folder)
 {
+    /* This is in the longest call paths. The engine has one thread. */
+    static CpError limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     CpRelayoutTree *t = &run->tree;
     unsigned long long size = 0U;
     if (!cp_platform_file_size(full, &size)) {
         return cp_move_refuse(&run->error, "unreadable_project", path,
                               "A file of the project cannot be read.");
     }
-    if (t->file_count >= (size_t)CP_MAX_TREE_FILES
-        || size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
-        || t->bytes + size > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
+    if (t->file_count >= (size_t)CP_MAX_TREE_FILES) {
         return tree_limit(run, path);
+    }
+    if (!cp_project_copy_permits(path, size, t->bytes + size, &limit)) {
+        return cp_move_refuse(&run->error, "limit_exceeded", path, limit.message);
     }
     CpRelayoutFile *f = &t->files[t->file_count];
     f->folder = folder;

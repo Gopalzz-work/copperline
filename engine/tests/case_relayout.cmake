@@ -147,6 +147,17 @@ refused("no sheet option" usage "${base}/source" --output "${base}/none")
 refused("two outputs" usage ${good} --output "${base}/none")
 refused("unknown option" usage ${good} --paper A3)
 refused("no lock value" usage ${good} --lock)
+# A board above the limit of a file. The message has the limit, the file and its size.
+string(REPEAT "                                                               \n" 262145 space)
+file(WRITE "${base}/source/large.kicad_pcb" "${space}")
+unset(space)
+file(SIZE "${base}/source/large.kicad_pcb" size)
+relayout("large board" 2 ${good})
+cp_assert_absent("${base}/none" "large board: output")
+cp_json_assert_eq("${out}" "limit_exceeded" "large board: reason" error reason)
+cp_json_assert_match("${out}" "'large.kicad_pcb' has ${size} bytes.*16777216 bytes .16 MiB. for each file"
+  "large board: message" error message)
+file(REMOVE "${base}/source/large.kicad_pcb")
 file(MAKE_DIRECTORY "${base}/none.copperline-stage")
 relayout("stage exists" 2 ${good})
 cp_expect_error("${result}" "${out}" 2 invalid_input staging_exists

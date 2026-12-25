@@ -42,6 +42,8 @@ bool cp_project_file_is_local(const char *name);
 /* True for the lock file of an open KiCad editor, for example
  * "~board.kicad_sch.lck". */
 bool cp_project_file_is_lock(const char *name);
+/* The most bytes of a file with this name. A board can be larger than the others. */
+size_t cp_project_file_limit(const char *name);
 /* The SHA-256 of one regular file below the root. */
 bool cp_project_file_hash(const char *root, const char *path,
                           char out[CP_SHA256_CAP]);

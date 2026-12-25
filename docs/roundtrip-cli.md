@@ -119,7 +119,7 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Project tree regular files | 256 |
 | Project tree subdirectories | 16 (excluding the project root; 17 are refused) |
 | Project tree directory depth | 8 levels |
-| One copied file | 16 MiB |
+| One copied file | 16 MiB, also for a board |
 | Total project tree bytes | 64 MiB (includes the rendered `copperline-toolchain.json`, including replacement) |
 | Path of a file that is read back from the copy | 1023 bytes, with the staging suffix `.copperline-stage` (17 bytes) in the directory name. A longer path is refused with `limit_exceeded` before the copy starts. This applies to the project file and each sheet. |
 | Name of the destination directory | 110 bytes for the last component of `--copy`: a name has at most 127 bytes, and the staging suffix `.copperline-stage` uses 17. A name of 111 to 127 bytes is refused with `limit_exceeded` before the copy starts, also if the complete path is short. |
