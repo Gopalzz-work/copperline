@@ -816,6 +816,21 @@ static void test_plane_not_known(void)
     }
 }
 
+/* Without an edge, nobody knows which layer is a plane layer, so "no plane" is no result. */
+static void test_plane_without_edge(void)
+{
+    mt_again_without_edge();
+    circuit();
+    CHECK(mt_open(), "open a board without an edge and without a plane");
+    const uint32_t edge = mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, WITH_GROUND, 1 * MM,
+                                        -1);
+    const uint32_t gaps = mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, WITH_GROUND, -1, 0);
+    CHECK(mt_judge(edge)->state == CP_OBL_NOT_CHECKED && !mt_judge(edge)->measured.absent,
+          "the distance is not known");
+    CHECK(mt_judge(gaps)->state == CP_OBL_NOT_CHECKED && !mt_judge(gaps)->measured.has_value,
+          "the gaps are not known");
+}
+
 /* On In1.Cu, the ground net has only copper far from the crystal, so its plane is on In2.Cu. */
 static void test_plane_on_other_layer(void)
 {
@@ -1420,6 +1435,7 @@ void test_measure_oscillator(void)
     test_plane_edge();
     test_plane_edge_vias();
     test_plane_not_known();
+    test_plane_without_edge();
     test_plane_on_other_layer();
     test_bottom();
     test_lead_crystal();

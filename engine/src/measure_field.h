@@ -28,7 +28,8 @@ typedef enum {
     CP_MEASURE_SECTION_NO_PLANE = 1, /* The board has no other plane layer. */
     CP_MEASURE_SECTION_EDGE = 2,     /* The plane has an opening beneath or near the trace. */
     CP_MEASURE_SECTION_BETWEEN = 3,  /* Other copper is between the trace and its plane. */
-    CP_MEASURE_SECTION_MODEL = 4     /* The calculator refuses it. */
+    CP_MEASURE_SECTION_MODEL = 4,    /* The calculator refuses it. */
+    CP_MEASURE_SECTION_APART = 5     /* No via connects the two planes near the trace. */
 } CpMeasureSectionState;
 
 /* One cross-section. The sections of a track follow each other. own is the middle of the trace.

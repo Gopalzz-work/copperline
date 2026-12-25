@@ -225,19 +225,20 @@ static void test_two_layers(uint32_t item)
 
 /* ---- Copper beside the trace ------------------------------------------------------------- */
 
-/* Ground copper on the top, 0.2 mm from the trace, with or without vias to the plane. */
+/* Ground copper on the top, 0.2 mm from the trace, with or without vias to the plane. The vias are not
+ * more than 0.6 mm from each point of its edge: three heights of the trace. */
 static void ground_board(bool vias)
 {
     const CpBoardBox gap = {{9 * MM, 19625 * UM}, {51 * MM, 20375 * UM}};
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_plane("GND", "F.Cu", most, &gap, 1U);
-    for (int32_t x = 10; vias && x <= 50; x += 2) {
+    for (int32_t x = 10; vias && x <= 50; ++x) {
         char name[8];
         (void)snprintf(name, sizeof name, "T%d", (int)x);
-        mt_via(name, (CpBoardPoint){x * MM, 19 * MM}, "GND");
+        mt_via(name, (CpBoardPoint){x * MM, 19350 * UM}, "GND");
         (void)snprintf(name, sizeof name, "B%d", (int)x);
-        mt_via(name, (CpBoardPoint){x * MM, 21 * MM}, "GND");
+        mt_via(name, (CpBoardPoint){x * MM, 20650 * UM}, "GND");
     }
 }
 
@@ -308,17 +309,18 @@ static void test_ground_without_via(uint32_t item)
     }
 }
 
-/* Ground copper has the potential of the plane only with a via 3 mm or less away. */
+/* Ground copper has the potential of the plane only with a via not farther from its edge than three
+ * heights of the trace, 0.6 mm. The vias are 0.57 mm and 0.69 mm away in the worst place. */
 static void test_far_vias(uint32_t item)
 {
-    static const int32_t away[] = {2500, 4500};
+    static const int32_t away[] = {650, 850};
     for (int i = 0; i < 2; ++i) {
         const CpBoardBox gap = {{9 * MM, 19625 * UM}, {51 * MM, 20375 * UM}};
         mt_again();
         straight(350 * UM);
         mt_plane("GND", "In1.Cu", most, NULL, 0U);
         mt_plane("GND", "F.Cu", most, &gap, 1U);
-        for (int x = 6; x <= 54; x += 2) {
+        for (int x = 9; x <= 51; ++x) {
             char name[8];
             (void)snprintf(name, sizeof name, "T%d", x);
             mt_via(name, at_um(x * 1000, 20000 - away[i]), "GND");
@@ -417,15 +419,99 @@ static void test_short_copper(uint32_t item)
     expect_near(item, alone, alone, __LINE__);
 }
 
+/* The trace has tracks of 1.2 mm, so a cross-section each 0.4 mm. Copper beside three of them is
+ * longer than 1 mm, and copper beside two of them is shorter. */
+static void test_length_of_copper(uint32_t item)
+{
+    static const int32_t lengths[2] = {1150, 750};
+    const double alone = ohm_of(outer(350 * UM, 0, 0));
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        ends();
+        for (int32_t k = 0; k < 32; ++k) {
+            mt_track("F.Cu", at_um(10800 + 1200 * k, 20000), at_um(12000 + 1200 * k, 20000),
+                     350 * UM, "SIG");
+        }
+        mt_plane("GND", "In1.Cu", most, NULL, 0U);
+        mt_add("(gr_poly (pts (xy 30.05 20.375) (xy %.3f 20.375) (xy %.3f 21) (xy 30.05 21))"
+               " (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\") (net \"OTHER\")"
+               " (uuid short))\n", 30.05 + (double)lengths[i] / 1e3,
+               30.05 + (double)lengths[i] / 1e3);
+        CHECK(mt_open(), "open a trace with short copper beside it");
+        const double low = (double)(mt_answer(item)->value.low - mt_answer(item)->value.error)
+            / (double)OHM;
+        CHECK((low < alone - 2.5) == (i == 0), "only copper of more than 1 mm has an effect");
+    }
+}
+
+/* Copper in the corner between a trace and its branch: 0.73 mm beside the trace and 0.48 mm beside
+ * the branch, together more than 1 mm. On the other side of the trace, it has no effect. */
+static void test_copper_in_corner(uint32_t item)
+{
+    static const double tops[2] = {20.225, 19.3};
+    const double alone = ohm_of(outer(350 * UM, 0, 0));
+    for (int i = 0; i < 2; ++i) {
+        const double top = tops[i];
+        mt_again();
+        straight(350 * UM);
+        mt_track("F.Cu", at_um(30240, 20000), at_um(30240, 25000), 350 * UM, "SIG");
+        mt_plane("GND", "In1.Cu", most, NULL, 0U);
+        mt_add("(gr_poly (pts (xy 29.3 %.3f) (xy 30.03 %.3f) (xy 30.03 %.3f) (xy 29.3 %.3f))"
+               " (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\") (net \"OTHER\")"
+               " (uuid corner))\n", top, top, top + 0.475, top + 0.475);
+        CHECK(mt_open(), "open a trace with copper in its corner");
+        const double low = (double)(mt_answer(item)->value.low - mt_answer(item)->value.error)
+            / (double)OHM;
+        CHECK((low < alone - 2.5) == (i == 0), "the copper goes around the corner");
+    }
+}
+
 /* ---- Inner traces -------------------------------------------------------------------------- */
+
+/* Vias from the top to the bottom that connect all ground planes, at this distance from the trace. */
+static void join_planes(int32_t away)
+{
+    for (int32_t x = 10; x <= 50; ++x) {
+        char name[8];
+        (void)snprintf(name, sizeof name, "J%d", (int)x);
+        mt_via(name, at_um(x * 1000, 20000 - away), "GND");
+    }
+}
 
 static void inner_board(const CpBoardBox *hole)
 {
+    join_planes(2000);
     ends();
     mt_via("V1", at_um(10800, 20000), "SIG");
     mt_via("V2", at_um(49200, 20000), "SIG");
     mt_track("In1.Cu", at_um(10800, 20000), at_um(49200, 20000), 150 * UM, "SIG");
     mt_plane("GND", "In2.Cu", most, hole, hole != NULL ? 1U : 0U);
+}
+
+/* The two sides of the trace have two materials, so the calculation is only valid if vias connect the
+ * planes at three times their distance or less: 3 x 1.2825 mm = 3.8475 mm. The vias are at 3.73 mm
+ * and 3.93 mm in the worst place. */
+static void test_planes_apart(uint32_t item)
+{
+    static const int32_t away[3] = {3700, 3900, 0};
+    const CpBoardBox pads[2] = {{{8 * MM, 19 * MM}, {11300 * UM, 21 * MM}},
+                                {{48700 * UM, 19 * MM}, {52 * MM, 21 * MM}}};
+    for (int i = 0; i < 3; ++i) {
+        mt_again();
+        ends();
+        mt_via("V1", at_um(10800, 20000), "SIG");
+        mt_via("V2", at_um(49200, 20000), "SIG");
+        mt_track("In1.Cu", at_um(10800, 20000), at_um(49200, 20000), 150 * UM, "SIG");
+        mt_plane("GND", "In2.Cu", most, NULL, 0U);
+        mt_plane("GND", "F.Cu", most, pads, 2U);
+        if (away[i] > 0) {
+            join_planes(away[i]);
+        }
+        CHECK(mt_open(), "open an inner trace between two planes");
+        CHECK(mt_judge_only(item)->measured.has_value == (bool)(i == 0), "only with near vias");
+        CHECK(i == 0 || (mt_judge_only(item)->state == CP_OBL_NOT_CHECKED
+                         && mt_note_has(item, "no via connects them near the trace")), "the reason");
+    }
 }
 
 /* The trace on In1.Cu is between the planes on F.Cu and In2.Cu. */
@@ -1288,6 +1374,35 @@ static void test_wide_part(uint32_t item)
           "the note");
 }
 
+/* The pair has a gap of 0.15 mm, then of 11 mm and then of 12 mm. The calculator refuses the two
+ * large gaps, one after the other, and the first part has its value. */
+static void test_two_large_gaps(uint32_t item)
+{
+    static const int32_t halves[4] = {175, 5600, 6100, 175};
+    static const int32_t starts[4] = {12000, 32000, 48000, 68000};
+    const double tight = ohm_of(outer(200 * UM, 150 * UM, 0));
+    mt_again();
+    mt_two_pads("U1", "PHY", at_um(10000, 20000), 270, "D-", "D+");
+    mt_two_pads("J1", "USB", at_um(90000, 20000), 270, "D-", "D+");
+    for (int side = 0; side < 2; ++side) {
+        const char *net = side == 0 ? "D-" : "D+";
+        const int32_t sign = side == 0 ? -1 : 1;
+        CpBoardPoint last = at_um(10000, 20000 + sign * 800);
+        for (int i = 0; i < 4; ++i) {
+            const CpBoardPoint from = at_um(starts[i], 20000 + sign * halves[i]);
+            const CpBoardPoint to = at_um(starts[i] + 15000, 20000 + sign * halves[i]);
+            mt_track("F.Cu", last, from, 200 * UM, net);
+            mt_track("F.Cu", from, to, 200 * UM, net);
+            last = to;
+        }
+        mt_track("F.Cu", last, at_um(90000, 20000 + sign * 800), 200 * UM, net);
+    }
+    mt_plane("GND", "In1.Cu", most, NULL, 0U);
+    CHECK(mt_open(), "open a pair with two large gaps");
+    expect_near(item, tight, tight, __LINE__);
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "two parts have no value");
+}
+
 /* A pair with resistors and capacitors in series. Its nets have no names of a pair. The first two
  * sections are straight from pad to pad, with the pitch of the pads. */
 static void three_sections(void)
@@ -1353,6 +1468,37 @@ static void test_partners(void)
         for (uint32_t k = 0U; k < traces.count; ++k) {
             CHECK(has_partner(&traces.list[k]), "the net beside it");
         }
+    }
+}
+
+/* Seven sections in series. Only the nets at the two ends have a part together, and the obligation
+ * names the middle ones first. So the search for the partners needs more than one round. */
+static void test_partners_in_middle(void)
+{
+    enum { SECTIONS = 7 };
+    static const char *const objects =
+        "S1:=A3 S2:=B3 S1:=A2 S2:=B2 S1:=A1 S2:=B1 S1:=A0 S2:=B0 S1:=A4 S2:=B4 S1:=A5 S2:=B5"
+        " S1:=A6 S2:=B6";
+    CpMeasureTraces traces;
+    mt_again();
+    mt_two_pads("U1", "PHY", at_um(5000, 20000), 270, "A0", "B0");
+    for (int i = 0; i + 1 < (int)SECTIONS; ++i) {
+        for (int side = 0; side < 2; ++side) {
+            char names[3][8];
+            (void)snprintf(names[0], sizeof names[0], "%c%d", side == 0 ? 'R' : 'C', i);
+            (void)snprintf(names[1], sizeof names[1], "%c%d", side == 0 ? 'A' : 'B', i);
+            (void)snprintf(names[2], sizeof names[2], "%c%d", side == 0 ? 'A' : 'B', i + 1);
+            mt_two_pads(names[0], "22", at_um(15000 + 10000 * i, side == 0 ? 19200 : 20800), 0,
+                        names[1], names[2]);
+        }
+    }
+    CHECK(mt_open(), "open a pair with seven sections");
+    const uint32_t item = mt_obligation(CP_OBL_PAIR_GAP, objects, -1, MM);
+    CHECK(cp_measure_traces(mt_work(item), &traces) && traces.count == 14U, "the traces");
+    for (uint32_t i = 0U; i < traces.count; ++i) {
+        const uint32_t other = traces.list[i ^ 1U].net; /* The text has them beside each other. */
+        CHECK(traces.list[i].pair[0] == other || traces.list[i].pair[1] == other,
+              "the net beside it");
     }
 }
 
@@ -1566,6 +1712,9 @@ static void test_single(void)
     test_closing_side(item);
     test_mask(item);
     test_short_copper(item);
+    test_length_of_copper(item);
+    test_copper_in_corner(item);
+    test_planes_apart(item);
     test_inner(item);
     test_broken_plane(item);
     test_inside(item);
@@ -1599,8 +1748,10 @@ static void test_differential(void)
     test_pair_arcs(item);
     test_bends(item);
     test_wide_part(item);
+    test_two_large_gaps(item);
     test_three_sections();
     test_partners();
+    test_partners_in_middle();
 }
 
 void test_measure_impedance(void)

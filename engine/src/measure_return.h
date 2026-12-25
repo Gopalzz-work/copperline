@@ -94,6 +94,9 @@ bool cp_measure_walls_near(CpMeasure *m, const CpMeasureTraces *traces, uint32_t
 uint32_t cp_measure_own_end(const CpMeasure *m, uint32_t net, uint32_t layer, CpBoardPoint at);
 /* Find the first copper of other nets on this layer for each ray of the field. */
 bool cp_measure_rays(CpMeasure *m, const CpMeasureTraces *traces, const CpMeasureLevel *level);
+/* Set the number of each section to 1 if a via near it connects the planes of one net on these two
+ * layers above and beneath it. Set all numbers to 0 before. */
+bool cp_measure_planes_joined(CpMeasure *m, const uint32_t planes[2], double *joined);
 /* Make the cross-sections of all traces, or of the parallel parts of the pairs. */
 bool cp_measure_sections(CpMeasure *m, const CpMeasureTraces *traces, bool pair);
 /* Find the sections that follow each other over the joints of the tracks. */

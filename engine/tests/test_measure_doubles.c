@@ -125,6 +125,21 @@ static void test_length_of_doubles(void)
     }
 }
 
+/* A second track of CK_P is 0.08 mm beside the first one, so its middle line is on the copper of the
+ * first one, and it hides nothing. The gaps are 0.2 mm and 0.12 mm. */
+static void test_track_on_edge(void)
+{
+    for (int i = 0; i < 2; ++i) {
+        mt_board();
+        two_lines();
+        mt_track("F.Cu", at_um(20000, 40080), at_um(50000, 40080), 200 * UM, "CK_P");
+        CHECK(mt_open(), "open a line with a second track at its edge");
+        const uint32_t item = mt_obligation(CP_OBL_PAIR_GAP, turns[i], 100 * UM, 250 * UM);
+        mt_expect(item, CP_OBL_PASS, 120 * UM, 0);
+        CHECK(mt_judge(item)->measured.high == 200 * UM, "the first track is also beside CK_N");
+    }
+}
+
 /* ---- Arcs --------------------------------------------------------------------------------------- */
 
 static void arc(double radius, double degrees, const char *net)
@@ -158,6 +173,35 @@ static void test_flat_arcs(void)
         const double length = (arcs[i / 2].radius + 0.4) * arcs[i / 2].degrees * acos(-1.0) / 180.0;
         CHECK(i / 2 == 1 || fabs((double)mt_judge(item)->measured.low - length * 1e6) <= 100.0,
               "radius x angle");
+    }
+}
+
+static void part_of_circle(double radius, const double degrees[2], const char *net, const char *name)
+{
+    const double first = degrees[0] * acos(-1.0) / 180.0;
+    const double last = degrees[1] * acos(-1.0) / 180.0;
+    const double middle = (first + last) / 2.0;
+    mt_add("(arc (start %.6f %.6f) (mid %.6f %.6f) (end %.6f %.6f) (width 0.1) (layer \"F.Cu\")"
+           " (net \"%s\") (uuid %s))\n", 50.0 + radius * cos(first), 40.0 + radius * sin(first),
+           50.0 + radius * cos(middle), 40.0 + radius * sin(middle), 50.0 + radius * cos(last),
+           40.0 + radius * sin(last), net, name);
+}
+
+/* A short arc of CK_N hides the middle part of the long one, so the two long arcs are beside each
+ * other in two parts. Their coupled length counts one time. A second arc of CK_P is alone. */
+static void test_arcs_in_two_parts(void)
+{
+    for (int i = 0; i < 2; ++i) {
+        mt_board();
+        part_of_circle(5.0, (const double[2]){0.0, 90.0}, "CK_P", "long1");
+        part_of_circle(6.0, (const double[2]){0.0, 90.0}, "CK_N", "long2");
+        part_of_circle(5.5, (const double[2]){40.0, 50.0}, "CK_N", "short");
+        part_of_circle(5.0, (const double[2]){120.0, 210.0}, "CK_P", "alone");
+        CHECK(mt_open(), "open two arcs with a third one between them");
+        const uint32_t item = mt_obligation(CP_OBL_PAIR_UNCOUPLED_LENGTH, turns[i], -1, 100 * UM);
+        /* KiCad has 5.3233 mm: pi/2 (5 + 5) of CK_P without pi/2 x 6 and pi/18 x 5.5 of CK_N. */
+        const double expected = acos(-1.0) * (5.0 - 3.0 - 5.5 / 18.0) * MM;
+        mt_expect(item, CP_OBL_FAIL, llround(expected), 10);
     }
 }
 
@@ -242,6 +286,23 @@ static void test_two_widths(void)
     CHECK(values[0][0] == values[1][0] && values[0][1] == values[1][1], "each order is equal");
 }
 
+/* ---- Width ---------------------------------------------------------------------------------------- */
+
+/* One track is too wide. It gets the width of the longest good track, and the largest width is then
+ * that of the other good track. */
+static void test_predicted_width(void)
+{
+    mt_board();
+    mt_track("F.Cu", at_um(20000, 40000), at_um(50000, 40000), 200 * UM, "CK_P");
+    mt_track("F.Cu", at_um(50000, 40000), at_um(60000, 40000), 250 * UM, "CK_P");
+    mt_track("F.Cu", at_um(20000, 41000), at_um(50000, 41000), 200 * UM, "CK_N");
+    mt_track("F.Cu", at_um(50000, 41000), at_um(60000, 41000), 500 * UM, "CK_N");
+    CHECK(mt_open(), "open a pair with a track that is too wide");
+    const uint32_t item = mt_obligation(CP_OBL_PAIR_WIDTH, turns[0], 180 * UM, 300 * UM);
+    CHECK(mt_judge(item)->state == CP_OBL_FAIL, "a track is too wide");
+    CHECK(mt_predicted(item) == 250 * UM, "the largest width after the edit");
+}
+
 /* ---- Copper that is not known ------------------------------------------------------------------------ */
 
 static void unfilled(int32_t top)
@@ -295,6 +356,13 @@ static void test_unfilled_beside_pair(void)
         CHECK(mt_open(), "open a pair beside a zone without a fill");
         const uint32_t item = mt_obligation(CP_OBL_PAIR_SPACING, turns[i % 2], 250 * UM, -1);
         mt_expect(item, CP_OBL_PASS, 300 * UM, 0);
+        /* Without this trace, the zone can be the nearest copper. */
+        mt_board();
+        two_lines();
+        unfilled(37000);
+        CHECK(mt_open(), "open a pair with only the zone");
+        const uint32_t alone = mt_obligation(CP_OBL_PAIR_SPACING, turns[i % 2], 250 * UM, -1);
+        CHECK(mt_judge(alone)->state == CP_OBL_NOT_CHECKED, "the zone can be too near");
     }
 }
 
@@ -331,7 +399,10 @@ void test_measure_doubles(void)
     test_wide_double();
     test_random_doubles();
     test_length_of_doubles();
+    test_track_on_edge();
     test_flat_arcs();
+    test_arcs_in_two_parts();
+    test_predicted_width();
     test_pair_names();
     test_undecided_note();
     test_two_widths();

@@ -299,6 +299,10 @@ static const char *reason_of(CpMeasureSectionState state)
     case CP_MEASURE_SECTION_MODEL:
         reason = "the cross-section is outside the range of the calculator.";
         break;
+    case CP_MEASURE_SECTION_APART:
+        reason = "the two planes have different materials between them, and no via connects them "
+                 "near the trace.";
+        break;
     case CP_MEASURE_SECTION_GOOD:
     default:
         break;

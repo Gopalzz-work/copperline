@@ -314,6 +314,50 @@ static bool find_far(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer
     return true;
 }
 
+/* All insulation between the two layers has one permittivity. */
+static bool is_uniform(const CpMeasureStack *stack, uint32_t one, uint32_t two)
+{
+    const uint32_t first = one < two ? one : two;
+    const uint32_t last = one < two ? two : one;
+    double least = HUGE_VAL;
+    double most = 0.0;
+    for (uint32_t i = 0U; i < stack->sheet_count; ++i) {
+        if (stack->sheets[i].above >= first && stack->sheets[i].above < last) {
+            least = fmin(least, stack->sheets[i].permittivity);
+            most = fmax(most, stack->sheets[i].permittivity);
+        }
+    }
+    return (bool)(most - least < 1e-6);
+}
+
+/* With two materials, the calculation is only valid if both planes have the same potential. Else a
+ * wave between the planes takes a part of the signal, and the impedance can differ by 20 % or more.
+ * So a section between two planes without a common via near it has no value. */
+static bool check_planes(CpMeasure *m, uint32_t layer)
+{
+    CpMeasureField *field = &m->field;
+    for (uint32_t other = 0U; other < m->index->copper_count; ++other) {
+        uint32_t lower = CP_BOARD_NONE;
+        for (uint32_t i = 0U; i < field->count; ++i) {
+            lower = is_wanted(&field->sections[i], layer) && field->sections[i].far == other
+                ? field->sections[i].lower : lower;
+        }
+        if (lower == CP_BOARD_NONE || is_uniform(&m->stack, lower, other)) {
+            continue;
+        }
+        fill(field, field->sides[0], 0.0);
+        if (!cp_measure_planes_joined(m, (const uint32_t[2]){lower, other}, field->sides[0])) {
+            return false;
+        }
+        for (uint32_t i = 0U; i < field->count; ++i) {
+            CpMeasureSection *section = &field->sections[i];
+            section->state = is_wanted(section, layer) && section->far == other
+                    && !(field->sides[0][i] > 0.0) ? CP_MEASURE_SECTION_APART : section->state;
+        }
+    }
+    return true;
+}
+
 /* ---- Beside the trace --------------------------------------------------------------------- */
 
 static bool find_beside(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
@@ -407,7 +451,8 @@ bool cp_measure_levels(CpMeasure *m, const CpMeasureTraces *traces,
         const uint32_t plane = lowest_bit(reference->near[i]);
         if ((layers & (1U << i)) != 0U
             && (!find_lower(m, traces, i, plane) || !find_between(m, traces, i, plane)
-                || !find_far(m, traces, i, reference) || !find_beside(m, traces, i, plane))) {
+                || !find_far(m, traces, i, reference) || !check_planes(m, i)
+                || !find_beside(m, traces, i, plane))) {
             return false;
         }
     }

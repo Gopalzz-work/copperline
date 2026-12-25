@@ -4,6 +4,12 @@
 
 /* The copper near the traces of an obligation, and the first copper along a line. */
 
+/* Ground copper beside the trace has the potential of the plane if a via is not farther from its edge
+ * than this number of heights of the trace, and two planes have the same potential if a via is not
+ * farther from the trace than this number of their distances. For farther vias, the range of the
+ * calculator is not proven. */
+static const double VIA_HEIGHTS = 3.0;
+
 enum {
     MASK_WORD = 64,
     SAME = 10,
@@ -286,6 +292,7 @@ typedef struct {
     uint32_t link_count;
     uint32_t layer;
     uint32_t plane;
+    double reach; /* The largest distance of a via that gives the copper the ground potential. */
 } Fill;
 
 /* The piece of copper at a point, or 0. */
@@ -313,7 +320,7 @@ static bool has_via(const Fill *fill, CpBoardPoint at, int32_t plane)
     for (uint32_t i = 0U; plane != 0 && piece != 0 && !found && i < fill->link_count; ++i) {
         const CpGeomLink *link = &fill->links[i];
         found = (bool)((link->layers & layers) == layers
-                       && cp_measure_span(link->at, at) <= (double)VIA_REACH
+                       && cp_measure_span(link->at, at) <= fill->reach
                        && piece_at(fill->mesh, link->at) == piece
                        && piece_at(fill->plane_mesh, link->at) == plane);
     }
@@ -384,6 +391,51 @@ static bool hit_net(CpMeasure *m, const CpMeasureTraces *traces, uint32_t net, F
     return true;
 }
 
+/* A via of the net that is on both planes beneath and above this point, not farther than reach. */
+static bool joins_planes(const Fill *fill, CpBoardPoint at)
+{
+    const uint32_t layers = (1U << fill->layer) | (1U << fill->plane);
+    const int32_t pieces[2] = {piece_at(fill->mesh, at), piece_at(fill->plane_mesh, at)};
+    bool found = false;
+    for (uint32_t i = 0U; pieces[0] != 0 && pieces[1] != 0 && !found && i < fill->link_count; ++i) {
+        const CpGeomLink *link = &fill->links[i];
+        found = (bool)((link->layers & layers) == layers
+                       && cp_measure_span(link->at, at) <= fill->reach
+                       && piece_at(fill->mesh, link->at) == pieces[0]
+                       && piece_at(fill->plane_mesh, link->at) == pieces[1]);
+    }
+    return found;
+}
+
+bool cp_measure_planes_joined(CpMeasure *m, const uint32_t planes[2], double *joined)
+{
+    CpMeasureNetList nets;
+    if (!cp_measure_plane_nets(m, (CpBoardLayer)planes[0], &nets)) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < nets.count; ++i) {
+        const uint32_t net = nets.nets[i];
+        Fill fill = {.layer = planes[0], .plane = planes[1], .links = m->field.links};
+        fill.reach = VIA_HEIGHTS * (double)cp_measure_stack_between(&m->stack, planes[0], planes[1]);
+        if (!has_plane(m, net, &fill)) {
+            continue;
+        }
+        /* A via that is not in the list only makes the answer incomplete. */
+        (void)cp_geom_board_links(m->index, net, m->field.links, (uint32_t)CP_MEASURE_FIELD_LINKS,
+                                  &fill.link_count);
+        fill.link_count = fill.link_count < (uint32_t)CP_MEASURE_FIELD_LINKS
+            ? fill.link_count : (uint32_t)CP_MEASURE_FIELD_LINKS;
+        fill.mesh = cp_measure_mesh(m, net, (CpBoardLayer)planes[0]);
+        fill.plane_mesh = cp_measure_mesh(m, net, (CpBoardLayer)planes[1]);
+        for (uint32_t k = 0U;
+             fill.mesh != NULL && fill.plane_mesh != NULL && k < m->field.count; ++k) {
+            joined[k] = !(joined[k] > 0.0) && joins_planes(&fill, m->field.sections[k].at)
+                ? 1.0 : joined[k];
+        }
+    }
+    return true;
+}
+
 bool cp_measure_rays(CpMeasure *m, const CpMeasureTraces *traces, const CpMeasureLevel *level)
 {
     CpMeasureNetList nets;
@@ -393,8 +445,11 @@ bool cp_measure_rays(CpMeasure *m, const CpMeasureTraces *traces, const CpMeasur
     for (uint32_t i = 0U; i < m->field.ray_count; ++i) {
         hit_walls(m, traces, &m->field.rays[i], level->layer);
     }
+    const double height = level->plane == CP_BOARD_NONE
+        ? 0.0 : (double)cp_measure_stack_between(&m->stack, level->layer, level->plane);
     for (uint32_t i = 0U; i < nets.count; ++i) {
-        Fill fill = {.layer = level->layer, .plane = level->plane};
+        Fill fill = {.layer = level->layer, .plane = level->plane,
+                     .reach = fmin((double)VIA_REACH, VIA_HEIGHTS * height)};
         if (!hit_net(m, traces, nets.nets[i], &fill)) {
             return false;
         }
