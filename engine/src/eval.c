@@ -2,6 +2,7 @@
 #include "library_guard.h"
 #include "preview_files.h"
 #include "review_sign.h"
+#include "roundtrip.h"
 #include "text.h"
 
 bool cp_eval_refuse(CpEval *e, CpStatus status, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
@@ -103,7 +104,12 @@ bool cp_eval_open(CpEval *e, CpEvalRevisionId id, const char *input)
     if (!cp_project_locate(x, input, &e->error)
         || !cp_check_temporary(x->root_dir, &e->error)
         || !cp_project_load_profile(x, &e->error)
-        || !cp_project_files_read(x->root_dir, &revision->files, &e->error)) {
+        || !cp_project_files_read(x->root_dir, &revision->files, &e->error)
+        /* A merge can read each file of these revisions. The copy examines the
+         * current one, and a board edit can apply to a larger board. */
+        || (id != CP_REV_CURRENT
+            && !cp_project_files_copy_permits(x->root_dir, &revision->files,
+                                              &e->error))) {
         return false;
     }
     revision->recorded = x->toolchain.recorded;
@@ -131,17 +137,11 @@ bool cp_eval_read(CpEval *e, CpEvalRevisionId id, const char *name, char *text,
     char path[CP_PATH_CAP];
     char digest[CP_SHA256_CAP];
     CpSha256 hash;
-    const CpReadStatus status = at < revision->files.count
-            && cp_path_join(path, revision->directory, name)
-        ? cp_project_read_bounded(revision->directory, path, text,
-                                  (size_t)CP_MAX_TREE_FILE_BYTES, length)
-        : CP_READ_UNREADABLE;
-    if (status == CP_READ_LIMIT) {
-        return cp_eval_refuse(e, CP_STATUS_INPUT, "limit_exceeded",
-            "A changed file has more than 16 MiB, so this command cannot combine it.",
-            "Use the current board in the baseline and in the proposal.");
-    }
-    if (status != CP_READ_OK) {
+    if (at >= revision->files.count
+        || !cp_path_join(path, revision->directory, name)
+        || cp_project_read_bounded(revision->directory, path, text,
+                                   (size_t)CP_MAX_TREE_FILE_BYTES, length)
+            != CP_READ_OK) {
         return cp_eval_refuse(e, CP_STATUS_INPUT, "unreadable_file",
             "A file of the project cannot be read.",
             "Examine the permissions of the files, and run the command again.");
@@ -232,7 +232,9 @@ static bool make_preview(CpEval *e)
             "The preview is in the libraries of KiCad.",
             "Name another directory with --preview.");
     }
-    if (!cp_preview_create(&place, e->preview, &e->error)) {
+    /* A refused command keeps the earlier preview. */
+    if (!cp_roundtrip_permits(current->directory, &e->error)
+        || !cp_preview_create(&place, e->preview, &e->error)) {
         return false;
     }
     e->preview_made = true;

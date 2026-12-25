@@ -89,33 +89,4 @@ string(JSON recover GET "${out}" transaction digest)
 run("the undo" tx amp --checkpoint 0002 --recover "${recover}")
 file(SHA256 "${root}/${board}" now)
 cp_assert_eq("${now}" "${before}" "the board after the undo")
-# The commands that copy a project keep the limit of 16 MiB for a board, and change nothing.
-if(lines EQUAL 270000)
-  foreach(command IN ITEMS "roundtrip;amp;--copy;copy"
-      "eval;amp;--edit-sheet;amp.kicad_sch;--edit-ref;R1;--edit-value;99k")
-    execute_process(COMMAND ${environment} "${CLI}" ${command} WORKING_DIRECTORY "${root}"
-      OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
-    cp_assert_eq("${result}" "2" "${command}: ${out}${err}")
-    cp_json_assert_eq("${out}" "limit_exceeded" "${command}: ${out}" error reason)
-    file(SHA256 "${root}/${board}" now)
-    cp_assert_eq("${now}" "${before}" "the board after ${command}")
-    if(EXISTS "${root}/copy")
-      cp_fail("${command} wrote a copy")
-    endif()
-  endforeach()
-  # A proposal whose board changed from a small one. The merge cannot read the large one.
-  foreach(copy IN ITEMS now old)
-    file(MAKE_DIRECTORY "${root}/${copy}/amp")
-    file(COPY_FILE "${root}/amp/amp.kicad_pro" "${root}/${copy}/amp/amp.kicad_pro")
-    file(COPY_FILE "${root}/amp/amp.kicad_sch" "${root}/${copy}/amp/amp.kicad_sch")
-    file(COPY_FILE "${FIXTURES}/boards/kicad-10/current/all-objects.kicad_pcb"
-      "${root}/${copy}/amp/amp.kicad_pcb")
-  endforeach()
-  execute_process(COMMAND ${environment} "${CLI}" eval now/amp --baseline old/amp
-      --proposed amp --scope all WORKING_DIRECTORY "${root}"
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
-  cp_assert_eq("${result}" "2" "a proposal with a large board: ${out}${err}")
-  cp_json_assert_eq("${out}" "limit_exceeded" "a proposal with a large board" error reason)
-  cp_json_assert_match("${out}" "16 MiB" "the limit" error message)
-endif()
 message(STATUS "PASS installed_board_batch_large: ${size} bytes")

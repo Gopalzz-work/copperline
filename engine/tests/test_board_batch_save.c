@@ -7,6 +7,7 @@
 #include "../src/platform/platform.h"
 #include "../src/preview_files.h"
 #include "../src/project_tx.h"
+#include "../src/roundtrip.h"
 #include "../src/text.h"
 
 #define ID "0a0b0c0d-0000-4000-8000-0000000000"
@@ -446,6 +447,26 @@ static void test_other_limits(void)
         put_sparse(names[i], (long)CP_MAX_TREE_FILE_BYTES);
     }
     check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "too many other bytes");
+}
+
+/* A command that copies the project names its limit, the file and the size. */
+static void test_copy_limits(void)
+{
+    const unsigned long long one = (unsigned long long)CP_MAX_TREE_FILE_BYTES;
+    const unsigned long long all = (unsigned long long)CP_MAX_TREE_TOTAL_BYTES;
+    cp_error_clear(&error);
+    check(cp_project_copy_permits("a.kicad_pcb", one, all, &error)
+              && error.status == CP_STATUS_OK, "a copy of the limits");
+    check(!cp_project_copy_permits("a.kicad_pcb", one + 1ULL, one + 1ULL, &error)
+              && strcmp(error.reason, "limit_exceeded") == 0
+              && strstr(error.message, "'a.kicad_pcb' has 16777217 bytes") != NULL
+              && strstr(error.message, "16 MiB") != NULL
+              && strstr(error.message, "64 MiB") == NULL, "one file above the limit");
+    check(!cp_project_copy_permits("b.txt", 7ULL, all + 1ULL, &error)
+              && strcmp(error.reason, "limit_exceeded") == 0
+              && strstr(error.message, "'b.txt' with 7 bytes") != NULL
+              && strstr(error.message, "64 MiB") != NULL
+              && strstr(error.message, "16 MiB") == NULL, "all files above the limit");
 }
 
 /* The state and the report of a preview. */
@@ -924,6 +945,7 @@ int main(int argc, char **argv)
         if (sizes) {
             test_size();
             test_other_limits();
+            test_copy_limits();
         } else if (limits) {
             test_size_limits();
         } else {

@@ -92,6 +92,12 @@ copperline_part(batch
   CASE installed_board_batch_large
     SCRIPT engine/tests/case_board_batch_large.cmake
     TIMEOUT 120
+  CASE installed_board_batch_copy_limit
+    SCRIPT engine/tests/case_board_batch_copy_limit.cmake
+    TIMEOUT 120
+  CASE installed_board_batch_review
+    SCRIPT engine/tests/case_board_batch_review.cmake
+    TIMEOUT 60
   CASE installed_board_batch_save
     SCRIPT engine/tests/case_board_batch_save.cmake
     DEFINES "BATCH_EXE=$<TARGET_FILE:copperline-board-batch>"

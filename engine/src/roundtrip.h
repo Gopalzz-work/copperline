@@ -7,6 +7,7 @@
 #include "cp_limits.h"
 #include "inspect.h"
 #include "library_convert.h"
+#include "project_files.h"
 #include "status.h"
 
 /* Each sheet, each converted symbol library, and the recorded profile. */
@@ -119,6 +120,17 @@ typedef struct {
 
 void cp_roundtrip_result_init(CpRoundtripResult *result);
 const char *cp_roundtrip_mode_name(CpRoundtripMode mode);
+/* The limits of a command that copies a project: 16 MiB for each file, also for a
+ * board, and 64 MiB for all files. total has the bytes of this file and of the files
+ * before it. False with an error that names the limit, the file and its size. */
+bool cp_project_copy_permits(const char *name, unsigned long long size,
+                             unsigned long long total, CpError *error);
+/* The same limit of one file for each file in the list. */
+bool cp_project_files_copy_permits(const char *directory,
+                                   const CpProjectFiles *files, CpError *error);
+/* Examine the files of a canonical project directory with the limits of the copy. A
+ * command that replaces an earlier preview calls this before it removes that one. */
+bool cp_roundtrip_permits(const char *directory, CpError *error);
 bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
                       CpRoundtripResult *result);
 

@@ -5,7 +5,7 @@
 - Added batches of board edits to the engine: move, rotate, flip, lock, delete, replace a footprint, change texts, layers, nets, widths and points, create tracks, vias, zones and graphics, and set board limits. A batch has a preview, changes all objects or none, and can be undone to the exact bytes. [Issue #62](https://github.com/Gopalzz-work/copperline/issues/62).
 - Added the save of a batch to the project: a preview that `copperline eval --apply` applies in one transaction, with a report, a digest, an undo, and the difference to a board that somebody else changed after the preview.
 - Added the command `copperline eval <board.kicad_pcb>` with the edits as JSON, and the tools `edit_board` and `compare_board` for agents. They make a preview or name what changed since it. Only a person applies a preview.
-- A project can have boards of up to 128 MiB together. The limit was 16 MiB for each file. The other files of a project keep their limits. The commands that copy a project, for example an upgrade, keep the limit of 16 MiB for a board and name it.
+- A project can have boards of up to 128 MiB together. The limit was 16 MiB for each file. The other files of a project keep their limits. The commands that copy a project, for example an upgrade, keep the limits of 16 MiB for each file, also for a board, and 64 MiB for all files. The error names the limit, the file and its size. A refused sheet edit, proposal or upgrade keeps the earlier preview.
 - Added the fuzz mode `batch`.
 - Added the steps of a test with the window of the KiCad board editor, and its result on Linux.
 
