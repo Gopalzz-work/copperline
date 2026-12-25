@@ -70,6 +70,7 @@
 #include "../src/library_convert.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
+#include "../src/net_members.h"
 #include "../src/netlist_read.h"
 #include "../src/part_binding.h"
 #include "../src/part_import.h"
@@ -862,6 +863,8 @@ static void fuzz_rules_json(size_t len, unsigned *sink)
     CpError other = {0};
     const bool known = cp_erc_settings(fuzz_input, len, &fuzz_snapshot,
                                        &fuzz_erc, &other);
+    cp_project_read(&fuzz_drawings.check.states.objects.project, fuzz_input,
+                    len, &fuzz_erc.pull);
     *sink ^= (unsigned)known ^ (unsigned)fuzz_snapshot.setting_count;
 }
 
@@ -1114,9 +1117,10 @@ static bool start_drawings(void)
 /* The names of the nets, along the wires and along the buses. */
 static unsigned follow_names(const CpRvMap *map)
 {
-    static const CpRvKind lines[] = {CP_RV_WIRE, CP_RV_BUS};
+    static const CpRvLines lines[] = {CP_RV_WIRES, CP_RV_BUSES,
+                                      CP_RV_ALL_LINES};
     unsigned found = 0U;
-    for (size_t i = 0U; i < 2U; ++i) {
+    for (size_t i = 0U; i < 3U; ++i) {
         const size_t count = cp_rv_follow(map, lines[i]);
         for (size_t k = 0U; k < count; ++k) {
             const CpRvDriver driver = cp_rv_driver(k);
@@ -1126,6 +1130,74 @@ static unsigned follow_names(const CpRvMap *map)
         }
     }
     return found;
+}
+
+/* Findings of KiCad at the first objects of the sheet, one rule after another. */
+static bool add_net_findings(CpSnapshot *s, const CpRvMap *map)
+{
+    const size_t rules = cp_rule_inputs_count();
+    CpSnapSheet *sheet = cp_snap_add_sheet(s);
+    if (sheet == NULL) {
+        return false;
+    }
+    sheet->path = cp_snap_store(s, "/r");
+    sheet->file = cp_snap_store(s, "f");
+    for (size_t i = 0U; i < 4U * rules && i < map->item_count; ++i) {
+        CpSnapFinding *finding = cp_snap_add_finding(s);
+        CpSnapItem *item = cp_snap_add_item(s);
+        if (finding == NULL || item == NULL) {
+            return false;
+        }
+        finding->rule = cp_snap_store(s, cp_rule_inputs_at(i % rules)->rule);
+        finding->sheet = sheet->path;
+        finding->text = cp_snap_store(s, i % 2U == 0U ? "Pin with " : "Net");
+        item->uuid = cp_snap_store(s, cp_rv_word(map, map->items[i].uuid));
+        item->text = cp_snap_store(s, "Symbol U1 Pin 1 [A]");
+        item->x = map->items[i].x;
+        item->y = map->items[i].y;
+    }
+    return true;
+}
+
+/* The reader of the names accepts more sheets than that of the drawings. */
+static unsigned follow_members(CpDrawings *r, size_t len)
+{
+    CpSnapshot *s = &r->check.sides[0].snapshot;
+    CpNetMembers *members = &r->check.members;
+    CpFindingStates *states = &r->check.states;
+    if (cp_rv_names_read(&r->map, fuzz_input, len) != CP_KLIB_OK
+        || !add_net_findings(s, &r->map)) {
+        return 0U;
+    }
+    const CpNetSheet sheet = {s, &r->map, NULL, &r->check.places, 0U};
+    cp_members_start(members, s);
+    cp_findings_start(states, s);
+    cp_project_read(&states->objects.project, fuzz_input, len,
+                    &r->check.erc_work.pull);
+    cp_project_table(&states->objects.project, CP_TABLE_SYMBOLS, fuzz_input, len,
+                     &r->check.sides[0].files);
+    cp_findings_text(states, "f", fuzz_input, len, false);
+    cp_net_read_places(&sheet);
+    cp_members_sheet(members, &sheet, "f", false);
+    cp_findings_read(states, &sheet, "f", false);
+    cp_members_join(members, s);
+    cp_findings_join(states, s);
+    cp_members_sheet(members, &sheet, "f", true);
+    cp_findings_text(states, "f", fuzz_input, len, true);
+    cp_findings_read(states, &sheet, "f", true);
+    cp_findings_finish(states, s);
+    cp_members_finish(members, s);
+    cp_findings_explain(s, r->check.text, sizeof r->check.text);
+    size_t used = 0U;
+    for (size_t i = 0U; i < s->finding_count; ++i) {
+        const CpSnapRange items = s->findings[i].items;
+        if (items.start != used || items.count == 0U
+            || items.count > (size_t)CP_MEMBERS_LISTED + 1U) {
+            abort();
+        }
+        used += items.count;
+    }
+    return used == s->item_count ? (unsigned)used : 0U;
 }
 
 static void fuzz_drawings_sheet(size_t len, unsigned *sink)
@@ -1153,7 +1225,8 @@ static void fuzz_drawings_sheet(size_t len, unsigned *sink)
             *sink ^= (unsigned)(unsigned char)zone[0];
         }
     }
-    *sink ^= (unsigned)status ^ (unsigned)r->finding_count;
+    *sink ^= (unsigned)status ^ (unsigned)r->finding_count
+        ^ follow_members(r, len);
 }
 
 static void fuzz_drawings_facts(size_t len, unsigned *sink)

@@ -810,36 +810,39 @@ static void test_names_definition(void)
                  != CP_KLIB_OK
                  && cp_rv_names_read(&names.map, text, sizeof text - 1U)
                      == CP_KLIB_OK
-                 && cp_rv_follow(&names.map, CP_RV_WIRE) == 1U), "names",
+                 && cp_rv_follow(&names.map, CP_RV_WIRES) == 1U), "names",
           "long number");
 }
 
-/* The number of a pin is too long for the reader of a library. The names can be
- * read without the pins of the symbol, but not if one of them names a net. */
+/* The number of a pin can be too long for the reader of a library. A definition
+ * that KiCad cannot read is an error here too, also that of a power symbol. */
 static void test_names_refused(void)
 {
     static const struct {
         const char *pin;
         const char *power;
         bool good;
-    } cases[] = {{PIN("power_in", "EXPOSED_THERMAL_PAD"), "", true},
-        {PIN("power_in", "EXPOSED_THERMAL_PAD"), "(power global)", false},
+        size_t names;
+    } cases[] = {{PIN("power_in", "EXPOSED_THERMAL_PAD"), "", true, 1U},
+        {PIN("power_in", "EXPOSED_THERMAL_PAD"), "(power global)", true, 2U},
         {PIN("passive", "EXPOSED_THERMAL_PAD") HIDDEN("hide", "2", ""), "",
-         true},
-        {HIDDEN("V", "EXPOSED_THERMAL_PAD", "(hide yes)"), "", false},
-        {PIN("passive", "EXPOSED_THERMAL_PAD") HIDDEN("V", "2", " hide"), "",
-         false},
-        {"(pin passive line (at 0 0 0) (length 1) (hide yes) (name \"A\")"
-         " (number \"EXPOSED_THERMAL_PAD\"))", "", true}};
+         true, 1U},
+        {HIDDEN("V", "EXPOSED_THERMAL_PAD", "(hide yes)"), "", true, 2U},
+        {PIN("passive", "EXPOSED_THERMAL_PAD") HIDDEN("V", "2", "(hide no)"),
+         "", true, 1U},
+        {PIN("other_type", "1"), "(power global)", false, 0U},
+        {"(pin power_in line (at A B 0))", "", false, 0U},
+        {"(pin)", "(power global)", false, 0U}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const int length = snprintf(sheet, sizeof sheet, "(kicad_sch"
             " (lib_symbols (symbol \"U\" %s (symbol \"U_1_1\" %s)))"
+            " (symbol (lib_id \"U\") (at 0 0 0))"
             " (label \"A\" (at 0 0 0) (uuid \"L0\")))", cases[i].power,
             cases[i].pin);
         const CpKlibStatus status = cp_rv_names_read(&names.map, sheet,
                                                      (size_t)length);
         check((bool)((status == CP_KLIB_OK) == cases[i].good
-                     && names.map.name_count == (cases[i].good ? 1U : 0U)),
+                     && names.map.name_count == cases[i].names),
               "refused", cases[i].pin);
     }
 }

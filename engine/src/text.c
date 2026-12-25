@@ -655,6 +655,14 @@ void cp_hash_fnv1a_text(uint64_t *hash, const char *text)
     cp_hash_fnv1a_update(hash, (const unsigned char *)text, len);
 }
 
+void cp_hash_add(uint64_t *sum, uint64_t hash)
+{
+    uint64_t value = hash + 0x9E3779B97F4A7C15ULL;
+    value = (value ^ (value >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    value = (value ^ (value >> 27U)) * 0x94D049BB133111EBULL;
+    *sum += value ^ (value >> 31U);
+}
+
 bool cp_hash_format(char out[32], uint64_t hash)
 {
     static const char hex[] = "0123456789abcdef";

@@ -154,7 +154,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c check_files.c check_verdict.c check_report.c check_cli.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c net_members.c finding_state.c net_graph.c net_bus.c label_pairs.c object_inputs.c project_inputs.c rule_inputs.c symbol_inputs.c net_sheet.c net_state.c symbol_pins.c check_files.c check_verdict.c check_report.c check_cli.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
@@ -335,7 +335,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c check_files.c check_verdict.c check_report.c check_cli.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c net_members.c finding_state.c net_graph.c net_bus.c label_pairs.c object_inputs.c project_inputs.c rule_inputs.c symbol_inputs.c net_sheet.c net_state.c symbol_pins.c check_files.c check_verdict.c check_report.c check_cli.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
@@ -409,7 +409,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic_check \
   unit_sim_result unit_system_sim unit_system_omc unit_system_report \
   installed_system_simulation \
-  unit_snapshot_compare unit_sheet_rules \
+  unit_snapshot_compare unit_sheet_rules unit_net_members unit_net_property unit_rule_inputs \
   unit_expectation \
   unit_kicad_readers \
   unit_pcb installed_constraints \
@@ -424,7 +424,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_simulate_real \
   unit_vary_math unit_vary_study installed_simulate_variation \
   installed_variation_real \
-  unit_eval installed_eval \
+  unit_eval installed_eval installed_eval_merge installed_eval_parts installed_eval_apply \
   unit_preview \
   unit_project_tx unit_tx_faults installed_tx \
   unit_sheet_merge \
@@ -432,7 +432,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_decision unit_decision_faults \
   unit_review installed_review \
   unit_authority unit_authority_faults \
-  installed_eval_real_kicad installed_findings_real_kicad \
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad \
   installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad \
   installed_schematic_real_drawings unit_drawings installed_drawings \
@@ -481,7 +481,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c check_files.c check_verdict.c check_report.c check_cli.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c net_members.c finding_state.c net_graph.c net_bus.c label_pairs.c object_inputs.c project_inputs.c rule_inputs.c symbol_inputs.c net_sheet.c net_state.c symbol_pins.c check_files.c check_verdict.c check_report.c check_cli.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
