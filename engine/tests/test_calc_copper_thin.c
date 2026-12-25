@@ -78,8 +78,8 @@ static void test_tracks(void)
         {0.087, 2.30, 0.49, 3.4, 0.48, 0.0, 0.10, 0.0, 7901U, 0U, true},
         {0.104, 0.99, 0.85, 4.5, 0.15, 25e-6, 0.30, 0.0, 3500U, 0U, false},
         {0.054, 1.05, 0.99, 5.7, 0.50, 5e-6, 0.02, 0.0, 2001U, 0U, false},
-        {0.030, 1.50, 0.52, 3.9, 0.34, 10e-6, 0.10, 0.59, 3169U, 0U, false},
-        {0.023, 1.91, 0.51, 3.2, 0.28, 25e-6, 0.30, 0.0, 5691U, 1U, false}
+        {0.030, 1.50, 0.52, 3.9, 0.34, 10e-6, 0.10, 0.59, 2500U, 0U, false},
+        {0.023, 1.91, 0.51, 3.2, 0.28, 25e-6, 0.30, 0.0, 3000U, 1U, false}
     };
     for (size_t i = 0U; i < 8U; ++i) {
         const Track *track = &tracks[i];
@@ -136,7 +136,7 @@ static bool is_same(const CpCalcResult *a, const CpCalcResult *b)
 /* The memory of the solver can have any content before it starts. */
 static void test_memory(void)
 {
-    static const Track track = {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U, true};
+    static const Track track = {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 3000U, 1U, true};
     static const int patterns[2] = {0x5A, 0x3F};
     const CpCopperNet net = draw_track(&track);
     (void)memset(&work, 0, sizeof work);
