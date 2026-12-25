@@ -143,7 +143,7 @@ Copperline uses only the profile that you give. A limit without a value is NOT C
 
 The JLCPCB profile is for boards with 2, 4 and 6 to 32 layers, and with 1 oz or 2 oz of outer copper. The page has no values for 3 and 5 layers. Copperline does not check boards with one layer, or the 2-layer boards with thicker copper. The page has no tolerance for holes without plating, so `npth_hole_tolerance` is NOT CHECKED for a board that has them.
 
-The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71) has no recorded decision of the maintainer about this choice.
+The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile. The maintainer decided in December 2026 that they stay advice.
 
 A limit can have these members:
 
