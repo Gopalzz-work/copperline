@@ -1210,6 +1210,20 @@ static bool record_settings(const char *directory)
     return (bool)(fclose(out) == 0 && good);
 }
 
+/* Move the private directory of Copperline to that of the stub. The board is in
+ * <private>/<state>/<run>. */
+static bool move_private(const char *directory, const char *board) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char run[CP_PATH_CAP];
+    char state[CP_PATH_CAP];
+    char stage[CP_PATH_CAP];
+    char moved[CP_PATH_CAP];
+    return (bool)(cp_path_dirname(run, board) && cp_path_dirname(state, run)
+                  && cp_path_dirname(stage, state)
+                  && cp_path_join(moved, directory, "moved")
+                  && rename(stage, moved) == 0);
+}
+
 /* pcb drc OPTIONS -o FILE BOARD OPTIONS, with a report that KiCad wrote before. */
 static bool run_board_command(const char *directory, int argc, char **argv,
                               int *status)
@@ -1223,6 +1237,10 @@ static bool run_board_command(const char *directory, int argc, char **argv,
         int at = 3;
         while (at + 2 < argc && !cp_text_is(argv[at], "-o")) {
             at++;
+        }
+        if (at + 2 < argc && marker_present(directory, "stub-drc-move")) {
+            *status = move_private(directory, argv[at + 2]) ? 4 : 2;
+            return true;
         }
         *status = at + 2 < argc
             && answer_path(directory, argv[at + 1], "board.json", answer)

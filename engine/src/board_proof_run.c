@@ -789,8 +789,7 @@ static void name_error(CpProofRun *r, const CpProofRequest *request)
         (void)internal_error(r);
     }
     if (r->stays && !cp_text_is(r->error.reason, "cleanup_failed")) {
-        (void)cp_append(r->error.recovery, sizeof r->error.recovery,
-            " Also remove the directory copperline-check-* in the directory for temporary files.");
+        cp_error_add_directory(&r->error, r->kicad.path);
     }
     name_file(r, r->side == 0U ? request->board : request->baseline);
     name_format(r);

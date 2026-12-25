@@ -320,6 +320,14 @@ static bool use_stage(const Route *route, const Stage *stage)
                                   &route->report->copper, route->error));
 }
 
+static bool fail_stage(const Route *route, const Stage *stage)
+{
+    cp_error_cleanup(route->error, "io_error",
+        "The directory copperline-route.stage cannot be removed.", stage->path,
+        " The board is unchanged.");
+    return false;
+}
+
 static bool open_stage(const Route *route, Stage *stage)
 {
     char parent[CP_PATH_CAP];
@@ -334,6 +342,9 @@ static bool open_stage(const Route *route, Stage *stage)
     if (made == CP_DIR_EXISTS) {
         return fail_io(route, "staging_exists",
             "The directory copperline-route.stage already exists. Remove it after checking ownership.");
+    }
+    if (made == CP_DIR_UNCERTAIN) {
+        return fail_stage(route, stage);
     }
     if (made != CP_DIR_OK) {
         return fail_io(route, "write_failed",
@@ -361,9 +372,12 @@ static bool route_in_stage(const Route *route)
                                                &stage.root, &stage.owned);
     bool root_closed = cp_platform_dir_close(&stage.root);
     bool parent_closed = cp_platform_dir_close(&stage.parent);
-    if (!removed || !root_closed || !parent_closed) {
+    if (!removed) {
+        return fail_stage(route, &stage);
+    }
+    if (!root_closed || !parent_closed) {
         return fail_io(route, "cleanup_failed",
-            "The directory copperline-route.stage cannot be removed. Inspect it and remove it.");
+            "A directory of the router cannot be closed.");
     }
     return routed;
 }

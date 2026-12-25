@@ -637,8 +637,13 @@ static void prove_both(const CpUpgradeBoardJob *job, CpUpgradeBoard *board)
     const bool source = (bool)(job->source_tool != NULL
         && prove(job->source_board, job->source_tool, &runs[0],
                  &libraries[0], board));
+    /* The error of the second proof replaces that of the first one. */
+    const bool stays = (bool)(job->source_tool != NULL && runs[0].stays);
     const bool target = prove(job->target_board, job->target_tool, &runs[1],
                               &libraries[1], board);
+    if (stays && !target) {
+        cp_error_add_directory(&board->error, runs[0].kicad.path);
+    }
     cp_upgrade_board_compare(source ? &runs[0] : NULL,
                              target ? &runs[1] : NULL, libraries, board);
     /* The check uses this space next, and it expects no value of a proof. */

@@ -156,7 +156,8 @@ static bool create_stage(Destination *dest, CpError *error)
     if (made == CP_DIR_UNCERTAIN) {
         name_in_message(message, "The staging directory", dest,
             "was created, but its identity is not known. Inspect it and remove it.");
-        return fail_io(error, "cleanup_failed", message);
+        cp_error_cleanup(error, "io_error", message, dest->stage_path, "");
+        return false;
     }
     if (made != CP_DIR_OK) {
         return fail_io(error, "write_failed", "The staging directory cannot be created.");
@@ -354,7 +355,8 @@ bool cp_board_copy_write_batch(const CpBoardCopyRequest *request,
         name_in_message(message, written ? "The copy is complete, but its staging directory"
                                          : "The copy failed, and its staging directory",
             &dest, "cannot be removed. Inspect it and remove it.");
-        return fail_io(error, "cleanup_failed", message);
+        cp_error_cleanup(error, "io_error", message, dest.stage_path, "");
+        return false;
     }
     return written ? cp_copy(out_path, CP_PATH_CAP, dest.dest) : false;
 }
