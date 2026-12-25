@@ -17,6 +17,7 @@ void cp_snap_reset(CpSnapshot *s)
     s->drawing_count = 0U;
     s->has_findings = false;
     s->all_fields = false;
+    s->digest = 0U;
     s->text[0] = '\0';
     s->text_used = 1U;
     s->overflow = false;

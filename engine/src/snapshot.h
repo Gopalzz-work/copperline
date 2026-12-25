@@ -90,9 +90,9 @@ typedef struct {
 } CpSnapItem;
 
 /* One finding of the electrical rules check. sheet is an instance path. state is
- * a hash of the connections that the rule can use, or a word that says why they
- * are not sure. It is empty for a rule that names each faulty object, and for an
- * expectation of an earlier version. */
+ * a hash of the inputs that the rule reads, or a word that says why they are not
+ * sure, with the digest of all files. It is empty for an expectation of an earlier
+ * version. */
 typedef struct {
     CpSnapText state;
     CpSnapText rule;
@@ -136,6 +136,8 @@ typedef struct {
     size_t drawing_count;
     bool has_findings;
     bool all_fields;
+    /* The digest of the files and the libraries of this side, or empty. */
+    CpSnapText digest;
     char text[CP_SNAP_TEXT_BYTES];
     size_t text_used;
     bool overflow;

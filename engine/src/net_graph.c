@@ -1,11 +1,13 @@
 #include "net_graph.h"
 #include "index_sort.h"
+#include "net_bus.h"
 #include "text.h"
 
 void cp_graph_start(CpNetGraph *graph, const CpSnapshot *snapshot)
 {
     graph->lost = false;
     graph->locals = false;
+    graph->aliases = false;
     graph->name_count = 0U;
     graph->node_count = snapshot->net_count;
     for (size_t i = 0U; i < graph->node_count; ++i) {
@@ -59,8 +61,8 @@ uint32_t cp_graph_node(const CpNetGraph *graph, const CpNetSheet *x,
 
 /* Names with one hash are one net. An equal hash of two names only makes the net
  * larger. */
-static void add_name(CpNetGraph *graph, uint64_t hash, uint32_t node, // NOLINT(bugprone-easily-swappable-parameters)
-                     bool local)
+void cp_graph_add_name(CpNetGraph *graph, uint64_t hash, uint32_t node, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpGraphReach reach)
 {
     if (graph->name_count >= (size_t)CP_GRAPH_MAX_NAMES) {
         graph->lost = true;
@@ -68,7 +70,7 @@ static void add_name(CpNetGraph *graph, uint64_t hash, uint32_t node, // NOLINT(
     }
     graph->names[graph->name_count].hash = hash;
     graph->names[graph->name_count].node = node;
-    graph->names[graph->name_count].local = local ? 1U : 0U;
+    graph->names[graph->name_count].reach = (uint32_t)reach;
     graph->name_count++;
 }
 
@@ -78,8 +80,8 @@ static int order_name(const void *context, size_t left, size_t right) // NOLINT(
     const uint64_t a = graph->names[left].hash;
     const uint64_t b = graph->names[right].hash;
     if (a == b) {
-        return cp_net_by_number((int64_t)graph->names[left].local,
-                                (int64_t)graph->names[right].local);
+        return cp_net_by_number((int64_t)graph->names[left].reach,
+                                (int64_t)graph->names[right].reach);
     }
     return a < b ? -1 : 1;
 }
@@ -95,7 +97,8 @@ void cp_graph_finish(CpNetGraph *graph)
         const CpGraphName *last = &graph->names[graph->name_order[i > 0U
             ? i - 1U : 0U]];
         if (i == 0U || own->hash != last->hash) {
-            global = (bool)(own->local == 0U);
+            global = (bool)(own->reach == (uint32_t)CP_GRAPH_GLOBAL
+                || (own->reach == (uint32_t)CP_GRAPH_ALIAS && graph->aliases));
         } else if (global) {
             cp_graph_join(graph, last->node, own->node);
         }
@@ -118,7 +121,7 @@ static uint64_t hash_port(const CpNetSheet *x, const CpRvItem *item)
     return hash;
 }
 
-static uint64_t hash_global(const char *name)
+uint64_t cp_graph_global(const char *name)
 {
     uint64_t hash = CP_HASH_START;
     cp_hash_fnv1a_text(&hash, "\n");
@@ -154,8 +157,10 @@ static void add_pin(CpNetGraph *graph, const CpNetSheet *x, size_t node)
     }
     const bool local = (bool)(item->power && item->power_local);
     if (pin->names_net && (!local || graph->locals)) {
-        add_name(graph, hash_global(cp_rv_word(x->map, pin->net_name)),
-                 cp_graph_node(graph, x, node), local);
+        cp_graph_add_name(graph,
+            cp_graph_global(cp_rv_word(x->map, pin->net_name)),
+            cp_graph_node(graph, x, node),
+            local ? CP_GRAPH_LOCAL : CP_GRAPH_GLOBAL);
     }
     const int part = cp_snap_find_reference(x->s, graph->component_order,
                                             cp_net_reference(x, pin->item));
@@ -168,8 +173,9 @@ static void add_pin(CpNetGraph *graph, const CpNetSheet *x, size_t node)
     if (own >= 0) {
         const size_t net = x->s->pins[own].net;
         cp_graph_join(graph, (uint32_t)net, cp_graph_node(graph, x, node));
-        add_name(graph, hash_global(cp_snap_text(x->s, x->s->nets[net].name)),
-                 (uint32_t)net, false);
+        cp_graph_add_name(graph,
+            cp_graph_global(cp_snap_text(x->s, x->s->nets[net].name)),
+            (uint32_t)net, CP_GRAPH_GLOBAL);
     }
 }
 
@@ -189,14 +195,19 @@ void cp_graph_add(CpNetGraph *graph, const CpNetSheet *x)
         const CpRvItem *item = &x->map->items[i];
         const bool local = (bool)(item->kind == CP_RV_LABEL);
         if (item->kind == CP_RV_GLOBAL || (local && graph->locals)) {
-            add_name(graph, hash_global(cp_rv_word(x->map, item->name)),
-                     cp_graph_node(graph, x, i), local);
+            cp_graph_add_name(graph,
+                cp_graph_global(cp_rv_word(x->map, item->name)),
+                cp_graph_node(graph, x, i),
+                local ? CP_GRAPH_LOCAL : CP_GRAPH_GLOBAL);
         } else if (item->kind == CP_RV_PORT || item->kind == CP_RV_SHEET_PIN) {
-            add_name(graph, hash_port(x, item), cp_graph_node(graph, x, i),
-                     false);
+            cp_graph_add_name(graph, hash_port(x, item),
+                cp_graph_node(graph, x, i), CP_GRAPH_GLOBAL);
         }
     }
     for (size_t i = 0U; i < x->map->pin_count; ++i) {
         add_pin(graph, x, (size_t)CP_RV_FIRST_PIN + i);
+    }
+    if (graph->locals) {
+        cp_bus_add(graph, x);
     }
 }

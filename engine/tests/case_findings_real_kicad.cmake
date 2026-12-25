@@ -255,7 +255,7 @@ copperline("lost net" 3 eval "${project}" --edit-sheet net-members.kicad_sch
 cp_json_assert_eq("${out}" "needs_review" "lost net" state)
 cp_json_assert_eq("${out}" "1" "lost net: new" findings new)
 cp_json_assert_eq("${out}" "1" "lost net: fixed" findings fixed)
-string(FIND "${out}" "because it cannot follow this net" at)
+string(FIND "${out}" "because it cannot find this object" at)
 if(at EQUAL -1)
   cp_fail("lost net: no reason: ${out}")
 endif()

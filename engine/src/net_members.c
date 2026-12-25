@@ -334,7 +334,7 @@ static void add_member(const Sheet *x, CpMemberGroup *group, size_t node)
     CpMember member;
     describe(x, node, &member);
     group->count++;
-    group->sum += hash_member(x, &member);
+    cp_hash_add(&group->sum, hash_member(x, &member));
     group->spread = (bool)(group->spread
         || (group->listed > 0U && group->members[0].sheet != member.sheet));
     if (group->listed == (size_t)CP_MEMBERS_LISTED) {

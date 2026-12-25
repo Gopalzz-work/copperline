@@ -5,10 +5,14 @@ void cp_state_start(CpNetState *state, const CpSnapshot *snapshot)
 {
     cp_graph_start(&state->graph, snapshot);
     state->graph.locals = true;
+    for (size_t i = 0U; i < snapshot->setting_count; ++i) {
+        state->graph.aliases = (bool)(state->graph.aliases
+            || cp_text_is(cp_snap_text(snapshot, snapshot->settings[i].name),
+                          "bus_aliases"));
+    }
     cp_zero_bytes(state->flags, sizeof state->flags);
     state->doubt = CP_DOUBT_NONE;
     state->alias = false;
-    state->variables = 0U;
 }
 
 /* Text variables */
@@ -39,33 +43,15 @@ static size_t string_end(const char *text, size_t start, size_t length) // NOLIN
     return at < length ? at : length;
 }
 
-static void read_string(CpNetState *state, const char *file, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
-                        size_t length)
-{
-    bool variable = false;
-    for (size_t i = 0U; i + 1U < length && !variable; ++i) {
-        variable = opens_variable(&text[i]);
-    }
-    if (variable) {
-        uint64_t hash = CP_HASH_START;
-        cp_hash_fnv1a_text(&hash, file);
-        cp_hash_fnv1a_update(&hash, (const unsigned char *)text, length);
-        state->variables += hash;
-    }
-}
-
 /* KiCad 10 keeps the aliases in the project file, and it still reads those of a
  * sheet. */
-void cp_state_text(CpNetState *state, const char *file, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
-                   size_t length)
+void cp_state_text(CpNetState *state, const char *text, size_t length)
 {
     static const char alias[] = "(bus_alias";
     size_t same = 0U;
     for (size_t i = 0U; i < length; ++i) {
         if (text[i] == '"') {
-            const size_t end = string_end(text, i, length);
-            read_string(state, file, &text[i], end - i);
-            i = end;
+            i = string_end(text, i, length);
             same = 0U;
             continue;
         }
@@ -191,6 +177,7 @@ void cp_state_join(CpNetState *state)
         state->doubt = CP_DOUBT_LIMIT;
         return;
     }
+    state->graph.aliases = (bool)(state->graph.aliases || state->alias);
     cp_graph_finish(&state->graph);
     for (size_t i = 0U; i < state->graph.node_count; ++i) {
         state->sums[i] = 0U;
@@ -279,7 +266,9 @@ static uint64_t hash_object(const CpNetSheet *x, size_t node)
     } else {
         add_word(&hash, cp_rv_word(x->map, item->name));
     }
-    return hash;
+    uint64_t object = 0U;
+    cp_hash_add(&object, hash);
+    return object;
 }
 
 /* Each object at the place gets the others, and so does each line through it. */
@@ -342,7 +331,7 @@ void cp_state_sum(CpNetState *state, const CpNetSheet *x)
         add_word(&hash, path);
         add_number(&hash, state->object[node]);
         add_number(&hash, state->touch[node]);
-        state->sums[cp_graph_top(&state->graph,
-            cp_graph_node(&state->graph, x, node))] += hash;
+        cp_hash_add(&state->sums[cp_graph_top(&state->graph,
+            cp_graph_node(&state->graph, x, node))], hash);
     }
 }

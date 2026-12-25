@@ -500,7 +500,8 @@ static void test_settings(void)
         ("{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
         "\"footprint_filter\":\"ignore\"},\"meta\":{\"a\":[1]}},"
         "\"schematic\":{\"connection_grid_size\":50}}"),
-        "{\"schematic\":{\"bus_aliases\":{}}}", "{\"schematic\":{\"bus_aliases\":null}}"};
+        "{\"schematic\":{\"bus_aliases\":{}}}", "{\"schematic\":{\"bus_aliases\":null}}",
+        "{\"schematic\":{\"bus_aliases\":[1]}}"};
     static const struct {
         const char *text;
         const char *name;
@@ -513,7 +514,19 @@ static void test_settings(void)
         {"{\"schematic\":{\"connection_grid_size\":12.5}}",
          "connection_grid_size", "12.5"},
         {"{\"schematic\":{\"bus_aliases\":{\"A\":[\"B\"]}}}", "bus_aliases",
-         "fnv1a64:27895691fb29b050"}};
+         "fnv1a64:b48c05546eacd081"},
+        /* The order and the spaces of the file say nothing. */
+        {"{\"schematic\":{\"bus_aliases\":{\"A\":[\"B\",\"C\"],\"D\":[]}}}",
+         "bus_aliases", "fnv1a64:b990621108600797"},
+        {"{\"schematic\":{\"bus_aliases\": { \"D\":[ ], \"A\":[\"C\", \"B\"] } }}",
+         "bus_aliases", "fnv1a64:b990621108600797"},
+        {"{\"schematic\":{\"bus_aliases\":{\"A\":[\"B\"],\"D\":[\"C\"]}}}",
+         "bus_aliases", "fnv1a64:34b20b5ebff11362"},
+        {"{\"schematic\":{\"bus_aliases\":{\"A\":[1],\"D\":2}}}",
+         "bus_aliases", "fnv1a64:45d60b1d3311ecff"},
+        /* Two aliases that exchange a member are another setting. */
+        {"{\"schematic\":{\"bus_aliases\":{\"A\":[\"C\"],\"D\":[\"B\"]}}}",
+         "bus_aliases", "fnv1a64:06fbc339494c05a2"}};
     static const char *const bad[] = {"", "[]", "{\"erc\":[]}",
         "{\"erc\":{},\"erc\":{}}", "{\"erc\":{\"pin_map\":[]}}",
         "{\"erc\":{\"pin_map\":[[0,0,0,0,0,0,1,0,0,0,0,3]]}}",
@@ -531,13 +544,14 @@ static void test_settings(void)
               defaults[i]);
     }
     for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
-        check((bool)(read_settings(changes[i].text, &error)
+        const bool read = read_settings(changes[i].text, &error);
+        check((bool)(read
                      && snapshot.setting_count == 1U
                      && cp_text_is(stored(snapshot.settings[0].name),
                                    changes[i].name)
                      && cp_text_is(stored(snapshot.settings[0].value),
-                                   changes[i].value)), "setting",
-              changes[i].name);
+                                   changes[i].value)), changes[i].name,
+              stored(snapshot.settings[0].value));
     }
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check((bool)(!read_settings(bad[i], &error)

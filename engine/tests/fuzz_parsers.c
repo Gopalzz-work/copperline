@@ -863,6 +863,8 @@ static void fuzz_rules_json(size_t len, unsigned *sink)
     CpError other = {0};
     const bool known = cp_erc_settings(fuzz_input, len, &fuzz_snapshot,
                                        &fuzz_erc, &other);
+    cp_project_read(&fuzz_drawings.check.states.objects.project, fuzz_input,
+                    len, &fuzz_erc.pull);
     *sink ^= (unsigned)known ^ (unsigned)fuzz_snapshot.setting_count;
 }
 
@@ -1133,25 +1135,20 @@ static unsigned follow_names(const CpRvMap *map)
 /* Findings of KiCad at the first objects of the sheet, one rule after another. */
 static bool add_net_findings(CpSnapshot *s, const CpRvMap *map)
 {
-    static const char *const rules[] = {"bus_to_net_conflict",
-        "net_not_bus_member", "wire_dangling", "pin_not_connected",
-        "bus_to_bus_conflict", "no_connect_connected", "label_dangling",
-        "pin_to_pin", "pin_not_driven", "power_pin_not_driven",
-        "no_connect_dangling", "multiple_net_names"};
-    enum { RULES = sizeof rules / sizeof rules[0], MOST = 4 * RULES };
+    const size_t rules = cp_rule_inputs_count();
     CpSnapSheet *sheet = cp_snap_add_sheet(s);
     if (sheet == NULL) {
         return false;
     }
     sheet->path = cp_snap_store(s, "/r");
     sheet->file = cp_snap_store(s, "f");
-    for (size_t i = 0U; i < (size_t)MOST && i < map->item_count; ++i) {
+    for (size_t i = 0U; i < 4U * rules && i < map->item_count; ++i) {
         CpSnapFinding *finding = cp_snap_add_finding(s);
         CpSnapItem *item = cp_snap_add_item(s);
         if (finding == NULL || item == NULL) {
             return false;
         }
-        finding->rule = cp_snap_store(s, rules[i % (size_t)RULES]);
+        finding->rule = cp_snap_store(s, cp_rule_inputs_at(i % rules)->rule);
         finding->sheet = sheet->path;
         finding->text = cp_snap_store(s, i % 2U == 0U ? "Pin with " : "Net");
         item->uuid = cp_snap_store(s, cp_rv_word(map, map->items[i].uuid));
@@ -1175,13 +1172,17 @@ static unsigned follow_members(CpDrawings *r, size_t len)
     const CpNetSheet sheet = {s, &r->map, NULL, &r->check.places, 0U};
     cp_members_start(members, s);
     cp_findings_start(states, s);
-    cp_findings_text(states, "f", fuzz_input, len);
+    cp_project_read(&states->objects.project, fuzz_input, len,
+                    &r->check.erc_work.pull);
+    cp_project_table(&states->objects.project, fuzz_input, len);
+    cp_findings_text(states, "f", fuzz_input, len, false);
     cp_net_read_places(&sheet);
     cp_members_sheet(members, &sheet, "f", false);
     cp_findings_read(states, &sheet, "f", false);
     cp_members_join(members, s);
     cp_findings_join(states, s);
     cp_members_sheet(members, &sheet, "f", true);
+    cp_findings_text(states, "f", fuzz_input, len, true);
     cp_findings_read(states, &sheet, "f", true);
     cp_findings_finish(states, s);
     cp_members_finish(members, s);

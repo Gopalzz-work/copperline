@@ -175,7 +175,7 @@ static void write_finding(const Write *x, const CpSnapFinding *finding)
     put(x, "text", finding->text);
     cp_json_write_bool(w, "excluded", finding->excluded);
     if (finding->state != 0U) {
-        put(x, "connections", finding->state);
+        put(x, "inputs", finding->state);
     }
     cp_json_write_array(w, "items");
     for (size_t i = 0U; i < finding->items.count; ++i) {
@@ -610,7 +610,7 @@ static bool read_finding(const Read *r, void *target)
     static const Member members[] = {{"rule", read_text},
         {"severity", read_text}, {"sheet", read_text}, {"text", read_text},
         {"excluded", read_flag}, {"items", read_items},
-        {"connections", read_text}};
+        {"inputs", read_text}};
     (void)target;
     CpSnapFinding *finding = cp_snap_add_finding(r->s);
     if (finding == NULL) {

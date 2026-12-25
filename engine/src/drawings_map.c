@@ -413,6 +413,7 @@ static CpRvItem *new_item(Mapper *m, CpRvKind kind)
     CpRvItem *item = &map->items[map->item_count];
     cp_zero_bytes(item, sizeof *item);
     item->kind = kind;
+    item->start = m->reader.pos;
     item->box = none;
     item->style = 1U;
     item->unit = 1U;
@@ -892,6 +893,7 @@ static CpKlibStatus take_symbol(Mapper *m)
     bool letter = false;
     if (definition != NULL) {
         letter = many_units(map, definition);
+        item->definition = definition->name;
         item->power = definition->power;
         item->power_local = definition->power_local;
         status = place_units(m, definition, item, first_use);

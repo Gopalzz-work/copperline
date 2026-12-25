@@ -16,7 +16,7 @@
  *
  * Here a net is as large as possible: all that touches is connected, also if
  * KiCad connects it only with a junction, and a bus is one net with all that has
- * an entry to it. An equal state then says that nothing changed which a rule of
+ * an entry to it or the name of a member on its sheet. An equal state then says that nothing changed which a rule of
  * KiCad can use for the net. */
 
 /* Why the net can be another one for KiCad. */
@@ -46,14 +46,11 @@ typedef struct {
     uint8_t flags[CP_GRAPH_MAX_NODES];
     CpDoubt doubt;
     bool alias;
-    /* All texts of the project that have a text variable. */
-    uint64_t variables;
 } CpNetState;
 
 void cp_state_start(CpNetState *state, const CpSnapshot *snapshot);
 /* The first step, for the text of each sheet file. */
-void cp_state_text(CpNetState *state, const char *file, const char *text,
-                   size_t length);
+void cp_state_text(CpNetState *state, const char *text, size_t length);
 /* The first step for a file: follow it. The nets are then those of
  * CP_RV_ALL_LINES, with all that touches. */
 void cp_state_follow(CpNetState *state, const CpNetSheet *x);

@@ -72,6 +72,7 @@ static const char library[] = "(kicad_sch (version 20260306) (lib_symbols "
     PART("PAS", PIN("passive", "1")) PART("NCT", PIN("no_connect", "1"))
     PART("ST", PIN("passive", "1") PIN("passive", "2"))
     PART("ST3", PIN("passive", "1") PIN("passive", "2") PIN("passive", "3"))
+    PART("OPEN", PIN("passive", "1") PIN("no_connect", "2"))
     PART("LONG", PIN("input", "EXPOSED_THERMAL_PAD") PIN("input", "[7,8]"))
     "(symbol \"PW\" (power global) (symbol \"PW_1_1\" " PIN("power_in", "1")
     ")) (symbol \"TWO\" (symbol \"TWO_1_1\" " PIN("input", "1")
@@ -175,9 +176,7 @@ static void read_step(CpSnapshot *s, const Use *uses, size_t count,
         check((bool)(length > 0 && (size_t)length < sizeof sheet), "sheet",
               uses[i].file);
         const CpNetSheet own = {s, &map, known_ids, &places, 0U};
-        if (!second) {
-            cp_findings_text(&states, uses[i].file, sheet, strlen(sheet));
-        }
+        cp_findings_text(&states, uses[i].file, sheet, strlen(sheet), second);
         if (cp_rv_names_read(&map, sheet, strlen(sheet)) != CP_KLIB_OK) {
             cp_members_lose(&members, s, uses[i].file);
             cp_findings_lose(&states);
@@ -245,7 +244,7 @@ static void expect_classes(const char *label, size_t new_count, size_t fixed, //
 static bool is_lost(const CpSnapshot *s, size_t finding)
 {
     return (bool)(finding < s->finding_count
-        && cp_finding_has_reason(cp_snap_text(s, s->findings[finding].text)));
+        && cp_finding_is_unsure(s, &s->findings[finding]));
 }
 
 /* Rules */
@@ -758,6 +757,11 @@ typedef struct {
     " 0) (unit " unit ") (uuid \"" id "\") (property \"Reference\" \"U1\"" \
     " (at 0 0 0)))"
 
+/* A bus and a label that no entry connects, and a change at the end of the bus. */
+#define MEMBER(bus, name, more) BUS("b1", "0 50", "9 50") \
+    LABEL("l5", bus, "0 50") LABEL("l1", name, "0 0") more
+#define FAR_LABEL LABEL("l6", "ZZ", "9 50")
+
 static const StateCase state_cases[] = {
     /* The object is in the list before it is faulty. */
     {"a label leaves its wire", "label_dangling", AT("l1", "", 40, 40),
@@ -832,19 +836,7 @@ static const StateCase state_cases[] = {
     /* A rule that a later version of KiCad can have */
     {"an unknown rule", "a_new_rule", AT("l1", "", 0, 0),
      {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0") LABEL("l2", "LX", "5 0")},
-     {NULL, NULL}, NULL, false},
-    {"an unknown rule at a symbol", "a_new_rule", AT("s1", "", 0, 0),
-     {U("s1", "ST", "U1", "0 0"),
-      U("s1", "ST", "U1", "0 0") WIRE("w1", "0 0", "9 0")}, {NULL, NULL}, NULL,
-     false},
-    {"an unknown rule at a sheet", "a_new_rule", AT("s", "", 0, 0),
-     {"(sheet (at 0 0) (size 9 9) (uuid \"s\") (pin \"P\" input (at 0 5 180)"
-          " (uuid \"h1\")))",
-      "(sheet (at 0 0) (size 9 9) (uuid \"s\") (pin \"P\" input (at 0 5 180)"
-          " (uuid \"h1\")))" WIRE("w1", "0 5", "9 5")}, {NULL, NULL}, NULL, false},
-    {"an unknown rule at another object", "a_new_rule", AT("x", "", 70, 70),
-     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0")}, {NULL, NULL},
-     "cannot follow", false},
+     {NULL, NULL}, "each input", false},
     /* Rules that show only a part */
     {"a label with the text of a global one", "same_local_global_label",
      AT("l1", "", 0, 0),
@@ -870,22 +862,75 @@ static const StateCase state_cases[] = {
       "(symbol (lib_id \"FAR\") (at 2 0 90) (unit 1) (uuid \"s1\")"
           " (property \"Reference\" \"U1\" (at 0 0 0)))"}, {NULL, NULL}, NULL,
      false},
+    /* KiCad does not examine a pin with the type for no connection. */
+    {"another type of a pin off the grid", "endpoint_off_grid",
+     AT("", "Symbol U1 Pin 1 [N, Input, Line]", 2, 0),
+     {U("s1", "OPEN", "U1", "2 0"), U("s1", "ST", "U1", "2 0")}, {NULL, NULL},
+     NULL, false},
     {"the other end off the grid", "endpoint_off_grid", AT("w1", "", 2, 0),
      {WIRE("w1", "2 0", "12.7 0"), WIRE("w1", "2 0", "12.8 0")}, {NULL, NULL},
      NULL, false},
-    {"another variable", "unresolved_variable", AT("s1", "Symbol U1 [IN]", 0, 0),
-     {U("s1", "IN", "U1", "0 0") "(text \"${A}\" (at 0 0 0))",
-      U("s1", "IN", "U1", "0 0") "(text \"${B}\" (at 0 0 0))"}, {NULL, NULL},
+    /* KiCad joins a bus with each name of its members on the sheet. */
+    {"a member without an entry", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[0..3]", "A2", ""),
+      MEMBER("A[0..3]", "A2", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a member of a bus that counts down", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[3..0]_N", "A2_N", ""),
+      MEMBER("A[3..0]_N", "A2_N", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a name that is no member", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[0..3]", "A4", ""),
+      MEMBER("A[0..3]", "A4", FAR_LABEL)}, {NULL, NULL}, NULL, true},
+    {"a name without a range", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[3]", "A3", ""),
+      MEMBER("A[3]", "A3", FAR_LABEL)}, {NULL, NULL}, NULL, true},
+    {"a member of a group", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("U{DP DM}", "U.DM", ""),
+      MEMBER("U{DP DM}", "U.DM", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a member of a group without a name", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("{DP DM}", "DP", ""),
+      MEMBER("{DP DM}", "DP", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a member of a bus in a group", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("U{X D[0..1]}", "U.D1", ""),
+      MEMBER("U{X D[0..1]}", "U.D1", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a name that is not in the group", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("U{DP DM}", "U.DX", ""),
+      MEMBER("U{DP DM}", "U.DX", FAR_LABEL)}, {NULL, NULL}, NULL, true},
+    {"a mark for the form of a text", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("~{RST}", "RST", ""),
+      MEMBER("~{RST}", "RST", FAR_LABEL)}, {NULL, NULL}, NULL, true},
+    /* A bus with members that this reader does not know has all names. */
+    {"a bus with a mark", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("~{D[0..1]}", "Q", ""),
+      MEMBER("~{D[0..1]}", "Q", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a group in a group", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("U{~{X} Y}", "Q", ""),
+      MEMBER("U{~{X} Y}", "Q", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a range without an end", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[0..", "Q", ""),
+      MEMBER("A[0..", "Q", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a range without a start", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[..1]", "Q", ""),
+      MEMBER("A[..1]", "Q", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a range with a text", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[0x..1]", "Q", ""),
+      MEMBER("A[0x..1]", "Q", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"too many members", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("A[0..999999]", "Q", ""),
+      MEMBER("A[0..999999]", "Q", FAR_LABEL)}, {NULL, NULL}, NULL, false},
+    {"a member of a global bus", "label_dangling", AT("l1", "", 0, 0),
+     {SHEET_FILE(GLOBAL("l1", "A2", "0 0")), SHEET_FILE(GLOBAL("l1", "A2", "0 0"))},
+     {BUS("b1", "0 50", "9 50") GLOBAL("l5", "A[0..3]", "0 50"),
+      BUS("b1", "0 50", "9 50") GLOBAL("l5", "A[0..3]", "0 50") FAR_LABEL},
      NULL, false},
-    {"another text", "unresolved_variable", AT("s1", "Symbol U1 [IN]", 0, 0),
-     {U("s1", "IN", "U1", "0 0") "(text \"${A} \\\" \" (at 0 0 0))",
-      U("s1", "IN", "U1", "0 0") "(text \"B\" (at 0 0 0))"
-          "(text \"${A} \\\" \" (at 0 0 0))"}, {NULL, NULL}, NULL, true},
     /* The aliases of a sheet have an effect on a bus only. */
     {"an alias in a sheet", "bus_to_net_conflict", AT("b1", "", 0, 0),
      {BUS("b1", "0 0", "9 0") "(bus_alias \"A\" (members \"B\"))",
       BUS("b1", "0 0", "9 0") "(bus_alias \"A\" (members \"C\"))"}, {NULL, NULL},
      "bus aliases", false},
+    {"an alias in a group", "label_dangling", AT("l1", "", 0, 0),
+     {MEMBER("U{USB}", "Q", "(bus_alias \"USB\" (members \"B\"))"),
+      MEMBER("U{USB}", "Q", "(bus_alias \"USB\" (members \"Q\"))")},
+     {NULL, NULL}, "bus aliases", false},
     {"an alias and a net without a bus", "label_dangling", AT("l1", "", 0, 0),
      {LABEL("l1", "LX", "0 0") "(bus_alias \"A\" (members \"B\"))",
       LABEL("l1", "LX", "0 0")}, {NULL, NULL}, NULL, true}
@@ -1069,8 +1114,6 @@ static void test_lost(void)
     /* A damaged sheet can be a part of each net. */
     const Use split[FILES] = {half[0], {"b", "/r/s", "(label \"LX\"", named}};
     expect_lost("damaged child", split, (size_t)FILES, &pin);
-    check((bool)(!cp_finding_has_reason("KiCad") && !cp_finding_has_reason(NULL)),
-          "lost", "another text");
 }
 
 /* Findings that keep the items of KiCad: another rule, and the second name of a net,

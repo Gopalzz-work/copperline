@@ -14,11 +14,18 @@ enum {
     CP_GRAPH_MAX_NAMES = 524288
 };
 
+/* A local name joins only a global name or the member of a bus with the same text.
+ * An alias is a name that is global if the project has bus aliases. */
+typedef enum {
+    CP_GRAPH_GLOBAL = 0,
+    CP_GRAPH_ALIAS = 1,
+    CP_GRAPH_LOCAL = 2
+} CpGraphReach;
+
 typedef struct {
     uint64_t hash;
     uint32_t node;
-    /* 1 for the name of a label, which has an effect on its sheet only. */
-    uint32_t local;
+    uint32_t reach;
 } CpGraphName;
 
 typedef struct {
@@ -35,8 +42,11 @@ typedef struct {
     size_t component_order[CP_SNAP_MAX_COMPONENTS];
     size_t pin_order[CP_SNAP_MAX_PINS];
     /* Join also the labels of all sheets that have the text of a global name. A
-     * rule of KiCad is about these labels. */
+     * rule of KiCad is about these labels. Join also a bus with the names of its
+     * members. */
     bool locals;
+    /* The project has bus aliases. */
+    bool aliases;
     /* There are more nets than the limit, or a sheet cannot be read. */
     bool lost;
 } CpNetGraph;
@@ -48,6 +58,11 @@ void cp_graph_number(CpNetGraph *graph, const CpNetSheet *x, unsigned kinds);
 /* Add the nets of one use of the file. */
 void cp_graph_add(CpNetGraph *graph, const CpNetSheet *x);
 void cp_graph_join(CpNetGraph *graph, uint32_t left, uint32_t right);
+/* Names with one hash are one net. */
+void cp_graph_add_name(CpNetGraph *graph, uint64_t hash, uint32_t node,
+                       CpGraphReach reach);
+/* The hash of a name for all sheets. */
+uint64_t cp_graph_global(const char *name);
 /* Join the nets with one name, after the last sheet. */
 void cp_graph_finish(CpNetGraph *graph);
 /* The node of an object of a numbered kind. */

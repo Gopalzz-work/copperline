@@ -230,10 +230,11 @@ static bool has_identity(const Side *side)
     return (bool)(side->finding->items.count > 0U);
 }
 
-/* Nobody knows if a finding on a net that is not sure is the same one. */
+/* Nobody knows if a finding with inputs that are not sure is the same one, unless
+ * the state has the digest of the files. */
 static bool is_lost(const Side *side)
 {
-    return cp_finding_is_unsure(side->s, side->finding);
+    return cp_finding_is_lost(side->s, side->finding);
 }
 
 /* Find the partners in two sorted lists. The first pass needs equal positions.
@@ -279,7 +280,7 @@ static void add_difference(const Findings *f, CpDiffKind kind,
     cp_text_add(&text, ": ");
     cp_text_add(&text, cp_snap_text(side->s, side->finding->text));
     if (side->finding->state != 0U && !is_lost(side)) {
-        cp_text_add(&text, " (connections ");
+        cp_text_add(&text, " (inputs ");
         cp_text_add(&text, cp_snap_text(side->s, side->finding->state));
         cp_text_add(&text, ")");
     }

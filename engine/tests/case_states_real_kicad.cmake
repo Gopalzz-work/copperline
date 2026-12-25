@@ -1,13 +1,14 @@
 # Ticket #162 with the pinned KiCad 10: an object that is already on a net with a
-# finding gets the same fault, and KiCad gives an equal report or names another
-# object. The state of the net must then make another finding.
+# finding gets the same fault, one more unit is missing, or one more variable goes
+# away. KiCad gives an equal report or names another object. The inputs of the rule
+# must then make another finding.
 cmake_policy(SET CMP0054 NEW)
 set(real_case "states-real-kicad")
 # One evaluation starts KiCad for each side, so a busy machine needs longer.
 set(CP_RUN_TIMEOUT 120)
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
 
-set(settings "{\"meta\":{\"filename\":\"p.kicad_pro\",\"version\":3},\"text_variables\":{\"RAIL\":\"LX\",\"V\":\"N0\",\"W\":\"G0\"}}\n")
+set(settings "{\"meta\":{\"filename\":\"p.kicad_pro\",\"version\":3},\"text_variables\":{\"B\":\"b\",\"RAIL\":\"LX\",\"V\":\"N0\",\"W\":\"G0\"}}\n")
 
 # A line of a fixture starts with "= " for both projects, "0 " for the accepted one
 # and "1 " for the changed one.
@@ -26,9 +27,11 @@ function(evaluate label state new)
   else()
     set(code 0)
   endif()
-  foreach(side IN ITEMS 0 1)
-    file(WRITE "${work}/${side}/p.kicad_pro" "${settings}")
-  endforeach()
+  file(WRITE "${work}/0/p.kicad_pro" "${settings}")
+  if(label STREQUAL "variable_gone")
+    string(REPLACE "\"B\":\"b\"," "" settings "${settings}")
+  endif()
+  file(WRITE "${work}/1/p.kicad_pro" "${settings}")
   file(COPY "${work}/0/" DESTINATION "${work}/project")
   copperline("${label}" ${code} eval "${work}/project" --baseline "${work}/0"
     --proposed "${work}/1" --scope all)
@@ -66,7 +69,8 @@ endfunction()
 set(rules label_leaves_wire label_dangling wire_leaves_label label_dangling
   parts_go_away label_dangling bus_name net_not_bus_member other_end
   unconnected_wire_endpoint local_label same_local_global_label text_variable
-  label_dangling equal_uuids label_dangling)
+  label_dangling equal_uuids label_dangling more_units missing_unit
+  variable_gone unresolved_variable bus_member pin_to_pin)
 while(rules)
   list(POP_FRONT rules name rule)
   set(work "${base}/${name}")
@@ -75,6 +79,8 @@ while(rules)
     if(name STREQUAL "equal_uuids")
       write_side(${name}-ch1 "${work}/${side}/ch1.kicad_sch" ${side})
       write_side(${name}-ch2 "${work}/${side}/ch2.kicad_sch" ${side})
+    elseif(name STREQUAL "bus_member")
+      write_side(${name}-ch "${work}/${side}/ch.kicad_sch" ${side})
     endif()
   endforeach()
   evaluate(${name} needs_review TRUE)
@@ -83,14 +89,20 @@ while(rules)
     has_text(${name} "has a text variable")
   elseif(name STREQUAL "equal_uuids")
     has_text(${name} "objects with equal UUIDs")
+  elseif(name STREQUAL "more_units")
+    has_new(${name} missing_input_pin)
   endif()
 endwhile()
 
-# A net that only moves is the same net.
-set(work "${base}/net_moves")
-write_side(net_moves "${work}/0/p.kicad_sch" 0)
-write_side(net_moves "${work}/1/p.kicad_sch" 1)
-evaluate(net_moves ready_for_confirmation FALSE)
+# A net that only moves is the same net. In no_uuids, a value changes far away, and
+# KiCad names another label without a UUID in each run.
+foreach(name IN ITEMS net_moves no_uuids no_uuids-2 no_uuids-3)
+  string(REGEX REPLACE "-.*" "" source "${name}")
+  set(work "${base}/${name}")
+  write_side(${source} "${work}/0/p.kicad_sch" 0)
+  write_side(${source} "${work}/1/p.kicad_sch" 1)
+  evaluate(${name} ready_for_confirmation FALSE)
+endforeach()
 
 # Random projects of the test unit_net_property. In each one, the change makes or
 # repairs a fault, and the list of the objects of the net alone does not show it.

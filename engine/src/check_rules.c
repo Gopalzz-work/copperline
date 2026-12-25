@@ -121,6 +121,59 @@ static bool complete_sheets(CpCheck *c, const CpCheckSide *side)
     return true;
 }
 
+/* The version and the libraries of the KiCad that makes the report. */
+static uint64_t hash_tool(const CpCandidate *tool)
+{
+    const char *const parts[] = {tool->version, tool->commit,
+        tool->symbols.fingerprint, tool->footprints.fingerprint};
+    uint64_t hash = CP_HASH_START;
+    for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
+        cp_hash_fnv1a_text(&hash, parts[i]);
+        cp_hash_fnv1a_text(&hash, "\n");
+    }
+    return hash;
+}
+
+/* The digest of all that KiCad reads. A state that is not sure needs it. */
+static void store_digest(CpCheckSide *side, uint64_t tool)
+{
+    char digest[32];
+    uint64_t hash = tool;
+    cp_hash_fnv1a_text(&hash, side->digest);
+    side->snapshot.digest = cp_hash_format(digest, hash)
+        ? cp_snap_store(&side->snapshot, digest) : 0U;
+}
+
+/* The files of the project that can have a library, and its library tables. */
+static bool read_libraries(CpCheck *c, CpCheckSide *side)
+{
+    static const char *const tables[] = {"sym-lib-table", "fp-lib-table"};
+    CpProjectInputs *project = &c->states.objects.project;
+    const uint64_t tool = hash_tool(&c->kicad.tool);
+    for (size_t i = 0U; i < side->files.count; ++i) {
+        cp_project_library(project, side->files.names[i],
+                           side->files.hashes[i]);
+    }
+    cp_project_library(project, "", tool);
+    store_digest(side, tool);
+    for (size_t i = 0U; i < sizeof tables / sizeof tables[0]; ++i) {
+        char path[CP_PATH_CAP];
+        size_t length = 0U;
+        if (!cp_side_has_file(side, tables[i])) {
+            continue;
+        }
+        if (!cp_path_join(path, side->directory, tables[i])
+            || cp_project_read_bounded(side->directory, path, c->text,
+                                       sizeof c->text - 1U, &length)
+                != CP_READ_OK) {
+            return refuse(c, CP_STATUS_INPUT, "unreadable_project",
+                          "A library table of the copy cannot be read.");
+        }
+        cp_project_table(project, c->text, length);
+    }
+    return true;
+}
+
 /* KiCad opens the same project file. A setting in it can hide a finding, and
  * the report of KiCad does not say so. */
 static bool read_settings(CpCheck *c, CpCheckSide *side)
@@ -135,8 +188,13 @@ static bool read_settings(CpCheck *c, CpCheckSide *side)
         return refuse(c, CP_STATUS_INPUT, "unreadable_project",
                       "The project file of the copy cannot be read.");
     }
-    return cp_erc_settings(c->text, length, &side->snapshot, &c->erc_work,
-                           &c->error);
+    if (!cp_erc_settings(c->text, length, &side->snapshot, &c->erc_work,
+                         &c->error)) {
+        return false;
+    }
+    cp_project_read(&c->states.objects.project, c->text, length,
+                    &c->erc_work.pull);
+    return read_libraries(c, side);
 }
 
 static bool run_rules(CpCheck *c, CpCheckSide *side, const char *output)
@@ -216,9 +274,8 @@ static bool read_nets(CpCheck *c, const CpCheckSide *side, const char *file, // 
         || !read_sheet(c, side, file, &length)) {
         return false;
     }
-    if (!second) {
-        cp_findings_text(&c->states, file, c->context->sheet_buffer, length);
-    }
+    cp_findings_text(&c->states, file, c->context->sheet_buffer, length,
+                     second);
     if (cp_rv_names_read(&c->names.map, c->context->sheet_buffer, length)
         != CP_KLIB_OK) {
         cp_members_lose(&c->members, &side->snapshot, file);

@@ -31,7 +31,7 @@
     "engine/src/circuit_inspect.c": "7e89bd446a8a047297317a76f69a08fba07c6035311bf80606cf1c0d50ad6831",
     "engine/src/circuit_report.c": "5468f9a45ec3d39aec95a24f086752eeefc36ec9e2ca48ab5e7dba6c16329d01",
     "engine/src/report.c": "1c3e15911471aa0b598a58d267fc910c5ce3d5f23450f07ddc16af14542c16f4",
-    "engine/src/text.c": "3763b251eeeea546e15ddb67e5511fddf1068611461fcf2a6480de3d922845bd",
+    "engine/src/text.c": "f76281c5961a8f9c565219a55582efd239dc0accb37cc3f5f2cd2c3b77ef025a",
     "engine/src/requirements.c": "5562a2120f5347fb733d7cc8195d1aaedb67146f77c3b3c4f93876b5b4421e1a",
     "engine/src/requirements_units.c": "cec9209ff6dd8149383adc3510b1dc8917731dd2c050abdb07c76c3c36a126d6",
     "engine/src/requirements_eval.c": "359a8ec5215d7d43ba2d8a69a5887d7d24a8a49e78d7fdd370b29c90709a1f9c",
@@ -196,22 +196,28 @@
     "engine/src/check.c": "bb7476b337bb46c086d726720bc15c1f199c3c8773bfd4db35b40d0c95d9c699",
     "engine/src/check_files.c": "99018db702636809dba25815ca428755385c417874bf0f280e5a7585bf08694b",
     "engine/src/check_side.c": "bbfc6e714fc7285e9c52c23bae3c4442390a2d2b1b13394367fd3b90230bf85b",
-    "engine/src/check_rules.c": "8dfcedffd8b4d9f6a70fdc065fa61e9be0dc0c193e61cd8c452d7a0da7377c8a",
+    "engine/src/check_rules.c": "4b1acc4b7855fc9b4373264dbf7e8d80eeb0cc8cccec6fd342043161dd0624b7",
     "engine/src/sheet_pins.c": "d350935c598c12512d40194f5e99cca2d3f4b4f8fc2181de4257da77bd4dde16",
     "engine/src/net_names.c": "b08a0e56aff95cd63692eac2729dfb4a1624260be5898f6346d4a1a4c50f0375",
-    "engine/src/finding_state.c": "733a55a29455c1ad13236172019ab63bffbe159d349eb9cc8cf4d99ef92576a5",
-    "engine/src/net_graph.c": "4a4750799d85218422ffc87111920352c72251bf6892a9cdb07bf1e85efa94cb",
+    "engine/src/net_bus.c": "5ad067b6d0fe4b7358b1d280e255c57f8045e278d055a9fa04850f16640fcd4d",
+    "engine/src/label_pairs.c": "d25b42437d2746393cc73b456e1844b11efe418fdff927b8754472c45a706a0c",
+    "engine/src/object_inputs.c": "c9f64f4c4e07f56fd2e8d90564d4d1d36379e526c4a3e926e6dee5f381407937",
+    "engine/src/project_inputs.c": "a32416539866810146d0ec6cd6a10f269a2196c9378b59be4b73ad5ee4946f79",
+    "engine/src/rule_inputs.c": "b75edf02ac47dabd307683d0503a50c2fc12b25fe387d43b834bf1acb18b17fb",
+    "engine/src/symbol_inputs.c": "b6444fc8d2fbbccd8ecf12e0ac38edd934ecda41581525971ce1d57c6856834d",
+    "engine/src/finding_state.c": "77d28c44aa6bf3879b46ea49e4321f75aa657629116d613fa2e7c32ad8799970",
+    "engine/src/net_graph.c": "76558502e88e9de117a28f3b5b3dfe90941581a15d118205f6e4fd6d4e6e1395",
     "engine/src/net_sheet.c": "1bd5dcf31dcacd70d2e4499d230a623a58c761da9e53591d02810201573af74f",
-    "engine/src/net_state.c": "e7cb512c061080942891c4ff3a75f8871e35f675130c54746591ac5c96c2c37f",
-    "engine/src/net_members.c": "8ac7d7ee9a5ec517a9a76a6bc4dc6c7d6d13eed3663ff2f355efe04de878e5b9",
+    "engine/src/net_state.c": "43bd4de3716d7b923d5bb1569dd6cb2fa792f6ff2a3c373c587e665cd111addc",
+    "engine/src/net_members.c": "308f1e6f93dc320754cb011d8c4e3f1fa6279282dd83efd59c2ad0e22ab315a0",
     "engine/src/symbol_pins.c": "e4116fdc6e14b4f403d57e6623f350f10d630aa4d15098639053f28b92969f74",
     "engine/src/kicad_run.c": "c716402a436eaaf219ea506d734e91ca2f112eec26ef5dd0410d98e6ca6b55fb",
     "engine/src/schem_expect.c": "7c967860284e4a4e0afaaa279bdd1c7daf382054498d25f94c2c57ce9d889bec",
-    "engine/src/expectation.c": "5eef6ad65cecda5d5a1e812dd1de36013f7d5eba18139b908a7b9d89e1e0727d",
+    "engine/src/expectation.c": "4ec873f549fb7297ba61bc1b3073010774816929b3be07d09f1e357e01def124",
     "engine/src/sheet_marks.c": "a786cc87fefac4bedd418d6f2e0dae5b667688ed56382f44ded5285e28551ce4",
-    "engine/src/finding_compare.c": "1c0f925adddbb32707c1eabbde8705c4be270fe5abe4cbbf4441d6051c2f5f64",
+    "engine/src/finding_compare.c": "ac91dab636b22bc266f98c6d05e06ffdcb04212687de055e92aa6515fa861a06",
     "engine/src/snapshot_compare.c": "f33fb4f1734c2c54b4f089b52d92225045286d2d97587275c4bd0814b857568b",
-    "engine/src/erc_report.c": "d31c69c87b194e89b2e93b7bac0c0c7da0804424f0634b5d17b5a213e0c55902",
+    "engine/src/erc_report.c": "1a194bf410eea4812684b7d533d2e0ddaf8c43622bbab9d7575f8c9f1813346c",
     "engine/src/json_pull.c": "b20e48298807c984eb6ebf88b8d9551c4a22d9e6bc92d8e48caf0c77d77a892d",
     "engine/src/netlist_read.c": "512809092cc47259592dc4b1d54f7faa8c0563ffb14d737a32b7f0204e9a1580",
     "engine/src/sha256.c": "e200e8c3c644cdcdd4d1d03f2ac743a5cbd95eb4f2ab636c4ddca2ec13e2ac46",
@@ -226,7 +232,7 @@
     "engine/src/eval_compare.c": "ade455bab8934dc75008b29473eecd19d16b4f65bddb7c410d799832ac4f6b23",
     "engine/src/eval_edit.c": "e90e3f784bdf1f43a6c767ff1d035bbd7b099f4b6b8b110567f9cd57a0fc5ee2",
     "engine/src/eval_explain.c": "1deaee47461b28c6993b73f96bd997e49f48e80558a662fe72d62c4eccebac36",
-    "engine/src/eval_finding.c": "355c5e2631fef4a85b5d51f53b9e527b50383aeea212a86023b56f9d888f49b6",
+    "engine/src/eval_finding.c": "ecb0e27b6efb0d7f64ed71824c4afad22c7745e9fcb2a6237004866f311d1701",
     "engine/src/eval_homes.c": "6bd73a222a8d3d44b422c530291b25a3e5f2ac96b13e521dd5e95cdf52aeec61",
     "engine/src/eval_merge.c": "dfdfec6601c666fca0d5c9c58c6d8d589b7e24ac1de0124c030430ec6678de8f",
     "engine/src/eval_next.c": "8fb9f68da9b311f6712e99dbf129fed7828041ed8a4090e80a3e117b3207cae7",
@@ -236,7 +242,7 @@
     "engine/src/eval_scope.c": "c72085d77fc916b04441e43a205eae16c69bc54a28acf80a825778adda7bc804",
     "engine/src/eval_state.c": "c8db3e32e02027b080784c1a060a06fc59e859dd73109763b7098ed74056d00d",
     "engine/src/xml_read.c": "829dae5a24be49abccb72412e51c645acdad0301b04833e9ba9dc3c61549f898",
-    "engine/src/snapshot.c": "98eb09827ce3f569764c4dde4d793057ed160e958463092708d2d5b8de678f59",
+    "engine/src/snapshot.c": "9a54ab0d817d12ef4967bce11e09f3691038f0ea9d6ebad49235495b026a82da",
     "engine/src/index_sort.c": "997f966d89d4d27459ab9b1f219fa953f2f5b0a1570df386d4a76a3e9575568b",
     "engine/src/sim_result.c": "21dfe149bdb49ea98563a77d24dab1b51a108ec5eb84490c02cf167277e33fd8",
     "engine/src/sim_report.c": "3edf2e3e40d1b172eec34bbb4ae5e7b25d81e0f5b4463ff6892741a75a8f1643",
@@ -327,7 +333,7 @@
     "engine/src/handoff_cli.c": "b3a950bca9356d8a493cbdfbf4841a69d0a9f7c74c76733f9a4f12389e037ba9",
     "engine/src/authority_ssh.c": "ff06ee4f1a923cbea9f43dcdb8b34245cca1323bc74967e7ad40bb5594e0ba78",
     "engine/src/drawings_shape.c": "67e13ee4574ed51c6101d9d873926b2aee124769961efd923f933d4b939e77c1",
-    "engine/src/drawings_map.c": "e7b5df96db5554ae44a53051bfacdc6c5169d11112f8e71d3861cc4e5bfee2cf",
+    "engine/src/drawings_map.c": "c4ddf3164caa156d15f7a3e7f29a23a70b5789d61228acf961816a415a528e20",
     "engine/src/drawings_scan.c": "6acc75068b98ac93a7a6d55fc3fcda232499970b76b3fc189b3ac9312f48f0d3",
     "engine/src/drawings_contact.c": "67aaf319b6f76b40c41276fc4b0a9073294bfda116f905a33234f22f4b5f1069",
     "engine/src/drawings_join.c": "90c1f73e89b0f0fb65ab57444048373446190bb47d847d0ade6ad8c0ce9bb33b",
@@ -350,12 +356,12 @@
    }
   },
   "total": {
-   "lines_count": 122019,
-   "lines_covered": 114221,
-   "lines_percent": 93.61,
-   "branches_count": 73886,
-   "branches_covered": 61715,
-   "branches_percent": 83.53
+   "lines_count": 123146,
+   "lines_covered": 115330,
+   "lines_percent": 93.65,
+   "branches_count": 74628,
+   "branches_covered": 62400,
+   "branches_percent": 83.61
   },
   "files": {
    "engine/src/main.c": {
@@ -1813,6 +1819,54 @@
     "branches_count": 200,
     "branches_covered": 170,
     "branches_percent": 85.0
+   },
+   "engine/src/net_bus.c": {
+    "lines_count": 182,
+    "lines_covered": 181,
+    "lines_percent": 99.45,
+    "branches_count": 112,
+    "branches_covered": 101,
+    "branches_percent": 90.18
+   },
+   "engine/src/label_pairs.c": {
+    "lines_count": 128,
+    "lines_covered": 126,
+    "lines_percent": 98.44,
+    "branches_count": 82,
+    "branches_covered": 75,
+    "branches_percent": 91.46
+   },
+   "engine/src/object_inputs.c": {
+    "lines_count": 365,
+    "lines_covered": 356,
+    "lines_percent": 97.53,
+    "branches_count": 240,
+    "branches_covered": 217,
+    "branches_percent": 90.42
+   },
+   "engine/src/project_inputs.c": {
+    "lines_count": 264,
+    "lines_covered": 262,
+    "lines_percent": 99.24,
+    "branches_count": 192,
+    "branches_covered": 183,
+    "branches_percent": 95.31
+   },
+   "engine/src/rule_inputs.c": {
+    "lines_count": 17,
+    "lines_covered": 17,
+    "lines_percent": 100.0,
+    "branches_count": 10,
+    "branches_covered": 10,
+    "branches_percent": 100.0
+   },
+   "engine/src/symbol_inputs.c": {
+    "lines_count": 171,
+    "lines_covered": 167,
+    "lines_percent": 97.66,
+    "branches_count": 106,
+    "branches_covered": 99,
+    "branches_percent": 93.4
    },
    "engine/src/finding_state.c": {
     "lines_count": 442,
@@ -3733,6 +3787,30 @@
    "engine/src/net_names.c": {
     "line_percent": 93.0,
     "branch_percent": 81.0
+   },
+   "engine/src/net_bus.c": {
+    "line_percent": 98.0,
+    "branch_percent": 89.0
+   },
+   "engine/src/label_pairs.c": {
+    "line_percent": 97.0,
+    "branch_percent": 90.0
+   },
+   "engine/src/object_inputs.c": {
+    "line_percent": 96.0,
+    "branch_percent": 89.0
+   },
+   "engine/src/project_inputs.c": {
+    "line_percent": 98.0,
+    "branch_percent": 94.0
+   },
+   "engine/src/rule_inputs.c": {
+    "line_percent": 99.0,
+    "branch_percent": 95.0
+   },
+   "engine/src/symbol_inputs.c": {
+    "line_percent": 96.0,
+    "branch_percent": 90.0
    },
    "engine/src/finding_state.c": {
     "line_percent": 94.0,

@@ -131,7 +131,7 @@ static void test_round_trip(void)
 
 static size_t change(const char *from, const char *to, bool seal);
 
-/* A file of an earlier version has no connections. It can be read, and the
+/* A file of an earlier version has no inputs. It can be read, and the
  * finding is then not the same one. */
 static void test_earlier_file(void)
 {
@@ -139,7 +139,7 @@ static void test_earlier_file(void)
     build(&first);
     (void)write_file();
     const size_t length = change(
-        "\"connections\":\"fnv1a64:0000000000000003\",", "", true);
+        "\"inputs\":\"fnv1a64:0000000000000003\",", "", true);
     check((bool)(cp_expect_read(other, length, &second, &origin, &work, &error)
                  && second.findings[0].state == 0U), "earlier file",
           error.reason);
@@ -202,7 +202,7 @@ static void test_refused(void)
         {"\"findings\":[", "\"findings\":[7,"},
         {"\"x\":-", "\"x\":\"-"},
         {"\"excluded\":false,", ""},
-        {"\"connections\":\"fnv1a64:", "\"connections\":7,\"b\":\"fnv1a64:"},
+        {"\"inputs\":\"fnv1a64:", "\"inputs\":7,\"b\":\"fnv1a64:"},
         {"\"rule_settings\":[", "\"rule_settings\":[7,"},
         {"\"rule_settings\":[", "\"other_settings\":["},
         {"copperline.expectation.v1", "copperline.expectation.v2"}};

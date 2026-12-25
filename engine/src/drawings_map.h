@@ -55,11 +55,15 @@ typedef size_t CpRvWord;
  * parent is the sheet of a sheet pin. */
 typedef struct {
     CpRvKind kind;
+    /* The place in the text after the first word of the object. */
+    size_t start;
     CpRvWord uuid;
     CpRvWord name;
     CpRvWord value;
     CpRvWord file;
     CpRvWord link;
+    /* The name of the symbol definition of the sheet, if it has one. */
+    CpRvWord definition;
     int64_t x;
     int64_t y;
     int64_t x2;

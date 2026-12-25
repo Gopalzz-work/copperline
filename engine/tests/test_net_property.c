@@ -665,9 +665,7 @@ static void read_pages(CpSnapshot *s, const Model *m, bool second)
             continue;
         }
         write_page(m, p);
-        if (!second) {
-            cp_findings_text(&states, files[p], sheet, strlen(sheet));
-        }
+        cp_findings_text(&states, files[p], sheet, strlen(sheet), second);
         if (cp_rv_names_read(&map, sheet, strlen(sheet)) != CP_KLIB_OK) {
             (void)fputs("The sheet cannot be read.\n", stderr);
             abort();

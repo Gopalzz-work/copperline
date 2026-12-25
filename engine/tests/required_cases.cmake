@@ -93,6 +93,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_sheet_rules
   unit_net_members
   unit_net_property
+  unit_rule_inputs
   unit_expectation
   unit_preview
   unit_project_tx

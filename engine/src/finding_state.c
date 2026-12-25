@@ -3,64 +3,12 @@
 #include "index_sort.h"
 #include "text.h"
 
-typedef enum {
-    /* The state of all nets of the objects that KiCad names. */
-    MODE_NET = 0,
-    /* KiCad gives one finding for each faulty object and names it. */
-    MODE_EXACT = 1,
-    /* KiCad compares the pins of one part. */
-    MODE_PART = 2,
-    /* KiCad names three units that the part does not have, at most. */
-    MODE_UNITS = 3,
-    /* KiCad names one end of the object. */
-    MODE_GRID = 4,
-    /* KiCad names the object and not the text. */
-    MODE_VARIABLES = 5,
-    /* The text of KiCad has the fault. */
-    MODE_WORDS = 6
-} Mode;
-
-/* anywhere is true for a rule that KiCad reports at the root sheet, also for an
- * object of another sheet. */
-typedef struct {
-    const char *rule;
-    Mode mode;
-    bool anywhere;
-} Rule;
-
-static const Rule rules[] = {
-    {"multiple_net_names", MODE_NET, false},
-    {"no_connect_dangling", MODE_NET, false},
-    {"pin_to_pin", MODE_NET, false},
-    {"pin_not_driven", MODE_NET, false},
-    {"power_pin_not_driven", MODE_NET, false},
-    {"same_local_global_label", MODE_NET, false},
-    {"same_local_global_power", MODE_NET, false},
-    {"different_unit_net", MODE_PART, false},
-    {"duplicate_pins", MODE_PART, false},
-    {"missing_unit", MODE_UNITS, false},
-    {"missing_input_pin", MODE_UNITS, false},
-    {"missing_bidi_pin", MODE_UNITS, false},
-    {"missing_power_pin", MODE_UNITS, false},
-    {"endpoint_off_grid", MODE_GRID, true},
-    {"unresolved_variable", MODE_VARIABLES, true},
-    {"generic-warning", MODE_WORDS, true},
-    {"generic-error", MODE_WORDS, true},
-    {"duplicate_sheet_names", MODE_EXACT, true},
-    {"similar_labels", MODE_EXACT, false},
-    {"similar_power", MODE_EXACT, false},
-    {"similar_label_and_power", MODE_EXACT, false},
-    {"single_global_label", MODE_EXACT, false},
-    {"different_unit_footprint", MODE_EXACT, true},
-    {"ground_pin_not_ground", MODE_EXACT, false},
-    {"stacked_pin_name", MODE_EXACT, false},
-    {"field_name_whitespace", MODE_EXACT, false},
-    {"undefined_netclass", MODE_EXACT, true},
-    {"simulation_model_issue", MODE_EXACT, true},
-    {"lib_symbol_issues", MODE_EXACT, true},
-    {"lib_symbol_mismatch", MODE_EXACT, true},
-    {"footprint_link_issues", MODE_EXACT, true},
-    {"footprint_filter", MODE_EXACT, true}
+/* The inputs that need the nets of the sheets. */
+enum {
+    PART_INPUTS = CP_INPUT_PART | CP_INPUT_UNITS | CP_INPUT_PINS,
+    NET_INPUTS = CP_INPUT_NETS | CP_INPUT_PART,
+    SHEET_INPUTS = CP_INPUT_PART | CP_INPUT_UNITS | CP_INPUT_PINS
+        | CP_INPUT_NETS | CP_INPUT_ENDS
 };
 
 /* How sure it is that an object of a sheet is the item of KiCad. */
@@ -73,20 +21,25 @@ enum {
     LEVEL_SHEET = 3
 };
 
-/* The words of a state that is not sure. */
+/* The words of a state that is not sure. The digest of all files follows the word,
+ * so the finding is the same one only if the project is the same. */
 static const struct {
     const char *word;
     const char *reason;
 } reasons[] = {
-    {"not_followed", "it cannot follow this net"},
+    {"not_followed", "it cannot find this object or follow its net"},
     {"text_variable", "a name of a net has a text variable that only KiCad resolves"},
     {"bus_alias", "a sheet file has the bus aliases of an earlier format"},
     {"equal_uuids", "two sheet files have objects with equal UUIDs"},
-    {"limit", "a sheet file cannot be read or is over a limit"}
+    {"limit", "a file of the project cannot be read or is over a limit"},
+    {"text_value", "a text has a variable with a value that only KiCad knows"},
+    {"other_library",
+     "a library table has a library that is not in the project or in KiCad"},
+    {"all_files", "it does not know each input of this rule"}
 };
 
 enum { REASON_LOST = 0, REASON_VARIABLE, REASON_ALIAS, REASON_TWICE, REASON_LIMIT,
-       REASON_COUNT };
+       REASON_VALUE, REASON_LIBRARY, REASON_FILES, REASON_COUNT };
 
 static const char reason_start[] = "Copperline cannot find a new fault here, because ";
 
@@ -119,9 +72,11 @@ static const char *text_after(const char *text, const char *start) // NOLINT(bug
 
 static size_t reason_of(const CpSnapshot *s, const CpSnapFinding *finding)
 {
+    const char *state = cp_snap_text(s, finding->state);
     size_t i = 0U;
     while (i < (size_t)REASON_COUNT
-           && !cp_text_is(cp_snap_text(s, finding->state), reasons[i].word)) {
+           && !cp_text_is(state, reasons[i].word)
+           && !starts_with(text_after(state, reasons[i].word), " ")) {
         i++;
     }
     return i;
@@ -133,10 +88,34 @@ bool cp_finding_is_unsure(const CpSnapshot *snapshot,
     return (bool)(reason_of(snapshot, finding) < (size_t)REASON_COUNT);
 }
 
+/* Without a digest, nobody knows if the files are the same. */
+bool cp_finding_is_lost(const CpSnapshot *snapshot,
+                        const CpSnapFinding *finding)
+{
+    const size_t reason = reason_of(snapshot, finding);
+    return (bool)(reason < (size_t)REASON_COUNT
+        && cp_text_is(cp_snap_text(snapshot, finding->state),
+                      reasons[reason].word));
+}
+
+static void set_reason(CpSnapshot *s, CpSnapFinding *finding, size_t reason)
+{
+    enum { STATE_CAP = 64 };
+    const char *digest = cp_snap_text(s, s->digest);
+    char state[STATE_CAP];
+    CpText text;
+    cp_text_init(&text, state, sizeof state);
+    cp_text_add(&text, reasons[reason].word);
+    cp_text_add(&text, digest[0] != '\0' ? " " : "");
+    cp_text_add(&text, digest);
+    finding->state = cp_snap_store(s, text.failed ? reasons[reason].word
+                                                  : state);
+}
+
 void cp_finding_lose(CpSnapshot *snapshot, CpSnapFinding *finding)
 {
     if (!cp_finding_is_unsure(snapshot, finding)) {
-        finding->state = cp_snap_store(snapshot, reasons[REASON_LOST].word);
+        set_reason(snapshot, finding, (size_t)REASON_LOST);
     }
 }
 
@@ -185,12 +164,42 @@ static int64_t read_grid(const CpSnapshot *s)
     return size / 10000 * 254;
 }
 
+static uint64_t hash_word(const char *text)
+{
+    uint64_t hash = CP_HASH_START;
+    cp_hash_fnv1a_text(&hash, text);
+    return hash;
+}
+
+static CpObjectSlot *slot_of(CpFindingStates *w, size_t finding, size_t number) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return &w->objects.slots[(finding * (size_t)CP_OBJECT_PER_FINDING)
+                             + number];
+}
+
+/* The objects with texts. KiCad gives an object without a UUID a random one, which
+ * no file has. */
+static void want_objects(CpFindingStates *w, const CpSnapshot *s,
+                         size_t finding)
+{
+    const CpSnapRange items = s->findings[finding].items;
+    for (size_t i = 0U; i < w->rules[finding]->objects && i < items.count;
+         ++i) {
+        CpObjectSlot *slot = slot_of(w, finding, i);
+        slot->inputs = w->rules[finding]->inputs;
+        slot->uuid = hash_word(cp_snap_text(s,
+            s->items[items.start + i].uuid));
+    }
+}
+
 void cp_findings_start(CpFindingStates *work, const CpSnapshot *snapshot)
 {
     if (work == NULL || snapshot == NULL) {
         return;
     }
     cp_state_start(&work->net, snapshot);
+    cp_objects_start(&work->objects);
+    cp_pairs_start(&work->pairs);
     work->active = false;
     work->anchor_count = 0U;
     work->key_count = 0U;
@@ -201,20 +210,15 @@ void cp_findings_start(CpFindingStates *work, const CpSnapshot *snapshot)
     cp_zero_bytes(work->twice, sizeof work->twice);
     cp_zero_bytes(work->keys, sizeof work->keys);
     cp_zero_bytes(work->units, sizeof work->units);
+    cp_zero_bytes(work->unknown, sizeof work->unknown);
     cp_zero_bytes(work->sums, sizeof work->sums);
     cp_zero_bytes(work->doubts, sizeof work->doubts);
     for (size_t i = 0U; i < snapshot->finding_count; ++i) {
-        const char *rule = cp_snap_text(snapshot, snapshot->findings[i].rule);
-        size_t at = 0U;
-        while (at < sizeof rules / sizeof rules[0]
-               && !cp_text_is(rule, rules[at].rule)) {
-            at++;
-        }
-        const bool known = (bool)(at < sizeof rules / sizeof rules[0]);
-        work->modes[i] = (uint8_t)(known ? rules[at].mode : MODE_NET);
-        work->anywhere[i] = (bool)(!known || rules[at].anywhere);
-        work->active = (bool)(work->active
-                              || snapshot->findings[i].items.count > 0U);
+        const CpSnapFinding *finding = &snapshot->findings[i];
+        work->rules[i] = cp_rule_inputs(cp_snap_text(snapshot, finding->rule));
+        work->active = (bool)(work->active || (finding->items.count > 0U
+            && work->rules[i]->inputs != (unsigned)CP_INPUT_PROJECT));
+        want_objects(work, snapshot, i);
     }
 }
 
@@ -229,9 +233,14 @@ void cp_findings_lose(CpFindingStates *work)
 }
 
 void cp_findings_text(CpFindingStates *work, const char *file, // NOLINT(bugprone-easily-swappable-parameters)
-                      const char *text, size_t length)
+                      const char *text, size_t length, bool second)
 {
-    cp_state_text(&work->net, file, text, length);
+    if (second) {
+        cp_objects_read(&work->objects, file, text, length);
+        return;
+    }
+    work->file++;
+    cp_state_text(&work->net, text, length);
 }
 
 /* The objects that KiCad names */
@@ -304,9 +313,7 @@ static bool add_pins(const Sheet *x, const CpFindingAnchor *like, size_t node)
 
 static uint64_t hash_reference(const CpNetSheet *x, size_t item)
 {
-    uint64_t hash = CP_HASH_START;
-    cp_hash_fnv1a_text(&hash, cp_net_reference(x, item));
-    return hash;
+    return hash_word(cp_net_reference(x, item));
 }
 
 static void add_end(const Sheet *x, uint64_t *hash, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
@@ -318,7 +325,8 @@ static void add_end(const Sheet *x, uint64_t *hash, const char *name, // NOLINT(
     cp_hash_fnv1a_text(hash, off ? " off\n" : " on\n");
 }
 
-/* Which ends or pins of the object are not on the grid. */
+/* Which ends or pins of the object are not on the grid. KiCad does not examine a
+ * pin with the type for no connection. */
 static uint64_t hash_ends(const Sheet *x, size_t node)
 {
     const CpNetSheet *n = &x->n;
@@ -335,34 +343,53 @@ static uint64_t hash_ends(const Sheet *x, size_t node)
         const CpRvPin *pin = cp_net_pin(n, at);
         if (cp_net_is_used(n, at)) {
             add_end(x, &hash, cp_rv_word(n->map, pin->number), pin->x, pin->y);
+            cp_input_number(&hash, (uint64_t)pin->type);
         }
     }
     return hash;
 }
 
-/* Note one object that can be the item. False if the mode has no use for it. */
+/* Note one object that can be the item. False if the rule has no use for it. */
 static bool note_object(const Sheet *x, const CpFindingAnchor *like,
                         size_t node)
 {
     CpFindingStates *w = x->w;
     const unsigned kind = cp_net_kind(&x->n, node);
-    const Mode mode = (Mode)w->modes[like->owner];
+    const unsigned inputs = w->rules[like->owner]->inputs;
     const bool part = (bool)((kind & (unsigned)(CP_NET_PINS | CP_NET_SYMBOLS))
                              != 0U);
-    if (mode == MODE_NET) {
+    if ((inputs & (unsigned)CP_INPUT_NETS) != 0U) {
         return (kind & (unsigned)(CP_NET_SYMBOLS | CP_NET_SHEETS)) != 0U
             ? add_pins(x, like, node) : add_anchor(x, like, node);
     }
-    if (mode == MODE_PART || mode == MODE_UNITS) {
+    if ((inputs & (unsigned)PART_INPUTS) != 0U) {
         w->keys[like->owner] = part ? hash_reference(&x->n,
             cp_net_is_pin(node) ? cp_net_pin(&x->n, node)->item : node)
             : w->keys[like->owner];
         return part;
     }
-    if (mode == MODE_GRID) {
+    if ((inputs & (unsigned)CP_INPUT_ENDS) != 0U) {
         w->keys[like->owner] = hash_ends(x, node);
     }
     return true;
+}
+
+/* The report has the UUID of a pin, which the file does not always have. The
+ * symbol of the pin has the texts. */
+static void note_slot(const Sheet *x, const CpFindingAnchor *like, size_t node)
+{
+    CpFindingStates *w = x->w;
+    const size_t number = like->item
+        - x->n.s->findings[like->owner].items.start;
+    const CpRvItem *item = cp_net_item(&x->n, node);
+    const char *uuid = cp_rv_word(x->n.map, item->uuid);
+    if (number < w->rules[like->owner]->objects
+        && like->level >= (uint32_t)LEVEL_OBJECT) {
+        CpObjectSlot *slot = slot_of(w, like->owner, number);
+        slot->uuid = uuid[0] != '\0' ? hash_word(uuid)
+                                     : cp_objects_place(item->start);
+        slot->file = w->file;
+    }
 }
 
 /* Find one item of KiCad on this use of the sheet file. home is true on the
@@ -393,6 +420,7 @@ static void find_item(const Sheet *x, size_t finding, size_t item, bool home) //
             || !note_object(x, &like, node)) {
             continue;
         }
+        note_slot(x, &like, node);
         w->levels[item] = (uint8_t)level;
         w->twice[finding] = (bool)(w->twice[finding]
             || (same && w->files[item] != 0U && w->files[item] != w->file));
@@ -404,9 +432,10 @@ static void find_item(const Sheet *x, size_t finding, size_t item, bool home) //
 static void find_objects(const Sheet *x, size_t finding, bool home) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSnapRange items = x->n.s->findings[finding].items;
-    const Mode mode = (Mode)x->w->modes[finding];
-    const bool all = (bool)(mode == MODE_NET || mode == MODE_EXACT);
-    const size_t start = home || x->w->anywhere[finding] ? 0U : 1U;
+    const CpRuleInputs *rule = x->w->rules[finding];
+    const bool all = (bool)((rule->inputs & (unsigned)CP_INPUT_NETS) != 0U
+                            || rule->objects > 1U);
+    const size_t start = home || rule->anywhere ? 0U : 1U;
     for (size_t i = start; i < items.count && (i == 0U || all); ++i) {
         find_item(x, finding, items.start + i, home);
     }
@@ -417,7 +446,7 @@ static void find_findings(const Sheet *x)
     const CpSnapshot *s = x->n.s;
     const char *path = cp_snap_text(s, s->sheets[x->n.sheet].path);
     for (size_t i = 0U; i < s->finding_count; ++i) {
-        find_objects(x, i, (bool)(!x->w->anywhere[i]
+        find_objects(x, i, (bool)(!x->w->rules[i]->anywhere
             && cp_text_is(cp_snap_text(s, s->findings[i].sheet), path)));
     }
 }
@@ -451,7 +480,8 @@ static size_t find_key(const CpFindingStates *w, uint64_t key)
         ? low : w->key_count;
 }
 
-/* The units of each part on this sheet, and the nets of their pins. */
+/* The units of each part on this sheet with their definitions, and the nets of
+ * their pins. */
 static void read_parts(const Sheet *x)
 {
     CpFindingStates *w = x->w;
@@ -467,7 +497,12 @@ static void read_parts(const Sheet *x)
                                                    & 0xFFU);
         uint64_t hash = CP_HASH_START;
         cp_hash_fnv1a_update(&hash, &unit, 1U);
-        w->units[key] += hash;
+        const CpRvItem *item = &x->n.map->items[i];
+        const uint64_t pins = cp_objects_pins(&w->objects,
+            cp_rv_word(x->n.map, item->definition));
+        cp_input_number(&hash, pins);
+        cp_hash_add(&w->units[key], hash);
+        w->unknown[key] = (bool)(w->unknown[key] || pins == 0U);
         const CpFindingAnchor like = {(uint32_t)(CP_SNAP_MAX_FINDINGS + key), 0U,
                                       (uint32_t)CP_SNAP_MAX_ITEMS, 0U};
         (void)add_pins(x, &like, i);
@@ -486,7 +521,6 @@ void cp_findings_read(CpFindingStates *work, const CpNetSheet *x,
     if (second) {
         cp_state_touch(&work->net, x);
     }
-    work->file += second ? 0U : 1U;
     for (size_t i = 0U; i < s->sheet_count; ++i) {
         sheet.n.sheet = i;
         if (!cp_text_is(cp_snap_text(s, s->sheets[i].file), file)) {
@@ -496,9 +530,11 @@ void cp_findings_read(CpFindingStates *work, const CpNetSheet *x,
         if (second) {
             cp_state_sum(&work->net, &sheet.n);
             read_parts(&sheet);
+            cp_pairs_choose(&work->pairs, &sheet.n);
         } else {
             cp_state_add(&work->net, &sheet.n);
             find_findings(&sheet);
+            cp_pairs_find(&work->pairs, &sheet.n);
         }
     }
 }
@@ -506,9 +542,10 @@ void cp_findings_read(CpFindingStates *work, const CpNetSheet *x,
 void cp_findings_join(CpFindingStates *work, const CpSnapshot *snapshot)
 {
     cp_state_join(&work->net);
+    cp_objects_sort(&work->objects);
+    cp_pairs_join(&work->pairs, snapshot);
     for (size_t i = 0U; i < snapshot->finding_count; ++i) {
-        const Mode mode = (Mode)work->modes[i];
-        if ((mode == MODE_PART || mode == MODE_UNITS)
+        if ((work->rules[i]->inputs & (unsigned)PART_INPUTS) != 0U
             && snapshot->findings[i].items.count > 0U
             && work->levels[snapshot->findings[i].items.start] != 0U) {
             work->key_order[work->key_count] = i;
@@ -554,91 +591,123 @@ static void sum_nets(CpFindingStates *w)
             continue;
         }
         const CpDoubt doubt = cp_state_doubt(&w->net, own->node);
-        w->sums[own->owner] += cp_state_of(&w->net, own->node);
+        cp_hash_add(&w->sums[own->owner], cp_state_of(&w->net, own->node));
         w->doubts[own->owner] = doubt != CP_DOUBT_NONE
             ? (uint8_t)doubt : w->doubts[own->owner];
     }
 }
 
 static bool is_found(const CpFindingStates *w, const CpSnapFinding *finding,
-                     Mode mode)
+                     unsigned inputs)
 {
-    const size_t count = mode == MODE_NET ? finding->items.count : 1U;
+    const size_t count = (inputs & (unsigned)CP_INPUT_NETS) != 0U
+        ? finding->items.count : 1U;
     for (size_t i = 0U; i < count; ++i) {
         if (w->levels[finding->items.start + i] == (uint8_t)LEVEL_NONE) {
             return false;
         }
     }
-    return (bool)(finding->items.count > 0U);
+    return true;
 }
 
-/* Why the state is not sure, or the number of reasons. */
+/* The finding, or the part of all findings with this reference. */
+static size_t owner_of(const CpFindingStates *w, size_t finding)
+{
+    const bool part =
+        (bool)((w->rules[finding]->inputs & (unsigned)PART_INPUTS) != 0U);
+    const size_t key = part ? find_key(w, w->keys[finding]) : w->key_count;
+    return key < w->key_count ? (size_t)CP_SNAP_MAX_FINDINGS + key : finding;
+}
+
+/* Add the objects with texts. The result is the reason that they are not sure, or
+ * the number of reasons. */
+static size_t add_objects(const CpFindingStates *w, const CpSnapshot *s,
+                          size_t finding, uint64_t *hash)
+{
+    static const size_t words[] = {REASON_COUNT, REASON_LOST, REASON_TWICE,
+                                   REASON_VALUE, REASON_LIMIT, REASON_LIBRARY};
+    size_t reason = (size_t)REASON_COUNT;
+    for (size_t i = 0U; i < w->rules[finding]->objects; ++i) {
+        const CpObjectResult result = i < s->findings[finding].items.count
+            ? cp_objects_value(&w->objects,
+                (finding * (size_t)CP_OBJECT_PER_FINDING) + i, hash)
+            : CP_OBJECT_ABSENT;
+        reason = result == CP_OBJECT_GOOD ? reason : words[result];
+    }
+    return reason;
+}
+
+/* Why the inputs from the nets are not sure, or the number of reasons. */
 static size_t doubt_of(const CpFindingStates *w, const CpSnapshot *s,
-                       size_t finding, size_t owner) // NOLINT(bugprone-easily-swappable-parameters)
+                       size_t finding)
 {
     static const size_t words[] = {REASON_COUNT, REASON_VARIABLE, REASON_ALIAS,
                                    REASON_LIMIT};
-    const Mode mode = (Mode)w->modes[finding];
+    const unsigned inputs = w->rules[finding]->inputs;
     if (w->twice[finding]) {
         return (size_t)REASON_TWICE;
     }
-    if (mode == MODE_EXACT || mode == MODE_WORDS) {
+    if ((inputs & (unsigned)SHEET_INPUTS) == 0U) {
         return (size_t)REASON_COUNT;
     }
-    if (w->net.graph.lost) {
+    if (w->net.graph.lost || ((inputs & (unsigned)CP_INPUT_PINS) != 0U
+                              && w->objects.lost)) {
         return (size_t)REASON_LIMIT;
     }
-    if (mode != MODE_VARIABLES
-        && !is_found(w, &s->findings[finding], mode)) {
+    const size_t owner = owner_of(w, finding);
+    if (!is_found(w, &s->findings[finding], inputs)
+        || ((inputs & (unsigned)PART_INPUTS) != 0U
+            && w->unknown[owner - (size_t)CP_SNAP_MAX_FINDINGS])) {
         return (size_t)REASON_LOST;
     }
-    return mode == MODE_NET || mode == MODE_PART ? words[w->doubts[owner]]
+    return (inputs & (unsigned)NET_INPUTS) != 0U ? words[w->doubts[owner]]
                                                  : (size_t)REASON_COUNT;
 }
 
-static uint64_t hash_finding(const CpFindingStates *w, const CpSnapshot *s,
-                             size_t finding, size_t owner) // NOLINT(bugprone-easily-swappable-parameters)
+/* The hash of all inputs. The result is as for doubt_of. */
+static size_t hash_inputs(const CpFindingStates *w, const CpSnapshot *s,
+                          size_t finding, uint64_t *hash)
 {
-    const size_t part = owner - (size_t)CP_SNAP_MAX_FINDINGS;
-    uint64_t hash = CP_HASH_START;
-    switch ((Mode)w->modes[finding]) {
-    case MODE_PART:
-        return w->units[part] + w->sums[owner];
-    case MODE_UNITS:
-        return w->units[part];
-    case MODE_GRID:
-        return w->keys[finding];
-    case MODE_VARIABLES:
-        return w->net.variables;
-    case MODE_WORDS:
-        cp_hash_fnv1a_text(&hash, cp_snap_text(s, s->findings[finding].text));
-        return hash;
-    default:
-        return w->sums[owner];
+    const unsigned inputs = w->rules[finding]->inputs;
+    if (s->findings[finding].items.count == 0U
+        || (inputs & (unsigned)CP_INPUT_PROJECT) != 0U) {
+        return (size_t)REASON_FILES;
     }
+    const size_t reason = doubt_of(w, s, finding);
+    if (reason != (size_t)REASON_COUNT) {
+        return reason;
+    }
+    const size_t owner = owner_of(w, finding);
+    if ((inputs & (unsigned)NET_INPUTS) != 0U) {
+        cp_input_number(hash, w->sums[owner]);
+    }
+    if ((inputs & (unsigned)PART_INPUTS) != 0U) {
+        cp_input_number(hash, w->units[owner - (size_t)CP_SNAP_MAX_FINDINGS]);
+    }
+    if ((inputs & (unsigned)CP_INPUT_ENDS) != 0U) {
+        cp_input_number(hash, w->keys[finding]);
+    }
+    if ((inputs & (unsigned)CP_INPUT_WORDS) != 0U) {
+        cp_hash_fnv1a_text(hash, cp_snap_text(s, s->findings[finding].text));
+    }
+    return add_objects(w, s, finding, hash);
 }
 
 void cp_findings_finish(CpFindingStates *work, CpSnapshot *snapshot)
 {
     enum { WORD_CAP = 32 };
-    CpFindingStates *w = work;
     char word[WORD_CAP];
-    if (!w->net.graph.lost) {
-        sum_nets(w);
+    if (!work->net.graph.lost) {
+        sum_nets(work);
     }
     for (size_t i = 0U; i < snapshot->finding_count; ++i) {
-        CpSnapFinding *finding = &snapshot->findings[i];
-        const Mode mode = (Mode)w->modes[i];
-        const size_t part = find_key(w, w->keys[i]);
-        const bool shared = (bool)((mode == MODE_PART || mode == MODE_UNITS)
-                                   && part < w->key_count);
-        const size_t owner = shared ? (size_t)CP_SNAP_MAX_FINDINGS + part : i;
-        const size_t reason = doubt_of(w, snapshot, i, owner);
+        uint64_t hash = CP_HASH_START;
+        const size_t reason = hash_inputs(work, snapshot, i, &hash);
         if (reason < (size_t)REASON_COUNT) {
-            finding->state = cp_snap_store(snapshot, reasons[reason].word);
-        } else if (mode != MODE_EXACT
-                   && cp_hash_format(word, hash_finding(w, snapshot, i, owner))) {
-            finding->state = cp_snap_store(snapshot, word);
+            set_reason(snapshot, &snapshot->findings[i], reason);
+        } else if (cp_hash_format(word, hash)) {
+            snapshot->findings[i].state = cp_snap_store(snapshot, word);
         }
     }
+    cp_pairs_finish(&work->pairs, snapshot);
 }
