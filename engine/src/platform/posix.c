@@ -574,6 +574,11 @@ void cp_platform_sleep_ms(unsigned ms)
     }
 }
 
+/* POSIX removes and renames an open file, so no call waits. */
+void cp_platform_operation_begin(void)
+{
+}
+
 static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
                       const char *path, bool standard_root)
 {

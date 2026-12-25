@@ -548,6 +548,16 @@ This section records the additions of ticket #158. It does not claim approval.
 - **Accepted risk:** a net that the reader of the drawings follows in another way than KiCad keeps the finding of KiCad, and its second name can change. A hidden pin whose alternate function is a power input is not in the count of the names. The [other findings](schematic-check.md#findings-of-kicad) that KiCad takes at random stay as they are, and one of them can hide a new fault on the same net.
 - Human review is pending.
 
+## Ticket #167 inventory and evidence
+
+- **Loops:** each repetition in `win32.c` uses one wait of a counter: 20 for opens, 40 for removals, 60 for renames, with 50 ms for each wait. `cp_platform_operation_begin` sets the counters to zero for the next MCP call. Another command starts with zero.
+- **Identity:** `win_open_to_remove` opens an object by its name and does not follow a link. The caller compares the identity of this handle and then marks the handle, not the name, so each repeated open has its own comparison.
+- **Not used:** the deletion with POSIX rules (`FileDispositionInfoEx`). Copperline names no first version of Windows, and FAT and network drives do not have it. The waits are necessary there, so a second method would only add a path.
+- **One try only:** `dispose_new_handle` and the capture files, because this process has the handle since the file was made. `cp_platform_lock_at`, because a lock in use is its answer. `cp_platform_remove_link`, because no command calls it.
+- **POSIX:** `unlinkat` and `renameat` do not depend on open files, so `posix.c` has only an empty `cp_platform_operation_begin`. An open file in a directory on NFS keeps a name there, and the cleanup then fails with the name of the directory. This was not tested.
+- **Accepted risk:** a file that stays open for more than two seconds keeps the private directory. The error names it.
+- Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

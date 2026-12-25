@@ -45,6 +45,9 @@ static bool dir_identity_equal(const CpDirIdentity *left,
                                const CpDirIdentity *right);
 static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
                               const CpDirIdentity *owned, HANDLE *out);
+static bool win_name_absent_at(HANDLE parent, const wchar_t *name);
+static bool win_wait_to_remove(void);
+static bool win_wait_to_rename(unsigned *tries);
 
 #ifdef COPPERLINE_TEST_WINDOWS
 static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -1543,10 +1546,12 @@ bool cp_platform_unlink(const char *path)
     if (!cp_printable(path)) {
         return false;
     }
-    if (DeleteFileA(path) != 0) {
-        return true;
+    BOOL removed = DeleteFileA(path);
+    while (removed == 0 && GetLastError() == ERROR_SHARING_VIOLATION
+           && win_wait_to_remove()) {
+        removed = DeleteFileA(path);
     }
-    return GetLastError() == ERROR_FILE_NOT_FOUND;
+    return (bool)(removed != 0 || GetLastError() == ERROR_FILE_NOT_FOUND);
 }
 
 bool cp_platform_rmdir(const char *path)
@@ -1554,7 +1559,12 @@ bool cp_platform_rmdir(const char *path)
     if (!cp_printable(path)) {
         return false;
     }
-    if (RemoveDirectoryA(path) != 0) {
+    BOOL removed = RemoveDirectoryA(path);
+    while (removed == 0 && GetLastError() == ERROR_SHARING_VIOLATION
+           && win_wait_to_remove()) {
+        removed = RemoveDirectoryA(path);
+    }
+    if (removed != 0) {
         return true;
     }
     DWORD error = GetLastError();
@@ -1566,7 +1576,13 @@ bool cp_platform_rename(const char *from, const char *to)
     if (!cp_printable(from) || !cp_printable(to)) {
         return false;
     }
-    return MoveFileExA(from, to, MOVEFILE_WRITE_THROUGH) != 0;
+    unsigned tries = 0U;
+    BOOL moved = MoveFileExA(from, to, MOVEFILE_WRITE_THROUGH);
+    while (moved == 0 && GetLastError() == ERROR_SHARING_VIOLATION
+           && win_wait_to_rename(&tries)) {
+        moved = MoveFileExA(from, to, MOVEFILE_WRITE_THROUGH);
+    }
+    return moved != 0;
 }
 
 bool cp_platform_file_size(const char *path, unsigned long long *size)
@@ -1660,6 +1676,75 @@ static const NTSTATUS WinStatusPathNotFound = (NTSTATUS)0xC000003AL;
 static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
 static const NTSTATUS WinStatusSharingViolation = (NTSTATUS)0xC0000043L;
 static const NTSTATUS WinStatusAccessDenied = (NTSTATUS)0xC0000022L;
+static const NTSTATUS WinStatusDeletePending = (NTSTATUS)0xC0000056L;
+
+/* A program that only reads a directory can stop its use for a short time, for
+ * example a virus scanner or 'cmake'. All opens of one operation share these
+ * waits. So a program that keeps a directory cannot delay a command that opens
+ * it many times, such as the rollback of a transaction, for more than a second. */
+enum { WIN_OPEN_WAITS = 20, WIN_OPEN_WAIT_MS = 50 };
+
+/* One process runs one operation at a time, in one thread. */
+static unsigned win_open_waits;
+static unsigned win_remove_waits;
+static unsigned win_rename_waits;
+
+void cp_platform_operation_begin(void)
+{
+    win_open_waits = 0U;
+    win_remove_waits = 0U;
+    win_rename_waits = 0U;
+}
+
+/* Wait before the next try to open a directory. The result is false if the
+ * operation has no more waits, or if the caller stopped it. */
+static bool win_wait_to_open(void)
+{
+    if (win_open_waits >= (unsigned)WIN_OPEN_WAITS || cp_platform_interrupted()) {
+        return false;
+    }
+    win_open_waits++;
+    cp_platform_sleep_ms(WIN_OPEN_WAIT_MS);
+    return true;
+}
+
+/* Such a program also stops the removal of a file. All removals of one operation
+ * share two seconds. This is longer than for an open, because a private directory
+ * that stays can have data of the project. A stopped operation also cleans up, so
+ * a stop does not end these waits. */
+enum { WIN_REMOVE_WAITS = 40, WIN_REMOVE_WAIT_MS = 50 };
+
+static bool win_wait_to_remove(void)
+{
+    if (win_remove_waits >= (unsigned)WIN_REMOVE_WAITS) {
+        return false;
+    }
+    win_remove_waits++;
+    cp_platform_sleep_ms(WIN_REMOVE_WAIT_MS);
+    return true;
+}
+
+/* A program that only reads a file of a directory stops its rename for a short
+ * time, for example a virus scanner or 'copperline tx'. One rename waits for at
+ * most one second, and all renames of one operation for three. So a rename that
+ * fails leaves waits for the rollback of its transaction. */
+enum {
+    WIN_RENAME_RETRIES = 20,
+    WIN_RENAME_WAITS = 60,
+    WIN_RENAME_WAIT_MS = 50
+};
+
+static bool win_wait_to_rename(unsigned *tries)
+{
+    if (*tries >= (unsigned)WIN_RENAME_RETRIES
+        || win_rename_waits >= (unsigned)WIN_RENAME_WAITS) {
+        return false;
+    }
+    (*tries)++;
+    win_rename_waits++;
+    cp_platform_sleep_ms(WIN_RENAME_WAIT_MS);
+    return true;
+}
 
 static bool win_name_ok(const char *name)
 {
@@ -1781,6 +1866,16 @@ bool cp_platform_dir_close(CpDirRef *dir)
     return (bool)(CloseHandle(handle) != 0);
 }
 
+static HANDLE win_open_directory_path(const char *win)
+{
+    return CreateFileA(win,
+        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        NULL);
+}
+
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)
 {
     if (dir == NULL || !cp_printable(path)) {
@@ -1789,12 +1884,12 @@ bool cp_platform_dir_open(CpDirRef *dir, const char *path)
     cp_platform_dir_init(dir);
     char win[CP_PATH_CAP];
     to_win_path(win, path);
-    HANDLE handle = CreateFileA(win,
-        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        NULL);
+    HANDLE handle = win_open_directory_path(win);
+    while (handle == INVALID_HANDLE_VALUE
+           && GetLastError() == ERROR_SHARING_VIOLATION
+           && win_wait_to_open()) {
+        handle = win_open_directory_path(win);
+    }
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -1820,6 +1915,18 @@ static NTSTATUS win_open_directory(HANDLE parent, const wchar_t *name,
             | FILE_SYNCHRONOUS_IO_NONALERT, handle);
 }
 
+static NTSTATUS win_open_directory_or_current(HANDLE parent,
+                                              const wchar_t *name,
+                                              HANDLE *handle)
+{
+    NTSTATUS status = win_open_directory(parent, name, DELETE, handle);
+    if (status == WinStatusSharingViolation) {
+        /* The current directory of a process refuses only its removal. */
+        status = win_open_directory(parent, name, 0U, handle);
+    }
+    return status;
+}
+
 bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
                              CpDirRef *child)
 {
@@ -1830,10 +1937,9 @@ bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
     }
     cp_platform_dir_init(child);
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_open_directory(parent->handle, wname, DELETE, &handle);
-    if (status == WinStatusSharingViolation) {
-        /* The current directory of a process refuses only its removal. */
-        status = win_open_directory(parent->handle, wname, 0U, &handle);
+    NTSTATUS status = win_open_directory_or_current(parent->handle, wname, &handle);
+    while (status == WinStatusSharingViolation && win_wait_to_open()) {
+        status = win_open_directory_or_current(parent->handle, wname, &handle);
     }
     if (!NT_SUCCESS(status)) {
         return false;
@@ -2146,6 +2252,49 @@ bool cp_platform_file_size_handle(const CpPlatformFile *file,
     return true;
 }
 
+/* Open a file or a directory itself to remove it. The caller checks which object
+ * it is after each open. */
+static NTSTATUS win_open_to_remove(HANDLE parent, const wchar_t *name,
+                                   ACCESS_MASK access, HANDLE *out)
+{
+    NTSTATUS status = WinStatusSharingViolation;
+    do {
+        status = win_relative_open_ex(parent, name,
+            access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0U,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, out);
+    } while (status == WinStatusSharingViolation && win_wait_to_remove());
+    return status;
+}
+
+/* The file of a program stays in use for a short time after the program ended. A
+ * read-only file gives the same error, and no wait changes that. */
+static bool win_program_in_use(HANDLE handle, DWORD error)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    return (bool)(error == ERROR_ACCESS_DENIED
+        && GetFileInformationByHandle(handle, &info) != 0
+        && (info.dwFileAttributes & (DWORD)FILE_ATTRIBUTE_READONLY) == 0U);
+}
+
+/* In a tree that Copperline removes, a directory is not empty while another
+ * program has a removed file of it open. */
+static bool win_mark_removed(HANDLE handle, bool tree)
+{
+    FILE_DISPOSITION_INFO disposition = {0};
+    disposition.DeleteFile = TRUE;
+    BOOL marked = FALSE;
+    bool again = false;
+    do {
+        marked = SetFileInformationByHandle(handle, FileDispositionInfo,
+            &disposition, (DWORD)sizeof disposition);
+        const DWORD error = marked != 0 ? ERROR_SUCCESS : GetLastError();
+        again = (bool)((tree && error == ERROR_DIR_NOT_EMPTY)
+                       || win_program_in_use(handle, error));
+    } while (again && win_wait_to_remove());
+    return marked != 0;
+}
+
 bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
 {
     wchar_t wname[CP_NAME_CAP];
@@ -2154,8 +2303,7 @@ bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
         return false;
     }
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_try_open_entry(parent->handle, wname,
-        DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &handle);
+    NTSTATUS status = win_open_to_remove(parent->handle, wname, DELETE, &handle);
     if (status == WinStatusNameNotFound || status == WinStatusPathNotFound) {
         return true;
     }
@@ -2170,12 +2318,13 @@ bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
         close_quiet(handle);
         return false;
     }
-    FILE_DISPOSITION_INFO disposition = {0};
-    disposition.DeleteFile = TRUE;
-    BOOL marked = SetFileInformationByHandle(handle, FileDispositionInfo,
-        &disposition, (DWORD)sizeof disposition);
+    const bool marked = win_mark_removed(handle, false);
     bool closed = (bool)(CloseHandle(handle) != 0);
-    return (bool)(marked != 0 && closed);
+    if (marked) {
+        /* The caller can make a new file with this name. */
+        (void)win_name_absent_at(parent->handle, wname);
+    }
+    return (bool)(marked && closed);
 }
 
 bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity)
@@ -2202,11 +2351,14 @@ bool cp_platform_dir_matches_at(const CpDirRef *parent, const char *name,
     return closed;
 }
 
+/* The name of a removed object stays while another program has it open. */
 static bool win_name_absent_at(HANDLE parent, const wchar_t *name)
 {
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_try_open_entry(parent, name,
-        FILE_READ_ATTRIBUTES | SYNCHRONIZE, &handle);
+    NTSTATUS status = win_open_to_remove(parent, name, 0U, &handle);
+    while (status == WinStatusDeletePending && win_wait_to_remove()) {
+        status = win_open_to_remove(parent, name, 0U, &handle);
+    }
     if (NT_SUCCESS(status)) {
         close_quiet(handle);
         return false;
@@ -2223,14 +2375,10 @@ static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
     }
     *out = INVALID_HANDLE_VALUE;
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_relative_open_ex(parent, name,
-        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
-            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
-            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    NTSTATUS status = win_open_directory(parent, name, DELETE, &handle);
+    while (status == WinStatusSharingViolation && win_wait_to_open()) {
+        status = win_open_directory(parent, name, DELETE, &handle);
+    }
     if (!NT_SUCCESS(status)) {
         return false;
     }
@@ -2293,10 +2441,6 @@ CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
     return CP_DIR_OK;
 }
 
-/* A program that only reads a file of a directory stops its rename for a short
- * time, for example a virus scanner or 'copperline tx'. */
-enum { WIN_RENAME_RETRIES = 20, WIN_RENAME_WAIT_MS = 50 };
-
 static NTSTATUS win_rename_once(HANDLE source, void *block, ULONG size)
 {
     IO_STATUS_BLOCK iosb = {0};
@@ -2343,10 +2487,9 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
         block_size = (ULONG)sizeof(FILE_RENAME_INFO);
     }
     NTSTATUS status = win_rename_once(source, &buffer, block_size);
-    for (unsigned i = 0U; i < (unsigned)WIN_RENAME_RETRIES
-         && (status == WinStatusSharingViolation
-             || status == WinStatusAccessDenied); ++i) {
-        cp_platform_sleep_ms(WIN_RENAME_WAIT_MS);
+    unsigned tries = 0U;
+    while ((status == WinStatusSharingViolation || status == WinStatusAccessDenied)
+           && win_wait_to_rename(&tries)) {
         status = win_rename_once(source, &buffer, block_size);
     }
     return NT_SUCCESS(status);
@@ -2374,19 +2517,27 @@ bool cp_platform_dir_flush(const CpDirRef *dir)
     return (bool)(dir != NULL && dir->handle != NULL && !flush_fault());
 }
 
-/* Open one regular file itself, not the target of a reparse point. */
+/* Open one regular file itself, not the target of a reparse point, to move it or
+ * to see if a move is possible. */
 static HANDLE win_open_plain(const CpDirRef *parent, const char *name,
                              ACCESS_MASK access)
 {
     wchar_t wname[CP_NAME_CAP];
     HANDLE handle = INVALID_HANDLE_VALUE;
+    unsigned tries = 0U;
     if (parent == NULL || parent->handle == NULL
-        || !win_wide_name(name, wname)
-        || !NT_SUCCESS(win_relative_open_ex(parent->handle, wname,
+        || !win_wide_name(name, wname)) {
+        return INVALID_HANDLE_VALUE;
+    }
+    NTSTATUS status = WinStatusSharingViolation;
+    do {
+        status = win_relative_open_ex(parent->handle, wname,
             access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0U,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
             FILE_OPEN_REPARSE_POINT | FILE_NON_DIRECTORY_FILE
-                | FILE_SYNCHRONOUS_IO_NONALERT, &handle))) {
+                | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    } while (status == WinStatusSharingViolation && win_wait_to_rename(&tries));
+    if (!NT_SUCCESS(status)) {
         return INVALID_HANDLE_VALUE;
     }
     BY_HANDLE_FILE_INFORMATION info;
@@ -2468,19 +2619,17 @@ bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name)
     CpDirIdentity id = {0U, 0U};
     if (parent == NULL || parent->handle == NULL
         || !win_wide_name(name, wname)
-        || !NT_SUCCESS(win_relative_open_ex(parent->handle, wname,
-            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0U,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-            FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
-                | FILE_SYNCHRONOUS_IO_NONALERT, &handle))) {
+        || !NT_SUCCESS(win_open_to_remove(parent->handle, wname, DELETE,
+                                          &handle))) {
         return false;
     }
-    FILE_DISPOSITION_INFO disposition = {0};
-    disposition.DeleteFile = TRUE;
+    /* A directory with a file of a person is not empty, so this does not wait. */
     const bool marked = (bool)(win_identity_from_handle(handle, &id, true)
-        && SetFileInformationByHandle(handle, FileDispositionInfo,
-            &disposition, (DWORD)sizeof disposition) != 0);
+                               && win_mark_removed(handle, false));
     const bool closed = (bool)(CloseHandle(handle) != 0);
+    if (marked) {
+        (void)win_name_absent_at(parent->handle, wname);
+    }
     return (bool)(marked && closed);
 }
 
@@ -2527,35 +2676,6 @@ typedef struct {
     wchar_t name[CP_NAME_CAP];
     CpDirIdentity id;
 } WinCleanLevel;
-
-static HANDLE win_relative_open(HANDLE parent, const wchar_t *name,
-                                ACCESS_MASK access, ULONG options)
-{
-    size_t len = 0U;
-    while (len < 32760U && name[len] != L'\0') {
-        len++;
-    }
-    if (len == 0U || name[len] != L'\0') {
-        return INVALID_HANDLE_VALUE;
-    }
-    UNICODE_STRING relative;
-    relative.Length = (USHORT)(len * sizeof(wchar_t));
-    relative.MaximumLength = relative.Length;
-    relative.Buffer = (PWSTR)(void *)name;
-    OBJECT_ATTRIBUTES attributes;
-    InitializeObjectAttributes(&attributes, &relative, OBJ_CASE_INSENSITIVE,
-                               parent, NULL);
-    IO_STATUS_BLOCK iosb = {0};
-    HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = NtCreateFile(&handle, access, &attributes, &iosb, NULL,
-        FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        FILE_OPEN, options, NULL, 0U);
-    if (!NT_SUCCESS(status)) {
-        return INVALID_HANDLE_VALUE;
-    }
-    return handle;
-}
 
 static bool win_entry_name(const FILE_ID_BOTH_DIR_INFO *entry,
                            wchar_t out[CP_NAME_CAP])
@@ -2616,29 +2736,28 @@ static bool win_advance_entry(WinCleanLevel *level)
     return true;
 }
 
-static bool win_dispose_relative(HANDLE parent, const wchar_t *name,
-                                 bool directory, const CpDirIdentity *expected)
+/* An entry of the list can be a removed file that another program had open. Its
+ * directory is empty only when it is gone, so there is nothing more to do here. */
+static bool win_entry_removed(NTSTATUS status)
 {
-    ULONG options = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
-    options |= directory ? (ULONG)FILE_DIRECTORY_FILE
-                         : (ULONG)FILE_NON_DIRECTORY_FILE;
-    ACCESS_MASK access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-    HANDLE handle = win_relative_open(parent, name, access, options);
-    if (handle == INVALID_HANDLE_VALUE) {
-        return false;
+    return (bool)(status == WinStatusDeletePending
+                  || status == WinStatusNameNotFound);
+}
+
+static bool win_dispose_relative(HANDLE parent, const wchar_t *name,
+                                 const CpDirIdentity *expected)
+{
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    const NTSTATUS status = win_open_to_remove(parent, name, DELETE, &handle);
+    if (!NT_SUCCESS(status)) {
+        return win_entry_removed(status);
     }
     CpDirIdentity found = {0U, 0U};
-    bool match = (bool)(win_identity_from_handle(handle, &found, false)
-        && dir_identity_equal(&found, expected));
-    FILE_DISPOSITION_INFO disposition = {0};
-    disposition.DeleteFile = TRUE;
-    BOOL marked = FALSE;
-    if (match) {
-        marked = SetFileInformationByHandle(handle, FileDispositionInfo,
-            &disposition, (DWORD)sizeof disposition);
-    }
+    const bool marked = (bool)(win_identity_from_handle(handle, &found, false)
+        && dir_identity_equal(&found, expected)
+        && win_mark_removed(handle, true));
     bool closed = CloseHandle(handle) != 0;
-    return (bool)(match && marked != 0 && closed);
+    return (bool)(marked && closed);
 }
 
 static int win_cleanup_push_child(WinCleanLevel *levels, unsigned *top,
@@ -2648,12 +2767,11 @@ static int win_cleanup_push_child(WinCleanLevel *levels, unsigned *top,
     if (*top + 1U >= (unsigned)(CP_MAX_TREE_DEPTH + 2)) {
         return -1;
     }
-    HANDLE child = win_relative_open(parent, name,
-        FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-        (ULONG)(FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
-                | FILE_SYNCHRONOUS_IO_NONALERT));
-    if (child == INVALID_HANDLE_VALUE) {
-        return -1;
+    HANDLE child = INVALID_HANDLE_VALUE;
+    const NTSTATUS status = win_open_to_remove(parent, name,
+                                               FILE_LIST_DIRECTORY, &child);
+    if (!NT_SUCCESS(status)) {
+        return win_entry_removed(status) ? 0 : -1;
     }
     CpDirIdentity found = {0U, 0U};
     if (!win_identity_from_handle(child, &found, true)
@@ -2683,7 +2801,7 @@ static bool win_cleanup_finish_child(WinCleanLevel *levels, unsigned *top)
 {
     WinCleanLevel *child = &levels[*top];
     HANDLE parent = levels[*top - 1U].dir;
-    bool disposed = win_dispose_relative(parent, child->name, true, &child->id);
+    bool disposed = win_dispose_relative(parent, child->name, &child->id);
     if (!disposed) {
         return false;
     }
@@ -2743,17 +2861,31 @@ static bool win_process_entry(WinCleanLevel *levels, unsigned *top,
 #endif
         return true;
     }
-    return win_dispose_relative(cur->dir, name, is_dir, &entry_id);
+    return win_dispose_relative(cur->dir, name, &entry_id);
 }
 
 static bool win_finish_removed_root(HANDLE root_handle)
 {
-    FILE_DISPOSITION_INFO disposition = {0};
-    disposition.DeleteFile = TRUE;
-    BOOL marked = SetFileInformationByHandle(root_handle, FileDispositionInfo,
-        &disposition, (DWORD)sizeof disposition);
+    const bool marked = win_mark_removed(root_handle, true);
     bool closed = (bool)(CloseHandle(root_handle) != 0);
-    return (bool)(marked != 0 && closed);
+    return (bool)(marked && closed);
+}
+
+static bool win_open_root_to_remove(HANDLE parent, const wchar_t *name,
+                                    const CpDirIdentity *owned, HANDLE *out)
+{
+    CpDirIdentity id = {0U, 0U};
+    if (!NT_SUCCESS(win_open_to_remove(parent, name,
+                                       DELETE | FILE_LIST_DIRECTORY, out))) {
+        return false;
+    }
+    if (!win_identity_from_handle(*out, &id, true)
+        || !dir_identity_equal(&id, owned)) {
+        close_quiet(*out);
+        *out = INVALID_HANDLE_VALUE;
+        return false;
+    }
+    return true;
 }
 
 static bool win_cleanup_traverse(WinCleanLevel *levels)
@@ -2805,7 +2937,7 @@ bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
         return false;
     }
     HANDLE fresh = INVALID_HANDLE_VALUE;
-    if (!win_open_owned_at(parent->handle, wname, owned, &fresh)) {
+    if (!win_open_root_to_remove(parent->handle, wname, owned, &fresh)) {
         return false;
     }
     WinCleanLevel levels[CP_MAX_TREE_DEPTH + 2U] = {{0}};
@@ -2821,7 +2953,7 @@ bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
     run_fs_hook(CP_TEST_FS_CLEANUP_FINAL);
 #endif
     HANDLE final_check = INVALID_HANDLE_VALUE;
-    if (!win_open_owned_at(parent->handle, wname, owned, &final_check)) {
+    if (!win_open_root_to_remove(parent->handle, wname, owned, &final_check)) {
         close_quiet(fresh);
         return false;
     }

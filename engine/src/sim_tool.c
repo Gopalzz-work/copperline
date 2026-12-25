@@ -227,9 +227,8 @@ bool cp_sim_stage_close(CpSimStage *stage, CpError *error)
         stage->path, &stage->root, &stage->owned);
     good = (bool)(close_refs(stage) && good);
     if (!good && error->status == CP_STATUS_OK) {
-        cp_error_set(error, CP_STATUS_INTERNAL, "internal", "cleanup_failed",
-            "A private directory cannot be removed.",
-            "Remove the directory copperline-simulation-* after you check who owns it.");
+        cp_error_cleanup(error, "internal",
+            "A private directory cannot be removed.", stage->path, "");
     }
     return good;
 }

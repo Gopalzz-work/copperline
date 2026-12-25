@@ -165,9 +165,11 @@ bool cp_kicad_close(CpKicadRun *run, CpError *error)
     good = (bool)(cp_platform_dir_close(&run->root) && good);
     good = (bool)(cp_platform_dir_close(&run->parent) && good);
     run->open = false;
-    return (bool)(good || set_error(error, CP_STATUS_INTERNAL,
-        "cleanup_failed", "The private temporary directory cannot be removed.",
-        "Remove the directory copperline-check-* in the directory for temporary files after you check who owns it."));
+    if (!good && error->status == CP_STATUS_OK) {
+        cp_error_cleanup(error, "internal",
+            "The private temporary directory cannot be removed.", run->path, "");
+    }
+    return good;
 }
 
 bool cp_kicad_path(const CpKicadRun *run, const char *name,

@@ -128,7 +128,18 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 
 The staging path is `<destination>.copperline-stage`. An existing staging path, including a link or reparse point, is refused and never deleted. The destination parent is opened once as a pinned real-directory handle. The staging root is created exclusively relative to that handle with owner-only permissions, and its device/file identity is captured from the opened root handle; if identity capture fails, the command reports `cleanup_failed` and does not delete the path. All staged directory and file writes use handle-relative no-follow operations under the pinned staging root, so a path replacement cannot redirect writes to an unowned tree. A newly created staged file that fails regular-file validation is disposed through its handle on Windows and through a pinned parent-directory handle identity check on POSIX without deleting another path.
 
-Cleanup of an owned staging tree is bounded to depth `CP_MAX_TREE_DEPTH + 2` and 4096 entry visits, uses pinned directory handles with no-follow identity checks, verifies the parent-relative root identity and never traverses or deletes links, reparse points, their targets or unowned replacement directories. A missing, renamed or replaced root returns `cleanup_failed`. After final removal, Copperline checks through the pinned parent that the staging name is absent; another entry at that name reports `cleanup_failed` and is preserved.
+Cleanup of an owned staging tree is bounded to depth `CP_MAX_TREE_DEPTH + 2` and 4096 entry visits, uses pinned directory handles with no-follow identity checks, verifies the parent-relative root identity and never traverses or deletes links, reparse points, their targets or unowned replacement directories. A missing, renamed or replaced root returns `cleanup_failed`. After final removal, Copperline checks through the pinned parent that the staging name is absent; another entry at that name reports `cleanup_failed` and is preserved. The error names the directory that stays.
+
+<a id="files-in-use-on-windows"></a>
+**Files in use on Windows.** Another program, for example a virus scanner, can have a file open and so stop its removal or its rename. Copperline then tries again every 50 ms. The waits of one command, or of one MCP call, have a fixed limit for all files together:
+
+| Step | Limit of all waits |
+| --- | --- |
+| Open a directory | about 1 second |
+| Remove files and directories | about 2 seconds |
+| Rename files and directories, also those of a [transaction](transactions.md) | about 3 seconds, and about 1 second for one rename |
+
+So a file that stays open delays a command for at most about six seconds. Then a removal ends with `cleanup_failed`, and a rename with the error of its command. Copperline compares the identity of the object after each open, so it does not remove an object that replaced the first one. A read-only file in a private directory also gives `cleanup_failed`, without a wait. A stopped MCP call also removes its private directory. POSIX systems remove and rename an open file, so there is no wait.
 
 Publication requires the parent-relative staging identity to match the owned root. On Windows, publication renames the opened, verified staging root handle relative to the pinned destination parent with replace-if-exists disabled, so the moved tree is bound to the verified handle. On POSIX, Copperline rechecks the parent-relative staging identity immediately before an atomic no-replace rename (`renameat2` with `RENAME_NOREPLACE` on Linux or `renameatx_np` with `RENAME_EXCL` on macOS); other POSIX targets fail closed. The published destination is created only by that no-replace operation.
 

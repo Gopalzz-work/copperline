@@ -102,6 +102,12 @@ bool cp_platform_env_set(const char *key, const char *value);
 bool cp_platform_temp_directory(char out[CP_PATH_CAP]);
 bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
+/* On Windows, another program can stop the open, the removal or the rename of a
+ * file or directory for a short time. The calls of one operation then wait,
+ * together at most about one second for opens, two for removals and three for
+ * renames. A process starts with one operation, and a server calls this for each
+ * later one. */
+void cp_platform_operation_begin(void);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
                                   bool *limit_exceeded, bool *scan_error);
 
