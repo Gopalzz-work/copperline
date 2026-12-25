@@ -401,8 +401,11 @@ jobs:
         check:
           - verify
           - engine-static
-          - engine-sanitize
-          - engine-tsan
+          # Each part has other tests: .github/checks/sanitizer-parts.cmake.
+          - engine-sanitize-1
+          - engine-sanitize-2
+          - engine-tsan-1
+          - engine-tsan-2
           - engine-coverage
           - engine-fuzz
           - engine-qualify
@@ -534,13 +537,17 @@ jobs:
         run: |
           bash .github/checks/packages.sh clang-tidy cppcheck
           bash .github/checks/engine-static.sh
-      - if: matrix.check == 'engine-sanitize'
-        run: bash .github/checks/engine-sanitize.sh
-      - if: matrix.check == 'engine-tsan'
+      - if: matrix.check == 'engine-sanitize-1'
+        run: bash .github/checks/engine-sanitize.sh --part 1
+      - if: matrix.check == 'engine-sanitize-2'
+        run: bash .github/checks/engine-sanitize.sh --part 2
+      - if: matrix.check == 'engine-tsan-1'
         run: |
           bash .github/checks/engine-tsan-test.sh
           bash .github/checks/engine-tsan.sh
-          bash .github/checks/engine-tsan.sh --force
+          bash .github/checks/engine-tsan.sh --force --part 1
+      - if: matrix.check == 'engine-tsan-2'
+        run: bash .github/checks/engine-tsan.sh --force --part 2
       - if: matrix.check == 'engine-coverage'
         run: |
           bash .github/checks/packages.sh llvm
