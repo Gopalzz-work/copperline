@@ -26,7 +26,7 @@
 
 enum {
     /* A transaction permits no larger file. */
-    CP_BOARD_SAVE_MAX_BYTES = CP_MAX_TREE_FILE_BYTES,
+    CP_BOARD_SAVE_MAX_BYTES = CP_MAX_TREE_BOARD_BYTES,
     /* The largest report, with CP_BATCH_MAX_EDITS objects. */
     CP_BOARD_REPORT_BYTES = 4194304
 };

@@ -600,7 +600,8 @@ static bool make_preview(CpUpgrade *u)
         && cp_preview_tool_equal(&u->source_tool, &u->target_tool)) {
         return cp_copy(u->state, sizeof u->state, "up_to_date");
     }
-    if (!check_boards(u) || !make_directory(u)) {
+    if (!check_boards(u) || !cp_roundtrip_permits(u->directory, &u->error)
+        || !make_directory(u)) {
         return false;
     }
     if (!fill_preview(u)) {
