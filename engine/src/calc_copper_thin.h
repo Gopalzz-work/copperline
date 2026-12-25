@@ -16,7 +16,10 @@
  *    a length of w / 2 or more. This gives an upper limit for each shape of the copper.
  *
  * If this limit is above the highest density of the two solutions, the squares must be
- * smaller, or the density is not known. */
+ * smaller, or the density is not known.
+ *
+ * The search also finds a square that closes a slit at the place with the highest density. Such
+ * a square gets smaller ones too, but it does not change the answer. */
 
 /* Prepare the search for a drawing. */
 void cp_thin_prepare(CpSheetWork *work, const CpSheetProblem *problem);

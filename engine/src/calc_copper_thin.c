@@ -14,6 +14,9 @@ static const double reach_edges = 3.4;
 static const double way_part = 0.5;
 /* A square with this many times the highest field gets smaller squares first. */
 static const double first_part = 2.0;
+static const double above_first = 2.02;
+/* A closed slit has this many times the voltage of the first network in the second one. */
+static const double closed_factor = 2.0;
 static const double m_per_nm = 1e-9;
 
 void cp_thin_prepare(CpSheetWork *work, const CpSheetProblem *problem)
@@ -285,6 +288,40 @@ static void mark(CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell
     }
 }
 
+/* True for a square in the window with the highest density. */
+static bool is_at_top(const CpSheetWork *work, uint32_t cell, uint32_t layer) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpBoardPoint top = work->spots[layer].top;
+    const double half = 0.5 * (double)cp_tree_size(&work->tree, cell);
+    const double x = (double)work->tree.cells[cell].x + half - (double)top.x;
+    const double y = (double)work->tree.cells[cell].y + half - (double)top.y;
+    return (bool)(fmax(fabs(x), fabs(y)) <= half + 0.5 * (double)work->window_nm);
+}
+
+/* If the first network closes a slit at one place only, all the current over the slit goes through
+ * this place. The upper value is then right, but much too high. The second network has a much
+ * higher voltage around this square than the first one. So make the square smaller, but do not
+ * refuse the density for it. */
+static void open_slit(CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell, // NOLINT(bugprone-easily-swappable-parameters)
+                      uint32_t layer, double strongest) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSheetTile *tile = &work->tiles[cell];
+    if (!(tile->square[CP_SHEET_BEST] > strongest * tile->flow[CP_SHEET_BEST]
+              * problem->layers[layer].copper[CP_SHEET_BEST])) {
+        return;
+    }
+    if (!work->group_known[cell]) {
+        work->group_known[cell] = true;
+        take_wide(work, problem, cell, layer);
+    }
+    const CpSheetSpan *best = &work->group_span[CP_SHEET_BEST][cell];
+    const CpSheetSpan *worst = &work->group_span[CP_SHEET_WORST][cell];
+    if ((double)worst->high - (double)worst->low
+        > closed_factor * ((double)best->high - (double)best->low)) {
+        work->thin[cell] = fmaxf(work->thin[cell], (float)(above_first * strongest));
+    }
+}
+
 void cp_thin_find(CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer,
                   CpSheetPeak *peak)
 {
@@ -298,6 +335,9 @@ void cp_thin_find(CpSheetWork *work, const CpSheetProblem *problem, uint32_t lay
     make_groups(work, problem, layer);
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
         const Role role = cp_tree_leaf(&work->tree, i) ? role_of(work, i, layer) : NO_COPPER;
+        if (role == PLAIN && is_at_top(work, i, layer)) {
+            open_slit(work, problem, i, layer, peak->high / conductance);
+        }
         if (role != NARROW && role != LOOSE) {
             continue;
         }
