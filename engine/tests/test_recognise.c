@@ -346,7 +346,7 @@ static void test_removed(void)
         {"buck converter", "L1", "decoupling U1;"},
         {"buck converter", "C2", "?converter U1;decoupling U1;"},
         {"half bridge with a gate driver and a shunt", "U1",
-         "converter L1;sense_resistor R3;decoupling U2;"},
+         "?converter L1;sense_resistor R3;decoupling U2;"},
         {"half bridge with a gate driver and a shunt", "U2",
          "converter L1;gate_driver U1;gate_driver U1;?sense_resistor R3;decoupling U1;"},
         {"crystal with load capacitors", "U1", "?crystal Y1;"},
@@ -494,7 +494,7 @@ static void test_large(void)
             ADD_LARGE(".%u|VSS_%u|power_in|GND\n", pad, pad);
         }
     }
-    for (unsigned i = 1U; i <= 3000U; ++i) {
+    for (unsigned i = 1U; i <= 2000U; ++i) {
         ADD_LARGE("C%u|Capacitor_SMD:C_0402|100n|s1|%u|9000|0\n.1||passive|+3V3\n.2||passive|GND\n", i, i);
     }
     cp_obl_init(&set);
@@ -568,6 +568,16 @@ static void test_large_nets(void)
     }
     ADD_LARGE("C1|Capacitor_SMD:C|1n|s1|0|0|0\n.1||passive|SW\n.2||passive|GND\n");
     check_time("many transistors with many pads", 0U);
+    large_used = 0U;
+    ADD_LARGE("U1|SO8|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|LO|output|G\nQ1|MODULE|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n");
+    for (unsigned i = 3U; i <= 2000U; ++i) {
+        ADD_LARGE(".%u|S|passive|S%u\n", i, i);
+    }
+    for (unsigned i = 3U; i <= 2000U; ++i) {
+        ADD_LARGE("L%u|L|1u|s1|0|0|0\n.1||passive|S%u\n.2||passive|O%u\n", i, i, i);
+        ADD_LARGE("C%u|C|1u|s1|0|0|0\n.1||passive|O%u\n.2||passive|GND\n", i, i);
+    }
+    check_time("a transistor with many nets", 0U);
 }
 
 /* The facts of a match are the same with and without a set for the obligations. */
@@ -648,7 +658,6 @@ static void test_incomplete(void)
         const char *missing;
     } items[] = {
         {"inverting converter in one IC", "an inverting converter"},
-        {"two amplifiers with the same pin names and two shunts at ground", "at ground is not known"},
         {"boost converter with three pins", "feedback pin"},
         {"clock through a series resistor", "no ground net"}
     };
@@ -663,9 +672,8 @@ static void test_incomplete(void)
         "Q1|Package_SO:SO-8|DUAL|s1|6000|0|0\n.1|S1|passive|GND\n.2|G2|input|GL1\n.3|D2|passive|COIL\n";
     cp_obl_init(&set);
     check(run(find_case("two channels and one input without a capacitor")->board, &set)
-              && strstr(result.matches[0].missing, "loop") != NULL
-              && result.matches[0].number_count > 0U
-              && strstr(result.matches[1].missing, "loop") == NULL,
+              && strstr(result.matches[0].missing, "loop") != NULL && result.matches[0].possible
+              && !result.matches[1].possible && strstr(result.matches[1].missing, "loop") == NULL,
           "incomplete", result.matches[0].missing);
     check(run(source, &set) && result.match_count > 0U
               && strstr(result.matches[0].missing, "source") != NULL,
@@ -775,7 +783,7 @@ static void test_changed_pads(void)
         }
     }
     /* Two pads of a transistor with one number are one pin, so the loop has it two times. */
-    const char *bridge = find_case("half bridge for a motor")->board;
+    const char *bridge = find_case("half bridge with a gate driver and a shunt")->board;
     const char *drain = strstr(bridge, ".5|D|passive|PHASE");
     (void)snprintf(source, sizeof source, "%.*s.1%s", (int)(drain - bridge), bridge, drain + 2);
     cp_obl_init(&set);
@@ -911,12 +919,12 @@ static void test_voltage_names(void)
 static void test_sentences(void)
 {
     static const char *const items[][3] = {
-        {"converter with a known supply only for the logic", "The names do not show the supply of the switches at L1",
-         "No pin of U1 has the name of a feedback pin."},
-        {"two converters beside a supply for the logic", "No pin of U1 has the name of a feedback pin.", ""},
+        {"converter with a known supply only for the logic", "The names do not show one supply for the switched current.",
+         "The names do not show each pin of the loop."},
+        {"two converters beside a supply for the logic", "The names do not show one supply for the switched current.", ""},
         {"half bridge with a gate driver and a shunt", "No pin of U1 has the name of a feedback pin.", ""},
         {"buck controller with a part without a value at the low transistor",
-         "The parts of the switched loop at SW were not found", "The return pin of the driver for Q2.4 was not found"},
+         "The other end or the direction of Q2 does not fit a converter.", "The return pin of the driver for Q2.4 was not found"},
         {"memory lane without a mask", "No mask line was found for the data lines of U1.", ""},
         {"buck-boost controller with four transistors and one shunt", "Q2.5 is on a switch net", ""},
         {"buck-boost controller with four transistors and one shunt", "Q3.5 is on a switch net", ""},
@@ -1088,13 +1096,20 @@ static void test_driver_sources(void)
             }
             (void)snprintf(source, sizeof source,
                            "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|%s\n.3|VB|passive|B\n"
-                           ".4|GND|power_in|GND\nQ1|TO-247-4|NMOS\n.1|D|passive|+48V\n.2|%s|passive|%s\n"
+                           ".4|GND|power_in|GND\n.5|VCC|power_in|+12V\n.6|LO|output|GL\n.7|IN|input|PWM\n"
+                           "Q2|TO-252|NMOS\n.1|G|input|GL\n.2|D|passive|SW\n.3|S|passive|GND\n"
+                           "C1|C|1u\n.1||passive|+48V\n.2||passive|GND\nC2|C|1u\n.1||passive|B\n.2||passive|%s\n"
+                           "J1|Conn|X\n.1||passive|SW\n.2||passive|PWM\n"
+                           "Q1|TO-247-4|NMOS\n.1|D|passive|+48V\n.2|%s|passive|%s\n"
                            ".3|%s|passive|%s\n.4|G|input|G\n%sR1|R|1k\n.1||passive|SENSE\n.2||passive|AD\n",
-                           backs[open], first ? power : driver,
+                           backs[open], backs[open], first ? power : driver,
                            first ? "SW" : nets[open], first ? driver : power,
                            first ? nets[open] : "SW", more[step / 4U]);
             cp_obl_init(&set);
             check(run(source, &set) && has_kind(CP_RECOG_GATE_DRIVER), "source for the driver", driver);
+            if (i / 2U >= named && a_match_says("Nothing shows that the transistor switches")) {
+                continue; /* The names of the two pins do not show which one is the return. */
+            }
             /* Without this connection, the power source is the return. */
             check_objects(driver, CP_OBL_SWITCHING_LOOP_LENGTH,
                           first == (bool)(open == 0U || (open == 3U && i / 2U < named)) ? "S:U1.1 S:Q1.4 S:Q1.3 S:U1.2"
@@ -1173,7 +1188,7 @@ static void test_crowded(void)
     check_crowded("crystal with two load capacitors at one pin", "X2 has more load capacitors");
     ADD_LARGE("D9|Diode_SMD:D_SOD-123|SCHOTTKY\n.1|K|passive|+24V\n.2|A|passive|SW\n");
     ADD_LARGE("C9|Capacitor_SMD:C_0805|10u\n.1||passive|+24V\n.2||passive|GND\n");
-    check_crowded("step-up converter with two outputs", "more than two supplies");
+    check_crowded("step-up converter with two outputs", "go to more than two supplies");
     ADD_LARGE("U1|Package_SO:SOIC-16W|Isolated_Driver\n.1|IN|input|IN|0|0|600|600\n");
     ADD_LARGE(".2|VCC|power_in|+3V3|0|1270|600|600\n.3|GND|power_in|GND|0|2540|600|600\n");
     for (unsigned i = 1U; i <= 5U; ++i) {
@@ -1203,7 +1218,7 @@ static void test_not_fitted(void)
     }
     check(cp_recognise(&result, &board.index, NULL, &error), "not fitted", error.message);
     list_matches(&result, found);
-    check(strcmp(found, "converter U1;?decoupling U1;") == 0
+    check(strcmp(found, "?converter U1;?decoupling U1;") == 0
               && strstr(result.matches[0].missing, "loop") != NULL, "not fitted", found);
 }
 

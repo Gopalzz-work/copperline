@@ -100,6 +100,7 @@ bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *se
     result->design_hash = hash_design(&c);
     cp_rc_circuit_read_pins(&c);
     cp_rc_circuit_classify(&c);
+    cp_rc_circuit_read_diodes(&c);
     /* The order of CpRecogKind. The crystals, lanes and pairs come before the
      * clocks, because their nets are not ordinary clock lines. */
     cp_rc_find_converters(&c);

@@ -3,6 +3,7 @@ copperline_part(recognise
   SOURCES
     engine/src/recognise.c
     engine/src/recognise_circuit.c
+    engine/src/recognise_diode.c
     engine/src/recognise_guard.c
     engine/src/recognise_identity.c
     engine/src/recognise_name.c
@@ -11,6 +12,7 @@ copperline_part(recognise
     engine/src/recognise_part.c
     engine/src/recognise_pin.c
     engine/src/recognise_power.c
+    engine/src/recognise_proof.c
     engine/src/recognise_report.c
     engine/src/recognise_signal.c
   HOSTED .github/checks/board-recognition.sh

@@ -338,6 +338,32 @@ static bool reaches_chip(const CpRcCircuit *c, const Crystal *x)
                               == cp_rc_pad_of(c, x->pins[1])->footprint)));
 }
 
+/* True if an IC with another number than chip has a pad on the net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool has_other_chip(const CpRcCircuit *c, uint32_t net, uint32_t chip)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        if (part != chip && cp_rc_class_of(c, part) == CP_RC_PART_IC) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if no other IC is on the signal nets of the crystal itself. */
+static bool only_chip(const CpRcCircuit *c, const Crystal *x)
+{
+    uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
+    for (size_t i = 0U; i < x->net_count && i < 2U && !x->module; ++i) {
+        if (has_other_chip(c, x->nets[i], chip)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* The nets of a match belong to it. The two outputs of a module are a pair, and
  * the pair finder needs them. */
 static void finish_crystal(CpRcCircuit *c, const Crystal *x, bool module)
@@ -380,11 +406,17 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
         return;
     }
     crystal_facts(c, &x, (bool)(reached && pins_named));
-    if (!reached || evidence < 2U) {
-        cp_rc_match_possible(c);
-        cp_rc_match_missing(c, reached ? "$1 has no frequency, oscillator pins or load capacitors."
-                                : "The signal pins of $1 do not go to one IC.",
-                            cp_rc_item_part(part));
+    bool one = (bool)(reached && (pins_named || only_chip(c, &x)));
+    if (!one || evidence < 2U) {
+        cp_rc_match_lacks(c, CP_RC_PROOF_NAME | CP_RC_PROOF_ENDS,
+                          one ? "$1 has no frequency, oscillator pins or load capacitors."
+                              : (reached ? "The signal pins of $1 go to more than one IC."
+                                 : "The signal pins of $1 do not go to one IC."),
+                          cp_rc_item_part(part));
+    }
+    cp_rc_match_prove(c, CP_RC_PROOF_NAME, (bool)(evidence >= 2U));
+    cp_rc_match_prove(c, CP_RC_PROOF_ENDS, one);
+    if (!cp_rc_match_certain(c, CP_RC_LIST_CRYSTAL)) {
         return;
     }
     propose_crystal(c, &x);
@@ -650,15 +682,20 @@ static void check_lane(CpRcCircuit *c, uint32_t part, Lane *lane, bool last)
         cp_rc_match_fact(c, "All data lines go to $1.", cp_rc_item_part(partner),
                          cp_rc_item_none(), cp_rc_item_none());
     }
-    if (complete) {
+    if (!complete) {
+        cp_rc_match_lacks(c, CP_RC_PROOF_NAME | CP_RC_PROOF_ENDS | CP_RC_PROOF_STROBE | CP_RC_PROOF_NET,
+                          lane_missing(lane, partner), cp_rc_item_part(part));
+    }
+    cp_rc_match_prove(c, CP_RC_PROOF_NAME, true); /* Eight data lines have their names. */
+    cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(partner != CP_BOARD_NONE));
+    cp_rc_match_prove(c, CP_RC_PROOF_STROBE, (bool)(lane->strobes > 0U));
+    cp_rc_match_prove(c, CP_RC_PROOF_NET, (bool)(!lane->crowded && !lane_shares_net(lane)));
+    if (cp_rc_match_certain(c, CP_RC_LIST_MEMORY_LANE)) {
         propose_lane(c, lane);
         if (lane->extra[2] == CP_BOARD_NONE) {
             cp_rc_match_missing(c, "No mask line was found for the data lines of $1.",
                                 cp_rc_item_part(part));
         }
-    } else {
-        cp_rc_match_possible(c);
-        cp_rc_match_missing(c, lane_missing(lane, partner), cp_rc_item_part(part));
     }
     for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
         mark(c, lane->data[bit]);
@@ -869,8 +906,12 @@ static void find_lines(CpRcCircuit *c, CpRecogKind kind, uint32_t bit)
             cp_rc_match_fact(c, "$1 connects $2 to the output of an oscillator.",
                              cp_rc_item_part(line.series), cp_rc_item_net(net), cp_rc_item_none());
         }
+        cp_rc_match_prove(c, CP_RC_PROOF_NAME, (bool)(line.pin != CP_BOARD_NONE || line.net_name || module));
+        cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(line.parts >= needed));
         mark(c, net);
-        propose_line(c, net, kind);
+        if (cp_rc_match_certain(c, reset ? CP_RC_LIST_RESET : CP_RC_LIST_CLOCK)) {
+            propose_line(c, net, kind);
+        }
     }
 }
 

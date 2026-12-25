@@ -78,8 +78,9 @@ typedef enum {
 } CpRcNetClass;
 
 /* One circuit. name is the main part, or the nets of a pair. part is
- * CP_BOARD_NONE for a match without a main part. missing says which evidence is
- * not there. It is empty for a complete match. The obligations are the numbers
+ * CP_BOARD_NONE for a match without a main part. possible is false only if each condition
+ * in the list of its circuit is proven. missing says which evidence or obligation is not
+ * there. The obligations are the numbers
  * from first_number. A match without numbers has possible set, or its objects
  * have no UUID or name that an obligation can use. The names in the texts come
  * from the board: they are data. */
@@ -120,6 +121,8 @@ typedef struct {
     unsigned char source;
     unsigned char drain;
     unsigned char driver; /* The source pin for the driver only. */
+    unsigned char anode;   /* The same for the diodes of the package. */
+    unsigned char cathode;
 } CpRecogRoles;
 
 /* What was examined. A board without parts or nets gives no match, and these
@@ -149,7 +152,7 @@ typedef struct {
     uint32_t number;
 } CpRecogSeen;
 
-/* All results of one board: about 29 MB, so keep it in static storage. The part
+/* All results of one board: about 30 MB, so keep it in static storage. The part
  * and net tables use the record numbers of the index. */
 typedef struct {
     CpRecogMatch matches[CP_RECOG_MAX_MATCHES];

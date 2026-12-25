@@ -124,12 +124,13 @@ static void propose_line(CpRcCircuit *c, uint32_t part, uint32_t net)
 /* Say why a protection part is only a possible match. */
 static void protection_missing(CpRcCircuit *c, CpRcItem item, bool named, bool ground)
 {
+    static const uint32_t all = CP_RC_PROOF_NAME | CP_RC_PROOF_RETURN | CP_RC_PROOF_ENDS;
     if (!named) {
-        cp_rc_match_missing(c, "The name of $1 does not say that it is a protection part.", item);
+        cp_rc_match_lacks(c, all, "The name of $1 does not say that it is a protection part.", item);
     } else if (!ground) {
-        cp_rc_match_missing(c, "No pin of $1 connects to a ground net.", item);
+        cp_rc_match_lacks(c, all, "No pin of $1 connects to a ground net.", item);
     } else {
-        cp_rc_match_missing(c, "No net of $1 goes directly to a connector.", item);
+        cp_rc_match_lacks(c, all, "No net of $1 goes directly to a connector.", item);
     }
 }
 
@@ -164,8 +165,12 @@ static void check_protection(CpRcCircuit *c, uint32_t part)
         cp_rc_match_fact(c, "$1 goes from $2 to a connector.", cp_rc_item_net(line), item, item);
     }
     if (!named || line == CP_BOARD_NONE || ground == CP_BOARD_NONE) {
-        cp_rc_match_possible(c);
         protection_missing(c, item, named, (bool)(ground != CP_BOARD_NONE));
+    }
+    cp_rc_match_prove(c, CP_RC_PROOF_NAME, named);
+    cp_rc_match_prove(c, CP_RC_PROOF_RETURN, (bool)(ground != CP_BOARD_NONE));
+    cp_rc_match_prove(c, CP_RC_PROOF_ENDS, (bool)(line != CP_BOARD_NONE));
+    if (!cp_rc_match_certain(c, CP_RC_LIST_PROTECTION)) {
         return;
     }
     at = 0U;
@@ -275,9 +280,13 @@ static void check_choke(CpRcCircuit *c, uint32_t part)
     }
     cp_rc_match_fact(c, "$1 has the name of a common-mode choke and at least four pads.", item,
                      item, item);
-    if (!find_choke_sides(c, part, &n)) {
-        cp_rc_match_possible(c);
-        cp_rc_match_missing(c, "The nets of $1 do not show which pins are on one side.", item);
+    bool sides = find_choke_sides(c, part, &n);
+    if (!sides) {
+        cp_rc_match_lacks(c, CP_RC_PROOF_SIDES, "The nets of $1 do not show which pins are on one side.", item);
+    }
+    cp_rc_match_prove(c, CP_RC_PROOF_NAME, true); /* The class of the part comes from its name. */
+    cp_rc_match_prove(c, CP_RC_PROOF_SIDES, sides);
+    if (!cp_rc_match_certain(c, CP_RC_LIST_CHOKE)) {
         return;
     }
     cp_rc_match_fact(c, "$1 and $2 are on one side.", cp_rc_item_net(n.nets[0]),
@@ -1303,11 +1312,15 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
         const char *reason = unsure
             ? "The names do not show if other parts connect the two sides of $1."
             : "Other parts connect the two sides of $1.";
-        cp_rc_match_possible(c);
         reason = b.rule == SIDES_UNCLEAR ? "Nothing shows which pins of $1 are its coil." : reason;
         reason = b.unnamed ? "The name of $1 does not say that it isolates its two grounds." : reason;
         reason = b.many ? "$1 has more than two grounds, and its pads do not show its two sides." : reason;
-        cp_rc_match_missing(c, reason, item);
+        cp_rc_match_lacks(c, CP_RC_PROOF_NAME | CP_RC_PROOF_SIDES | CP_RC_PROOF_NET, reason, item);
+    }
+    cp_rc_match_prove(c, CP_RC_PROOF_NAME, (bool)(b.named || (b.rule == SIDES_ROWS && !b.unnamed && feeds_each(c, &b))));
+    cp_rc_match_prove(c, CP_RC_PROOF_SIDES, clear);
+    cp_rc_match_prove(c, CP_RC_PROOF_NET, apart);
+    if (!cp_rc_match_certain(c, CP_RC_LIST_ISOLATION)) {
         return;
     }
     cp_rc_match_fact(c, "No other part connects the two sides.", item, item, item);

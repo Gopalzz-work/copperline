@@ -188,7 +188,7 @@ static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *star
 
 const char cp_rc_high_outputs[] = " HO# AHO BHO HIDRV# HDRV# TG# UGATE# HG# HVG# GH# GATEH# DRVH# DRVHI DH# UG# ";
 const char cp_rc_high_returns[] = " VS# HS# TS# ";
-const char cp_rc_high_supplies[] = " VB# HB# AHB BHB BS# BST# BOOT# BOOST# VBST# VBOOT# CBOOT# ";
+const char cp_rc_high_supplies[] = " VB# HB# AHB BHB BS# BST# BTST# BOOT# BOOST# VBST# VBOOT# CBOOT# ";
 
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part)
 {
@@ -303,7 +303,7 @@ static bool ground_by_pins(const CpRcCircuit *c, uint32_t net)
     return false;
 }
 
-static void net_name(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP])
+void cp_rc_net_name(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP])
 {
     char full[CP_OBL_NET_CAP];
     out[0] = '\0';
@@ -362,7 +362,7 @@ static void classify_nets(CpRcCircuit *c)
     char name[CP_NAME_CAP];
     for (uint32_t net = 0U; net < c->board->net_count; ++net) {
         c->r->nets[net] = (unsigned char)CP_RC_NET_SIGNAL;
-        net_name(c, net, name);
+        cp_rc_net_name(c, net, name);
         if (cp_rc_name_ground(name) || (name[0] == '\0' && ground_by_pins(c, net))) {
             c->r->nets[net] = (unsigned char)CP_RC_NET_GROUND;
         }
@@ -373,7 +373,7 @@ static void classify_nets(CpRcCircuit *c)
         if (cp_rc_net_class(c, net) != CP_RC_NET_SIGNAL || is_alternating(c, net)) {
             continue;
         }
-        net_name(c, net, name);
+        cp_rc_net_name(c, net, name);
         CpRcSupplyName named = cp_rc_name_supply(name);
         if (named == CP_RC_SUPPLY_YES || supply_by_pins(c, net)
             || (named != CP_RC_SUPPLY_NO && supply_by_use(c, net, named))) {

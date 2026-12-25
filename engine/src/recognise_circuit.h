@@ -25,6 +25,46 @@ enum {
  * with CP_RC_RETURN. */
 #define CP_RC_BESIDE UINT32_C(0x08000000)
 
+/* The conditions that a finder can prove. recognise_proof.c has the list of each circuit. */
+enum {
+    CP_RC_PROOF_SWITCH = 1,      /* A part or pin that switches the net. */
+    CP_RC_PROOF_OUTPUT = 2,      /* The inductor goes to an output. */
+    CP_RC_PROOF_ELEMENTS = 4,    /* The pins of each transistor and diode, and their direction. */
+    CP_RC_PROOF_NET = 8,         /* Each part at the nets of the circuit has an explanation. */
+    CP_RC_PROOF_CONTROL = 16,    /* An IC switches each transistor. */
+    CP_RC_PROOF_RAIL = 32,       /* One supply has the switched current. */
+    CP_RC_PROOF_LOOP = 64,       /* Each pin of the loop. */
+    CP_RC_PROOF_DRIVE = 128,     /* The output for a gate. */
+    CP_RC_PROOF_INPUT = 256,     /* The signal that switches the transistor. */
+    CP_RC_PROOF_SUPPLY = 512,    /* The supply of the output. */
+    CP_RC_PROOF_RETURN = 1024,   /* The pin where the current returns, or the ground pin. */
+    CP_RC_PROOF_SWITCHES = 2048, /* The transistor switches fast. */
+    CP_RC_PROOF_NAME = 4096,     /* The function of the part or net. */
+    CP_RC_PROOF_ENDS = 8192,     /* The parts at the ends of the circuit. */
+    CP_RC_PROOF_SHAPE = 16384,   /* The sizes of the pads. */
+    CP_RC_PROOF_STROBE = 32768,
+    CP_RC_PROOF_SIDES = 65536
+};
+
+/* The lists of conditions. A kind can have more than one. */
+typedef enum {
+    CP_RC_LIST_CONVERTER = 0,
+    CP_RC_LIST_INVERTING = 1,
+    CP_RC_LIST_BRIDGE = 2,
+    CP_RC_LIST_GATE_DRIVER = 3,
+    CP_RC_LIST_SENSE_RESISTOR = 4,
+    CP_RC_LIST_THERMAL_PAD = 5,
+    CP_RC_LIST_CRYSTAL = 6,
+    CP_RC_LIST_MEMORY_LANE = 7,
+    CP_RC_LIST_PAIR = 8,
+    CP_RC_LIST_CLOCK = 9,
+    CP_RC_LIST_RESET = 10,
+    CP_RC_LIST_PROTECTION = 11,
+    CP_RC_LIST_CHOKE = 12,
+    CP_RC_LIST_ISOLATION = 13,
+    CP_RC_LIST_DECOUPLING = 14
+} CpRcList;
+
 typedef struct {
     CpRecognition *r;
     const CpBoardIndex *board;
@@ -37,6 +77,8 @@ typedef struct {
     uint32_t drawn[CP_RC_NAMED]; /* The parts of the objects of the draft. */
     size_t drawn_count;
     char last_fact[CP_RECOG_FACT_CAP];
+    uint32_t proven;  /* CP_RC_PROOF_ bits of the match. */
+    uint32_t lacking; /* Those with a sentence that says what is missing. */
 } CpRcCircuit;
 
 /* A thing that a text or an obligation names. */
@@ -75,6 +117,9 @@ const CpBoardPad *cp_rc_pad_of(const CpRcCircuit *c, uint32_t pad);
 const CpBoardFootprint *cp_rc_part_of(const CpRcCircuit *c, uint32_t part);
 CpRcPartClass cp_rc_class_of(const CpRcCircuit *c, uint32_t part);
 CpRcNetClass cp_rc_net_class(const CpRcCircuit *c, uint32_t net);
+/* The name of a net without its path. A net with an automatic name of KiCad, such as
+ * "Net-(U1-SW)", has an empty one. */
+void cp_rc_net_name(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP]);
 /* True for a net that connects two pads or more. */
 bool cp_rc_net_real(const CpRcCircuit *c, uint32_t net);
 /* The pads of a net, from 0, in the order of their parts. */
@@ -123,6 +168,18 @@ bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part);
  * be that of a supply. */
 bool cp_rc_is_high_return(const CpRcCircuit *c, uint32_t pad);
 
+/* What the diodes of a package do between two of its pads. */
+typedef enum {
+    CP_RC_DIODE_UNKNOWN = 0, /* The names do not show the diode of one of the pads. */
+    CP_RC_DIODE_NONE = 1,    /* No diode connects them directly. */
+    CP_RC_DIODE_FORWARD = 2, /* The anode is the first pad. */
+    CP_RC_DIODE_BACK = 3     /* The anode is the second pad. */
+} CpRcDiodeWay;
+
+/* Read which pins belong to one diode. It needs the classes and the nets. */
+void cp_rc_circuit_read_diodes(CpRcCircuit *c);
+CpRcDiodeWay cp_rc_diode_way(const CpRcCircuit *c, uint32_t from, uint32_t to);
+
 /* The transistors that a pin belongs to. A pin with another name between two transistors,
  * such as "MID", has the source and the drain that no other pin has. */
 CpRecogRoles cp_rc_roles_of(const CpRcCircuit *c, uint32_t pad);
@@ -160,6 +217,9 @@ bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right);
 bool cp_rc_part_before(const CpRcCircuit *c, uint32_t left, uint32_t right);
 /* The position of a pad in its footprint, before the rotation. */
 CpBoardPoint cp_rc_pad_own(const CpRcCircuit *c, uint32_t pad);
+/* True if a pin of a transistor package has the name of another function, such as "T1" of a
+ * thermistor, "NC" or "CASE". */
+bool cp_rc_is_other_pin(const CpRcCircuit *c, uint32_t pad);
 /* The channel of a pin: the digit or letter at the end of its name with one of
  * the bits, such as "VIN2" or "PGNDA". 0 for a pin without one. */
 char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits);
@@ -238,8 +298,14 @@ bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t
 void cp_rc_match_fact(CpRcCircuit *c, const char *text, CpRcItem a, CpRcItem b, CpRcItem d);
 /* Say which evidence is missing. */
 void cp_rc_match_missing(CpRcCircuit *c, const char *text, CpRcItem a);
-/* Mark the match as possible: it then adds no obligations. */
-void cp_rc_match_possible(CpRcCircuit *c);
+/* Each match starts as possible, and a possible match adds no obligation. Record that a
+ * condition is proven. */
+void cp_rc_match_prove(CpRcCircuit *c, uint32_t proof, bool proven);
+/* Say why the conditions of these bits are not proven. This is final. */
+void cp_rc_match_lacks(CpRcCircuit *c, uint32_t proof, const char *text, CpRcItem item);
+/* Make the match certain if each condition of the list is proven. Nothing else makes a
+ * match certain. Return false if it stays possible: the match then says why. */
+bool cp_rc_match_certain(CpRcCircuit *c, CpRcList list);
 
 /* Add a number or a text of the board to a hash. */
 void cp_rc_hash_word(uint64_t *hash, uint32_t value);

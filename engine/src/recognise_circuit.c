@@ -494,7 +494,9 @@ bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t
     CpRecogMatch *match = &r->matches[r->match_count];
     r->match_count++;
     match->kind = kind;
-    match->possible = false;
+    match->possible = true;
+    c->proven = 0U;
+    c->lacking = 0U;
     match->part = part;
     match->net = net;
     match->first_number = r->number_count;
@@ -565,11 +567,6 @@ void cp_rc_match_missing(CpRcCircuit *c, const char *text, CpRcItem a)
         used++;
     }
     (void)cp_copy(missing + used, (size_t)CP_RECOG_MISSING_CAP - used, next);
-}
-
-void cp_rc_match_possible(CpRcCircuit *c)
-{
-    c->match->possible = true;
 }
 
 /* ---- Obligations ------------------------------------------------------- */

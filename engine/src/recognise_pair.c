@@ -470,14 +470,17 @@ static bool write_pair(CpRcCircuit *c, const Chain *chain)
                          positive);
     }
     if (!two_ends || !chain->interface || chain->too_long) {
-        cp_rc_match_possible(c);
-        cp_rc_match_missing(c, !two_ends ? "$1 and its partner do not go to a second IC or connector."
+        cp_rc_match_lacks(c, CP_RC_PROOF_NAME | CP_RC_PROOF_ENDS | CP_RC_PROOF_NET, !two_ends ? "$1 and its partner do not go to a second IC or connector."
                                 : (chain->too_long ? "$1 goes through more series parts than Copperline follows."
                                    : "The names of $1 do not say that the pair is a fast interface."),
                             positive);
-        return true;
     }
-    propose_pair(c, chain);
+    cp_rc_match_prove(c, CP_RC_PROOF_NAME, chain->interface);
+    cp_rc_match_prove(c, CP_RC_PROOF_ENDS, two_ends);
+    cp_rc_match_prove(c, CP_RC_PROOF_NET, (bool)!chain->too_long);
+    if (cp_rc_match_certain(c, CP_RC_LIST_PAIR)) {
+        propose_pair(c, chain);
+    }
     return true;
 }
 

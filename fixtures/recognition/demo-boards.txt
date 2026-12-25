@@ -7,10 +7,10 @@ CM5_MINIMA_3 pair 18 0
 CM5_MINIMA_3 protection 8 0
 CM5_MINIMA_3 reset 2 0
 CM5_MINIMA_3 thermal_pad 1 0
-One-Air-Max converter 3 0
+One-Air-Max converter 2 1
 One-Air-Max crystal 1 0
 One-Air-Max decoupling 11 1
-One-Air-Max obligations 129 0
+One-Air-Max obligations 112 0
 One-Air-Max pair 1 0
 One-Air-Max protection 1 0
 One-Air-Max reset 3 0
@@ -31,8 +31,8 @@ StickHub decoupling 4 0
 StickHub obligations 224 0
 StickHub pair 8 0
 StickHub protection 16 0
-complex_hierarchy decoupling 6 0
-complex_hierarchy obligations 18 0
+complex_hierarchy decoupling 2 4
+complex_hierarchy obligations 8 0
 ecc83-pp obligations 0 0
 ecc83-pp_v2 obligations 0 0
 interf_u clock 1 0
@@ -44,7 +44,7 @@ jetson-agx-thor-baseboard clock 10 0
 jetson-agx-thor-baseboard converter 8 0
 jetson-agx-thor-baseboard crystal 1 3
 jetson-agx-thor-baseboard decoupling 73 1
-jetson-agx-thor-baseboard obligations 1979 0
+jetson-agx-thor-baseboard obligations 1969 0
 jetson-agx-thor-baseboard pair 93 4
 jetson-agx-thor-baseboard protection 32 7
 jetson-agx-thor-baseboard reset 15 0
@@ -81,11 +81,11 @@ video memory_lane 0 8
 video obligations 255 0
 video reset 2 0
 vme-wren clock 41 0
-vme-wren converter 8 0
+vme-wren converter 7 1
 vme-wren crystal 2 1
 vme-wren decoupling 214 0
 vme-wren memory_lane 4 0
-vme-wren obligations 2694 0
+vme-wren obligations 2609 0
 vme-wren pair 22 2
 vme-wren protection 67 7
 vme-wren reset 7 0
