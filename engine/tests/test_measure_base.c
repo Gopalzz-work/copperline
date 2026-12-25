@@ -181,14 +181,14 @@ typedef struct {
     bool closed;
 } RoundHole;
 
-/* A hole is a clearance hole only up to the largest clearance. Else it is for example a rule
- * area without copper with a via or a pin in it, and the plane has an opening there. */
+/* A hole is a clearance hole only up to 4 mm: a pad of 3 mm with 0.5 mm on each side. A larger one is an
+ * opening of the plane, also if one pin is in it: the return current has no copper there. */
 static void test_large_holes(void)
 {
     static const RoundHole holes[9] = {
-        {0.6, 0.2, 0.2, true}, {0.6, 1.0, 0.2, true}, {1.6, 2.0, 0.2, true},
-        {6.0, 2.0, 0.2, true}, {0.6, 2.2, 0.2, false}, {1.6, 3.0, 0.2, false},
-        {0.6, 8.0, 0.2, false}, {1.6, 3.0, 3.0, true}, {1.6, 3.3, 3.0, false}};
+        {0.6, 0.2, 0.2, true}, {0.6, 1.6, 0.2, true}, {1.6, 1.2, 0.2, true},
+        {3.0, 0.5, 0.2, true}, {3.3, 0.5, 0.2, false}, {1.6, 2.0, 0.2, false},
+        {0.6, 8.0, 0.2, false}, {1.6, 3.0, 3.0, false}, {6.0, 0.5, 0.5, false}};
     const CpBoardPoint at = at_mm(50, 40);
     mt_board();
     const uint32_t gaps = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);

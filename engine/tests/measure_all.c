@@ -61,8 +61,8 @@ static const MaExample examples[] = {
     {CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, "S:=FB", 2 * MM, 0U},
     {CP_OBL_CRITICAL_LAYERS, "S:=CLK", 2 * ONE, 0U},
     {CP_OBL_CRITICAL_SPACING, "S:=CLK R:=GND", 200 * UM, 0U},
-    /* "No ring is one gap." */
-    {CP_OBL_CRITICAL_GUARD_RING_GAPS, "S:=SENS R:=GND", 0, MA_NO_COPPER},
+    /* "No ring is one gap", but it is not better than a ring with gaps, so it never passes. */
+    {CP_OBL_CRITICAL_GUARD_RING_GAPS, "S:=SENS R:=GND", 0, 0U},
     {CP_OBL_CURRENT_COPPER_WIDTH, "S:=VBUS V:J1.1 V:U2.1", 200 * UM, 0U},
     {CP_OBL_CURRENT_VIA_COUNT, "S:=VOUT V:R3.2 V:J2.1", ONE, 0U},
     /* A small net, because this calculation needs the most time. */

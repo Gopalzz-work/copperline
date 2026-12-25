@@ -2,7 +2,7 @@
 #include <math.h>
 #include "geom_math.h"
 
-/* Planes without the clearance holes and thermal reliefs of single vias and pins.
+/* Planes without the clearance holes and thermal reliefs of single vias and drilled pins.
  *
  * KiCad keeps the same distance on all sides of a via or pin. So a hole in the plane belongs
  * to one via or pin if nothing else is in it, and if its edge has about the same distance to
@@ -13,12 +13,11 @@ enum {
     TOUCH = 2500,
     /* The gap of a thermal relief is not larger than this. The gap is not in the index. */
     RELIEF_MAX = 1500000,
-    /* A larger opening around one via or pin is not from its clearance, but for example from a
-     * rule area without copper. The index has only the clearance of the zones. The clearance of
-     * a pad or a net class can be larger, so this is its largest value. */
-    CLEARANCE_MAX = 2000000,
     EVEN = 50000,
     LOOK_MORE = 500000,
+    /* A larger hole is an opening too, although it belongs to one pin. This is the hole of a pin of a
+     * terminal block with a pitch of 5.08 mm: a pad of 3 mm with a clearance of 0.5 mm. */
+    HOLE_MAX = 4000000,
     /* More objects than this are never one via or one pair. */
     OBJECTS_MAX = 3
 };
@@ -242,6 +241,10 @@ static void look_at_drill(CpMeasure *m, Look *look, CpBoardRef ref, uint32_t net
         m->others = mark;
         return;
     }
+    /* The pad of a part without a drilled hole can be large, and the plane has no copper there. */
+    look->strange = (bool)(look->strange
+                           || (ref.kind == CP_BOARD_KIND_PAD
+                               && m->index->pads[ref.index].drill.x <= 0));
     if (look->objects < (uint32_t)OBJECTS_MAX) {
         look->nets[look->objects] = net;
         look->objects++;
@@ -305,26 +308,10 @@ static bool is_single(const Look *look)
                           || (look->nets[0] == pair[1] && look->nets[1] == pair[0]))));
 }
 
-/* The largest clearance that the plane can have at this hole. */
-static double largest_clearance(const CpMeasure *m, const CpMeasureCover *cover)
+static bool is_even(const Look *look, Rim rim)
 {
-    const CpBoardNet *net = &m->index->nets[cover->net];
-    const uint32_t first = net->first_item + net->pad_count + net->track_count + net->via_count;
-    int32_t largest = (int32_t)CLEARANCE_MAX;
-    for (uint32_t i = 0U; i < net->zone_count; ++i) {
-        const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
-        if (cp_board_layer_has(zone->layers, cover->layer) && zone->clearance > largest) {
-            largest = zone->clearance;
-        }
-    }
-    return (double)largest + (double)EVEN;
-}
-
-static bool is_even(const CpMeasure *m, const Look *look, Rim rim)
-{
-    const double most = look->own ? (double)RELIEF_MAX : largest_clearance(m, look->cover);
     return (bool)(rim.low >= 0.0 && rim.low + (double)EVEN >= even_part * rim.high
-                  && rim.high <= most);
+                  && (!look->own || rim.high <= (double)RELIEF_MAX));
 }
 
 bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole)
@@ -347,6 +334,12 @@ static void say_unknown(CpMeasure *m, int32_t hole)
     }
 }
 
+static bool is_small(CpBoardBox box)
+{
+    return (bool)((int64_t)box.max.x - box.min.x <= (int64_t)HOLE_MAX + CP_GEOM_ROUND_ERROR_NM
+                  && (int64_t)box.max.y - box.min.y <= (int64_t)HOLE_MAX + CP_GEOM_ROUND_ERROR_NM);
+}
+
 static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
 {
     CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
@@ -360,7 +353,8 @@ static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
         look_at(m, &look, ref);
     }
     m->holes.known[hole] = look.hatched ? (uint8_t)HATCHED : (uint8_t)KNOWN;
-    m->holes.closed[hole] = is_single(&look) && is_even(m, &look, rim_of(m, &look, 0U)) ? 1U : 0U;
+    m->holes.closed[hole] = is_small(m->holes.boxes[hole]) && is_single(&look)
+            && is_even(&look, rim_of(m, &look, 0U)) ? 1U : 0U;
 }
 
 /* ---- Questions ------------------------------------------------------------------------- */

@@ -1,5 +1,6 @@
 #include "measure_work.h"
 #include <math.h>
+#include "geom_math.h"
 
 /* The upper bound of the inductance of one loop.
  *
@@ -7,7 +8,8 @@
  * mirror for it. The outermost mirrors on both sides of the board divide the loop: the part
  * above the first one, the part below the last one, and vias between them. The energy is
  * calculated with both mirrors, with only one of them, and without a mirror. Each result is an
- * upper bound, so the smallest one counts. */
+ * upper bound, so the smallest one counts. Each result includes what the openings of its mirrors
+ * add, also those between two mirrors. */
 
 enum {
     MIDDLE_VIAS = 16
@@ -19,6 +21,10 @@ static const double UNIT = 0.2; /* The magnetic constant divided by 2 pi, in nH 
  * above a plane, and for vias between two planes. measure_loop_slot.c has that for openings. */
 static const double CORE_MORE = 1.05;
 static const double MIDDLE_MORE = 1.15;
+/* In mm: a shorter line has no opening, the clearance hole of a via, and the error of a corner. */
+static const double SHORT_LINE = 0.05;
+static const double OWN_HOLE = 1.0;
+static const double TOUCH = 0.005;
 
 /* ---- Pieces above a mirror ----------------------------------------------------------------- */
 
@@ -213,10 +219,91 @@ static bool add_vias(Vias *vias, const CpLoopWay *way, const uint32_t planes[2],
     return true;
 }
 
+/* The line between two vias in mm. Return false if it is too short for a current. The clearance hole
+ * of a via itself is no opening, so the line starts behind it. */
+static bool shorten(const CpMeasure *m, const CpGeomMesh *mesh, CpLoopPiece *line)
+{
+    CpGeomOpening list[CP_LOOP_OPENINGS] = {{.part = 0}};
+    CpGeomCover cover = {.openings = list, .capacity = (uint32_t)CP_LOOP_OPENINGS};
+    const CpBoardPoint ends[2] = {
+        cp_measure_loop_point(&m->loop, line->from[0], line->from[1]),
+        cp_measure_loop_point(&m->loop, line->to[0], line->to[1])};
+    const double length = hypot(line->to[0] - line->from[0], line->to[1] - line->from[1]);
+    if (length < SHORT_LINE || cp_geom_cover(mesh, ends, 2U, &cover) != CP_GEOM_OK
+        || cover.count == 0U) {
+        return (bool)(length >= SHORT_LINE);
+    }
+    const CpGeomOpening *last = &list[cover.count - 1U];
+    const double own = (double)list[0].length * NM;
+    const double other = (double)last->length * NM;
+    const double x = (line->to[0] - line->from[0]) / length;
+    const double y = (line->to[1] - line->from[1]) / length;
+    const CpGeomSide start = {list[0].from, ends[0]};
+    const CpGeomSide end = {last->to, ends[1]};
+    if (cp_geom_span(start) * NM < TOUCH && own <= OWN_HOLE) {
+        line->from[0] += x * own;
+        line->from[1] += y * own;
+    }
+    if (cp_geom_span(end) * NM < TOUCH && other <= OWN_HOLE) {
+        line->to[0] -= x * other;
+        line->to[1] -= y * other;
+    }
+    return (bool)((line->to[0] - line->from[0]) * x + (line->to[1] - line->from[1]) * y
+                  >= SHORT_LINE);
+}
+
+/* The current between two vias goes through both planes. What the openings of one plane add is that
+ * for a line above the plane at the distance of the other plane. In the planes, the current is wider
+ * than below a line, so the part of it that goes around an opening is smaller. */
+static bool add_between(CpMeasure *m, const uint32_t planes[2], const CpLoopPiece *pair,
+                        double *more)
+{
+    const double high = (double)cp_measure_stack_between(&m->stack, planes[0], planes[1]) * NM;
+    for (int i = 0; i < 2; ++i) {
+        const CpLoopSide side = (m->loop.planes[CP_LOOP_GROUND] & (1U << planes[i])) != 0U
+            ? CP_LOOP_GROUND : CP_LOOP_SUPPLY;
+        const CpGeomMesh *mesh = cp_measure_loop_mesh(cp_measure_loop_net(m, side), planes[i]);
+        CpMeasureLoopMirror state = {mesh, high, 0.0, -1.0, 0};
+        CpLoopPiece line = *pair;
+        double next = 0.0;
+        if (mesh == NULL) {
+            return false;
+        }
+        if (shorten(m, mesh, &line) && !cp_measure_loop_more(m, &state, &line, &next)) {
+            return false;
+        }
+        *more += next;
+    }
+    return true;
+}
+
+/* Add what the openings of the two planes add for each pair of vias with opposite currents. */
+static bool add_pairs(CpMeasure *m, const Vias *vias, const uint32_t planes[2], double shares[3])
+{
+    for (uint32_t i = 0U; i < vias->count * vias->count; ++i) {
+        const uint32_t one = i / vias->count;
+        const uint32_t two = i % vias->count;
+        if (one >= two || vias->current[one] * vias->current[two] > 0.0) {
+            continue;
+        }
+        const CpLoopPiece pair = {.from = {vias->at[one][0], vias->at[one][1]},
+                                  .to = {vias->at[two][0], vias->at[two][1]},
+                                  .width = 2.0 * fmin(vias->radius[one], vias->radius[two]),
+                                  .first = planes[0], .last = planes[0]};
+        double more = 0.0;
+        if (!add_between(m, planes, &pair, &more)) {
+            return false;
+        }
+        shares[vias->way[one]] += more / 2.0;
+        shares[vias->way[two]] += more / 2.0;
+    }
+    return true;
+}
+
 /* Two planes with the distance high, and vias with the distance far: the field between the
  * planes is that of lines, so each pair has UNIT * high * log(far). The current of all vias
  * together is 0. */
-static bool add_middle(const CpMeasure *m, const CpMeasureLoopSum *sum, const uint32_t planes[2],
+static bool add_middle(CpMeasure *m, const CpMeasureLoopSum *sum, const uint32_t planes[2],
                        double shares[3])
 {
     const double high = (double)cp_measure_stack_between(&m->stack, planes[0], planes[1]) * NM;
@@ -237,7 +324,7 @@ static bool add_middle(const CpMeasure *m, const CpMeasureLoopSum *sum, const ui
                 * vias.current[k] * log(far);
         }
     }
-    return (bool)(fabs(total) < 0.5);
+    return (bool)(fabs(total) < 0.5 && add_pairs(m, &vias, planes, shares));
 }
 
 /* ---- The upper bound ----------------------------------------------------------------------- */

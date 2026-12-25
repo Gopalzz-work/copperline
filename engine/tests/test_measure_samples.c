@@ -76,7 +76,7 @@ static void test_all_rules(void)
     ma_board(&board);
     CHECK(mt_open(), "the board of all rules");
     mt_measure_once();
-    for (int rule = 1; rule < (int)CP_OBL_RULE_COUNT; ++rule) {
+    for (int rule = 0; rule < (int)CP_OBL_RULE_COUNT; ++rule) {
         const MaExample *example = ma_example((CpOblRuleId)rule);
         before[rule] = *mt_judge_only(ma_add(example, example->objects, MA_LIMIT_WIDE));
     }
@@ -84,13 +84,13 @@ static void test_all_rules(void)
         static bool free[PLACES];
         for (int32_t place = 0; place < (int32_t)PLACES; ++place) {
             free[place] = open_slot(&sweeps[k], place, &board);
-            for (int rule = 1; free[place] && rule < (int)CP_OBL_RULE_COUNT; ++rule) {
+            for (int rule = 0; free[place] && rule < (int)CP_OBL_RULE_COUNT; ++rule) {
                 items[rule] = add_rule((CpOblRuleId)rule, &before[rule]);
                 states[rule][place] = mt_judge_only(items[rule])->state;
                 changed += states[rule][place] != CP_OBL_PASS ? 1U : 0U;
             }
         }
-        for (int rule = 1; rule < (int)CP_OBL_RULE_COUNT; ++rule) {
+        for (int rule = 0; rule < (int)CP_OBL_RULE_COUNT; ++rule) {
             compare_places((CpOblRuleId)rule, free);
         }
     }

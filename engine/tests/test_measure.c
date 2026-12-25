@@ -111,6 +111,8 @@ static bool run_property(const char *group)
         test_measure_worst();
     } else if (strcmp(group, "samples") == 0) {
         test_measure_samples();
+    } else if (strcmp(group, "less") == 0) {
+        test_measure_less();
     } else {
         return run_long_group(group);
     }

@@ -843,8 +843,8 @@ static void test_plane_on_other_layer(void)
     const uint32_t item = mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, WITH_GROUND,
                                         1 * MM, -1);
     mt_expect(item, CP_OBL_PASS, 20 * MM, 0);
-    CHECK(mt_note_has(item, "In1.Cu is nearer and also has copper of GND, but not beneath the "
-                      "oscillator, so the plane is on In2.Cu."), "the note");
+    CHECK(mt_note_has(item, "In1.Cu is nearer and also has copper of GND, but not beneath or "
+                      "around the oscillator, so the plane is on In2.Cu."), "the note");
     /* Without a plane beneath it, the nearest one is the ground plane. */
     mt_again();
     circuit();

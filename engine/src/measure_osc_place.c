@@ -239,50 +239,39 @@ static Fill fill_of(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer l
     return fill;
 }
 
-/* A ground pad with a hole has its own copper on each layer, also without a plane there. */
-static bool has_own_copper(const CpMeasure *m, uint32_t shape, CpBoardLayer layer)
+static void add_box(CpBoardBox *box, CpBoardBox more)
 {
-    return (bool)(cp_board_copper_state(m->index, m->counted[0].refs[shape], layer)
-                  != CP_BOARD_COPPER_NONE);
+    *box = box->min.x > box->max.x ? more : cp_measure_both_boxes(*box, more);
 }
 
-/* A part of the oscillator copper is above this filled copper. */
-static bool is_above(const CpMeasure *m, const CpBoardPolygon *polygon)
-{
-    const CpGeomShape area = {&m->index->points[polygon->first_point], polygon->point_count, 0,
-                              true};
-    CpBoardBox box = {{0, 0}, {0, 0}};
-    if (polygon->point_count < 3U || cp_geom_box(&area, &box) != CP_GEOM_OK) {
-        return false;
-    }
-    for (uint32_t i = 0U; i < m->counted[0].list.shape_count; ++i) {
-        CpGeomGap gap = {0, {0, 0}, {0, 0}};
-        if (!has_own_copper(m, i, polygon->layer)
-            && cp_measure_boxes_touch(box, m->counted[0].boxes[i])
-            && cp_geom_distance(&area, &m->counted[0].shapes[i], &gap) == CP_GEOM_OK
-            && gap.distance == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The ground net has filled copper beneath the oscillator on this layer. The ring of a via or a
- * trace is no plane. */
+/* The filled copper of the ground net on this layer is beneath or around the oscillator: its box
+ * touches that of the oscillator. If the copper is not directly beneath, the plane has an opening
+ * there, and a larger opening is not better. The ring of a via or a trace is no plane. */
 static bool has_plane_there(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
 {
     const uint32_t first = record->first_item + record->pad_count + record->track_count
         + record->via_count;
-    bool found = false;
-    for (uint32_t i = 0U; !found && i < record->zone_count; ++i) {
+    CpBoardBox plane = {{1, 1}, {0, 0}};
+    CpBoardBox own = {{1, 1}, {0, 0}};
+    for (uint32_t i = 0U; i < record->zone_count; ++i) {
         const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
-        const CpBoardPolygon *fills =
-            &m->index->polygons[zone->first_polygon + zone->outline_count];
-        for (uint32_t k = 0U; !found && k < zone->fill_count; ++k) {
-            found = (bool)(fills[k].layer == layer && is_above(m, &fills[k]));
+        for (uint32_t k = 0U; k < zone->fill_count; ++k) {
+            const CpBoardPolygon *fill =
+                &m->index->polygons[zone->first_polygon + zone->outline_count + k];
+            const CpGeomShape area = {&m->index->points[fill->first_point], fill->point_count, 0,
+                                      true};
+            CpBoardBox box = {{0, 0}, {0, 0}};
+            if (fill->layer == layer && fill->point_count >= 3U
+                && cp_geom_box(&area, &box) == CP_GEOM_OK) {
+                add_box(&plane, box);
+            }
         }
     }
-    return found;
+    for (uint32_t i = 0U; i < m->counted[0].list.shape_count; ++i) {
+        add_box(&own, m->counted[0].boxes[i]);
+    }
+    return (bool)(plane.min.x <= plane.max.x && own.min.x <= own.max.x
+                  && cp_measure_boxes_touch(plane, own));
 }
 
 static void say_farther(CpMeasure *m, const CpOscPlace *place, CpBoardLayer nearest)
@@ -290,7 +279,7 @@ static void say_farther(CpMeasure *m, const CpOscPlace *place, CpBoardLayer near
     cp_measure_say_layer(m, nearest);
     cp_measure_say(m, " is nearer and also has copper of ");
     cp_measure_say_net(m, place->ground);
-    cp_measure_say(m, ", but not beneath the oscillator, so the plane is on ");
+    cp_measure_say(m, ", but not beneath or around the oscillator, so the plane is on ");
     cp_measure_say_layer(m, place->plane);
     cp_measure_say(m, ".");
 }

@@ -317,12 +317,12 @@ static double view_of(CpBoardPoint from, CpGeomSide line)
     return fabs(atan2(ax * by - ay * bx, ax * bx + ay * by));
 }
 
-/* The middle of the first piece of the input. A corner of it can be very near to a gap, and
- * then a small gap fills a large part of the view. */
+/* The middle of the input, so that the order of its pieces has no effect. A corner of it can be
+ * very near to a gap, and then a small gap fills a large part of the view. */
 static CpBoardPoint middle_of_input(const CpMeasure *m)
 {
     CpBoardBox box = {m->shapes.shapes[0].points[0], m->shapes.shapes[0].points[0]};
-    (void)cp_geom_box(&m->shapes.shapes[0], &box);
+    (void)cp_measure_list_box(m->shapes.shapes, m->shapes.shape_count, &box);
     const CpGeomSide across = {box.min, box.max};
     return cp_geom_at(across, 0.5);
 }
@@ -374,6 +374,8 @@ static void say_found(CpMeasure *m, CpCriticalRing ring, const Found *found)
         cp_measure_say(m, ".");
     }
     if (found->open) {
+        /* A ring with gaps is better than no ring, so this passes with no limit. */
+        m->answer->value.incomplete = true;
         const CpMeasurePlace place = {m->shapes.shapes[0].points[0], found->layer, found->input,
                                       {CP_BOARD_KIND_NONE, 0U}};
         cp_measure_place(m, &place);
