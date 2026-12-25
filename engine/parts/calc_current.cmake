@@ -18,6 +18,10 @@ copperline_part(calc_current
     FILES
       engine/tests/test_calc_copper.c
       engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-arms-tests
+    FILES
+      engine/tests/test_calc_copper_arms.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-bridges-tests
     FILES
       engine/tests/test_calc_copper_bridges.c
@@ -50,6 +54,10 @@ copperline_part(calc_current
     FILES
       engine/tests/test_calc_copper_necks.c
       engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-open-tests
+    FILES
+      engine/tests/test_calc_copper_open.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-parts-tests
     FILES engine/tests/test_calc_copper_parts.c
   PROGRAM copperline-calc-copper-slits-tests
@@ -74,6 +82,9 @@ copperline_part(calc_current
   CASE unit_calc_copper
     RUN copperline-calc-copper-tests
     TIMEOUT 60
+  CASE unit_calc_copper_arms
+    RUN copperline-calc-copper-arms-tests
+    TIMEOUT 60
   CASE unit_calc_copper_bridges
     RUN copperline-calc-copper-bridges-tests
     TIMEOUT 60
@@ -97,6 +108,9 @@ copperline_part(calc_current
     TIMEOUT 60
   CASE unit_calc_copper_necks
     RUN copperline-calc-copper-necks-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_open
+    RUN copperline-calc-copper-open-tests
     TIMEOUT 60
   CASE unit_calc_copper_parts
     RUN copperline-calc-copper-parts-tests
