@@ -1086,8 +1086,9 @@ if(BUILD_TESTING)
   if(WIN32)
     add_test(NAME unit_win32_faults
       COMMAND $<TARGET_FILE:copperline-win32-fault-tests>)
+    # Its simulated virus scanner keeps files open for about 20 seconds.
     set_tests_properties(unit_win32_faults PROPERTIES
-      TIMEOUT 30 LABELS "production;unit;mandatory")
+      TIMEOUT 90 LABELS "production;unit;mandatory")
   else()
     add_test(NAME unit_posix_faults
       COMMAND $<TARGET_FILE:copperline-posix-fault-tests>)

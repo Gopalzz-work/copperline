@@ -399,9 +399,12 @@ static void clean(CpEval *e, bool good)
         return;
     }
     cp_error_clear(&error);
-    if (!cp_preview_discard(e->preview, &error)
-        && e->error.status == CP_STATUS_OK) {
-        e->error = error;
+    if (!cp_preview_discard(e->preview, &error)) {
+        if (e->error.status == CP_STATUS_OK) {
+            e->error = error;
+        } else {
+            cp_error_add_directory(&e->error, e->preview);
+        }
     }
     e->preview_made = false;
 }

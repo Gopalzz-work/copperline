@@ -560,6 +560,7 @@ static void run_next(CpMcpServer *s)
     }
     cp_zero_bytes(&s->view, sizeof s->view);
     const CpMcpReport report = {s->report, s->config.report_limit};
+    cp_platform_operation_begin();
     cp_platform_set_interrupt(must_stop, s);
     cp_mcp_tool_run(s->config.root, &s->current.arguments, &report, &s->view);
     cp_platform_set_interrupt(NULL, NULL);
