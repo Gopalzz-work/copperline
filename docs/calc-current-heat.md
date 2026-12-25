@@ -139,7 +139,7 @@ We found no complete published example for these questions:
 - the hottest place of a board (`heat.board_peak.v1`): the test compares it with an exact answer, and the next section with a measured board,
 - the heat of a current (`cp_heat_joule`): the test compares it with an exact answer.
 
-The tests also compare the solver with other exact answers: a strip at three angles, a square corner (0.5589 squares), a ring, a heated disc, a board with two parts, and a strip that its own current heats.
+The tests also compare the solver with other exact answers: a strip at two angles, a square corner (0.5589 squares), a ring, a heated disc, a board with two parts, and a strip that its own current heats.
 
 ## Comparison with measured boards
 

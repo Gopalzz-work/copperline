@@ -130,11 +130,13 @@ static void test_round_neck(void)
     add_terminal(0.0);
     add_terminal(1.0);
     solve(0.05, 15000U);
-    /* The track alone has 118.4 squares. */
-    const double least = 118.4 * CP_COPPER_RESISTIVITY / 35e-6;
-    printf("two discs: %.2f to %.2f mV\n", 1e3 * answer.drop[1].low, 1e3 * answer.drop[1].high);
-    check((bool)(answer.drop[1].state == CP_CALC_CALCULATED && answer.drop[1].high > least
-                 && answer.drop[1].low < 1.1 * least), "a neck between two discs");
+    /* With small squares, another implementation gives 122.0 to 129.1 squares. The range here must
+     * contain these values, and it can be 20 % wider at each end. */
+    const double low = answer.drop[1].low / CP_COPPER_RESISTIVITY * 35e-6;
+    const double high = answer.drop[1].high / CP_COPPER_RESISTIVITY * 35e-6;
+    printf("two discs: %.1f to %.1f squares\n", low, high);
+    check((bool)(answer.drop[1].state == CP_CALC_CALCULATED && low <= 122.0 && low >= 0.8 * 122.0
+                 && high >= 129.1 && high <= 1.2 * 129.1), "a neck between two discs");
 }
 
 /* All layers use one outline. Each layer adds its lines to the list, so this list can need
