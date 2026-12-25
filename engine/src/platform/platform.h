@@ -245,7 +245,9 @@ enum {
     CP_TEST_FS_CLEANUP_ROOT = 3,
     CP_TEST_FS_CLEANUP_FINAL = 4,
     /* The input of a child is written, but not sealed yet (Linux). */
-    CP_TEST_FS_INPUT_SEAL = 5
+    CP_TEST_FS_INPUT_SEAL = 5,
+    /* The first try of a removal or a rename failed, and a wait starts (Windows). */
+    CP_TEST_FS_WAIT = 6
 };
 void cp_test_set_fs_hook(void (*hook)(int event));
 /* The next flush of a file or a directory fails. */

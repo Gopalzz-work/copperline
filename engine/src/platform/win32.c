@@ -1674,6 +1674,9 @@ static bool win_wait_to_remove(void)
         return false;
     }
     win_remove_waits++;
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_WAIT);
+#endif
     cp_platform_sleep_ms(WIN_REMOVE_WAIT_MS);
     return true;
 }
@@ -1696,6 +1699,9 @@ static bool win_wait_to_rename(unsigned *tries)
     }
     (*tries)++;
     win_rename_waits++;
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_WAIT);
+#endif
     cp_platform_sleep_ms(WIN_RENAME_WAIT_MS);
     return true;
 }

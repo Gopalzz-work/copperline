@@ -2088,7 +2088,6 @@ static int check_busy_long(BusyTree *t)
 
 typedef struct {
     HANDLE handle;
-    HANDLE thread;
     char path[CP_PATH_CAP];
     char moved[CP_PATH_CAP];
     union {
@@ -2097,29 +2096,37 @@ typedef struct {
     } target;
     CpDirIdentity first;
     bool dir;
+    bool made;
 } BusySwap;
 
-/* Give the open object another name, and make a new object with the old one. */
-static DWORD WINAPI swap_later(LPVOID context)
+static BusySwap busy_swap; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* Give the open object another name, and make a new object with the old one. This
+ * is at the first wait, so the call saw the first object, also on a slow computer. */
+static void swap_at_wait(int event)
 {
-    BusySwap *swap = (BusySwap *)context;
+    BusySwap *swap = &busy_swap;
     bool moved = false;
+    if (event != CP_TEST_FS_WAIT || swap->handle == NULL) {
+        return;
+    }
     /* A virus scanner on the test computer can also stop this rename. */
     for (unsigned i = 0U; i < 10U && !moved; ++i) {
-        Sleep(100U);
+        Sleep(i == 0U ? 0U : 100U);
         moved = SetFileInformationByHandle(swap->handle, FileRenameInfo,
             &swap->target, (DWORD)sizeof swap->target) != 0;
     }
     const bool made = (bool)(moved && (swap->dir
         ? CreateDirectoryA(swap->path, NULL) != 0
         : write_file(swap->path, "other")));
-    return CloseHandle(swap->handle) != 0 && made ? 0U : 1U;
+    swap->made = (bool)(CloseHandle(swap->handle) != 0 && made);
+    swap->handle = NULL;
 }
 
 /* The other program gives the object the name 'moved', outside of the tree. */
-static bool swap_start(BusySwap *swap, const BusyTree *t, const char *name,
-                       bool dir)
+static bool swap_start(const BusyTree *t, const char *name, bool dir)
 {
+    BusySwap *swap = &busy_swap;
     cp_zero_bytes(swap, sizeof *swap);
     swap->dir = dir;
     if (!busy_path(swap->path, t, name) || !busy_path(swap->moved, t, "moved")
@@ -2134,20 +2141,18 @@ static bool swap_start(BusySwap *swap, const BusyTree *t, const char *name,
     if (swap->handle == INVALID_HANDLE_VALUE) {
         return false;
     }
-    swap->thread = CreateThread(NULL, 0U, swap_later, swap, 0U, NULL);
-    return swap->thread != NULL;
+    cp_test_set_fs_hook(swap_at_wait);
+    return true;
 }
 
 /* The two objects are there, each with its name and its content. */
-static bool swap_kept(const BusySwap *swap, const BusyTree *t)
+static bool swap_kept(const BusyTree *t)
 {
-    DWORD code = 1U;
+    const BusySwap *swap = &busy_swap;
     CpDirIdentity moved = {0U, 0U};
     CpDirIdentity made = {0U, 0U};
-    if (WaitForSingleObject(swap->thread, 5000U) != WAIT_OBJECT_0
-        || GetExitCodeThread(swap->thread, &code) == 0 || code != 0U
-        || CloseHandle(swap->thread) == 0
-        || !cp_platform_path_identity(swap->moved, &moved)
+    cp_test_set_fs_hook(NULL);
+    if (!swap->made || !cp_platform_path_identity(swap->moved, &moved)
         || !cp_platform_path_identity(swap->path, &made)) {
         return false;
     }
@@ -2160,21 +2165,20 @@ static bool swap_kept(const BusySwap *swap, const BusyTree *t)
 static int check_busy_replaced(BusyTree *t)
 {
     const char *label = "windows busy replaced file";
-    static BusySwap swap; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     int failures = 0;
     cp_platform_operation_begin();
-    if (!busy_fill(t) || !swap_start(&swap, t, "top/sub/b", false)) {
+    if (!busy_fill(t) || !swap_start(t, "top/sub/b", false)) {
         return fail_text(label, "setup");
     }
     if (cp_platform_remove_owned_tree(t->top, &t->owned)) {
         failures += fail_text(label, "the cleanup succeeded");
     }
-    if (!swap_kept(&swap, t)) {
+    if (!swap_kept(t)) {
         failures += fail_text(label, "a file of another program was removed");
     }
     cp_platform_operation_begin();
     return failures + (cp_platform_remove_owned_tree(t->top, &t->owned)
-        && DeleteFileA(swap.moved) != 0 ? 0 : fail_text(label, "end"));
+        && DeleteFileA(busy_swap.moved) != 0 ? 0 : fail_text(label, "end"));
 }
 
 /* The file of a program that ended stays in use for a short time. */
@@ -2274,23 +2278,22 @@ static const char *const busy_names[BUSY_CALLS] = {"unlink", "unlink_at",
 static int check_busy_call_replaced(const BusyTree *t, const CpDirRef *top,
                                     char paths[3][CP_PATH_CAP])
 {
-    static BusySwap swap; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     int failures = 0;
     for (int i = 0; i < (int)BUSY_CALLS; ++i) {
         const BusyCall call = (BusyCall)i;
         const bool dir = (bool)(call == BUSY_RMDIR || call == BUSY_RMDIR_AT);
         cp_platform_operation_begin();
-        if (!swap_start(&swap, t, dir ? "top/dir" : "top/file", dir)) {
+        if (!swap_start(t, dir ? "top/dir" : "top/file", dir)) {
             return failures + fail_text("windows replaced setup", busy_names[i]);
         }
         const bool done = busy_call(call, top, paths[0], paths[1], paths[2]);
-        if (!swap_kept(&swap, t) || done || !busy_absent(paths[2])) {
+        if (!swap_kept(t) || done || !busy_absent(paths[2])) {
             failures += fail_text("windows replaced object", busy_names[i]);
         }
         /* The first object gets its name again. */
         remove_quiet(paths[2], false);
-        remove_quiet(swap.path, dir);
-        if (MoveFileA(swap.moved, swap.path) == 0) {
+        remove_quiet(busy_swap.path, dir);
+        if (MoveFileA(busy_swap.moved, busy_swap.path) == 0) {
             return failures + fail_text("windows replaced end", busy_names[i]);
         }
     }
