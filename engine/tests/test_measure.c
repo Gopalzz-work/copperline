@@ -72,6 +72,8 @@ static bool run_long_group(const char *group)
         test_measure_missing_two_layers();
     } else if (strcmp(group, "order") == 0) {
         test_measure_order();
+    } else if (strcmp(group, "doubles") == 0) {
+        test_measure_doubles();
     } else if (strcmp(group, "current_random") == 0) {
         test_measure_current_random();
     } else if (strcmp(group, "voltage_drop") == 0) {

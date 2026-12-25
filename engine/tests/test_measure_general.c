@@ -440,6 +440,54 @@ static void test_arcs_at_pads(void)
     }
 }
 
+/* A short arc between a trapezoid and a round pad that are on each other. The way of KiCad depends on
+ * the order of the two pads. KiCad 10.0.9 gives 0.380618 mm and 0.3806 mm (rounded to 0.1 um). The
+ * error was 15 nm and 0.15 um too small. */
+static void test_arcs_between_pads(void)
+{
+    static const struct {
+        const char *net;
+        const char *ends[2];
+        const char *middle;
+        const char *slope;
+        const char *round;
+        int64_t kicad;
+        int64_t rounded;
+    } arcs[2] = {
+        {"BACK0", {"65.391774 3.393368", "65.197162 3.066277"}, "65.304759 3.2237",
+         "(at 0 0 29.7) (size 0.9879 1.1679) (layers \"F.Cu\") (rect_delta 0.0557 0)",
+         "0.7651 0.7651", 380618, 1},
+        {"BACK1", {"40.46464 52.213738", "40.188511 52.475434"}, "40.351813 52.371216",
+         "(at 0 0) (size 0.5529 0.9326) (layers \"F.Cu\") (rect_delta 0 0.1884)",
+         "0.7634 0.7634", 380600, 50}};
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        const char *net = arcs[i].net;
+        for (int k = 0; k < 2; ++k) {
+            mt_add("(footprint \"T:P1\" (layer \"F.Cu\") (uuid %s_%d) (at %s)\n"
+                   "(property \"Reference\" \"%s_%d\" (at 0 0) (layer \"F.SilkS\"))\n",
+                   net, k, arcs[i].ends[k], net, k);
+            if (k == 0) {
+                mt_add("(pad \"1\" smd trapezoid %s", arcs[i].slope);
+            } else {
+                mt_add("(pad \"1\" smd circle (at 0 0) (size %s) (layers \"F.Cu\")", arcs[i].round);
+            }
+            mt_add(" (net \"%s\") (uuid %s_%dp)))\n", net, net, k);
+        }
+        mt_add("(arc (start %s) (mid %s) (end %s) (width 0.1) (layer \"F.Cu\") (net \"%s\")"
+               " (uuid %s_arc))\n", arcs[i].ends[0], arcs[i].middle, arcs[i].ends[1], net, net);
+    }
+    CHECK(mt_open(), "open the arcs between two pads");
+    for (int i = 0; i < 2; ++i) {
+        char object[16];
+        (void)snprintf(object, sizeof object, "S:=%s", arcs[i].net);
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_TRACE_LENGTH, object, 0, 50 * MM);
+        const CpOblMeasurement *measured = &mt_judge(item)->measured;
+        CHECK(llabs(measured->low - arcs[i].kicad) + arcs[i].rounded <= measured->error, object);
+        CHECK(measured->error <= 10 * UM, "the error is not larger than necessary");
+    }
+}
+
 /* ---- Length and vias ---------------------------------------------------------------------- */
 
 static void two_nets(int32_t length)
@@ -810,6 +858,7 @@ void test_measure_general(void)
     test_arcs_at_round_edges();
     test_orders_of_vias();
     test_arcs_at_pads();
+    test_arcs_between_pads();
     test_range();
     test_vias_of_pins();
     test_open_nets();

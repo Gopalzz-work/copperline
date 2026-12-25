@@ -95,6 +95,16 @@ if(PART STREQUAL "routes")
     "mechanics.courtyard_overlaps: 280 objects, 0 compared, 0 limits, 280 not checked"
     "general.trace_length: 111 objects, 107 compared, 321 limits, 4 not checked"
     "general.via_count: 111 objects, 107 compared, 284 limits, 4 not checked")
+elseif(PART STREQUAL "walls")
+  compare_board(walls 1
+    "matching.group_spread: 16 objects, 16 compared, 32 limits, 0 not checked"
+    "matching.via_difference: 16 objects, 16 compared, 32 limits, 0 not checked"
+    "impedance.trace_width: 48 objects, 48 compared, 144 limits, 0 not checked"
+    "critical.spacing: 60 objects, 60 compared, 120 limits, 0 not checked"
+    "current.copper_width: 48 objects, 48 compared, 96 limits, 0 not checked, 35 track, 12 branch"
+    "mechanics.courtyard_overlaps: 109 objects, 0 compared, 0 limits, 109 not checked"
+    "general.trace_length: 48 objects, 48 compared, 144 limits, 0 not checked"
+    "general.via_count: 48 objects, 48 compared, 132 limits, 0 not checked")
 elseif(PART STREQUAL "pairs")
   compare_board(pairs 28
     "matching.group_spread: 23 objects, 23 compared, 46 limits, 0 not checked"

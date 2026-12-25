@@ -8,6 +8,91 @@
 
 /* ---- Traces of single nets ------------------------------------------------------------- */
 
+/* Two pads with a wide track and a narrow one between them. The width is that of the wide one. */
+static void loop_of_tracks(const char *net)
+{
+    const CpBoardPoint points[4] = {mk_at(1500 * UM, 4500 * UM), mk_at(4 * MM, 1200 * UM),
+                                    mk_at(10 * MM, 1200 * UM), mk_at(13 * MM, 4500 * UM)};
+    const int32_t narrow = mk_pick(2, 4) * 50 * UM;
+    mk_one_pad(points[0], net);
+    mk_one_pad(points[3], net);
+    for (int i = 0; i < 3; ++i) {
+        mt_track("F.Cu", points[i], points[i + 1], narrow, net);
+    }
+    mt_track("F.Cu", points[0], points[3], narrow + mk_pick(1, 3) * 50 * UM, net);
+}
+
+/* A via or a pin without a ring on the inner layers, with a hole of 0.4 mm. */
+static void bare_hole(CpBoardPoint place, const char *net, bool pin)
+{
+    static const char rings[] = "(remove_unused_layers yes) (keep_end_layers yes)";
+    const unsigned name = mk_name();
+    if (pin) {
+        mt_add("(footprint \"T:J\" (layer \"F.Cu\") (uuid B%u) (at %.6f %.6f)\n"
+               "(property \"Reference\" \"B%u\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 0.9 0.9) (drill 0.4) (layers \"*.Cu\")"
+               " %s (net \"%s\") (uuid b%u)))\n", name, mk_mm(place.x), mk_mm(place.y), name,
+               rings, net, name);
+    } else {
+        mt_add("(via (at %.6f %.6f) (size 0.9) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") %s"
+               " (net \"%s\") (uuid b%u))\n", mk_mm(place.x), mk_mm(place.y), rings, net, name);
+    }
+}
+
+/* A trace through such a hole, and copper of another net beside its wall on an inner layer: a trace
+ * or a zone. The two nets have pads at their ends. A hole that has only the zone beside it would
+ * get the net of the zone when KiCad opens the board. */
+static void copper_beside_wall(const char *net, bool pin, bool zone)
+{
+    char other[24];
+    const char *layer = mk_pick(0, 1) == 0 ? "In1.Cu" : "In2.Cu";
+    const int32_t width = mk_pick(2, 5) * 50 * UM;
+    const CpBoardPoint hole = mk_at(7 * MM, 2500 * UM);
+    const int32_t top = hole.y + 200 * UM + mk_pick(150 * UM, 400 * UM);
+    const CpBoardPoint ends[4] = {mk_at(1500 * UM, 1500 * UM), mk_at(12500 * UM, 1500 * UM),
+                                  mk_at(1500 * UM, 5500 * UM), mk_at(12500 * UM, 5500 * UM)};
+    (void)snprintf(other, sizeof other, "W%s", net);
+    bare_hole(hole, net, pin);
+    mk_one_pad(ends[0], net);
+    mt_track("F.Cu", ends[0], hole, 200 * UM, net);
+    mt_track("B.Cu", hole, ends[1], 200 * UM, net);
+    mk_via(ends[1], net, 600 * UM);
+    mk_one_pad(ends[1], net);
+    if (zone) {
+        const CpBoardPoint corners[4] = {{hole.x - 3 * MM, top}, {hole.x + 3 * MM, top},
+                                         {hole.x + 3 * MM, top + 2 * MM},
+                                         {hole.x - 3 * MM, top + 2 * MM}};
+        mk_zone(other, layer, corners, 4U);
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        const int32_t line = top + width / 2;
+        const CpBoardPoint near = {hole.x + (i == 0 ? -1 : 1) * 2 * MM, line};
+        mk_via(ends[2 + i], other, 600 * UM);
+        mk_one_pad(ends[2 + i], other);
+        mt_track(layer, ends[2 + i], near, width, other);
+        mt_track(layer, near, (CpBoardPoint){hole.x, line}, width, other);
+    }
+}
+
+/* Loops, and holes without a ring. This is a board of its own, because KiCad gives at most 199
+ * results of one kind. */
+static void make_walls(void)
+{
+    const MkGrid grid = {6, 6, {15 * MM, 7 * MM}};
+    mk_start_board(&grid);
+    for (int32_t cell = 0; cell < grid.columns * grid.rows; ++cell) {
+        char net[16];
+        (void)snprintf(net, sizeof net, "S%d", (int)cell);
+        mk_go_to_cell(&grid, cell);
+        if (cell % 3 == 0) {
+            loop_of_tracks(net);
+        } else {
+            copper_beside_wall(net, (bool)(cell % 2 == 1), (bool)(cell % 3 == 2));
+        }
+    }
+}
+
 /* Each cell has one net with two or three pads. Some are not completely routed. */
 static void make_routes(void)
 {
@@ -277,6 +362,8 @@ bool mk_make_board(const char *name, const char *path, uint32_t seed)
     mt_start(path);
     if (strcmp(name, "routes") == 0) {
         make_routes();
+    } else if (strcmp(name, "walls") == 0) {
+        make_walls();
     } else if (strcmp(name, "pairs") == 0) {
         make_pairs();
     } else if (strcmp(name, "sides") == 0) {

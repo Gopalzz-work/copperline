@@ -198,7 +198,7 @@ static MkWhy why_no_gap(const MkBoard *board, const MkCheck *check, MkSide side)
     return has_gap(&sum.hidden, check, side) ? MK_WHY_CORNER : MK_WHY_DEFECT;
 }
 
-/* The narrowest copper is a track with this width in the file. */
+/* The narrowest copper is a track with this width in the file, and no wider way connects the pads. */
 static MkWhy why_width(const MkBoard *board, const MkCheck *check)
 {
     const CpBoardNet *net = &board->index.nets[check->nets[0]];
@@ -208,7 +208,7 @@ static MkWhy why_width(const MkBoard *board, const MkCheck *check)
         found = (bool)(track != NULL && track->width == check->low);
     }
     if (found) {
-        return MK_WHY_TRACK;
+        return mk_width_agrees(board, check) ? MK_WHY_TRACK : MK_WHY_DEFECT;
     }
     return mk_why_neck(board, check);
 }
@@ -222,6 +222,9 @@ static MkWhy why_not_near(const MkBoard *board, const MkCheck *check)
     CpBoardFacts two;
     if (!cp_board_facts(&board->index, check->places[0], &one)
         || !cp_board_facts(&board->index, check->places[1], &two)) {
+        return MK_WHY_DEFECT;
+    }
+    if (!mk_gap_agrees(board, check)) {
         return MK_WHY_DEFECT;
     }
     if (!cp_board_layer_overlap(one.layers, two.layers)) {
@@ -253,7 +256,8 @@ static MkWhy why_missing(const MkBoard *board, const MkFindings *findings, uint3
     case CP_OBL_ISOLATION_CLEARANCE:
         return why_not_near(board, check);
     case CP_OBL_ISOLATION_CREEPAGE:
-        return strstr(check->note, "over the edge") != NULL ? MK_WHY_EDGE : MK_WHY_DEFECT;
+        return strstr(check->note, "over the edge") != NULL
+                && mk_edge_agrees(board, check, (double)MK_LAMINATE) ? MK_WHY_EDGE : MK_WHY_DEFECT;
     default:
         return MK_WHY_DEFECT;
     }

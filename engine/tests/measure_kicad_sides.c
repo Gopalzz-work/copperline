@@ -151,12 +151,14 @@ static void slot(void)
            mk_mm(two.x), mk_mm(two.y), mk_name());
 }
 
-/* A round hole or a slot with round ends, without a plating. */
-static void hole(void)
+/* A round hole or a slot with round ends, without a plating. The two holes of a cell are at least
+ * 2 mm apart: KiCad 10.0.9 finds a way that is too short around holes that are near each other. */
+static void hole(int number)
 {
-    const CpBoardPoint place = mk_at(mk_pick(21 * MM, 23 * MM), mk_pick(4 * MM, 20 * MM));
+    const CpBoardPoint place = mk_at(mk_pick(21 * MM, 23 * MM),
+                                     (number == 0 ? 6 : 18) * MM + mk_pick(-1 * MM, 1 * MM));
     const int32_t wide = mk_pick(1 * MM, 2 * MM);
-    const int32_t high = mk_pick(0, 1) == 0 ? wide : wide + mk_pick(1 * MM, 8 * MM);
+    const int32_t high = mk_pick(0, 1) == 0 ? wide : wide + mk_pick(1 * MM, 6 * MM);
     const unsigned name = mk_name();
     mt_add("(footprint \"T:Hole\" (layer \"F.Cu\") (uuid H%u) (at %.6f %.6f)\n"
            "(property \"Reference\" \"H%u\" (at 0 0) (layer \"F.SilkS\"))\n"
@@ -204,7 +206,7 @@ void mk_make_sides(void)
             slot();
         }
         for (int i = 0; kind == KIND_HOLES && i < 2; ++i) {
-            hole();
+            hole(i);
         }
     }
 }

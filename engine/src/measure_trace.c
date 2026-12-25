@@ -21,6 +21,7 @@ enum {
     /* KiCad rounds the center of a circle in its own way, by up to 100 nm for a flat arc.
      * The length changes much less: the tests with KiCad found at most 2 nm. */
     ARC_ERROR = 4,
+    WAY_PART = 20, /* See measure_chain. */
     HALVINGS = 48,
     BACK_STEPS = 8,
     /* KiCad takes a chord that is almost a tangent as one point, and accepts a point that is
@@ -727,7 +728,10 @@ static bool measure_chain(CpMeasure *m, Chain *chain, uint32_t first, CpMeasureS
         }
     }
     good = (bool)(good && measure_orders(m, chain, first, sum, &order));
-    sum->error += curves + order;
+    /* KiCad rounds the sloped edges of a pad in its own way, for example those of a trapezoid. If an
+     * arc crosses such an edge at a small angle, a difference of the ways is then larger by up to
+     * 2.5 %, as tests with KiCad on random arcs show. The part has two times this. */
+    sum->error += curves + order + (curves + order + (int64_t)WAY_PART - 1) / (int64_t)WAY_PART;
     m->route.wrong = wrong;
     return good;
 }

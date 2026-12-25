@@ -25,6 +25,7 @@ enum {
     MK_NO_ROUND = MK_ROUNDS,
     MK_FINDINGS = 16384,
     MK_GROOVE = 500000, /* The smallest groove width of the project, in nanometres. */
+    MK_LAMINATE = 1500000, /* Between the outer copper layers of a generated board. */
     MK_NOTE_CAP = CP_MEASURE_NOTE_CAP
 };
 
@@ -154,6 +155,18 @@ bool mk_only_touch(const MkBoard *board, uint32_t net, const char *text, double 
  * isSubstantial in drc_test_provider_connection_width.cpp. MK_WHY_ROUND: the lines of KiCad are
  * outside of the round edges, so the copper is wider there. */
 MkWhy mk_why_neck(const MkBoard *board, const MkCheck *check);
+
+/* Separate calculations of a native value: see measure_kicad_value.c. A known difference has a name
+ * only if they agree with it.
+ *
+ * The distance between the two objects of the check, seen from above. */
+bool mk_gap_agrees(const MkBoard *board, const MkCheck *check);
+/* The tracks with at least the width of the check connect the same pads as all tracks, and wider ones
+ * connect less. */
+bool mk_width_agrees(const MkBoard *board, const MkCheck *check);
+/* The shortest way between the two objects on the two faces of a board with this thickness, and over
+ * the edge. */
+bool mk_edge_agrees(const MkBoard *board, const MkCheck *check, double thickness);
 
 const char *mk_why_name(MkWhy why);
 /* The verdict of KiCad for this limit. */

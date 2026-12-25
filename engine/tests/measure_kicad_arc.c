@@ -158,10 +158,12 @@ bool mk_other_arc(const MkBoard *board, const MkCheck *check)
     const CpBoardRef other = check->places[is[0] ? 1 : 0];
     const Arc *arc = &arcs[is[0] ? 0 : 1];
     double kicad = 0.0;
+    if (!is[0] && !is[1]) {
+        return false;
+    }
     if (is[0] && is[1]) {
         kicad = fmax(between(&arcs[0], &arcs[1]), between(&arcs[1], &arcs[0]));
-    } else if ((is[0] || is[1])
-               && (other.kind == CP_BOARD_KIND_VIA || other.kind == CP_BOARD_KIND_PAD)) {
+    } else if (other.kind == CP_BOARD_KIND_VIA || other.kind == CP_BOARD_KIND_PAD) {
         const CpBoardRef track = check->places[is[0] ? 0 : 1];
         const CpBoardCopper *copper =
             cp_board_copper_at(&board->index, other, board->index.tracks[track.index].layer);

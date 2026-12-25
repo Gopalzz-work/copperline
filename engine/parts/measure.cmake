@@ -136,6 +136,7 @@ copperline_part(measure
       engine/tests/test_measure_current_tools.c
       engine/tests/test_measure_decoupling.c
       engine/tests/test_measure_density.c
+      engine/tests/test_measure_doubles.c
       engine/tests/test_measure_edits.c
       engine/tests/test_measure_edits_layers.c
       engine/tests/test_measure_edits_stores.c
@@ -201,6 +202,7 @@ copperline_part(measure
       engine/tests/measure_kicad_shape.c
       engine/tests/measure_kicad_sides.c
       engine/tests/measure_kicad_tool.c
+      engine/tests/measure_kicad_value.c
       engine/tests/measure_kicad_verdict.c
       engine/tests/measure_testing.c
       engine/tests/board_index_helpers.c
@@ -293,6 +295,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "missing_two_layers" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_doubles
+    RUN copperline-measure-tests
+    ARGS "doubles" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_order
     RUN copperline-measure-tests
     ARGS "order" "@WORK@/board.kicad_pcb"
@@ -368,6 +374,11 @@ copperline_part(measure
   CASE installed_measure_kicad_routes
     SCRIPT engine/tests/case_measure_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=routes"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_walls
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=walls"
     REAL_KICAD
     TIMEOUT 120
   CASE installed_measure_kicad_pairs

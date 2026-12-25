@@ -175,6 +175,7 @@ void test_measure_valid_more(void);
 void test_measure_valid_drop(const char *fixtures);
 void test_measure_missing(void);
 void test_measure_order(void);
+void test_measure_doubles(void);
 void test_measure_missing_two_layers(void);
 void test_measure_room(void);
 void test_measure_decoupling(void);
