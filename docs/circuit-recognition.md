@@ -136,6 +136,7 @@ The rules read names. If a pin, net or part has a name that the rules do not kno
 - **Half bridges of a processor:** if a processor, or an IC without the name of a gate output, drives the gates, the half bridge is only possible. This is also so for a gate transformer.
 - **Dividers with several upper resistors:** the rules follow only one resistor from the feedback pin to the output. If the divider has two upper resistors in series, or if it starts behind a ferrite bead, the converter has no obligation for its feedback net, and `missing` says so.
 - **Controllers with two transistors and no supply pin at the converter:** if the pin `VIN` of the controller is on another supply, nothing shows if the converter steps the voltage down or up. The converter can be certain, but it has no obligation for its feedback net.
+- **Supply nets with an input pin and an output pin of one IC:** if the supply of the switched current has both, such as `BVIN` and `VOUT` of a power management IC on `VSYS`, the two names show opposite directions. The converter can be certain, but it has no obligation for its feedback net, and `missing` says so.
 - **Converters without a measured output:** if the IC has both transistors and no pin such as `FB` or `VOUT` is at the output, the converter is only possible. Examples are the pins `VDCDC1` of a power management IC, and a power stage whose controller is another IC.
 - **Converters without their diode:** the names of a step-down IC with one transistor do not say that it needs a diode. If the board has no diode at its switch net, the IC counts as one with two transistors, and its loop has the ground pin of the IC.
 - **Return through a resistor:** if a resistor is between the return pin of a high output and the source, the gate loop is only possible.
@@ -221,7 +222,7 @@ What this test does not show:
 - It has two or three transistors on each board. It has no module with six transistors.
 - It changes one connection, one name or two pins at a time, and at random also net names and capacitors.
 - It examines converters, gate drivers and decoupling only. The other nine kinds have no such test.
-- It does not examine the facts in a match, apart from the part that switches a net, and not the obligations for the feedback net.
+- It does not examine the facts in a match, apart from the part that switches a net. For the feedback net, it examines only that the net has a resistor to the output. It does not say if a missing obligation for this net is correct.
 - Its ICs have one ground pin or two, and only names from a table. It has no supply pins for an analog and a digital part, no sense resistor between two grounds and no net tie. The unit test has these circuits.
 - It does not say if a possible match could be certain. It counts only missing loops, and only on boards where the names and the main capacitors are complete.
 - It makes its boards from text. It does not read a board file, and it does not examine if the nearest one of two correct capacitors is selected. The unit test does that.
