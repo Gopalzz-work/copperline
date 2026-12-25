@@ -89,7 +89,7 @@ The reviews found these drawings. All values are for 1 A in copper of 35 um, in 
 | Review 7: a bridge over a slit parallel to the current | 118 to 147 | 57 to 82 | 143 to 223 |
 | Review 8: a chain of 14 islands with a very narrow bridge | 50 to 59 | 24 to 45 | 39 with 33000 squares, at another place; 61 with more |
 | Review 9: two discs of 10 mm that overlap by 0.2 um, with a second way between them | About 200, by a formula | 84 to 100 | 96 or 322, for different targets |
-| Review 9: a track of 0.18 mm with a neck of 0.4 mm x 0.09 mm, beside a way of 3 mm | 17.6 | 12.7 to 15.6 | 17 |
+| Review 9: a track of 0.18 mm with a neck of 0.4 mm x 0.09 mm, beside a way of 3 mm | 17.6 | 12.7 to 15.6 | 16 to 17, sometimes at another place of the track |
 
 ### What a person can do
 

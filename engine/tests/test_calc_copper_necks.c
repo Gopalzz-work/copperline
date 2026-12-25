@@ -105,11 +105,40 @@ static void test_neck_means(void)
     }
 }
 
+/* A track of 0.18 mm with a neck of 0.4 mm x 0.09 mm beside a way of 3 mm. The two ways divide the
+ * current by their squares. An older version gave a range that ended 11 % too low. The guide can
+ * be at another place of the track, because the track has half of this density. */
+static void test_neck_beside_way(void)
+{
+    const double track = 18.2 / 0.18 + 0.4 / 0.09;
+    const double way = 18.6 / 3.0;
+    const double density = way / (way + track) / (0.09e-3 * 35e-6);
+    clear_drawing(0.0);
+    add_shape(box(0U, 0.0, 0.91, 9.1, 1.09));
+    add_shape(box(0U, 9.5, 0.91, 18.6, 1.09));
+    add_shape(box(0U, 9.0, 0.955, 9.6, 1.045));
+    add_shape(box(0U, -0.2, 2.0, 18.8, 5.0));
+    for (int i = 0; i < 2; ++i) {
+        const double left = i == 0 ? -0.2 : 18.6;
+        add_shape(box(0U, left, 0.91, left + 0.2, 5.0));
+        add_pad(box(0U, left, 0.91, left + 0.2, 5.0), 0U, (uint32_t)i);
+    }
+    add_terminal(0.0);
+    add_terminal(1.0);
+    CpCopperNet net = make_net(1U, 0.1);
+    drawing.sheets[0].thickness = exactly(35e-6);
+    net.window_nm = 320000;
+    net.max_cells = 30000U;
+    solve_copper(&net, &answer);
+    check(can_guide(&answer.density_guide, density), "a neck beside a wide way");
+}
+
 int main(void)
 {
     test_narrow_copper();
     test_short_necks();
     test_neck_means();
+    test_neck_beside_way();
     if (failures > 0) {
         printf("%d calc_copper_necks checks failed\n", failures);
         return 1;

@@ -112,6 +112,31 @@ static void test_strip(void)
     }
 }
 
+/* Two discs overlap by 0.2 um, so there is a neck of 0.063 mm between two round edges. A second
+ * way joins the discs. The search does not find this neck, and an older version gave a range for
+ * the density that was too low. solve() proves that the density has no range. */
+static void test_round_neck(void)
+{
+    static const double middle = 9.9998;
+    clear_drawing(0.0);
+    add_shape(disc(0U, 0.0, 0.0, 10.0));
+    add_shape(disc(0U, middle, 0.0, 10.0));
+    add_shape(box(0U, -1.5, -12.0, 1.5, 0.0));
+    add_shape(box(0U, middle - 1.5, -12.0, middle + 1.5, 0.0));
+    add_shape(box(0U, -1.5, -12.0, middle + 1.5, -8.0));
+    add_shape(box(0U, -64.5, -0.25, -4.0, 0.25));
+    add_pad(box(0U, -64.5, -0.25, -64.2, 0.25), 0U, 0U);
+    add_pad(box(0U, middle + 3.0, -1.0, middle + 4.0, 1.0), 0U, 1U);
+    add_terminal(0.0);
+    add_terminal(1.0);
+    solve(0.05, 15000U);
+    /* The track alone has 118.4 squares. */
+    const double least = 118.4 * CP_COPPER_RESISTIVITY / 35e-6;
+    printf("two discs: %.2f to %.2f mV\n", 1e3 * answer.drop[1].low, 1e3 * answer.drop[1].high);
+    check((bool)(answer.drop[1].state == CP_CALC_CALCULATED && answer.drop[1].high > least
+                 && answer.drop[1].low < 1.1 * least), "a neck between two discs");
+}
+
 /* All layers use one outline. Each layer adds its lines to the list, so this list can need
  * more room than the points. */
 static void solve_layers(uint32_t layers)
@@ -163,6 +188,7 @@ int main(void)
     test_tip();
     test_corner();
     test_strip();
+    test_round_neck();
     test_edges();
     if (failures > 0) {
         printf("%d calc_copper_local checks failed\n", failures);
