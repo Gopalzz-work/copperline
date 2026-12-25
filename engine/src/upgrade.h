@@ -27,8 +27,9 @@ enum {
     CP_UPGRADE_BOARD_SHOWN = 16,
     CP_UPGRADE_BOARD_OBJECTS = 2,
     CP_UPGRADE_BOARD_KEY = 64,
-    /* The checks of one proof, and the new ones of the other. */
-    CP_UPGRADE_BOARD_CHECKS = 112,
+    /* The checks of one proof, and the new ones of each report of the other. */
+    CP_UPGRADE_BOARD_CHECKS = 176,
+    CP_UPGRADE_BOARD_NAMES = 4,
     CP_UPGRADE_BOARD_TEXT = 512
 };
 
@@ -72,6 +73,13 @@ typedef struct {
     const char *after;
 } CpUpgradeBoardCheck;
 
+/* The first names of a list for the summary, and the number of all. A name that is
+ * too long is "". */
+typedef struct {
+    char names[CP_UPGRADE_BOARD_NAMES][CP_FOOTPRINT_CAP];
+    size_t count;
+} CpUpgradeBoardNames;
+
 typedef struct {
     /* The verdicts of the proof, or NULL if it did not run or did not end. */
     const char *before;
@@ -82,9 +90,22 @@ typedef struct {
     bool complete;
     CpUpgradeBoardCheck gaps[CP_UPGRADE_BOARD_CHECKS];
     size_t gap_count;
+    /* What is different between the two builds: checks with a finding that is not
+     * the same (the count is not exact above CP_UPGRADE_BOARD_NAMES), checks with
+     * another state, footprints without a library in one build, and reasons
+     * against the proof of one build. */
+    CpUpgradeBoardNames found;
+    CpUpgradeBoardNames states;
+    CpUpgradeBoardNames libraries;
+    CpUpgradeBoardNames reasons;
+    /* The equal gaps of both builds: those of this board, and those that KiCad has
+     * for each board. */
+    CpUpgradeBoardNames gaps_here;
+    CpUpgradeBoardNames gaps_usual;
     /* The checks that the project itself ignores in both builds. */
     const char *ignored[CP_UPGRADE_BOARD_CHECKS];
     size_t ignored_count;
+    CpUpgradeBoardNames ignored_names;
     /* The new KiCad does not apply the custom rules, and nothing shows that the
      * old one also does not. */
     bool rules_lost;

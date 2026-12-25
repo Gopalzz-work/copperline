@@ -24,8 +24,7 @@ jobs:
           persist-credentials: false
       - name: Build Copperline
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build jq
+          bash .github/checks/packages.sh ninja-build jq
           cmake -S . -B build/candidate -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCOPPERLINE_REAL_KICAD_TESTS=OFF
           cmake --build build/candidate --target copperline

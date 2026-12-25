@@ -20,6 +20,8 @@
 enum {
     CP_PROOF_MAX_FINDINGS = 3 * CP_DRC_MAX_FINDINGS,
     CP_PROOF_MAX_PROBLEMS = 4 * CP_DRC_MAX_CHECKS,
+    /* The checks of the saved report, and the new ones of the two others. */
+    CP_PROOF_MAX_CHECKS = CP_DRC_MAX_CHECKS + 2 * CP_DRC_MAX_NEW_CHECKS,
     /* The board, the project, the rules, the library table, the drawing sheet and
      * the sheets. */
     CP_PROOF_MAX_FILES = CP_MAX_SHEETS + 5
@@ -242,14 +244,23 @@ typedef struct {
     size_t limit;
 } CpProofProblem;
 
+/* key is in the catalog or in a report. */
+typedef struct {
+    const char *key;
+    CpProofExtent extent;
+} CpProofExamined;
+
 typedef struct {
     CpProofVerdict verdict;
     CpProofProblem problems[CP_PROOF_MAX_PROBLEMS];
     size_t problem_count;
     /* For each check of the saved report. */
     CpProofCheckState states[CP_DRC_MAX_CHECKS];
-    CpProofExtent extents[CP_DRC_MAX_CHECKS];
     size_t check_count;
+    /* Each check of each report one time, also a new check that only a stricter
+     * report has. The first ones are those of the saved report. */
+    CpProofExamined examined[CP_PROOF_MAX_CHECKS];
+    size_t examined_count;
     CpProofList findings;
     /* The findings of the earlier state, when there is one. */
     CpProofList earlier;
@@ -288,6 +299,13 @@ bool cp_proof_project_drawing_sheet(const char *text, size_t len,
 bool cp_proof_project_root_only(const char *text, size_t len, CpJsonPull *pull,
                                 const char *file, CpError *error);
 void cp_proof_judge(const CpProofInput *input, CpProofResult *result);
+/* CP_PROOF_EXTENT_UNKNOWN for a check that no report of this proof has. */
+CpProofExtent cp_proof_extent(const CpProofResult *result, const char *key);
+/* No object of the check is left out. False for an unknown value. */
+bool cp_proof_extent_full(CpProofExtent extent);
+/* A check that the problem is about has no full extent. False shows that the
+ * problem is a gap that no check shows. */
+bool cp_proof_explained(const CpProofResult *result, const CpProofProblem *problem);
 /* The name of a code in the JSON result, for example "list_cut". */
 const char *cp_proof_code_name(CpProofCode code);
 /* What the code means and how to correct the project. */
@@ -308,6 +326,8 @@ bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy
  * has another result on the board of the stricter checks. */
 bool cp_proof_moved_rule(const CpRulesFacts *facts, const CpProofCopyFacts *copy,
                          size_t type);
+/* A rule of this constraint type changes the limits of the check. */
+bool cp_proof_type_limits(const char *type, const char *check);
 /* A rule has a constraint of this type. */
 bool cp_proof_uses_type(const CpRules *rules, const char *type);
 /* The number of vias and holes that KiCad does not stop at a rule area. */

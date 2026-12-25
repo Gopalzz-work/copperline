@@ -293,6 +293,71 @@ static void test_long_summary(void)
     check(shortened > 0U, "long summary", "nothing was shortened");
 }
 
+static void set_names(CpUpgradeBoardNames *list, char name, size_t length)
+{
+    for (size_t i = 0U; i < (size_t)CP_UPGRADE_BOARD_NAMES; ++i) {
+        for (size_t k = 0U; k < length; ++k) {
+            list->names[i][k] = name;
+        }
+        list->names[i][length] = '\0';
+    }
+    list->count = 99U;
+}
+
+/* The longest result of a board. The first name of each difference stays, and the
+ * sentences about reviews too. */
+static void test_long_board(void)
+{
+    static CpCheck work;
+    const LongSummary item = {0U, true, false, 9999999999ULL, false};
+    CpUpgradeBoard *b = &upgrade.board;
+    for (size_t length = 8U; length <= 72U; length += 8U) {
+        cp_zero_bytes(&upgrade, sizeof upgrade);
+        cp_zero_bytes(&work, sizeof work);
+        make_long(&work, &item);
+        work.basis = CP_SOURCE_RECORDED;
+        check(cp_copy(upgrade.board_name, sizeof upgrade.board_name, "a.kicad_pcb"),
+              "long board", "name");
+        b->before = "fail";
+        b->after = "fail";
+        b->compared = true;
+        b->rules_wrong = true;
+        b->added = 499U;
+        b->resolved = 499U;
+        b->changed = 499U;
+        b->unknown = 499U;
+        b->same = 499U;
+        b->ignored_count = 99U;
+        set_names(&b->found, 'f', length);
+        set_names(&b->states, 's', length);
+        set_names(&b->libraries, 'l', length);
+        set_names(&b->reasons, 'r', length);
+        set_names(&b->gaps_here, 'h', length);
+        set_names(&b->gaps_usual, 'u', length);
+        set_names(&b->ignored_names, 'i', length);
+        cp_upgrade_describe(&upgrade);
+        const char *text = upgrade.summary;
+        check((bool)(strstr(text, "different results. Findings: 499 new") != NULL
+                     && strstr(text, " Checks with another state: 99") != NULL
+                     && strstr(text, " does not find: 99") != NULL
+                     && strstr(text, " only one build: 99") != NULL
+                     && strstr(text, " so no KiCad did them: 99") != NULL
+                     && strstr(text, " become obsolete: ") != NULL),
+              "long board", text);
+        /* The names stay if there is room, for example without the last lists. */
+        b->ignored_names.count = 0U;
+        b->gaps_here.count = 0U;
+        b->gaps_usual.count = 0U;
+        b->reasons.count = 0U;
+        b->libraries.count = 0U;
+        b->rules_wrong = false;
+        cp_upgrade_describe(&upgrade);
+        check((bool)((strstr(text, "(ssssssss") != NULL) == (length <= 64U)
+                     && (strstr(text, "(99 with long names)") != NULL) == (length > 64U)),
+              "long board: names", text);
+    }
+}
+
 int main(void)
 {
     test_argument();
@@ -311,6 +376,7 @@ int main(void)
     test_record(path);
     test_reviews();
     test_long_summary();
+    test_long_board();
     check(cp_platform_rmdir(path), "cleanup", path);
     if (failures == 0 && printf("PASS unit_upgrade\n") < 0) {
         return 1;

@@ -52,12 +52,41 @@ static void format_uuid(const CpDrcItem *item, char out[CP_UUID_CAP])
     out[at] = '\0';
 }
 
+/* more is "", or a second word. */
+static void note_name(CpUpgradeBoardNames *list, const char *name, const char *more) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (list->count < (size_t)CP_UPGRADE_BOARD_NAMES) {
+        char *place = list->names[list->count];
+        const bool fits = (bool)(cp_utf8_valid(name, strlen(name))
+            && cp_copy(place, CP_FOOTPRINT_CAP, name)
+            && (more[0] == '\0' || (cp_append(place, CP_FOOTPRINT_CAP, " ")
+                                    && cp_append(place, CP_FOOTPRINT_CAP, more))));
+        if (!fits) {
+            place[0] = '\0';
+        }
+    }
+    list->count++;
+}
+
+/* Note the check of a finding that is not the same in both builds. */
+static void note_check(CpUpgradeBoardNames *list, const char *key)
+{
+    bool known = false;
+    for (size_t i = 0U; i < list->count && i < (size_t)CP_UPGRADE_BOARD_NAMES; ++i) {
+        known = (bool)(known || cp_text_is(list->names[i], key));
+    }
+    if (!known) {
+        note_name(list, key, "");
+    }
+}
+
 static CpUpgradeBoardItem *add_finding(const CpProofFinding *source,
                                        const char *change,
                                        CpUpgradeBoard *board)
 {
     const CpDrcFinding *finding = source->finding;
     CpUpgradeBoardItem *item = next_item(board);
+    note_check(&board->found, cp_drc_key(source->report, finding->check));
     if (item == NULL) {
         return NULL;
     }
@@ -207,18 +236,20 @@ _Static_assert(sizeof code_classes / sizeof code_classes[0]
                    == (size_t)CP_PROOF_UNKNOWN_CHECK + 1U,
                "each code needs a class");
 
-/* A code without a class counts as a gap. */
-static bool is_gap(const CpProofProblem *problem)
+/* A code without a class counts as a gap, and so does a code that no check of the
+ * proof explains. */
+static bool is_gap(const CpProofResult *result, const CpProofProblem *problem)
 {
     const CodeClass kind = code_classes[problem->code];
-    return (bool)(kind != CODE_RESULT && kind != CODE_CHECK);
+    return (bool)(kind != CODE_RESULT
+                  && (kind != CODE_CHECK || !cp_proof_explained(result, problem)));
 }
 
 static bool has_gap(const CpProofResult *result)
 {
     bool found = false;
     for (size_t i = 0U; i < result->problem_count; ++i) {
-        found = (bool)(found || is_gap(&result->problems[i]));
+        found = (bool)(found || is_gap(result, &result->problems[i]));
     }
     return found;
 }
@@ -258,46 +289,27 @@ static void add_reasons(const CpProofResult *from, const CpProofResult *other, /
 /* The checks */
 
 _Static_assert((size_t)CP_UPGRADE_BOARD_CHECKS
-                   >= (size_t)CP_DRC_MAX_CHECKS + (size_t)CP_DRC_MAX_NEW_CHECKS,
-               "each check of the two reports needs a place");
+                   >= (size_t)CP_PROOF_MAX_CHECKS + 3U * (size_t)CP_DRC_MAX_NEW_CHECKS,
+               "each check of the two proofs needs a place");
 
-/* What a value of CpProofExtent says. Only the values with full examined all
- * objects. Each other value and each value without a row is a gap. */
-static const struct {
-    const char *name;
-    bool full;
-} extents[] = {
-    [CP_PROOF_EXTENT_UNKNOWN] = {"unknown", false},
-    [CP_PROOF_EXTENT_ALL] = {"examined", true},
-    [CP_PROOF_EXTENT_NO_OBJECTS] = {"no_objects", true},
-    [CP_PROOF_EXTENT_NO_RULE] = {"no_rule", true},
-    [CP_PROOF_EXTENT_IGNORED] = {"ignored", false},
-    [CP_PROOF_EXTENT_CUT] = {"list_cut", false},
-    [CP_PROOF_EXTENT_NOT_PROVEN] = {"not_proven", false},
-    [CP_PROOF_EXTENT_LEFT_OUT] = {"objects_left_out", false},
-    [CP_PROOF_EXTENT_SILENT] = {"not_shown", false},
-    [CP_PROOF_EXTENT_LIBRARY] = {"library_missing", false},
-    [CP_PROOF_EXTENT_NEW_CHECK] = {"unknown_check", false}};
+/* The name of each value of CpProofExtent. A value without a row is "unknown". */
+static const char *const extents[] = {
+    [CP_PROOF_EXTENT_UNKNOWN] = "unknown",
+    [CP_PROOF_EXTENT_ALL] = "examined",
+    [CP_PROOF_EXTENT_NO_OBJECTS] = "no_objects",
+    [CP_PROOF_EXTENT_NO_RULE] = "no_rule",
+    [CP_PROOF_EXTENT_IGNORED] = "ignored",
+    [CP_PROOF_EXTENT_CUT] = "list_cut",
+    [CP_PROOF_EXTENT_NOT_PROVEN] = "not_proven",
+    [CP_PROOF_EXTENT_LEFT_OUT] = "objects_left_out",
+    [CP_PROOF_EXTENT_SILENT] = "not_shown",
+    [CP_PROOF_EXTENT_LIBRARY] = "library_missing",
+    [CP_PROOF_EXTENT_NEW_CHECK] = "unknown_check"};
 
-/* The place of a check in a report, or CP_DRC_MAX_CHECKS. */
-static size_t find_check(const CpDrcReport *report, const char *key)
+static const char *extent_name(CpProofExtent extent)
 {
-    const size_t count = cp_drc_check_count() + report->new_count;
-    size_t check = 0U;
-    while (check < count && !cp_text_is(key, cp_drc_key(report, check))) {
-        check++;
-    }
-    return check < count ? check : (size_t)CP_DRC_MAX_CHECKS;
-}
-
-/* The row of extents for one check of one proof. */
-static size_t extent_row(const CpProofRun *run, const char *key)
-{
-    const size_t check = find_check(run->input.reports.saved, key);
-    const size_t extent = check < (size_t)CP_DRC_MAX_CHECKS
-        ? (size_t)run->result.extents[check] : (size_t)CP_PROOF_EXTENT_UNKNOWN;
-    return extent < sizeof extents / sizeof extents[0]
-        ? extent : (size_t)CP_PROOF_EXTENT_UNKNOWN;
+    const size_t row = (size_t)extent;
+    return row < sizeof extents / sizeof extents[0] ? extents[row] : "unknown";
 }
 
 /* A person decided that this check is off, and the build does not do it. */
@@ -305,16 +317,32 @@ static bool project_ignores(const CpProofRun *run, const char *key)
 {
     const size_t check = cp_drc_check_find(key);
     return (bool)(check < cp_drc_check_count() && run->input.project.ignored[check]
-                  && extent_row(run, key) == (size_t)CP_PROOF_EXTENT_IGNORED);
+                  && cp_proof_extent(&run->result, key) == CP_PROOF_EXTENT_IGNORED);
+}
+
+/* The reader sees first what is different. An equal gap is one that KiCad has for
+ * each board, or one of this board. */
+static void note_gap(CpUpgradeBoard *board, const CpUpgradeBoardCheck *item,
+                     CpProofExtent after)
+{
+    const bool usual = (bool)(after == CP_PROOF_EXTENT_SILENT
+        || (after == CP_PROOF_EXTENT_IGNORED
+            && !cp_drc_mandatory(cp_drc_check_find(item->check))));
+    if (!cp_text_is(item->before, item->after)) {
+        note_name(&board->states, item->check, "");
+    } else {
+        note_name(usual ? &board->gaps_usual : &board->gaps_here, item->check, "");
+    }
 }
 
 /* source is NULL if only the new KiCad examined the board. */
 static void add_check(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
                       const char *key, CpUpgradeBoard *board)
 {
-    const size_t after = extent_row(target, key);
-    const size_t before = source == NULL ? after : extent_row(source, key);
-    if (extents[after].full && extents[before].full) {
+    const CpProofExtent after = cp_proof_extent(&target->result, key);
+    const CpProofExtent before = source == NULL
+        ? after : cp_proof_extent(&source->result, key);
+    if (cp_proof_extent_full(after) && cp_proof_extent_full(before)) {
         return;
     }
     if (project_ignores(target, key)
@@ -322,28 +350,39 @@ static void add_check(const CpProofRun *source, const CpProofRun *target, // NOL
         board->ignored[board->ignored_count] =
             cp_drc_check_at(cp_drc_check_find(key))->key;
         board->ignored_count++;
+        note_name(&board->ignored_names, key, "");
         return;
     }
     CpUpgradeBoardCheck *item = &board->gaps[board->gap_count];
     (void)cp_copy(item->check, sizeof item->check, key);
-    item->before = source == NULL ? NULL : extents[before].name;
-    item->after = extents[after].name;
+    item->before = source == NULL ? NULL : extent_name(before);
+    item->after = extent_name(after);
     board->gap_count++;
+    if (source != NULL) {
+        note_gap(board, item, after);
+    }
 }
 
-/* Each check of the catalog, and the ones that only a report has. */
+static bool has_check(const CpProofResult *result, const char *key)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < result->examined_count; ++i) {
+        found = cp_text_is(result->examined[i].key, key);
+    }
+    return found;
+}
+
+/* Each check that a report of one of the two proofs has. */
 static void add_checks(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
                        CpUpgradeBoard *board)
 {
-    const CpDrcReport *after = target->input.reports.saved;
-    const size_t known = cp_drc_check_count();
-    for (size_t i = 0U; i < known + after->new_count; ++i) {
-        add_check(source, target, cp_drc_key(after, i), board);
+    const CpProofResult *after = &target->result;
+    for (size_t i = 0U; i < after->examined_count; ++i) {
+        add_check(source, target, after->examined[i].key, board);
     }
-    const CpDrcReport *before = source == NULL ? after : source->input.reports.saved;
-    for (size_t i = known; i < known + before->new_count; ++i) {
-        const char *key = cp_drc_key(before, i);
-        if (find_check(after, key) == (size_t)CP_DRC_MAX_CHECKS) {
+    for (size_t i = 0U; source != NULL && i < source->result.examined_count; ++i) {
+        const char *key = source->result.examined[i].key;
+        if (!has_check(after, key)) {
             add_check(source, target, key, board);
         }
     }
@@ -374,10 +413,23 @@ static void add_libraries(const CpUpgradeLibraries *from, // NOLINT(bugprone-eas
     for (size_t i = 0U; i < from->count; ++i) {
         if (!cp_upgrade_libraries_miss(other, from->missing[i])) {
             add_library("library_missing", change, from->missing[i], board);
+            note_name(&board->libraries, from->missing[i], "");
         }
     }
-    if (!from->known) {
+    if (!from->known && other->known) {
         add_library("libraries_not_read", change, "", board);
+        note_name(&board->reasons, "libraries_not_read", "");
+    }
+}
+
+static void compare_libraries(const CpUpgradeLibraries libraries[2],
+                              CpUpgradeBoard *board)
+{
+    add_libraries(&libraries[1], &libraries[0], "new", board);
+    add_libraries(&libraries[0], &libraries[1], "resolved", board);
+    if (!libraries[0].known && !libraries[1].known) {
+        add_library("libraries_not_read", "same", "", board);
+        note_name(&board->gaps_here, "libraries_not_read", "");
     }
 }
 
@@ -415,6 +467,33 @@ static void add_problems(const CpProofResult *before, const CpProofResult *after
     }
 }
 
+/* The codes for the summary. A result is there only if no finding shows it. */
+static void note_reasons(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
+                         CpUpgradeBoard *board)
+{
+    for (size_t i = 0U; i < from->problem_count; ++i) {
+        const CpProofProblem *problem = &from->problems[i];
+        if (!has_problem(other, problem->code, problem->subject)
+            && (code_classes[problem->code] != CODE_RESULT || board->found.count == 0U)) {
+            note_name(&board->reasons, cp_proof_code_name(problem->code),
+                      problem->subject);
+        }
+    }
+}
+
+/* The gaps of both builds that no check shows. */
+static void note_shared(const CpProofResult *after, const CpProofResult *before, // NOLINT(bugprone-easily-swappable-parameters)
+                        CpUpgradeBoard *board)
+{
+    for (size_t i = 0U; i < after->problem_count; ++i) {
+        const CpProofProblem *problem = &after->problems[i];
+        if (is_gap(after, problem)
+            && has_problem(before, problem->code, problem->subject)) {
+            note_name(&board->gaps_here, cp_proof_code_name(problem->code), "");
+        }
+    }
+}
+
 static void compare_findings(const CpProofRun *source, CpProofRun *target,
                              const CpUpgradeLibraries libraries[2],
                              CpUpgradeBoard *board)
@@ -433,8 +512,7 @@ static void compare_findings(const CpProofRun *source, CpProofRun *target,
                              && !has_gap(result));
     add_problems(&source->result, result, board);
     add_ignored(source->input.reports.saved, target->input.reports.saved, board);
-    add_libraries(&libraries[1], &libraries[0], "new", board);
-    add_libraries(&libraries[0], &libraries[1], "resolved", board);
+    compare_libraries(libraries, board);
     if (!board->complete) {
         add_reasons(result, &source->result, true, "same", board);
         add_reasons(&source->result, result, false, "resolved", board);
@@ -445,6 +523,9 @@ static void compare_findings(const CpProofRun *source, CpProofRun *target,
     add_findings(&result->earlier, CP_PROOF_UNKNOWN, "unknown", board);
     add_levels(result, board);
     add_findings(&result->findings, CP_PROOF_CHANGED, "changed", board);
+    note_reasons(result, &source->result, board);
+    note_reasons(&source->result, result, board);
+    note_shared(result, &source->result, board);
 }
 
 void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,

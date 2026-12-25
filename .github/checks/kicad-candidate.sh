@@ -76,8 +76,8 @@ else
   fi
   [[ "$code" = 200 ]] || fail "the package server answers ${code} for ${ppa}"
   {
-    sudo add-apt-repository -y "ppa:kicad/${ppa}"
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    sudo add-apt-repository -y --no-update "ppa:kicad/${ppa}"
+    bash "$repo_root/.github/checks/packages.sh" --update --no-recommends \
       kicad kicad-symbols kicad-footprints
   } >> "$log" 2>&1 || fail "KiCad ${next} cannot be installed; see ${log}"
   cli="$(command -v kicad-cli)"

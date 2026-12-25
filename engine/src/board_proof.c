@@ -373,6 +373,81 @@ static void judge_check(const CpProofInput *input, size_t check,
     }
 }
 
+/* What each report shows about each check */
+
+CpProofExtent cp_proof_extent(const CpProofResult *result, const char *key)
+{
+    CpProofExtent extent = CP_PROOF_EXTENT_UNKNOWN;
+    for (size_t i = 0U; i < result->examined_count; ++i) {
+        if (cp_text_is(result->examined[i].key, key)) {
+            extent = result->examined[i].extent;
+        }
+    }
+    return extent;
+}
+
+bool cp_proof_extent_full(CpProofExtent extent)
+{
+    return (bool)(extent == CP_PROOF_EXTENT_ALL
+                  || extent == CP_PROOF_EXTENT_NO_OBJECTS
+                  || extent == CP_PROOF_EXTENT_NO_RULE);
+}
+
+bool cp_proof_explained(const CpProofResult *result, const CpProofProblem *problem)
+{
+    /* The subject of these codes is not a check. Each of them is a gap in this
+     * check. */
+    static const struct {
+        CpProofCode code;
+        const char *check;
+    } others[] = {{CP_PROOF_RULES_NOT_LOADED, "clearance"},
+                  {CP_PROOF_RULES_NOT_UNDERSTOOD, "clearance"},
+                  {CP_PROOF_STRICTER_NOT_RUN, "clearance"},
+                  {CP_PROOF_STRICTER_NOT_LOADED, "clearance"},
+                  {CP_PROOF_FILLS_NOT_COPIED, "clearance"},
+                  {CP_PROOF_ZONE_RULES, "clearance"},
+                  {CP_PROOF_PARITY_NOT_RUN, "extra_footprint"}};
+    const char *subject = problem->subject;
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        subject = others[i].code == problem->code ? others[i].check : subject;
+    }
+    bool found = false;
+    for (size_t i = 0U; !found && i < result->examined_count; ++i) {
+        const CpProofExamined *item = &result->examined[i];
+        found = (bool)(!cp_proof_extent_full(item->extent)
+                       && (cp_text_is(item->key, subject)
+                           || cp_proof_type_limits(subject, item->key)));
+    }
+    return found;
+}
+
+static void add_examined(CpProofResult *result, const char *key,
+                         CpProofExtent extent)
+{
+    if (result->examined_count < (size_t)CP_PROOF_MAX_CHECKS) {
+        CpProofExamined *item = &result->examined[result->examined_count];
+        item->key = key;
+        item->extent = extent;
+        result->examined_count++;
+    }
+}
+
+/* The judge knows which checks a rule can change. It cannot know this for a
+ * new check, also if only a stricter report has it. */
+static void judge_new_checks(const CpDrcReport *report, CpProofResult *result)
+{
+    if (report == NULL || report->new_count == 0U) {
+        return;
+    }
+    add_problem(result, CP_PROOF_UNKNOWN_CHECK, CP_PROOF_NOT_CHECKED,
+                report->new_keys[0]);
+    for (size_t i = 0U; i < report->new_count; ++i) {
+        if (cp_proof_extent(result, report->new_keys[i]) == CP_PROOF_EXTENT_UNKNOWN) {
+            add_examined(result, report->new_keys[i], CP_PROOF_EXTENT_NEW_CHECK);
+        }
+    }
+}
+
 /* KiCad compares a footprint with its library only if it finds the library. */
 static bool library_open(const CpProofInput *input,
                          const Counts counts[CP_DRC_MAX_CHECKS])
@@ -388,28 +463,19 @@ static void judge_states(const CpProofInput *input,
                          CpProofResult *result)
 {
     const bool open = library_open(input, counts);
-    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
-        result->extents[i] = i < result->check_count
-            ? extent_of(input, i, &counts[i], open) : CP_PROOF_EXTENT_UNKNOWN;
-        if (i < result->check_count) {
-            result->states[i] = state_of(input->reports.saved, i, &counts[i],
-                                         result->extents[i]);
-        }
+    result->examined_count = 0U;
+    for (size_t i = 0U; i < result->check_count; ++i) {
+        const CpProofExtent extent = extent_of(input, i, &counts[i], open);
+        result->states[i] = state_of(input->reports.saved, i, &counts[i], extent);
+        add_examined(result, cp_drc_key(input->reports.saved, i), extent);
     }
     if (input->project.library_error && open) {
         add_problem(result, CP_PROOF_LIBRARY_MISSING, CP_PROOF_NOT_CHECKED,
                     "lib_footprint_mismatch");
     }
-}
-
-/* The judge knows which checks a rule can change. It cannot know this for a
- * new check. */
-static void judge_new_checks(const CpDrcReport *report, CpProofResult *result)
-{
-    if (report != NULL && report->new_count > 0U) {
-        add_problem(result, CP_PROOF_UNKNOWN_CHECK, CP_PROOF_NOT_CHECKED,
-                    report->new_keys[0]);
-    }
+    judge_new_checks(input->reports.saved, result);
+    judge_new_checks(input->reports.limits, result);
+    judge_new_checks(input->reports.strictest, result);
 }
 
 void cp_proof_judge(const CpProofInput *input, CpProofResult *result)
@@ -426,8 +492,5 @@ void cp_proof_judge(const CpProofInput *input, CpProofResult *result)
         judge_check(input, i, &counts[i], result);
     }
     judge_states(input, counts, result);
-    judge_new_checks(input->reports.saved, result);
-    judge_new_checks(input->reports.limits, result);
-    judge_new_checks(input->reports.strictest, result);
     cp_proof_compare(input, result);
 }

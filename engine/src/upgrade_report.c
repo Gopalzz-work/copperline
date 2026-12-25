@@ -168,66 +168,109 @@ static void add_count(CpText *out, const char *before, size_t count)
     cp_text_uint(out, (unsigned long long)count);
 }
 
-/* The first names of a list. The report has all of them. */
-static void add_name(CpText *out, const char *name, size_t index, size_t count) // NOLINT(bugprone-easily-swappable-parameters)
+/* The summary becomes shorter until it fits. The numbers of the differences and
+ * the sentences about reviews are always there. */
+typedef enum {
+    LENGTH_FULL = 0,
+    /* The first sentence of the check, and one name of each list. */
+    LENGTH_SHORT = 1,
+    /* No name, and no list of equal gaps. */
+    LENGTH_NUMBERS = 2
+} Length;
+
+/* The first names of a list, and the number of the others. The report has all of
+ * them. */
+static void add_names(CpText *out, const CpUpgradeBoardNames *list, Length length)
 {
-    enum { SHOWN = 4 };
-    if (index < (size_t)SHOWN) {
-        cp_text_add(out, index == 0U ? "" : ", ");
-        cp_text_add(out, name);
-    } else if (index == (size_t)SHOWN) {
-        add_count(out, " and ", count - index);
-        cp_text_add(out, " more");
+    enum { LONGEST = 64 };
+    const size_t limit = length == LENGTH_FULL ? (size_t)CP_UPGRADE_BOARD_NAMES : 1U;
+    size_t shown = 0U;
+    for (size_t i = 0U; i < list->count && i < limit; ++i) {
+        const char *name = list->names[i];
+        if (name[0] != '\0' && strlen(name) <= (size_t)LONGEST) {
+            cp_text_add(out, shown == 0U ? "" : ", ");
+            cp_text_add(out, name);
+            shown++;
+        }
+    }
+    if (shown < list->count) {
+        add_count(out, shown == 0U ? "" : " and ", list->count - shown);
+        cp_text_add(out, shown == 0U ? " with long names" : " more");
+    }
+}
+
+/* end is the text after the names. */
+static void add_list(CpText *out, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
+                     const CpUpgradeBoardNames *list, const char *end, Length length)
+{
+    if (list->count == 0U) {
+        return;
+    }
+    add_count(out, text, list->count);
+    if (length != LENGTH_NUMBERS) {
+        cp_text_add(out, " (");
+        add_names(out, list, length);
+        cp_text_add(out, end);
+        cp_text_add(out, ")");
+    }
+    cp_text_add(out, ".");
+}
+
+/* A difference between the two builds. The equal gaps are not one. */
+static bool board_differs(const CpUpgradeBoard *b)
+{
+    return (bool)(b->added + b->resolved + b->changed + b->unknown + b->problems
+                  + b->states.count + b->libraries.count + b->reasons.count > 0U);
+}
+
+/* What is different is first, because the equal gaps are the same for almost each
+ * board. */
+static void add_differences(const CpUpgradeBoard *b, Length length, CpText *out)
+{
+    if (!board_differs(b)) {
+        cp_text_add(out, " Board: no difference found.");
     } else {
-        /* The number has this name. */
+        cp_text_add(out, " Board: the two KiCad builds give different results.");
     }
+    if (b->added + b->resolved + b->changed + b->unknown > 0U) {
+        add_count(out, " Findings: ", b->added);
+        add_count(out, " new, ", b->resolved);
+        add_count(out, " resolved, ", b->changed);
+        add_count(out, " changed and ", b->unknown);
+        cp_text_add(out, " unknown");
+        if (length != LENGTH_NUMBERS) {
+            cp_text_add(out, " (");
+            add_names(out, &b->found, length);
+            cp_text_add(out, ")");
+        }
+        cp_text_add(out, ".");
+    }
+    add_list(out, " Checks with another state: ", &b->states, "", length);
+    add_list(out, " Footprints that only one build does not find: ", &b->libraries, "", length);
+    add_list(out, " Reasons against the result of only one build: ", &b->reasons, "", length);
+    if (b->rules_wrong) {
+        cp_text_add(out, " No KiCad applies the custom rules of the board. Correct the rules file.");
+    }
+    add_count(out, " ", b->same);
+    cp_text_add(out, b->same == 1U ? " KiCad finding is the same." : " KiCad findings are the same.");
 }
 
-/* The checks that a person turned off, and the ones that KiCad did not do for
- * all objects. */
-static void add_checks(const CpUpgradeBoard *b, CpText *out)
+/* The parts that no comparison shows. */
+static void add_gaps(const CpUpgradeBoard *b, Length length, CpText *out)
 {
-    if (b->gap_count > 0U) {
-        add_count(out, " Checks that do not show in both builds that they examined all objects: ",
-                  b->gap_count);
-        cp_text_add(out, " (");
-        for (size_t i = 0U; i < b->gap_count; ++i) {
-            add_name(out, b->gaps[i].check, i, b->gap_count);
-        }
-        cp_text_add(out, "; 'unexamined_checks').");
-    }
-    if (b->ignored_count > 0U) {
-        add_count(out, " The project ignores these checks, so no KiCad did them: ",
-                  b->ignored_count);
-        cp_text_add(out, " (");
-        for (size_t i = 0U; i < b->ignored_count; ++i) {
-            add_name(out, b->ignored[i], i, b->ignored_count);
-        }
-        cp_text_add(out, "; 'ignored_checks').");
-    }
-}
-
-static void add_differences(const CpUpgradeBoard *b, CpText *out)
-{
-    add_count(out, " Board: ", b->added);
-    add_count(out, " new, ", b->resolved);
-    add_count(out, " resolved, ", b->changed);
-    add_count(out, " changed and ", b->unknown);
-    add_count(out, " unknown KiCad findings, and ", b->same);
-    cp_text_add(out, b->same == 1U ? " that is the same." : " that are the same.");
-    if (b->problems > 0U) {
-        cp_text_add(out, " The new KiCad cannot prove a part of the board that the old one proved.");
-    }
     if (!b->complete) {
-        cp_text_add(out, b->rules_wrong
-            ? " No KiCad applies the custom rules of the board. Correct the rules file."
-            : " The comparison of the board is not complete.");
+        cp_text_add(out, " The comparison of the board is not complete, so a difference can be missing.");
     }
-    add_checks(b, out);
-    cp_text_add(out, " Look at 'board' in the report.");
+    if (length != LENGTH_NUMBERS) {
+        add_list(out, " Gaps of this board in both builds: ", &b->gaps_here, "", length);
+        add_list(out, " As usual, KiCad gives no complete result in both builds for these checks: ",
+                 &b->gaps_usual, "; 'unexamined_checks'", length);
+    }
+    add_list(out, " The project ignores these checks, so no KiCad did them: ",
+             &b->ignored_names, "; 'ignored_checks'", length);
 }
 
-static void add_board(const CpUpgrade *u, CpText *out)
+static void add_board(const CpUpgrade *u, Length length, CpText *out)
 {
     const CpUpgradeBoard *b = &u->board;
     if (u->board_name[0] == '\0') {
@@ -242,17 +285,16 @@ static void add_board(const CpUpgrade *u, CpText *out)
         cp_text_add(out, b->error.message);
     } else if (!b->compared) {
         cp_text_add(out, " Only the new KiCad examined the board, so its findings are not compared. Look at 'board' in the report.");
-    } else if (!b->complete || b->problems + b->added + b->resolved
-                                       + b->changed + b->unknown > 0U) {
-        add_differences(b, out);
     } else {
-        add_count(out, " Board: the same ", b->same);
-        cp_text_add(out, " KiCad findings before and after.");
-        add_checks(b, out);
+        add_differences(b, length, out);
+        add_gaps(b, length, out);
+        if (!b->complete || board_differs(b)) {
+            cp_text_add(out, " Look at 'board' in the report.");
+        }
     }
 }
 
-static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
+static void add_preview(const CpUpgrade *u, Length length, CpText *out)
 {
     cp_text_add(out, "KiCad ");
     cp_text_add(out, u->source_tool.version[0] == '\0'
@@ -260,7 +302,7 @@ static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
     cp_text_add(out, " to ");
     cp_text_add(out, u->target_tool.version);
     cp_text_add(out, ". ");
-    add_check(u, brief, out);
+    add_check(u, (bool)(length != LENGTH_FULL), out);
     const size_t count = rewritten_files(u);
     if (count == 0U) {
         cp_text_add(out, " No design file is rewritten.");
@@ -274,7 +316,7 @@ static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
         cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target. The copy records the target. Look at the project in KiCad before you confirm.");
     }
     add_missing_evidence(u, out);
-    add_board(u, out);
+    add_board(u, length, out);
     cp_review_affected_summary(&u->affected, out);
 }
 
@@ -311,12 +353,12 @@ static void add_success(const CpUpgrade *u, CpText *out)
     }
 }
 
-static bool write_summary(CpUpgrade *u, bool brief)
+static bool write_summary(CpUpgrade *u, Length length)
 {
     CpText out;
     cp_text_init(&out, u->summary, sizeof u->summary);
     if (u->checked) {
-        add_preview(u, brief, &out);
+        add_preview(u, length, &out);
     } else if (cp_text_is(u->state, "newer_project")) {
         cp_upgrade_newer_summary(u, &out);
     } else if (u->error.status != CP_STATUS_OK) {
@@ -333,7 +375,8 @@ static bool write_summary(CpUpgrade *u, bool brief)
 void cp_upgrade_describe(CpUpgrade *u)
 {
     write_commands(u);
-    if (!write_summary(u, false) && !write_summary(u, true)) {
+    if (!write_summary(u, LENGTH_FULL) && !write_summary(u, LENGTH_SHORT)
+        && !write_summary(u, LENGTH_NUMBERS)) {
         (void)cp_copy(u->summary, sizeof u->summary, u->checked
             ? u->check->summary : u->error.message);
     }

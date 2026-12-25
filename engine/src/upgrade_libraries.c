@@ -181,10 +181,18 @@ bool cp_upgrade_libraries_miss(const CpUpgradeLibraries *libraries,
     return found;
 }
 
-/* Copy the first text of a list. False for a list that starts with another
- * character: a quote in a text has a backslash before it. */
-static bool read_name(const CpBoardWorkspace *board, size_t start,
-                      char out[CP_FOOTPRINT_CAP])
+typedef enum {
+    /* Another list, or a quoted text that has the word of a footprint. */
+    NAME_NONE = 0,
+    NAME_READ = 1,
+    /* Too long, with an escaped character or without quotes. A part of a name
+     * would look like the same missing footprint in both builds. */
+    NAME_REFUSED = 2
+} NameStatus;
+
+/* Copy the first text of a list. */
+static NameStatus read_name(const CpBoardWorkspace *board, size_t start,
+                            char out[CP_FOOTPRINT_CAP])
 {
     size_t at = start;
     size_t len = 0U;
@@ -192,18 +200,21 @@ static bool read_name(const CpBoardWorkspace *board, size_t start,
                                || board->data[at] == '\r' || board->data[at] == '\n')) {
         at++;
     }
-    if (at == start || at == board->len || board->data[at] != '"') {
-        return false;
+    if (at == start || at == board->len || board->data[at] == '\\') {
+        return NAME_NONE;
+    }
+    if (board->data[at] != '"') {
+        return NAME_REFUSED;
     }
     at++;
-    while (at < board->len && board->data[at] != '"'
+    while (at < board->len && board->data[at] != '"' && board->data[at] != '\\'
            && len + 1U < (size_t)CP_FOOTPRINT_CAP) {
         out[len] = board->data[at];
         len++;
         at++;
     }
     out[len] = '\0';
-    return true;
+    return at < board->len && board->data[at] == '"' ? NAME_READ : NAME_REFUSED;
 }
 
 static void note_footprint(const CpProofRun *run, const char *footprint,
@@ -240,7 +251,9 @@ static void scan_board(const CpProofRun *run, const CpBoardWorkspace *board,
         }
         match = 0U;
         /* Many boards have the same part several times in sequence. */
-        if (read_name(board, i + 1U, name) && !cp_text_is(name, last)) {
+        const NameStatus status = read_name(board, i + 1U, name);
+        out->known = (bool)(out->known && status != NAME_REFUSED);
+        if (status == NAME_READ && !cp_text_is(name, last)) {
             note_footprint(run, name, out);
             (void)cp_copy(last, sizeof last, name);
         }

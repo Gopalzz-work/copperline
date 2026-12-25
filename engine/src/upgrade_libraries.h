@@ -10,7 +10,8 @@ enum { CP_UPGRADE_LIBRARIES_SHOWN = 64 };
 
 /* The footprints of a board that one KiCad build cannot find in its libraries.
  * KiCad does not say this if the project ignores the check. known is false if
- * the board or the library table cannot be read, or if the list is full. */
+ * the board, a name or the library table cannot be read, or if the list is
+ * full. */
 typedef struct {
     char missing[CP_UPGRADE_LIBRARIES_SHOWN][CP_FOOTPRINT_CAP];
     size_t count;
