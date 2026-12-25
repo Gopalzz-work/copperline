@@ -503,10 +503,12 @@ if(WIN32)
     "Windows discovery directory budget reason")
 
   # Windows ProgramFiles/KiCad entry names honor the 127-byte and 128-byte limits.
+  # The other directories have short names, so that the paths have less than 260
+  # characters.
   string(REPEAT "n" 127 win_pf_name_ok)
   string(REPEAT "m" 128 win_pf_name_over)
   cp_prepare_project("${base}/win-name-discovery")
-  set(win_pf_ok "${base}/pfok/KiCad")
+  set(win_pf_ok "${WORK}/o/KiCad")
   file(MAKE_DIRECTORY "${win_pf_ok}/${win_pf_name_ok}/bin")
   configure_file("${STUB_EXE}"
     "${win_pf_ok}/${win_pf_name_ok}/bin/kicad-cli${EXE_SUFFIX}" COPYONLY)
@@ -519,17 +521,17 @@ if(WIN32)
     "KICAD_CLI="
     "KICAD_SHARE=${base}/stub/share/kicad"
     "COPPERLINE_KICAD_TIMEOUT_MS="
-    "${DISCOVERY_PROBE}" "${base}/pfok" "${base}/win-name-discovery")
+    "${DISCOVERY_PROBE}" "${WORK}/o" "${base}/win-name-discovery")
   cp_assert_eq("${res_pf_ok}" "0"
     "Windows ProgramFiles 127-byte entry exit (${err_pf_ok})")
   cp_assert_match("${out_pf_ok}" "ok=true"
     "Windows ProgramFiles 127-byte entry ok")
   cp_assert_match("${out_pf_ok}" "reason=single_available"
     "Windows ProgramFiles 127-byte entry reason")
-  cp_assert_match("${out_pf_ok}" "selected=.*/pfok/KiCad/"
+  cp_assert_match("${out_pf_ok}" "selected=.*/o/KiCad/"
     "Windows ProgramFiles 127-byte entry selected candidate")
 
-  set(win_pf_over "${base}/pfover/KiCad")
+  set(win_pf_over "${WORK}/m/KiCad")
   file(MAKE_DIRECTORY "${win_pf_over}/${win_pf_name_over}/bin")
   configure_file("${STUB_EXE}"
     "${win_pf_over}/${win_pf_name_over}/bin/kicad-cli${EXE_SUFFIX}" COPYONLY)
@@ -542,7 +544,7 @@ if(WIN32)
     "KICAD_CLI="
     "KICAD_SHARE=${base}/stub/share/kicad"
     "COPPERLINE_KICAD_TIMEOUT_MS="
-    "${DISCOVERY_PROBE}" "${base}/pfover" "${base}/win-name-discovery")
+    "${DISCOVERY_PROBE}" "${WORK}/m" "${base}/win-name-discovery")
   cp_assert_eq("${res_pf_over}" "2"
     "Windows ProgramFiles 128-byte entry exit (${err_pf_over})")
   cp_assert_match("${out_pf_over}" "category=invalid_input"

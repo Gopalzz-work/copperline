@@ -1211,7 +1211,8 @@ if(BUILD_TESTING)
     message(FATAL_ERROR "Cannot create a private Copperline test directory.")
   endif()
   set(COPPERLINE_TEST_INSTALL "${COPPERLINE_TEST_ROOT}/install")
-  set(COPPERLINE_TEST_WORK "${COPPERLINE_TEST_ROOT}/work")
+  # A short name, because a path on Windows has at most 259 characters.
+  set(COPPERLINE_TEST_WORK "${COPPERLINE_TEST_ROOT}/w")
   set(COPPERLINE_INSTALLED_CLI
     "${COPPERLINE_TEST_INSTALL}/${CMAKE_INSTALL_BINDIR}/copperline${CMAKE_EXECUTABLE_SUFFIX}")
   # Add a test that is a CMake script. Only this function gives a directory for its

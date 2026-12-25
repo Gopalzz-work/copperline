@@ -63,7 +63,7 @@ function(work_faults list out_var)
     if(place IN_LIST places)
       list(APPEND faults "shared:${name}")
     endif()
-    if(NOT place MATCHES "/${name}$" OR place MATCHES "/work$")
+    if(NOT place MATCHES "/${name}$" OR place MATCHES "/w$")
       list(APPEND faults "name:${name}")
     endif()
     list(APPEND places "${place}")
@@ -88,8 +88,8 @@ endif()
 file(READ "${base}/list/CTestTestfile.cmake" list_text)
 # The defect of installed_eval and installed_upgrade: one directory for both.
 foreach(proof "/installed_upgrade\"=/installed_eval\"=shared:installed_upgrade"
-    "/work/installed_eval\"=/work\"=name:installed_eval"
-    "/work/installed_tx\"=/work/installed_eval/installed_tx\"=inside:"
+    "/w/installed_eval\"=/w\"=name:installed_eval"
+    "/w/installed_tx\"=/w/installed_eval/installed_tx\"=inside:"
     "/rail-scratch\"=/pcb-scratch\"=shared:unit_")
   string(REPLACE "=" ";" proof "${proof}")
   list(GET proof 0 from)
