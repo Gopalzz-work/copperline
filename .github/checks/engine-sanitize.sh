@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Build and test the owned engine with AddressSanitizer and UndefinedBehaviorSanitizer
 # together on a supported host. Logs and the JUnit report are retained.
+# Usage: engine-sanitize.sh [--part 1|2]
+# Without a part, all tests run. The hosted jobs run one part each.
 set -euo pipefail
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
+source "$repo_root/.github/checks/sanitizer-parts.sh"
+sanitizer_part "$@"
 out="$repo_root/evidence/sanitize"
 build="$repo_root/build/sanitize"
 rm -rf -- "$build" "$out"
@@ -41,19 +45,14 @@ run_logged cmake --build "$build"
 junit="$out/junit.xml"
 export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-# Four tests at a time, because a hosted runner has four processors. One after the
-# other, the tests needed 23 minutes.
-set +e
-ctest --test-dir "$build" --parallel 4 --no-tests=error --output-on-failure --output-junit "$junit" 2>&1 | tee -a "$log"
-ctest_rc=${PIPESTATUS[0]}
-set -e
+ctest_rc=0
+sanitizer_tests "$build" "$out" "$log" || ctest_rc=$?
 if [[ "$ctest_rc" -ne 0 ]]; then
   echo "ASan+UBSan tests failed (${ctest_rc}); see ${out}" >&2
   exit 1
 fi
-run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
-  "-DRESULT=$out/junit-check.json" -P .github/checks/check-junit.cmake
+run_logged sanitizer_check "$out"
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.sanitizer.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","compiler":"${cc_name}","sanitizers":["address","undefined"],"flags":"${san_flags}","junit":"${junit}","log":"${log}"}
+{"schema":"copperline.sanitizer.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","compiler":"${cc_name}","sanitizers":["address","undefined"],"flags":"${san_flags}","part":"${part:-all}","junit":"${junit}","log":"${log}"}
 EOF
 echo "PASS ASan+UBSan: ${out}/result.json"
