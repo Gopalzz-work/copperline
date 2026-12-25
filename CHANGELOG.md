@@ -6,7 +6,7 @@ The first version of the schematic program (Phase 1). The [release notes](docs/r
 
 ### Before you use files of version 0.1.0
 
-- **Generate each expectation that has a finding again.** The corrections of #158 and #162 changed the identity of the findings. With an old file, the check shows each of these findings as `new` and `fixed`, although the design did not change. See [expectation](docs/schematic-check.md#expectation).
+- **Generate each expectation that has a finding again.** The corrections of #158 and #162 changed the identity of the findings. With an old file, the check shows each of these findings as `new` and `fixed`, although the design did not change. **Compare the old and the new file before you accept the new one,** because a new expectation from a project repeats each error of that project. See [expectation](docs/schematic-check.md#expectation).
 - Write each package again. `check handoff` refuses a package of another version with [`other_version`](docs/package.md#examine-a-package).
 - Run each variation study again. A replay compares the version of Copperline and stops with [`replay_input_changed`](docs/variation-study.md#replay).
 
@@ -23,9 +23,12 @@ The first version of the schematic program (Phase 1). The [release notes](docs/r
 - A harmless change of an input of a finding also needs a review. See [the inputs of a rule](docs/schematic-check.md#the-inputs-of-a-rule).
 - On Windows, a file that another program keeps open for more than about two seconds stops the cleanup. The error names the directory that stays. See [files in use on Windows](docs/transactions.md#limits).
 - The hosted tests use the real KiCad on Ubuntu 24.04 only. On Windows and macOS, they use a replacement for `kicad-cli`. See [the systems](docs/release-notes-1.0.0.md#systems).
+- Copperline does not isolate ngspice or OpenModelica. Use only models that you trust.
+- Copperline refuses each KiCad version other than 10.0.9 and 10.0.8.
+- The [release notes](docs/release-notes-1.0.0.md#known-limits) have all known limits.
 - The live lookup of stock is off, and nobody did the live check with datasheets.md.
 - No engineer has reviewed the LM317 reference circuit.
-- The coding-rule exceptions in [the manual C11 review](docs/manual-review-c11.md) wait for the acceptance of a person.
+- The [coding-rule exceptions](docs/release-exceptions-1.0.0.md) wait for the acceptance of a person.
 
 ### Added
 
