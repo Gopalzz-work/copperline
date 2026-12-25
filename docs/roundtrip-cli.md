@@ -139,7 +139,12 @@ Cleanup of an owned staging tree is bounded to depth `CP_MAX_TREE_DEPTH + 2` and
 | Remove files and directories | about 2 seconds |
 | Rename files and directories, also those of a [transaction](transactions.md) | about 3 seconds, and about 1 second for one rename |
 
-So a file that stays open delays a command for at most about six seconds. Then a removal ends with `cleanup_failed`, and a rename with the error of its command. Copperline compares the identity of the object after each open, so it does not remove an object that replaced the first one. A read-only file in a private directory also gives `cleanup_failed`, without a wait. A stopped MCP call also removes its private directory. POSIX systems remove and rename an open file, so there is no wait.
+So a file that stays open delays a command for at most about six seconds. If a private directory then stays, the error is `cleanup_failed`. If the command had an earlier error, that error stays, and its `recovery` also names the directory. A rename or the removal of a single file ends with the result of its command. A read-only file in a private directory also keeps the directory, without a wait. A stopped MCP call also removes its private directory. POSIX systems remove and rename an open file, so there is no wait.
+
+Another program can replace an object during a wait. Copperline reads the identity of the object before the first try, and it compares the identity after each open. For the content of a private directory, the identity comes from the list of the directory. Copperline then removes or moves only the open object, and not what has its name. If the object was replaced, the step fails and the new object stays. A move or a rename never replaces an existing object. Two limits:
+
+- If another program moves a file out of a private directory during the cleanup, the file stays at its new place, and the command does not report it.
+- A FAT drive makes the identity from the place of the name in its directory. A new file can thus have the identity of the first one.
 
 Publication requires the parent-relative staging identity to match the owned root. On Windows, publication renames the opened, verified staging root handle relative to the pinned destination parent with replace-if-exists disabled, so the moved tree is bound to the verified handle. On POSIX, Copperline rechecks the parent-relative staging identity immediately before an atomic no-replace rename (`renameat2` with `RENAME_NOREPLACE` on Linux or `renameatx_np` with `RENAME_EXCL` on macOS); other POSIX targets fail closed. The published destination is created only by that no-replace operation.
 

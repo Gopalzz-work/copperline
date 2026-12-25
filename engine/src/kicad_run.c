@@ -160,14 +160,17 @@ bool cp_kicad_close(CpKicadRun *run, CpError *error)
     }
     cp_platform_set_cleanup(NULL, NULL);
     bool good = restore_environment(run);
-    good = (bool)(cp_platform_remove_owned_at(&run->parent, run->name,
-                      run->path, &run->root, &run->owned) && good);
+    const bool removed = cp_platform_remove_owned_at(&run->parent, run->name,
+        run->path, &run->root, &run->owned);
+    good = (bool)(removed && good);
     good = (bool)(cp_platform_dir_close(&run->root) && good);
     good = (bool)(cp_platform_dir_close(&run->parent) && good);
     run->open = false;
     if (!good && error->status == CP_STATUS_OK) {
         cp_error_cleanup(error, "internal",
             "The private temporary directory cannot be removed.", run->path, "");
+    } else if (!removed) {
+        cp_error_add_directory(error, run->path);
     }
     return good;
 }

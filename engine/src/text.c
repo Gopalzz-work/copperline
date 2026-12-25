@@ -57,6 +57,25 @@ void cp_error_cleanup(CpError *error, const char *category, const char *message,
                     : recovery);
 }
 
+void cp_error_add_directory(CpError *error, const char *directory)
+{
+    char recovery[CP_RECOVERY_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, error->recovery);
+    cp_text_add(&text, " Also remove the directory '");
+    cp_text_add(&text, directory);
+    cp_text_add(&text, "' after you check who owns it.");
+    if (text.failed) {
+        cp_text_init(&text, recovery, sizeof recovery);
+        cp_text_add(&text, error->recovery);
+        cp_text_add(&text, " A private directory also stays. Its path is too long for this text.");
+    }
+    if (!text.failed) {
+        copy_field(error->recovery, sizeof error->recovery, recovery);
+    }
+}
+
 void cp_text_init(CpText *text, char *data, size_t cap)
 {
     if (text == NULL || data == NULL) {

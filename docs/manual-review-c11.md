@@ -551,11 +551,11 @@ This section records the additions of ticket #158. It does not claim approval.
 ## Ticket #167 inventory and evidence
 
 - **Loops:** each repetition in `win32.c` uses one wait of a counter: 20 for opens, 40 for removals, 60 for renames, with 50 ms for each wait. `cp_platform_operation_begin` sets the counters to zero for the next MCP call. Another command starts with zero.
-- **Identity:** `win_open_to_remove` opens an object by its name and does not follow a link. The caller compares the identity of this handle and then marks the handle, not the name, so each repeated open has its own comparison.
-- **Not used:** the deletion with POSIX rules (`FileDispositionInfoEx`). Copperline names no first version of Windows, and FAT and network drives do not have it. The waits are necessary there, so a second method would only add a path.
-- **One try only:** `dispose_new_handle` and the capture files, because this process has the handle since the file was made. `cp_platform_lock_at`, because a lock in use is its answer. `cp_platform_remove_link`, because no command calls it.
+- **Identity:** each open is of the object itself and does not follow a link. In a tree, the caller of `win_open_to_remove` compares the identity of the handle with that of the list or of the owned root. For a single object, `win_open_same` reads the identity before the first try with a handle that needs no sharing, and it compares each later handle. The removal, the move and the rename then use this handle and not the name. All waits have such a comparison, also those of `win_open_owned_at`. `cp_platform_dir_open` and `cp_platform_dir_open_at` only open a directory.
+- **POSIX rules of Windows:** `cp_platform_unlink` and `cp_platform_rmdir` first use `FileDispositionInfoEx`, as `DeleteFileA` does, so the name is free at once. On a drive or a Windows without it, they use the older method. The other removals use only the older method and wait for the name.
+- **One try only:** `dispose_new_handle` and the capture files, because this process has the handle since the file was made. `cp_platform_lock_at`, because a lock in use is its answer. `cp_platform_remove_link`, because no command calls it. The binding of a preview and the output of an expectation do not report a partial file that stays.
 - **POSIX:** `unlinkat` and `renameat` do not depend on open files, so `posix.c` has only an empty `cp_platform_operation_begin`. An open file in a directory on NFS keeps a name there, and the cleanup then fails with the name of the directory. This was not tested.
-- **Accepted risk:** a file that stays open for more than two seconds keeps the private directory. The error names it.
+- **Accepted risks:** a file that stays open for more than two seconds keeps the private directory, and the error names it. A private file that another program moves out during the cleanup stays at its new place without a report: a removed file that another program had open looks the same, and a virus scanner can move a file to its quarantine. A FAT drive can give a new file the identity of the first one.
 - Human review is pending.
 
 ## Human review record

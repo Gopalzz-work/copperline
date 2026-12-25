@@ -1023,6 +1023,17 @@ static int run_cleanup_error_test(void)
     failures += strcmp(error.recovery,
         "Remove the private directory after you check who owns it. Its path is too long for this text.")
         == 0 ? 0 : 1;
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, "/t/x-1");
+    failures += strcmp(error.recovery,
+        "Do this. Also remove the directory '/t/x-1' after you check who owns it.") == 0
+        && strcmp(error.reason, "first") == 0
+        && error.status == CP_STATUS_TOOL ? 0 : 1;
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, path);
+    failures += strcmp(error.recovery,
+        "Do this. A private directory also stays. Its path is too long for this text.")
+        == 0 ? 0 : 1;
     if (failures != 0) {
         (void)fputs("FAIL cleanup error\n", stderr);
     }
