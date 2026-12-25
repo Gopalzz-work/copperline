@@ -1,5 +1,6 @@
 #include "test_measure_current.h"
 #include <math.h>
+#include <stdio.h>
 #include "../src/measure_work.h"
 
 /* Traces and vias with a large current. The rules for the width and for the vias. */
@@ -392,6 +393,28 @@ static void test_changes(void)
     mt_expect(item, CP_OBL_PASS, 3 * MM, 0);
 }
 
+/* Ten vias at each change are more than a result has places. */
+static void test_many_vias(void)
+{
+    mt_board();
+    ct_clear();
+    ct_part("J1", ct_at(10.0, 10.0), (CpBoardPoint){2 * MM, 2 * MM}, "VIN");
+    ct_part("U1", ct_at(60.0, 10.0), (CpBoardPoint){2 * MM, 2 * MM}, "VIN");
+    ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(30.0, 10.0), 2.0);
+    ct_track("T2", "B.Cu", ct_at(20.0, 10.0), ct_at(50.0, 10.0), 2.0);
+    ct_track("T3", "F.Cu", ct_at(40.0, 10.0), ct_at(60.0, 10.0), 2.0);
+    for (int i = 0; i < 20; ++i) {
+        char name[8];
+        (void)snprintf(name, sizeof name, "V%d", i + 1);
+        ct_via(name, ct_at((i < 10 ? 20.5 : 30.5) + (double)i, 10.0));
+    }
+    const uint32_t item = count_vias(11);
+    mt_expect(item, CP_OBL_FAIL, 10 * MM, 0);
+    const CpOblMeasurement *value = &mt_judge(item)->measured;
+    CHECK(value->place_count == (size_t)CP_MEASURE_PLACES && value->places_cut,
+          "the result says that it has not all places");
+}
+
 /* A thin track on the top goes past the vias. The widest way still needs them, so the thin
  * track is not a way without a layer change. It also joins no two areas. */
 static void test_thin_bypass(void)
@@ -500,6 +523,7 @@ void test_measure_current(void)
     test_branches();
     test_third_pad();
     test_changes();
+    test_many_vias();
     test_thin_bypass();
     test_narrow_via();
     test_no_change();

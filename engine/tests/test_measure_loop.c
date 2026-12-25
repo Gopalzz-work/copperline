@@ -881,6 +881,45 @@ static void test_planes(void)
     CHECK(least(item) < two[0] + NH / 100, "so the via below In2.Cu adds nothing to the least");
 }
 
+/* A trace of the supply on In2.Cu is between the two ground planes, so they cannot be mirrors
+ * together. One plane more gives the current one more possible way, so the bound does not grow. */
+static void test_trace_between(void)
+{
+    int64_t values[2] = {0, 0};
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        part("U1", "30 30");
+        pad("1", "(at 0 -1) (size 0.8 0.8)", "VDD");
+        pad("2", "(at 0 1) (size 0.8 0.8)", "GND");
+        mt_add(")\n");
+        part("C1", "40 30");
+        pad("1", "(at 0 -1) (size 0.8 0.8)", "VDD");
+        pad("2", "(at 0 1) (size 0.8 0.8)", "GND");
+        mt_add(")\n");
+        track("t1", point(30, 29), point(30, 28), 0.3, "VDD");
+        track("t2", point(40, 29), point(40, 28), 0.3, "VDD");
+        track("t3", point(30, 31), point(30, 32), 0.3, "GND");
+        track("t4", point(40, 31), point(40, 32), 0.3, "GND");
+        mt_via("v1", point(30, 28), "VDD");
+        mt_via("v2", point(40, 28), "VDD");
+        mt_via("v3", point(30, 32), "GND");
+        mt_via("v4", point(40, 32), "GND");
+        mt_track("In2.Cu", point(30, 28), point(40, 28), 300000, "VDD");
+        const CpBoardBox holes[2] = {box(29.5, 27.5, 30.5, 28.5), box(39.5, 27.5, 40.5, 28.5)};
+        mt_plane("GND", "In1.Cu", box(1, 1, 99, 79), holes, 2U);
+        if (i == 1) {
+            mt_plane("GND", "B.Cu", box(1, 1, 99, 79), holes, 2U);
+        }
+        CHECK(mt_open(), "a trace between two planes");
+        values[i] = most(loop_obligation(90 * NH));
+        CHECK(least(loop_obligation(90 * NH)) > 0, "a smallest value");
+    }
+    printf("     trace between two planes: %.2f nH, with one plane %.2f nH\n",
+           (double)values[1] / NH, (double)values[0] / NH);
+    CHECK(values[0] < 90 * NH && values[1] <= values[0] + NH / 100, "one more plane");
+}
+
 /* Two traces of 40 mm that are exactly above each other, on the two sides of the board. wall is a
  * ground plane between them. */
 static void draw_pair(double width, bool wall)
@@ -1182,6 +1221,7 @@ void test_measure_loop(void)
     test_sides();
     test_holes();
     test_planes();
+    test_trace_between();
     test_pair();
     test_shared_field();
     test_fold();

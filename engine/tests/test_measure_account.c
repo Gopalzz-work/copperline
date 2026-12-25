@@ -346,6 +346,10 @@ static void test_nothing_to_compare(void)
                 "This check did not compare VDD.");
     expect_open(mt_obligation(CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "S:=VDD S:=ALONE", MM, -1),
                 "ALONE has no trace.");
+    /* The note names some of the objects and counts the others. */
+    expect_open(mt_obligation(CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
+                              "S:=VDD S:=GND S:=ALONE A:=VDD A:=GND A:=ALONE", -1, 0),
+                " and 2 other objects.");
 }
 
 void test_measure_account(void)

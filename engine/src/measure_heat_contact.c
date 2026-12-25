@@ -51,9 +51,7 @@ static void find_limits(const Candidates *all, uint32_t vias, CpMeasureContact *
     best->most = best->vias;
     for (uint32_t i = 0U; i < all->count; ++i) {
         const Candidate *next = &all->list[i];
-        const bool equal = (bool)(next->area == best->size.area && next->error == 0
-                                  && best->size.error == 0);
-        if (next->area + next->error >= least && !equal) {
+        if (next->area + next->error >= least) {
             best->least = next->vias < best->least ? next->vias : best->least;
             best->most = next->vias > best->most ? next->vias : best->most;
         }

@@ -98,7 +98,16 @@ typedef struct {
     double first; /* The length of the track at the via, or 0 for one track. */
     double pad;   /* The size of a pad around the via, or 0. The trace starts at its far side. */
     double open;  /* Half of the opening. */
+    double through; /* The way through a second pad between the two tracks, or 0. */
 } Hop;
+
+static void hop_pad(const char *name, double x, double wide)
+{
+    mt_add("(footprint \"T:T\" (layer \"F.Cu\") (uuid %s) (at %.3f 20)\n"
+           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(pad \"1\" smd rect (at 0 0) (size %.3f %.3f) (layers \"F.Cu\") (net \"SIG\")"
+           " (uuid %s_1)))\n", name, x, name, wide, wide, name);
+}
 
 static void hop_board(const Hop *hop)
 {
@@ -113,12 +122,12 @@ static void hop_board(const Hop *hop)
            "(property \"Reference\" \"TP2\" (at 0 0) (layer \"B.SilkS\"))\n"
            "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"B.Cu\") (net \"SIG\") (uuid TP2_1)))\n");
     if (hop->pad > 0.0) {
-        mt_add("(footprint \"T:T\" (layer \"F.Cu\") (uuid TP1) (at 50 20)\n"
-               "(property \"Reference\" \"TP1\" (at 0 0) (layer \"F.SilkS\"))\n"
-               "(pad \"1\" smd rect (at 0 0) (size %.3f %.3f) (layers \"F.Cu\") (net \"SIG\")"
-               " (uuid TP1_1)))\n", hop->pad, hop->pad);
+        hop_pad("TP1", 50.0, hop->pad);
     }
-    mt_track("F.Cu", at(10, 20), at(start - hop->first, 20), 200 * UM, "SIG");
+    if (hop->through > 0.0) {
+        hop_pad("TP3", start - hop->first - hop->through / 2.0, hop->through + 0.2);
+    }
+    mt_track("F.Cu", at(10, 20), at(start - hop->first - hop->through, 20), 200 * UM, "SIG");
     if (hop->first > 0.0) {
         mt_add("(segment (start %.6f 20) (end %.6f 20) (width 0.2) (layer \"F.Cu\") (net \"SIG\")"
                " (uuid first))\n", start - hop->first, start);
@@ -127,17 +136,19 @@ static void hop_board(const Hop *hop)
     mt_track("B.Cu", at(50, 20), at(90, 20), 200 * UM, "SIG");
     mt_plane("GND", "In1.Cu", most, &opening, 1U);
     mt_plane("GND", "In2.Cu", most, &hole, 1U);
-    CHECK(mt_open(), "a layer change in an opening");
 }
 
 static void test_hops(void)
 {
-    static const Hop hops[] = {{0.0, 0.0, 3.0}, {0.05, 0.0, 3.0}, {0.1, 0.0, 3.0}, {0.5, 0.0, 3.0},
-                               {1.0, 0.0, 3.0}, {3.0, 0.0, 3.0}, {0.0, 1.0, 3.0}, {0.2, 1.6, 3.0},
-                               {0.5, 0.0, 6.0}, {0.0, 0.0, 6.0}, {0.0, 1.0, 6.0}};
+    static const Hop hops[] = {
+        {0.0, 0.0, 3.0, 0.0}, {0.05, 0.0, 3.0, 0.0}, {0.1, 0.0, 3.0, 0.0}, {0.5, 0.0, 3.0, 0.0},
+        {1.0, 0.0, 3.0, 0.0}, {3.0, 0.0, 3.0, 0.0}, {0.0, 1.0, 3.0, 0.0}, {0.2, 1.6, 3.0, 0.0},
+        {0.5, 0.0, 3.0, 1.0}, {1.0, 0.0, 3.0, 1.5}, {0.5, 0.0, 6.0, 0.0}, {0.0, 0.0, 6.0, 0.0},
+        {0.0, 1.0, 6.0, 0.0}, {0.5, 0.0, 6.0, 1.0}};
     mt_board();
     for (size_t i = 0U; i < sizeof hops / sizeof hops[0]; ++i) {
         hop_board(&hops[i]);
+        CHECK(mt_open(), "a layer change in an opening");
         const uint32_t missing = mt_obligation(CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=SIG R:=GND", -1,
                                                1 * (int64_t)CP_OBL_SCALE);
         const uint32_t strict = mt_obligation(CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=SIG R:=GND", -1,
@@ -155,6 +166,27 @@ static void test_hops(void)
             ma_print(strict, "missing");
             ma_print(distance, "distance");
         }
+    }
+}
+
+/* More tracks start at the via than the check can follow, so it has no answer. */
+static void test_many_branches(void)
+{
+    const Hop hop = {0.0, 0.0, 3.0, 0.0};
+    mt_board();
+    hop_board(&hop);
+    for (int i = 0; i < 70; ++i) {
+        const double turn = 6.283185307179586 * i / 70.0;
+        mt_track("F.Cu", at(50, 20), at(50.0 + 5.0 * cos(turn), 20.0 + 5.0 * sin(turn)), 100 * UM,
+                 "SIG");
+    }
+    CHECK(mt_open(), "a star of tracks");
+    const uint32_t item = mt_obligation(CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=SIG R:=GND", -1,
+                                        9 * (int64_t)CP_OBL_SCALE);
+    if (mt_judge(item)->state != CP_OBL_NOT_CHECKED
+        || !mt_note_has(item, "The traces have too many branches beside their layer changes.")) {
+        CHECK(false, "too many branches");
+        ma_print(item, "star");
     }
 }
 
@@ -194,12 +226,13 @@ static void test_equal_areas(void)
 
 /* ---- The board edge ----------------------------------------------------------------------------- */
 
+static unsigned edge_lines = 0U; /* Of the current board. */
+
 static void edge_line(double x1, double y1, double x2, double y2)
 {
-    static unsigned number = 0U;
-    number++;
+    edge_lines++;
     mt_add("(gr_line (start %.6f %.6f) (end %.6f %.6f) (stroke (width 0.05) (type solid))"
-           " (layer \"Edge.Cuts\") (uuid e%u))\n", x1, y1, x2, y2, number);
+           " (layer \"Edge.Cuts\") (uuid e%u))\n", x1, y1, x2, y2, edge_lines);
 }
 
 /* The right side of the board has two lines that meet at y = joint, and the second one starts more
@@ -207,6 +240,7 @@ static void edge_line(double x1, double y1, double x2, double y2)
 static void edge_board(double joint, double more)
 {
     mt_again_without_edge();
+    edge_lines = 0U;
     edge_line(0, 0, 100, 0);
     edge_line(100, 0, 100, joint);
     edge_line(100, joint + more, 100, 80);
@@ -245,6 +279,15 @@ static void test_edges(void)
             ma_print(outside, "on the board");
             ma_print(inside, "in the cutout");
         }
+        /* The lines of the edge get other numbers in the file, and the places stay the same. */
+        const CpOblMeasurement first = mt_judge_only(outside)->measured;
+        edge_board(joints[i % 4U], gap);
+        mt_add("(gr_line (start 5 5) (end 6 6) (stroke (width 0.1) (type solid)) (layer"
+               " \"F.SilkS\") (uuid mark))\n");
+        CHECK(mt_open(), "one more line on another layer");
+        const CpOblMeasurement after = mt_judge(outside)->measured;
+        CHECK(after.low == first.low && after.place_count == first.place_count
+              && mt_judge(inside)->state == CP_OBL_FAIL, "an edit beside the edge");
     }
 }
 
@@ -376,6 +419,7 @@ void test_measure_same(void)
     test_short_tracks();
     test_all_rules();
     test_hops();
+    test_many_branches();
     test_equal_areas();
     test_edges();
     test_shield();
