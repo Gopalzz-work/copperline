@@ -202,7 +202,7 @@
     "engine/src/net_bus.c": "5ad067b6d0fe4b7358b1d280e255c57f8045e278d055a9fa04850f16640fcd4d",
     "engine/src/label_pairs.c": "d25b42437d2746393cc73b456e1844b11efe418fdff927b8754472c45a706a0c",
     "engine/src/object_inputs.c": "ee0cf7bb297582c129f312576552cb427b419b66ca96c1cc6df2589134575d5a",
-    "engine/src/project_inputs.c": "e972413a561efb510537ad52ea0a0eaaee47a4b64795ae4d27af60f8937aa21d",
+    "engine/src/project_inputs.c": "3d1cb496cba498fadb0251dbc017515c2a1640ce954c8cb8de5fc577826b113b",
     "engine/src/rule_inputs.c": "b75edf02ac47dabd307683d0503a50c2fc12b25fe387d43b834bf1acb18b17fb",
     "engine/src/symbol_inputs.c": "b6444fc8d2fbbccd8ecf12e0ac38edd934ecda41581525971ce1d57c6856834d",
     "engine/src/finding_state.c": "75110e73fd842b9d4e3f8df93d53057ff66f458c8495f38a3ec5609f899a23c8",
@@ -221,7 +221,7 @@
     "engine/src/json_pull.c": "b20e48298807c984eb6ebf88b8d9551c4a22d9e6bc92d8e48caf0c77d77a892d",
     "engine/src/netlist_read.c": "512809092cc47259592dc4b1d54f7faa8c0563ffb14d737a32b7f0204e9a1580",
     "engine/src/sha256.c": "e200e8c3c644cdcdd4d1d03f2ac743a5cbd95eb4f2ab636c4ddca2ec13e2ac46",
-    "engine/src/project_files.c": "7bceae49e6d973352062e90ad8feec79f7d180b059d15120355662e3a54b3390",
+    "engine/src/project_files.c": "3f23c735980bfc1c7c4f7a912523551329ed399387726cc678ce0a3dedba3cb0",
     "engine/src/preview_binding.c": "a5a34537bf8e7943133c5ad0bf1e16ea14eb3521d91754422a128d5afbc6fc23",
     "engine/src/preview_files.c": "e19be9c2678f52e287b555dd37a157708c0b50e02a9299bcd611379d7358ae14",
     "engine/src/command_text.c": "99bb6338a82b48a032d6b32310f403741ced2f32494f75c9aef811cd6d97bb35",
@@ -357,12 +357,12 @@
    }
   },
   "total": {
-   "lines_count": 120701,
-   "lines_covered": 112995,
-   "lines_percent": 93.62,
-   "branches_count": 73102,
-   "branches_covered": 61047,
-   "branches_percent": 83.51
+   "lines_count": 123996,
+   "lines_covered": 116227,
+   "lines_percent": 93.73,
+   "branches_count": 75188,
+   "branches_covered": 62951,
+   "branches_percent": 83.72
   },
   "files": {
    "engine/src/main.c": {
