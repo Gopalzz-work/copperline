@@ -47,6 +47,8 @@ typedef struct {
     CpTextInputs texts[TEXT_COUNT];
     uint64_t library;
     uint64_t local;
+    /* The library of the symbol, and that of its footprint. */
+    CpLibraryName libraries[CP_TABLE_COUNT];
 } Object;
 
 static uint64_t hash_text(const char *text)
@@ -202,6 +204,16 @@ static const char *text_of(Object *x, const CpSexprToken *token)
         == CP_SEXPR_OK ? x->w->text : "";
 }
 
+/* A long text can have the name of each library. */
+static void take_library(Object *x, CpTableKind table,
+                         const CpSexprToken *token)
+{
+    const char *text = text_of(x, token);
+    x->libraries[table] = cp_project_library_name(text);
+    x->libraries[table].any = (bool)(x->libraries[table].any
+        || (token->len > 0U && text[0] == '\0'));
+}
+
 /* A field without a value says nothing: a new format can add one. "~" is the empty
  * text in a file before KiCad 10. */
 static bool is_empty(const Object *x, const CpSexprToken *token)
@@ -244,6 +256,9 @@ static void take_value(Object *x, const CpSexprToken *token)
     if (x->field != TEXT_ALL && x->field != TEXT_USES) {
         add_text(x, x->field, token);
     }
+    if (x->field == TEXT_FOOTPRINT) {
+        take_library(x, CP_TABLE_FOOTPRINTS, token);
+    }
 }
 
 /* The first text of a property is its name, and the second one its value. */
@@ -276,6 +291,7 @@ static void take_string(Object *x, const CpSexprToken *token)
         add_text(x, TEXT_LIBRARY, token);
         add_text(x, TEXT_ALL, token);
         x->library = hash_text(text_of(x, token));
+        take_library(x, CP_TABLE_SYMBOLS, token);
     } else if (direct && x->member == MEMBER_LOCAL) {
         x->local = hash_text(text_of(x, token));
     }
@@ -334,6 +350,26 @@ static void add_definition(const Object *x, CpObjectSlot *slot)
     }
 }
 
+/* The rule of the footprints reads the library of the footprint, and the other
+ * rules read that of the symbol. */
+static void add_library(const Object *x, CpObjectSlot *slot)
+{
+    const bool footprint =
+        (bool)((slot->inputs & (unsigned)CP_INPUT_FOOTPRINT) != 0U);
+    const CpTableKind table = footprint ? CP_TABLE_FOOTPRINTS : CP_TABLE_SYMBOLS;
+    CpLibraryName library = x->libraries[table];
+    slot->library = CP_HASH_START;
+    slot->outside = false;
+    if ((slot->inputs & (unsigned)CP_INPUT_LIBRARIES) == 0U) {
+        return;
+    }
+    /* A variable can have the name of each library. */
+    library.any = (bool)(library.any
+        || (footprint && x->texts[TEXT_FOOTPRINT].variable));
+    slot->outside = (bool)!cp_project_library(&x->w->project, table, library,
+                                              &slot->library);
+}
+
 static void fill_slot(const Object *x, CpObjectSlot *slot)
 {
     static const struct {
@@ -351,6 +387,7 @@ static void fill_slot(const Object *x, CpObjectSlot *slot)
         }
     }
     add_definition(x, slot);
+    add_library(x, slot);
     if (x->texts[TEXT_USES].variable
         && (slot->inputs & (unsigned)CP_INPUT_TEXTS) != 0U) {
         slot->text.variable = true;
@@ -476,8 +513,6 @@ CpObjectResult cp_objects_value(const CpObjectInputs *work, size_t slot,
     const bool variable = own->text.variable;
     const bool classes =
         (bool)((own->inputs & (unsigned)CP_INPUT_CLASSES) != 0U);
-    const bool libraries =
-        (bool)((own->inputs & (unsigned)CP_INPUT_LIBRARIES) != 0U);
     if (work->lost || ((variable || classes) && work->project.lost)) {
         return CP_OBJECT_LIMIT;
     }
@@ -487,12 +522,12 @@ CpObjectResult cp_objects_value(const CpObjectInputs *work, size_t slot,
     if (own->twice) {
         return CP_OBJECT_TWICE;
     }
-    if (libraries && work->project.outside) {
+    if (own->outside) {
         return CP_OBJECT_OUTSIDE;
     }
     cp_input_number(hash, own->text.sum);
     cp_input_number(hash, variable ? work->sheets : 0U);
     cp_input_number(hash, classes ? work->project.classes : 0U);
-    cp_input_number(hash, libraries ? work->project.libraries : 0U);
+    cp_input_number(hash, own->library);
     return own->text.unknown ? CP_OBJECT_UNKNOWN : CP_OBJECT_GOOD;
 }

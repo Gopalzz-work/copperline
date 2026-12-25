@@ -432,7 +432,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_decision unit_decision_faults \
   unit_review installed_review \
   unit_authority unit_authority_faults \
-  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad \
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad \
   installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad \
   installed_schematic_real_drawings unit_drawings installed_drawings \

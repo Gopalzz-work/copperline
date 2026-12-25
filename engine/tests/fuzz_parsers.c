@@ -1174,7 +1174,8 @@ static unsigned follow_members(CpDrawings *r, size_t len)
     cp_findings_start(states, s);
     cp_project_read(&states->objects.project, fuzz_input, len,
                     &r->check.erc_work.pull);
-    cp_project_table(&states->objects.project, fuzz_input, len);
+    cp_project_table(&states->objects.project, CP_TABLE_SYMBOLS, fuzz_input, len,
+                     &r->check.sides[0].files);
     cp_findings_text(states, "f", fuzz_input, len, false);
     cp_net_read_places(&sheet);
     cp_members_sheet(members, &sheet, "f", false);

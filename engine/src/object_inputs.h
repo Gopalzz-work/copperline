@@ -30,6 +30,9 @@ typedef struct {
     uint32_t file;
     uint32_t found;
     bool twice;
+    /* The library of the object, and that Copperline cannot read all of it. */
+    bool outside;
+    uint64_t library;
     CpTextInputs text;
 } CpObjectSlot;
 

@@ -186,15 +186,22 @@ If an input changed, the finding is `new` and `fixed`. The state of `eval` is th
 | footprint filters | The field `ki_fp_filters` of the symbol definition in the sheet |
 | texts of the definition | The texts and text boxes that the symbol definition draws, with the values of their text variables |
 | net classes | The names of the net classes in the project file |
-| libraries | The library tables and each file of the project that can be a library. Also the version of KiCad and the fingerprint of its libraries, which has their table and one library |
+| libraries | The library table of the project for symbols or for footprints, and the files of the library that the symbol or its footprint names, if it is in the project. Also the version of KiCad and the [fingerprint of its libraries](#rules-with-an-installed-library) |
 | text of the finding | The words that KiCad writes |
-| all files | [No input is known](#inputs-that-are-not-sure), so this has each file of the project |
+| all files | [No input is known](#inputs-that-are-not-sure), so this has each file of the project that KiCad can read |
 
 **A text with a variable has more inputs,** because KiCad looks for `${NAME}` in the fields of the object, in the child sheets and title blocks, and in the project file. The hash then has all texts and the reference of the object, all texts of the child sheets and title blocks, and for each name its value in the project file or the fact that the project file does not have it.
 
 The severity of a rule, the map of the pin conflicts, the grid and the bus aliases are inputs of the rules too. They are [settings of the project](#settings-of-the-rules-check), and a change of one of them is a difference of its own.
 
-This table has each rule of KiCad 10.0.9, from its files `erc.cpp` and `connection_graph.cpp`. The test `unit_rule_inputs` compares it with the program, and it changes each input of each rule. A rule that is not in the table, for example of a later version, has the inputs "all files".
+This table has each rule of KiCad 10.0.9, from its files `erc.cpp` and `connection_graph.cpp`. The test `unit_rule_inputs` compares it with the program, and it changes each input of each rule. The rules that must then have a new finding are in the test, from the source of KiCad. A rule that is not in the table, for example of a later version, has the inputs "all files".
+
+| Class | Rules |
+| --- | ---: |
+| Complete inputs | 40 |
+| Complete inputs, except the installed libraries | 3 |
+| All files, because Copperline does not know each input | 1 |
+| `kicad-cli` does not report the rule | 6 |
 
 | Rule | What KiCad shows | Inputs |
 | --- | --- | --- |
@@ -235,11 +242,15 @@ This table has each rule of KiCad 10.0.9, from its files `erc.cpp` and `connecti
 | `simulation_model_issue` | Each symbol with the words of the simulator. The model files can be at each place | all files |
 | `bus_definition_conflict`, `bus_entry_needed`, `extra_units`, `unannotated`, `duplicate_reference`, `unit_value_mismatch` | `kicad-cli` does not report them | all files |
 
+##### Rules with an installed library
+
+`lib_symbol_issues`, `lib_symbol_mismatch` and `footprint_link_issues` also read the libraries of the KiCad installation. The fingerprint of these libraries has only their table and one library. **So an existing finding of a symbol can stay `unchanged` if another installed library changes and the version of KiCad does not.** For example, somebody edits `Device.kicad_sym` in the installation. A new finding of another symbol is always `new`. If you change an installed library, examine the findings of these three rules in KiCad.
+
 An expectation of an earlier version of Copperline has no `inputs`. Each finding of it is then `new` and `fixed`. [Generate the expectation again](#expectation).
 
 #### Inputs that are not sure
 
-Sometimes Copperline does not know an input, or only KiCad can read it. **The finding is then `unchanged` only if no file of the project is different,** and KiCad and the fingerprint of its libraries are the same. Its text starts with "Copperline cannot find a new fault here, because", and `inputs` has a word for the reason and the digest of the files. After each edit, examine the finding in KiCad.
+Sometimes Copperline does not know an input, or only KiCad can read it. **The finding is then `unchanged` only if no file of the project that KiCad can read is different,** and KiCad and the fingerprint of its libraries are the same. These files do not count, because KiCad never reads them as a part of the design: `*.kicad_prl`, `fp-info-cache`, the lock files `~*.lck`, the backups `<project>-backups/*.zip`, the records `copperline-schematic.json`, `copperline-pins.json`, `copperline-toolchain.json` and `copperline-upgrade.json`, and `copperline-review/*.svg`. Its text starts with "Copperline cannot find a new fault here, because", and `inputs` has a word for the reason and the digest of the files. After each edit, examine the finding in KiCad.
 
 | `inputs` | Reason |
 | --- | --- |
@@ -247,7 +258,7 @@ Sometimes Copperline does not know an input, or only KiCad can read it. **The fi
 | `text_value` | A text of the object has a variable that Copperline cannot resolve: a field of another part such as `${U2:VALUE}`, a value of a net or a simulation, a variable in a variable, or an expression `@{...}`. Or the sheet does not have the definition of the symbol |
 | `equal_uuids` | Two sheet files have the object with the same UUID, for example `ch1` and its copy `ch2`. KiCad reports most of these rules at the root sheet, so the report does not say which file has the fault. This applies to each rule. To correct it, give the objects of the copy new UUIDs |
 | `bus_alias` | The net has a bus, and a sheet file has the bus aliases of a format before KiCad 10 |
-| `other_library` | A library table of the project has a library at another place than `${KIPRJMOD}` or the libraries of KiCad |
+| `other_library` | The library of the symbol or its footprint is at another place than `${KIPRJMOD}` or the libraries of KiCad, or its type is not `KiCad`, or its path has another variable or a part such as `..`. Or the table has a row of the type `Table`, more than 1,024 libraries, or a form that Copperline cannot read |
 | `limit` | A sheet file is over [the numbers above](#findings-of-kicad), or it or the project file cannot be read |
 | `not_followed` | The object of KiCad is not in the sheet files at its place, or it has no UUID and can be on a child sheet. Save the project with KiCad one time to give each object a UUID |
 | `all_files` | The rule has the inputs "all files", or the finding has no object, for example a text of the drawing sheet |
@@ -283,6 +294,10 @@ For the rules in this table, Copperline also replaces the objects of KiCad with 
 - **A sheet file that the project uses two or more times:** KiCad examines a net of this file for one use only, if a label or a pin of the file gives the name. A fault that only another use has, for example at a port, gets no finding. The rules are `multiple_net_names`, `bus_to_net_conflict`, `bus_to_bus_conflict`, `net_not_bus_member`, `wire_dangling`, `unconnected_wire_endpoint`, `no_connect_connected`, `no_connect_dangling`, `pin_not_connected`, `label_dangling` and `isolated_pin_label`.
 
 If the net already has a finding of the rule, a change of the net in each use gives `needs_review`. Examine a new bus, a new no-connect mark and a new use of a sheet in KiCad.
+
+##### Labels without a UUID
+
+For `same_local_global_label` and `same_local_global_power`, KiCad names the label with the lowest UUID, and it gives a label without a UUID a random one. Copperline then takes the first label of the sheets, so the finding is the same in each run. **It does not do this if a power symbol has the same name as the labels.** The finding can then name another label in each run, so the state and the digest can change with the same files. To correct it, save the project with KiCad one time, which gives each label a UUID.
 
 The netlist, the names and classes of the nets, the settings and the hashes of the drawings were equal in each run of the same tests. The UUID in `identifier_added` is new in each run, because KiCad makes it.
 
@@ -343,7 +358,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
 - KiCad gives a random UUID to each object without one, at each read. The position then identifies the item of a finding, except for [a symbol off the grid](#findings-of-kicad). The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
-- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order. Its digest can change only if KiCad gives no finding for [a net of which it examines one object](#faults-that-kicad-does-not-report).
+- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order. Its digest can change in two cases only: KiCad gives no finding for [a net of which it examines one object](#faults-that-kicad-does-not-report), or a finding of `same_local_global_label` or `same_local_global_power` has [labels without a UUID beside a power symbol of the same name](#labels-without-a-uuid).
 - KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
 - KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
 - There is no limit for the number of findings of one rule. A test had 4,000.
@@ -359,6 +374,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | Settings of the rules check that are not defaults | 512 |
 | Symbol definitions in one sheet file | 2,048 |
 | Text variables of a project | 4,096 |
+| Libraries in the tables of a project | 1,024 |
 | Objects that connect, their instances, and pins, in a sheet with a finding of a net | [16,384, 16,384 and 32,768](#findings-of-kicad) |
 | Findings, and items in them | 8,192 and 73,728 |
 | Differences in the report | 512. `count` is the full number, and `omitted` says how many are not in the list. |
@@ -377,6 +393,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | `unit_net_property` | Random small projects and changes. If the faulty objects of a rule are not the same, the rule has a new or a fixed finding. The test prints the seed of a failure |
 | `installed_drawings` | After a failure or a timeout of the rules check, the next command of KiCad gets the sheet of the user |
 | `installed_findings_real_kicad` | KiCad 10.0.9: the same preview and the same expectation in each run, a new finding for another unit off the grid and for another name on a net, and one more object on a net with a finding of each rule |
+| `installed_files_real_kicad` | KiCad 10.0.9: a backup, a cache or a record of Copperline changes no finding of a library, and a change of the library of the symbol does |
 | `installed_states_real_kicad` | KiCad 10.0.9: an object that is already on the net gets the fault, two sheet files with equal UUIDs, a text variable in a name, one more missing unit, one more unresolved variable, a member of a bus without an entry, labels without a UUID, and five projects of `unit_net_property` |
 | `unit_expectation` | The file, its digest and its limits |
 | `unit_schematic_random` | The expectation of random designs has the nets of the circuit, in each order of the input |

@@ -239,8 +239,12 @@ void cp_project_read(CpProjectInputs *work, const char *text, size_t length,
 {
     work->variable_count = 0U;
     work->classes = 0U;
-    work->libraries = 0U;
-    work->outside = false;
+    work->library_count = 0U;
+    work->tool = 0U;
+    for (size_t i = 0U; i < (size_t)CP_TABLE_COUNT; ++i) {
+        work->tables[i] = 0U;
+        work->open[i] = false;
+    }
     bool good = (bool)(cp_json_pull_init(pull, text, length)
                        && cp_json_pull_object(pull));
     while (good && cp_json_pull_member(pull)) {
@@ -249,50 +253,20 @@ void cp_project_read(CpProjectInputs *work, const char *text, size_t length,
     work->lost = (bool)(!good || pull->failed);
 }
 
-static bool ends_with(const char *text, const char *end) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    size_t length = 0U;
-    size_t tail = 0U;
-    while (text[length] != '\0') {
-        length++;
-    }
-    while (end[tail] != '\0') {
-        tail++;
-    }
-    return (bool)(length >= tail && cp_text_is(&text[length - tail], end));
-}
+/* Libraries */
 
-/* Each file that is not a sheet, a board or a setting can be a library. */
-void cp_project_library(CpProjectInputs *work, const char *name, uint64_t hash)
+void cp_project_tool(CpProjectInputs *work, uint64_t tool)
 {
-    static const char *const others[] = {".kicad_sch", ".kicad_pro",
-        ".kicad_prl", ".kicad_pcb", ".kicad_dru", ".kicad_wks"};
-    uint64_t own = CP_HASH_START;
-    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
-        if (ends_with(name, others[i])) {
-            return;
-        }
-    }
-    cp_hash_fnv1a_text(&own, name);
-    cp_input_number(&own, hash);
-    cp_hash_add(&work->libraries, own);
+    work->tool = tool;
 }
 
 /* KiCad gives its own directories to names such as KICAD10_SYMBOL_DIR. */
-static bool is_inside(const char *uri)
+static bool is_installed(const char *uri, size_t length)
 {
-    static const char project[] = "${KIPRJMOD}/";
     static const char kicad[] = "${KICAD";
-    size_t length = 0U;
     size_t at = sizeof kicad - 1U;
-    while (uri[length] != '\0') {
-        if (uri[length] == '.' && uri[length + 1U] == '.') {
-            return false;
-        }
-        length++;
-    }
     if (!starts_with(uri, length, kicad)) {
-        return starts_with(uri, length, project);
+        return false;
     }
     while (uri[at] >= '0' && uri[at] <= '9') {
         at++;
@@ -301,30 +275,171 @@ static bool is_inside(const char *uri)
                   || starts_with(&uri[at], length - at, "_FOOTPRINT_DIR}/"));
 }
 
-/* A row of the type Table has the rows of another file. */
-void cp_project_table(CpProjectInputs *work, const char *text, size_t length)
+/* Each part of the path is a plain name, so the path is that of a file in the
+ * list. For another form, only KiCad knows the file. */
+static bool is_plain(const char *path)
 {
-    CpSexprReader r;
-    CpSexprToken token = {CP_SEXPR_TOKEN_EOF, 0U, 0U};
-    bool opened = false;
-    CpKlibStatus status = cp_sexpr_reader_init(&r, text, length,
-        (size_t)CP_KLIB_MAX_TOKENS) ? cp_walk_next(&r, &token)
-                                    : CP_KLIB_MALFORMED;
-    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_TOKENS
-                        && status == CP_KLIB_OK && r.depth > 0U; ++i) {
-        const bool uri = (bool)(opened && cp_sexpr_token_is(&r, &token, "uri"));
-        const bool type = (bool)(opened
-                                 && cp_sexpr_token_is(&r, &token, "type"));
-        opened = (bool)(token.kind == CP_SEXPR_TOKEN_OPEN);
-        if (!uri && !type) {
-            status = cp_walk_next(&r, &token);
-            continue;
+    size_t start = 0U;
+    size_t i = 0U;
+    do {
+        const bool end = (bool)(path[i] == '\0' || path[i] == '/');
+        const size_t length = i - start;
+        if ((end && (length == 0U || (length == 1U && path[start] == '.')
+                     || (length == 2U && path[start] == '.'
+                         && path[start + 1U] == '.')))
+            || path[i] == '\\' || opens(&path[i])) {
+            return false;
         }
-        status = cp_walk_text(&r, work->text, sizeof work->text);
-        work->outside = (bool)(work->outside || status != CP_KLIB_OK
-            || (uri ? !is_inside(work->text)
-                    : cp_text_is(work->text, "Table")));
-        token.kind = CP_SEXPR_TOKEN_CLOSE;
+        start = end ? i + 1U : start;
+        i++;
+    } while (path[i - 1U] != '\0');
+    return true;
+}
+
+static unsigned lower_of(char letter)
+{
+    const unsigned byte = (unsigned char)letter;
+    return byte >= (unsigned)'A' && byte <= (unsigned)'Z' ? byte + 32U : byte;
+}
+
+/* The file is the library, or it is in the directory of the library. Some systems
+ * ignore the difference of small and large letters. */
+static bool is_part(const char *file, const char *path) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (path[i] != '\0' && lower_of(file[i]) == lower_of(path[i])) {
+        i++;
     }
-    work->outside = (bool)(work->outside || status != CP_KLIB_OK);
+    return (bool)(path[i] == '\0' && (file[i] == '\0' || file[i] == '/'));
+}
+
+/* Add the files of the library in the project. */
+static bool add_files(const char *path, const CpCopyList *files, uint64_t *sum)
+{
+    bool found = false;
+    bool ascii = true;
+    for (size_t i = 0U; i < files->count; ++i) {
+        if (is_part(files->names[i], path)) {
+            uint64_t hash = hash_text(files->names[i]);
+            cp_input_number(&hash, files->hashes[i]);
+            cp_hash_add(sum, hash);
+            found = true;
+        }
+    }
+    for (size_t i = 0U; path[i] != '\0'; ++i) {
+        ascii = (bool)(ascii && (unsigned char)path[i] < 0x80U);
+    }
+    /* A name with other letters can have two forms. */
+    return (bool)(found || ascii);
+}
+
+static bool read_uri(const char *uri, const CpCopyList *files, uint64_t *sum)
+{
+    static const char project[] = "${KIPRJMOD}/";
+    size_t length = 0U;
+    size_t slash = 0U;
+    while (uri[length] != '\0') {
+        slash = uri[length] == '/' && slash == 0U ? length : slash;
+        length++;
+    }
+    if (is_installed(uri, length)) {
+        return is_plain(&uri[slash + 1U]);
+    }
+    return (bool)(starts_with(uri, length, project)
+                  && is_plain(&uri[sizeof project - 1U])
+                  && add_files(&uri[sizeof project - 1U], files, sum));
+}
+
+/* One library. The other types of KiCad can read more files, or a server. A row of
+ * the type Table has the rows of another file. */
+static CpKlibStatus read_row(CpProjectInputs *w, CpSexprReader *r,
+                             CpProjectLibrary *row, const CpCopyList *files)
+{
+    char word[CP_WALK_WORD_CAP];
+    const unsigned depth = r->depth;
+    bool native = false;
+    bool inside = false;
+    CpKlibStatus status = cp_walk_child(r, word);
+    while (status == CP_KLIB_OK) {
+        const bool name = cp_text_is(word, "name");
+        const bool type = cp_text_is(word, "type");
+        const bool uri = cp_text_is(word, "uri");
+        status = name || type || uri
+            ? cp_walk_text(r, w->text, sizeof w->text) : CP_KLIB_OK;
+        if (status != CP_KLIB_OK) {
+            return status;
+        }
+        row->name = name ? hash_text(w->text) : row->name;
+        native = type ? cp_text_is(w->text, "KiCad") : native;
+        w->open[row->table] = (bool)(w->open[row->table]
+            || (type && cp_text_is(w->text, "Table")));
+        inside = uri ? read_uri(w->text, files, &row->files) : inside;
+        status = cp_walk_skip(r, depth + 1U);
+        status = status == CP_KLIB_OK ? cp_walk_child(r, word) : status;
+    }
+    row->outside = (bool)(!native || !inside);
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
+}
+
+void cp_project_table(CpProjectInputs *work, CpTableKind table, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *text, size_t length, const CpCopyList *files)
+{
+    static const char *const words[CP_TABLE_COUNT] = {"sym_lib_table",
+                                                      "fp_lib_table"};
+    char word[CP_WALK_WORD_CAP];
+    CpSexprReader r;
+    CpKlibStatus status = cp_walk_open(&r, text, length, words[table]);
+    work->tables[table] = CP_HASH_START;
+    cp_hash_fnv1a_update(&work->tables[table], (const unsigned char *)text,
+                         length);
+    const unsigned depth = status == CP_KLIB_OK ? r.depth : 0U;
+    status = status == CP_KLIB_OK ? cp_walk_child(&r, word) : status;
+    while (status == CP_KLIB_OK) {
+        CpProjectLibrary row = {0U, 0U, table, false};
+        if (!cp_text_is(word, "lib")) {
+            status = cp_walk_skip(&r, depth + 1U);
+        } else if (work->library_count >= (size_t)CP_PROJECT_MAX_LIBRARIES) {
+            status = CP_KLIB_LIMIT;
+        } else {
+            status = read_row(work, &r, &row, files);
+            work->libraries[work->library_count] = row;
+            work->library_count++;
+        }
+        status = status == CP_KLIB_OK ? cp_walk_child(&r, word) : status;
+    }
+    work->open[table] = (bool)(work->open[table] || status != CP_KLIB_END);
+}
+
+CpLibraryName cp_project_library_name(const char *identifier)
+{
+    CpLibraryName library = {CP_HASH_START, false};
+    size_t length = 0U;
+    while (identifier[length] != '\0' && identifier[length] != ':') {
+        /* KiCad writes some letters of a name as "{colon}". */
+        library.any = (bool)(library.any || identifier[length] == '{');
+        length++;
+    }
+    if (identifier[length] == ':') {
+        cp_hash_fnv1a_update(&library.name, (const unsigned char *)identifier,
+                             length);
+    }
+    return library;
+}
+
+bool cp_project_library(const CpProjectInputs *work, CpTableKind table,
+                        CpLibraryName library, uint64_t *hash)
+{
+    bool sure = (bool)!work->open[table];
+    uint64_t files = 0U;
+    for (size_t i = 0U; i < work->library_count; ++i) {
+        const CpProjectLibrary *own = &work->libraries[i];
+        if (own->table == table && (library.any || own->name == library.name)) {
+            cp_hash_add(&files, own->files);
+            sure = (bool)(sure && !own->outside);
+        }
+    }
+    cp_input_number(hash, work->tool);
+    cp_input_number(hash, work->tables[table]);
+    cp_input_number(hash, files);
+    return sure;
 }

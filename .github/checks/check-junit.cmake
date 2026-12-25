@@ -27,7 +27,7 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
     installed_constraints_real_kicad
     installed_simulate_real
     installed_variation_real
-    installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad
+    installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad
     installed_upgrade_real_kicad
     installed_native_real_kicad
     installed_schematic_real_drawings)

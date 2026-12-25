@@ -3,6 +3,7 @@
 #include <string.h>
 #include "../src/finding_state.h"
 #include "../src/net_members.h"
+#include "../src/project_files.h"
 #include "../src/rule_inputs.h"
 #include "../src/snapshot_compare.h"
 #include "../src/text.h"
@@ -84,28 +85,28 @@ static const char project[] = "{\"net_settings\":{\"classes\":[{\"name\":\"Defau
     "{\"name\":\"Old\",\"clearance\":0.2}]},\"text_variables\":{\"B\":\"x\"},"
     "\"board\":{\"a\":[1]}}";
 static const char table[] = "(sym_lib_table (version 7) (lib (name \"X\")"
-    " (type \"KiCad\") (uri \"${KIPRJMOD}/x.kicad_sym\") (options \"\")))";
+    " (type \"KiCad\") (uri \"${KIPRJMOD}/x.kicad_sym\") (options \"\"))"
+    " (lib (name \"Z\") (type \"KiCad\") (uri \"${KIPRJMOD}/z.kicad_sym\")))";
+static const char footprints[] = "(fp_lib_table (version 7) (lib (name \"L\")"
+    " (type \"KiCad\") (uri \"${KIPRJMOD}/lib/L.pretty\") (options \"\")))";
+
+/* The files of the project. Only the tables say which one is a library. */
+static const char *const names[] = {"a.kicad_sch", "x.kicad_sym", "z.kicad_sym",
+    "lib/L.pretty/SOIC.kicad_mod", "p-backups/p-1.zip", "README.md",
+    "copperline-schematic.json", "lib/L.pretty2/SOIC.kicad_mod"};
+static CpCopyList files; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     const char *sheet;
     const char *project;
     const char *table;
+    const char *footprints;
     const char *digest;
     const char *text;
-    uint64_t library;
+    /* The name of a file with another content, or NULL. */
+    const char *file;
 } Project;
 
-/* What a finding is about. */
-enum {
-    ON_WIRE = 1,
-    ON_BUS = 2,
-    ON_PART = 4,
-    ON_GLOBAL = 8,
-    ON_LOCAL = 16,
-    ON_POWER = 32,
-    ON_SHEETS = 64,
-    ON_END = 128
-};
 
 typedef struct {
     const char *uuid;
@@ -116,7 +117,6 @@ typedef struct {
 
 typedef struct {
     const char *rule;
-    unsigned objects;
     Item items[2];
 } Case;
 
@@ -126,67 +126,67 @@ typedef struct {
 #define AT(id, x, y) {id, "", x, y}
 
 static const Case cases[] = {
-    {"bus_to_net_conflict", ON_BUS, {AT("b1", 0.0, 50.8), NO_ITEM}},
-    {"bus_to_bus_conflict", ON_BUS, {AT("l3", 0.0, 50.8), NO_ITEM}},
-    {"net_not_bus_member", ON_BUS, {AT("e1", 12.7, 50.8), NO_ITEM}},
-    {"no_connect_connected", ON_WIRE, {PIN_1, NO_ITEM}},
-    {"no_connect_dangling", ON_WIRE, {AT("m1", 12.7, 0.0), NO_ITEM}},
-    {"label_dangling", ON_WIRE, {AT("l1", 12.7, 0.0), NO_ITEM}},
-    {"wire_dangling", ON_WIRE, {AT("w1", 0.0, 0.0), NO_ITEM}},
-    {"pin_not_connected", ON_WIRE, {PIN_1, NO_ITEM}},
-    {"pin_to_pin", ON_WIRE, {PIN_1, NO_ITEM}},
-    {"pin_not_driven", ON_WIRE, {PIN_1, NO_ITEM}},
-    {"power_pin_not_driven", ON_WIRE, {PIN_1, NO_ITEM}},
-    {"multiple_net_names", ON_WIRE, {AT("l1", 12.7, 0.0), NO_ITEM}},
-    {"isolated_pin_label", ON_WIRE, {AT("l1", 12.7, 0.0), NO_ITEM}},
-    {"unconnected_wire_endpoint", ON_WIRE, {AT("w1", 0.0, 0.0), NO_ITEM}},
-    {"hier_label_mismatch", ON_WIRE, {AT("l1", 12.7, 0.0), NO_ITEM}},
-    {"label_multiple_wires", ON_WIRE,
+    {"bus_to_net_conflict", {AT("b1", 0.0, 50.8), NO_ITEM}},
+    {"bus_to_bus_conflict", {AT("l3", 0.0, 50.8), NO_ITEM}},
+    {"net_not_bus_member", {AT("e1", 12.7, 50.8), NO_ITEM}},
+    {"no_connect_connected", {PIN_1, NO_ITEM}},
+    {"no_connect_dangling", {AT("m1", 12.7, 0.0), NO_ITEM}},
+    {"label_dangling", {AT("l1", 12.7, 0.0), NO_ITEM}},
+    {"wire_dangling", {AT("w1", 0.0, 0.0), NO_ITEM}},
+    {"pin_not_connected", {PIN_1, NO_ITEM}},
+    {"pin_to_pin", {PIN_1, NO_ITEM}},
+    {"pin_not_driven", {PIN_1, NO_ITEM}},
+    {"power_pin_not_driven", {PIN_1, NO_ITEM}},
+    {"multiple_net_names", {AT("l1", 12.7, 0.0), NO_ITEM}},
+    {"isolated_pin_label", {AT("l1", 12.7, 0.0), NO_ITEM}},
+    {"unconnected_wire_endpoint", {AT("w1", 0.0, 0.0), NO_ITEM}},
+    {"hier_label_mismatch", {AT("l1", 12.7, 0.0), NO_ITEM}},
+    {"label_multiple_wires",
      {AT("l1", 12.7, 0.0), AT("w1", 0.0, 0.0)}},
-    {"four_way_junction", ON_WIRE, {AT("w1", 0.0, 0.0), PIN_1}},
-    {"same_local_global_label", ON_WIRE,
+    {"four_way_junction", {AT("w1", 0.0, 0.0), PIN_1}},
+    {"same_local_global_label",
      {AT("l2", 25.4, 0.0), AT("l1", 12.7, 0.0)}},
-    {"same_local_global_power", ON_WIRE,
+    {"same_local_global_power",
      {AT("l2", 25.4, 0.0), AT("l1", 12.7, 0.0)}},
-    {"different_unit_net", ON_PART, {PIN_1, NO_ITEM}},
-    {"duplicate_pins", ON_PART, {PIN_1, NO_ITEM}},
-    {"ground_pin_not_ground", ON_PART, {PIN_1, NO_ITEM}},
-    {"missing_unit", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"missing_input_pin", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"missing_bidi_pin", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"missing_power_pin", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"stacked_pin_name", ON_PART, {PIN_1, NO_ITEM}},
-    {"endpoint_off_grid", ON_END, {AT("w8", 0.5, 101.6), NO_ITEM}},
-    {"duplicate_sheet_names", ON_SHEETS,
+    {"different_unit_net", {PIN_1, NO_ITEM}},
+    {"duplicate_pins", {PIN_1, NO_ITEM}},
+    {"ground_pin_not_ground", {PIN_1, NO_ITEM}},
+    {"missing_unit", {SYMBOL_1, NO_ITEM}},
+    {"missing_input_pin", {SYMBOL_1, NO_ITEM}},
+    {"missing_bidi_pin", {SYMBOL_1, NO_ITEM}},
+    {"missing_power_pin", {SYMBOL_1, NO_ITEM}},
+    {"stacked_pin_name", {PIN_1, NO_ITEM}},
+    {"endpoint_off_grid", {AT("w8", 0.5, 101.6), NO_ITEM}},
+    {"duplicate_sheet_names",
      {AT("h1", 0.0, 254.0), AT("h2", 50.8, 254.0)}},
-    {"similar_labels", ON_GLOBAL | ON_LOCAL,
+    {"similar_labels",
      {AT("l4", 50.8, 0.0), AT("l5", 63.5, 0.0)}},
-    {"similar_power", ON_POWER,
+    {"similar_power",
      {{"", "Symbol #PWR1 Pin 1 [VCC, Power input, Line]", 76.2, 0.0},
       {"", "Symbol #PWR2 Pin 1 [vcc, Power input, Line]", 88.9, 0.0}}},
-    {"similar_label_and_power", ON_POWER | ON_GLOBAL,
+    {"similar_label_and_power",
      {AT("l4", 50.8, 0.0),
       {"", "Symbol #PWR2 Pin 1 [vcc, Power input, Line]", 88.9, 0.0}}},
-    {"single_global_label", ON_GLOBAL, {AT("l4", 50.8, 0.0), NO_ITEM}},
+    {"single_global_label", {AT("l4", 50.8, 0.0), NO_ITEM}},
     /* KiCad gives a field a random UUID. */
-    {"field_name_whitespace", ON_PART, {SYMBOL_1, AT("random", 0.0, 0.0)}},
-    {"different_unit_footprint", ON_PART,
+    {"field_name_whitespace", {SYMBOL_1, AT("random", 0.0, 0.0)}},
+    {"different_unit_footprint",
      {SYMBOL_1, {"s2", "Symbol U1 [AMP]", 0.0, 127.0}}},
-    {"undefined_netclass", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"footprint_filter", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"footprint_link_issues", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"lib_symbol_issues", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"lib_symbol_mismatch", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"unresolved_variable", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"generic-warning", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"generic-error", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"simulation_model_issue", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"bus_definition_conflict", ON_BUS, {AT("b1", 0.0, 50.8), NO_ITEM}},
-    {"bus_entry_needed", ON_BUS, {AT("b1", 0.0, 50.8), NO_ITEM}},
-    {"duplicate_reference", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"extra_units", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"unannotated", ON_PART, {SYMBOL_1, NO_ITEM}},
-    {"unit_value_mismatch", ON_PART, {SYMBOL_1, NO_ITEM}}
+    {"undefined_netclass", {SYMBOL_1, NO_ITEM}},
+    {"footprint_filter", {SYMBOL_1, NO_ITEM}},
+    {"footprint_link_issues", {SYMBOL_1, NO_ITEM}},
+    {"lib_symbol_issues", {SYMBOL_1, NO_ITEM}},
+    {"lib_symbol_mismatch", {SYMBOL_1, NO_ITEM}},
+    {"unresolved_variable", {SYMBOL_1, NO_ITEM}},
+    {"generic-warning", {SYMBOL_1, NO_ITEM}},
+    {"generic-error", {SYMBOL_1, NO_ITEM}},
+    {"simulation_model_issue", {SYMBOL_1, NO_ITEM}},
+    {"bus_definition_conflict", {AT("b1", 0.0, 50.8), NO_ITEM}},
+    {"bus_entry_needed", {AT("b1", 0.0, 50.8), NO_ITEM}},
+    {"duplicate_reference", {SYMBOL_1, NO_ITEM}},
+    {"extra_units", {SYMBOL_1, NO_ITEM}},
+    {"unannotated", {SYMBOL_1, NO_ITEM}},
+    {"unit_value_mismatch", {SYMBOL_1, NO_ITEM}}
 };
 
 enum { CASES = sizeof cases / sizeof cases[0] };
@@ -231,9 +231,18 @@ static void settle(CpSnapshot *s, const Project *p)
     const CpNetSheet own = {s, &map, NULL, &places, 0U};
     const size_t length = strlen(p->sheet);
     cp_project_read(&states.objects.project, p->project, strlen(p->project), &pull);
-    cp_project_library(&states.objects.project, "x.kicad_sym", p->library);
-    cp_project_library(&states.objects.project, "a.kicad_sch", p->library);
-    cp_project_table(&states.objects.project, p->table, strlen(p->table));
+    files.count = sizeof names / sizeof names[0];
+    for (size_t i = 0U; i < files.count; ++i) {
+        check(cp_copy(files.names[i], sizeof files.names[i], names[i]), "files",
+              names[i]);
+        files.hashes[i] = p->file != NULL && cp_text_is(names[i], p->file)
+            ? 8U : 7U;
+    }
+    cp_project_tool(&states.objects.project, 5U);
+    cp_project_table(&states.objects.project, CP_TABLE_SYMBOLS, p->table,
+                     strlen(p->table), &files);
+    cp_project_table(&states.objects.project, CP_TABLE_FOOTPRINTS, p->footprints,
+                     strlen(p->footprints), &files);
     cp_members_start(&members, s);
     cp_findings_start(&states, s);
     for (size_t step = 0U; step < 2U; ++step) {
@@ -294,114 +303,179 @@ typedef enum {
     IN_PROJECT = 1,
     IN_TABLE = 2,
     IN_TEXT = 3,
-    IN_LIBRARY = 4
+    /* now is the name of the file. */
+    IN_FILE = 4,
+    IN_FOOTPRINTS = 5
 } Where;
 
+/* The rules of each function of KiCad 10.0.9. These lists are from its source and
+ * not from the table of the program. */
+/* CONNECTION_GRAPH::RunERC examines the objects of a net. */
+#define NET_RULES " no_connect_connected no_connect_dangling label_dangling" \
+    " wire_dangling pin_not_connected pin_to_pin pin_not_driven" \
+    " power_pin_not_driven multiple_net_names isolated_pin_label" \
+    " unconnected_wire_endpoint hier_label_mismatch label_multiple_wires" \
+    " four_way_junction same_local_global_label same_local_global_power "
+#define BUS_RULES " bus_to_net_conflict bus_to_bus_conflict net_not_bus_member "
+/* TestMultUnitPinConflicts, TestDuplicatePinNets and TestGroundPins read the nets
+ * of the placed pins. */
+#define PART_RULES " different_unit_net duplicate_pins ground_pin_not_ground "
+/* TestMissingUnits reads the placed units, and the pins of the other units. */
+#define UNIT_RULES " missing_unit missing_input_pin missing_bidi_pin" \
+    " missing_power_pin "
+/* TestTextVars resolves the texts of the symbol and of its definition. */
+#define TEXT_RULES " unresolved_variable generic-warning generic-error "
+/* TestLibSymbolIssues reads the row and the library of the symbol. */
+#define LIBRARY_RULES " lib_symbol_issues lib_symbol_mismatch "
+/* A rule with the inputs "all files" is new after each change. */
+#define ALL_RULES " simulation_model_issue bus_definition_conflict" \
+    " bus_entry_needed duplicate_reference extra_units unannotated" \
+    " unit_value_mismatch "
+
+/* rules has each rule for which KiCad reads the changed text. also has the rules
+ * that need a review because one input of Copperline has more than KiCad reads.
+ * inputs says only which inputs the change is a test of. */
 typedef struct {
     const char *label;
     Where where;
     const char *old;
     const char *now;
+    const char *rules;
+    const char *also;
     unsigned inputs;
-    unsigned objects;
 } Change;
 
 static const Change changes[] = {
     {"another label on the wire", IN_SHEET, "(no_connect",
      LABEL("label", "l9", "X", "0 0") "(no_connect",
-     CP_INPUT_NETS | CP_INPUT_PART, ON_WIRE | ON_PART},
-    {"another name of the bus", IN_SHEET, "D[0..1]", "D[0..2]", CP_INPUT_NETS,
-     ON_BUS},
+     NET_RULES PART_RULES, "", CP_INPUT_NETS | CP_INPUT_PART},
+    {"another name of the bus", IN_SHEET, "D[0..1]", "D[0..2]", BUS_RULES, "",
+     CP_INPUT_NETS},
     {"a wire at the second unit", IN_SHEET, "(no_connect",
-     WIRE("w9", "0 127", "12.7 127") "(no_connect", CP_INPUT_PART, ON_PART},
+     WIRE("w9", "0 127", "12.7 127") "(no_connect", PART_RULES, "",
+     CP_INPUT_PART},
     {"another placed unit", IN_SHEET, "(unit 2)))))", "(unit 3)))))",
-     CP_INPUT_UNITS | CP_INPUT_PART, ON_PART},
+     PART_RULES UNIT_RULES " stacked_pin_name ", "",
+     CP_INPUT_UNITS | CP_INPUT_PART},
     {"one more unit in the definition", IN_SHEET, "(symbol \"AMP_3_1\" ",
      "(symbol \"AMP_4_1\" " PIN("input", "J", "5") ") (symbol \"AMP_3_1\" ",
-     CP_INPUT_PINS | CP_INPUT_DEFINITION, ON_PART},
+     UNIT_RULES " lib_symbol_mismatch ", PART_RULES " stacked_pin_name ",
+     CP_INPUT_PINS | CP_INPUT_DEFINITION},
     {"another type of a pin that is not placed", IN_SHEET,
      PIN("input", "K", "4"), PIN("power_in", "K", "4"),
-     CP_INPUT_PINS | CP_INPUT_DEFINITION, ON_PART},
+     " missing_input_pin missing_power_pin lib_symbol_mismatch ",
+     PART_RULES " missing_unit missing_bidi_pin stacked_pin_name ",
+     CP_INPUT_PINS | CP_INPUT_DEFINITION},
     /* The two changes cancel each other in a plain sum of hashes. */
     {"two pins exchange their types", IN_SHEET,
      PIN("input", "N", "1") PIN("power_in", "GND", "2"),
      PIN("power_in", "N", "1") PIN("input", "GND", "2"),
-     CP_INPUT_NETS | CP_INPUT_PART | CP_INPUT_PINS | CP_INPUT_DEFINITION,
-     ON_WIRE | ON_PART},
+     NET_RULES " ground_pin_not_ground lib_symbol_mismatch ",
+     " different_unit_net duplicate_pins stacked_pin_name " UNIT_RULES,
+     CP_INPUT_NETS | CP_INPUT_PART | CP_INPUT_PINS | CP_INPUT_DEFINITION},
     {"a text of the definition that is a word", IN_SHEET,
      FIELD("ki_fp_filters", "SO*"),
-     FIELD("ki_fp_filters", "SO*") FIELD("Type", "hide"), CP_INPUT_DEFINITION,
-     ON_PART},
+     FIELD("ki_fp_filters", "SO*") FIELD("Type", "hide"),
+     " lib_symbol_mismatch ", "", CP_INPUT_DEFINITION},
     {"another footprint filter", IN_SHEET, "SO*", "DIP*",
-     CP_INPUT_DEFINITION | CP_INPUT_FILTERS, ON_PART},
+     " lib_symbol_mismatch footprint_filter ", "",
+     CP_INPUT_DEFINITION | CP_INPUT_FILTERS},
     {"another text in the definition", IN_SHEET, "\"note\"", "\"nota\"",
-     CP_INPUT_DEFINITION | CP_INPUT_SYMBOL_TEXTS, ON_PART},
+     TEXT_RULES " lib_symbol_mismatch ", "",
+     CP_INPUT_DEFINITION | CP_INPUT_SYMBOL_TEXTS},
     {"another order of the points", IN_SHEET, "(xy 0 0) (xy 1 2)",
-     "(xy 1 2) (xy 0 0)", CP_INPUT_DEFINITION, ON_PART},
+     "(xy 1 2) (xy 0 0)", " lib_symbol_mismatch ", "", CP_INPUT_DEFINITION},
     {"a hidden text in the definition", IN_SHEET, "\"note\" (at 0 0 0)",
-     "\"note\" (at 0 0 0) (effects (hide yes))", CP_INPUT_DEFINITION, ON_PART},
+     "\"note\" (at 0 0 0) (effects (hide yes))", " lib_symbol_mismatch ", "",
+     CP_INPUT_DEFINITION},
+    /* TestOffGridEndpoints */
     {"the other end of a line", IN_SHEET, "12.7 101.6", "12.9 101.6",
-     CP_INPUT_ENDS, ON_END},
-    {"another local name", IN_SHEET, "\"q1\"", "\"q2\"", CP_INPUT_NAME, ON_LOCAL},
-    {"another global name", IN_SHEET, "\"Q1\"", "\"Q3\"", CP_INPUT_NAME,
-     ON_GLOBAL},
+     " endpoint_off_grid ", "", CP_INPUT_ENDS},
+    /* TestSimilarLabels, and RunERC for a global label that is alone */
+    {"another local name", IN_SHEET, "\"q1\"", "\"q2\"", " similar_labels ", "",
+     CP_INPUT_NAME},
+    {"another global name", IN_SHEET, "\"Q1\"", "\"Q3\"",
+     " similar_labels similar_label_and_power single_global_label ", "",
+     CP_INPUT_NAME},
     {"another name of a power symbol", IN_SHEET, "\"vcc\"", "\"Vcc\"",
-     CP_INPUT_NAME, ON_POWER},
-    /* A variable of a part can have the name of a field of a sheet. */
+     " similar_power similar_label_and_power ", "", CP_INPUT_NAME},
+    /* TestDuplicateSheetNames. A variable of a part can have the name of a field of
+     * a sheet or of a title block. */
     {"another name of a sheet", IN_SHEET, "\"one\"", "\"ONE\"",
-     CP_INPUT_NAME | CP_INPUT_TEXTS, ON_SHEETS | ON_PART},
-    {"another title", IN_SHEET, "\"T\"", "\"B\"", CP_INPUT_TEXTS, ON_PART},
+     " duplicate_sheet_names ", TEXT_RULES, CP_INPUT_NAME | CP_INPUT_TEXTS},
+    {"another title", IN_SHEET, "\"T\"", "\"B\"", "", TEXT_RULES,
+     CP_INPUT_TEXTS},
+    /* TestFieldNameWhitespace */
     {"another name of a field", IN_SHEET, "\" Bad\"", "\"Bad \"",
-     CP_INPUT_FIELD_NAMES | CP_INPUT_TEXTS, ON_PART},
+     " field_name_whitespace ", TEXT_RULES,
+     CP_INPUT_FIELD_NAMES | CP_INPUT_TEXTS},
+    /* TestMultiunitFootprints, TestFootprintFilters, TestFootprintLinkIssues */
     {"another footprint", IN_SHEET, "L:SOIC", "L:SOT",
-     CP_INPUT_FOOTPRINT | CP_INPUT_TEXTS, ON_PART},
+     " different_unit_footprint footprint_filter footprint_link_issues ",
+     TEXT_RULES, CP_INPUT_FOOTPRINT | CP_INPUT_TEXTS},
     {"another footprint of the second unit", IN_SHEET, "L:DIP", "L:SOT",
-     CP_INPUT_FOOTPRINT, 0U},
+     " different_unit_footprint ", "", CP_INPUT_FOOTPRINT},
+    /* TestMissingNetclasses */
     {"another net class of a part", IN_SHEET, "\"Fast\"", "\"Slow\"",
-     CP_INPUT_CLASS | CP_INPUT_TEXTS, ON_PART},
-    {"another library", IN_SHEET, "(lib_id \"X:AMP\") (at 0 0 0)",
-     "(lib_id \"Y:AMP\") (at 0 0 0)", CP_INPUT_LIBRARY_ID | CP_INPUT_TEXTS,
-     ON_PART},
-    {"another value", IN_SHEET, FIELD("Value", "V") FIELD("Footprint", "L:SOIC"),
-     FIELD("Value", "W") FIELD("Footprint", "L:SOIC"), CP_INPUT_TEXTS, ON_PART},
-    {"another variable in a text", IN_SHEET, "${A} ${B}",
-     "${A} ${C}", CP_INPUT_TEXTS, ON_PART},
-    {"a variable goes away", IN_PROJECT, "\"B\":\"x\"", "", CP_INPUT_TEXTS,
-     ON_PART},
-    {"another value of a variable", IN_PROJECT, "\"B\":\"x\"", "\"B\":\"y\"",
-     CP_INPUT_TEXTS, ON_PART},
-    {"a new variable", IN_PROJECT, "\"B\":\"x\"", "\"B\":\"x\",\"A\":\"\"",
-     CP_INPUT_TEXTS, ON_PART},
+     " undefined_netclass ", TEXT_RULES, CP_INPUT_CLASS | CP_INPUT_TEXTS},
     {"another net class of the project", IN_PROJECT, "\"Old\"", "\"New\"",
-     CP_INPUT_CLASSES, ON_PART},
-    {"another library file", IN_LIBRARY, NULL, NULL, CP_INPUT_LIBRARIES, ON_PART},
-    {"a library outside the project", IN_TABLE, "${KIPRJMOD}/", "/home/",
-     CP_INPUT_LIBRARIES, ON_PART},
-    {"another text of KiCad", IN_TEXT, NULL, NULL, CP_INPUT_WORDS, ON_PART},
+     " undefined_netclass ", "", CP_INPUT_CLASSES},
+    {"another library", IN_SHEET, "(lib_id \"X:AMP\") (at 0 0 0)",
+     "(lib_id \"Y:AMP\") (at 0 0 0)", LIBRARY_RULES, TEXT_RULES,
+     CP_INPUT_LIBRARY_ID | CP_INPUT_TEXTS},
+    {"another value", IN_SHEET, FIELD("Value", "V") FIELD("Footprint", "L:SOIC"),
+     FIELD("Value", "W") FIELD("Footprint", "L:SOIC"), TEXT_RULES, "",
+     CP_INPUT_TEXTS},
+    {"another variable in a text", IN_SHEET, "${A} ${B}",
+     "${A} ${C}", TEXT_RULES, "", CP_INPUT_TEXTS},
+    {"a variable goes away", IN_PROJECT, "\"B\":\"x\"", "", TEXT_RULES, "",
+     CP_INPUT_TEXTS},
+    {"another value of a variable", IN_PROJECT, "\"B\":\"x\"", "\"B\":\"y\"",
+     TEXT_RULES, "", CP_INPUT_TEXTS},
+    {"a new variable", IN_PROJECT, "\"B\":\"x\"", "\"B\":\"x\",\"A\":\"\"",
+     TEXT_RULES, "", CP_INPUT_TEXTS},
+    {"the library of the symbol", IN_FILE, NULL, "x.kicad_sym", LIBRARY_RULES, "",
+     CP_INPUT_LIBRARIES},
+    {"the library of the footprint", IN_FILE, NULL, "lib/L.pretty/SOIC.kicad_mod",
+     " footprint_link_issues ", "", CP_INPUT_LIBRARIES},
+    {"a library outside the project", IN_TABLE, "${KIPRJMOD}/x", "/home/x",
+     LIBRARY_RULES, "", CP_INPUT_LIBRARIES},
+    {"another table of the footprints", IN_FOOTPRINTS, "\"L\"", "\"M\"",
+     " footprint_link_issues ", "", CP_INPUT_LIBRARIES},
+    {"another text of KiCad", IN_TEXT, NULL, NULL,
+     " generic-warning generic-error ", "", CP_INPUT_WORDS},
     /* A new save by KiCad makes these changes. */
+    {"a backup", IN_FILE, NULL, "p-backups/p-1.zip", "", "", 0U},
     {"new empty fields in the definition", IN_SHEET,
      FIELD("ki_fp_filters", "SO*"), FIELD("ki_fp_filters", "SO*")
      FIELD("Datasheet", "") FIELD("Description", "~")
-     "(in_bom yes) (on_board yes) (embedded_fonts no)", 0U, 0U},
+     "(in_bom yes) (on_board yes) (embedded_fonts no)", "", "", 0U},
     {"another order in the definition", IN_SHEET,
      PIN("input", "N", "1") PIN("power_in", "GND", "2"),
-     PIN("power_in", "GND", "2") PIN("input", "N", "1"), 0U, 0U},
+     PIN("power_in", "GND", "2") PIN("input", "N", "1"), "", "", 0U},
     {"another form of the power symbol", IN_SHEET, "(power global)", "(power)",
-     0U, 0U},
+     "", "", 0U},
     {"a new empty field of the part", IN_SHEET, FIELD("Note", "${A} ${B}"),
-     FIELD("Note", "${A} ${B}") FIELD("Datasheet", ""), 0U, 0U},
+     FIELD("Note", "${A} ${B}") FIELD("Datasheet", ""), "", "", 0U},
+    /* No table names these files, or no part of the finding uses the library. */
+    {"a file of notes", IN_FILE, NULL, "README.md", "", "", 0U},
+    {"the manifest of Copperline", IN_FILE, NULL, "copperline-schematic.json", "",
+     "", 0U},
+    {"the library of another symbol", IN_FILE, NULL, "z.kicad_sym", "", "", 0U},
+    {"a directory with a longer name", IN_FILE, NULL,
+     "lib/L.pretty2/SOIC.kicad_mod", "", "", 0U},
     /* These changes are far away. */
-    {"a value far away", IN_SHEET, "\"10k\"", "\"22k\"", 0U, 0U},
-    {"a text far away", IN_SHEET, "\"far\"", "\"away\"", 0U, 0U},
+    {"a value far away", IN_SHEET, "\"10k\"", "\"22k\"", "", "", 0U},
+    {"a text far away", IN_SHEET, "\"far\"", "\"away\"", "", "", 0U},
     {"a variable without a use", IN_PROJECT, "\"B\":\"x\"",
-     "\"B\":\"x\",\"D\":\"1\"", 0U, 0U},
-    {"a rule of a net class", IN_PROJECT, "0.2", "0.3", 0U, 0U},
+     "\"B\":\"x\",\"D\":\"1\"", "", "", 0U},
+    {"a rule of a net class", IN_PROJECT, "0.2", "0.3", "", "", 0U},
     {"a power symbol of one sheet", IN_SHEET, "(power global)", "(power local)",
-     0U, 0U},
-    {"another annotation", IN_SHEET, "\"R9\"", "\"R10\"", 0U, 0U},
+     "", "", 0U},
+    {"another annotation", IN_SHEET, "\"R9\"", "\"R10\"", "", "", 0U},
     {"another part far away", IN_SHEET, "(text \"far\"",
      "(symbol (lib_id \"R\") (at 254 127 0) (unit 1) (uuid \"s8\")"
-     FIELD("Reference", "R8") ")(text \"far\"", 0U, 0U}
+     FIELD("Reference", "R8") ")(text \"far\"", "", "", 0U}
 };
 
 enum { CHANGES = sizeof changes / sizeof changes[0] };
@@ -428,7 +502,8 @@ static const char *replace(const char *text, const char *old, const char *now) /
 
 static Project make(const Change *c)
 {
-    Project p = {root, project, table, "fnv1a64:0000000000000001", "KiCad", 7U};
+    Project p = {root, project, table, footprints, "fnv1a64:0000000000000001",
+                 "KiCad", NULL};
     if (c == NULL) {
         return p;
     }
@@ -438,8 +513,19 @@ static Project make(const Change *c)
                                        : project;
     p.table = c->where == IN_TABLE ? replace(table, c->old, c->now) : table;
     p.text = c->where == IN_TEXT ? "Other" : "KiCad";
-    p.library = c->where == IN_LIBRARY ? 8U : 7U;
+    p.file = c->where == IN_FILE ? c->now : NULL;
+    p.footprints = c->where == IN_FOOTPRINTS
+        ? replace(footprints, c->old, c->now) : footprints;
     return p;
+}
+
+/* The list has a space before and after each word. */
+static bool has_rule(const char *list, const char *rule) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char word[64];
+    const int length = snprintf(word, sizeof word, " %s ", rule);
+    return (bool)(length > 0 && (size_t)length < sizeof word
+                  && strstr(list, word) != NULL);
 }
 
 static void test_changes(void)
@@ -453,16 +539,14 @@ static void test_changes(void)
         read_project(&right, &other);
         compare();
         for (size_t i = 0U; i < (size_t)CASES; ++i) {
-            const unsigned inputs = cp_rule_inputs(cases[i].rule)->inputs;
-            /* The first object of this rule and the second one are units. */
-            const bool pair = (bool)(c->objects == 0U && c->inputs != 0U
-                && cp_text_is(cases[i].rule, "different_unit_footprint"));
-            const unsigned read = (c->objects & cases[i].objects) != 0U || pair
-                ? inputs & c->inputs : 0U;
-            const bool all = (bool)((inputs & (unsigned)CP_INPUT_PROJECT) != 0U);
-            tested[i] |= read | (all ? (unsigned)CP_INPUT_PROJECT : 0U);
-            check((bool)(is_new(cases[i].rule) == (read != 0U || all)), c->label,
-                  cases[i].rule);
+            const char *rule = cases[i].rule;
+            const bool all = has_rule(ALL_RULES, rule);
+            const bool read = (bool)(all || has_rule(c->rules, rule)
+                                     || has_rule(c->also, rule));
+            check((bool)(is_new(rule) == read), c->label, rule);
+            tested[i] |= all ? (unsigned)CP_INPUT_PROJECT : 0U;
+            tested[i] |= read && !all
+                ? c->inputs & cp_rule_inputs(rule)->inputs : 0U;
         }
     }
     for (size_t i = 0U; i < (size_t)CASES; ++i) {
@@ -501,6 +585,8 @@ static void test_same(void)
 static void test_rules(void)
 {
     size_t silent = 0U;
+    size_t installed = 0U;
+    size_t unknown = 0U;
     for (size_t i = 0U; i < cp_rule_inputs_count(); ++i) {
         const CpRuleInputs *own = cp_rule_inputs_at(i);
         size_t count = 0U;
@@ -508,12 +594,18 @@ static void test_rules(void)
             count += cp_text_is(cases[k].rule, own->rule) ? 1U : 0U;
         }
         silent += own->silent ? 1U : 0U;
+        installed += (own->inputs & (unsigned)CP_INPUT_LIBRARIES) != 0U
+            ? 1U : 0U;
+        unknown += !own->silent
+            && (own->inputs & (unsigned)CP_INPUT_PROJECT) != 0U ? 1U : 0U;
         check((bool)(count == 1U && cp_rule_inputs(own->rule) == own),
               "rule", own->rule);
         check((bool)(own->objects <= (unsigned)CP_OBJECT_PER_FINDING
                      && own->inputs != 0U), "row", own->rule);
     }
-    check((bool)(cp_rule_inputs_count() == (size_t)CASES && silent == 6U),
+    /* The classes of docs/schematic-check.md. The other 40 rules are complete. */
+    check((bool)(cp_rule_inputs_count() == (size_t)CASES && CASES == 50
+                 && silent == 6U && installed == 3U && unknown == 1U),
           "rules", "number");
     check((bool)(cp_rule_inputs_at(cp_rule_inputs_count()) == NULL
                  && cp_rule_input_name((size_t)CP_INPUT_COUNT)[0] == '\0'
@@ -558,7 +650,7 @@ static void read_text(CpSnapshot *s, const TextCase *c, const char *rule)
 {
     static char sheet[1024];
     Project p = make(NULL);
-    const Case own = {rule, 0U, {AT("t1", 0.0, 0.0), NO_ITEM}};
+    const Case own = {rule, {AT("t1", 0.0, 0.0), NO_ITEM}};
     (void)snprintf(sheet, sizeof sheet, HEAD ") (text_box \"%s\" (at 0 0 0)"
                    " (uuid \"t1\")))", c->text);
     p.sheet = sheet;
@@ -612,27 +704,119 @@ static void test_classes(void)
 #define ROW(type, uri) "(sym_lib_table (lib (name \"X\") (type \"" type \
     "\") (uri \"" uri "\")))"
 
+static bool read_library(const char *text, const char *identifier,
+                         uint64_t *hash)
+{
+    CpProjectInputs *own = &states.objects.project;
+    cp_project_read(own, "{}", 2U, &pull);
+    cp_project_table(own, CP_TABLE_SYMBOLS, text, strlen(text), &files);
+    *hash = CP_HASH_START;
+    return cp_project_library(own, CP_TABLE_SYMBOLS,
+                              cp_project_library_name(identifier), hash);
+}
+
+/* found says that a change of the file lib/x.kicad_sym is a change of the library
+ * X. sure says that Copperline can read all of the library. */
 static void test_tables(void)
 {
     static const struct {
         const char *text;
-        bool outside;
-    } rows[] = {{ROW("KiCad", "${KIPRJMOD}/lib/x.kicad_sym"), false},
-        {ROW("KiCad", "${KICAD10_SYMBOL_DIR}/x.kicad_sym"), false},
-        {ROW("KiCad", "${KICAD10_FOOTPRINT_DIR}/x.pretty"), false},
-        {"(sym_lib_table)", false},
-        {ROW("KiCad", "${KIPRJMOD}/../x.kicad_sym"), true},
-        {ROW("KiCad", "${KICAD10_3RD_PARTY}/x.kicad_sym"), true},
-        {ROW("KiCad", "${MY_LIB}/x.kicad_sym"), true},
-        {ROW("KiCad", "/x.kicad_sym"), true},
-        {ROW("Table", "${KIPRJMOD}/more"), true},
-        {"(sym_lib_table (lib (uri", true}, {"", true}, {"(a (uri ()))", true}};
+        bool sure;
+        bool found;
+    } rows[] = {{ROW("KiCad", "${KIPRJMOD}/lib/x.kicad_sym"), true, true},
+        {ROW("KiCad", "${KIPRJMOD}/LIB/X.kicad_sym"), true, true},
+        {ROW("KiCad", "${KIPRJMOD}/lib"), true, true},
+        {ROW("KiCad", "${KIPRJMOD}/li"), true, false},
+        {ROW("KiCad", "${KIPRJMOD}/lib/x"), true, false},
+        {ROW("KiCad", "${KICAD10_SYMBOL_DIR}/x.kicad_sym"), true, false},
+        {ROW("KiCad", "${KICAD10_FOOTPRINT_DIR}/x.pretty"), true, false},
+        {"(sym_lib_table)", true, false},
+        {ROW("KiCad", "${KICAD10_SYMBOL_DIR}/../x.kicad_sym"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/../x.kicad_sym"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/./lib/x.kicad_sym"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/lib//x.kicad_sym"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/lib/"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/${LIB}/x.kicad_sym"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/lib\\\\x.kicad_sym"), false, false},
+        {ROW("KiCad", "${KIPRJMOD}/\xC3\xA9.kicad_sym"), false, false},
+        {ROW("KiCad", "${KICAD10_3RD_PARTY}/x.kicad_sym"), false, false},
+        {ROW("KiCad", "${MY_LIB}/x.kicad_sym"), false, false},
+        {ROW("KiCad", "/x.kicad_sym"), false, false},
+        {ROW("Legacy", "${KIPRJMOD}/lib/x.kicad_sym"), false, true},
+        {ROW("Table", "${KIPRJMOD}/more"), false, false},
+        {"(sym_lib_table (lib (uri", false, false}, {"", false, false},
+        {"(fp_lib_table)", false, false},
+        {"(sym_lib_table (lib (uri ())))", false, false}};
+    files.count = 1U;
+    check(cp_copy(files.names[0], sizeof files.names[0], "lib/x.kicad_sym"),
+          "table", "file");
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
-        cp_project_read(&states.objects.project, "{}", 2U, &pull);
-        cp_project_table(&states.objects.project, rows[i].text, strlen(rows[i].text));
-        check((bool)(states.objects.project.outside == rows[i].outside), "table",
+        uint64_t before = 0U;
+        uint64_t after = 0U;
+        files.hashes[0] = 1U;
+        check((bool)(read_library(rows[i].text, "X:a", &before) == rows[i].sure),
+              "table", rows[i].text);
+        files.hashes[0] = 2U;
+        (void)read_library(rows[i].text, "X:a", &after);
+        check((bool)((before != after) == rows[i].found), "library",
               rows[i].text);
     }
+}
+
+/* Only the library with the name of the identifier counts. */
+static void test_library_names(void)
+{
+    static const struct {
+        const char *identifier;
+        bool sure;
+    } rows[] = {{"X:a", false}, {"X{colon}Y:a", false}, {"Device:R", true},
+                {"X", true}, {":a", true}, {"", true}};
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        uint64_t hash = 0U;
+        check((bool)(read_library(ROW("KiCad", "/x.kicad_sym"),
+                                  rows[i].identifier, &hash) == rows[i].sure),
+              "library name", rows[i].identifier);
+    }
+}
+
+/* A variable in the footprint can have the name of each library. */
+static void test_footprint_variable(void)
+{
+    static const Change change = {"", IN_SHEET, "L:SOIC", "${FP}", "", "", 0U};
+    static const Case link = {"footprint_link_issues", {SYMBOL_1, NO_ITEM}};
+    Project p = make(&change);
+    CpSnapshot *const sides[2] = {&left, &right};
+    for (size_t i = 0U; i < 2U; ++i) {
+        p.file = i == 0U ? NULL : "lib/L.pretty/SOIC.kicad_mod";
+        start(sides[i], &p);
+        add_finding(sides[i], &link, "KiCad");
+        settle(sides[i], &p);
+    }
+    compare();
+    check(is_new("footprint_link_issues"), "footprint variable", "library");
+}
+
+/* These files are no design, also for a finding that is not sure. */
+static void test_unread_files(void)
+{
+    static const struct {
+        const char *name;
+        bool unread;
+    } rows[] = {{"p-backups/p-2026-12-25_100000.zip", true},
+        {"~p.kicad_sch.lck", true}, {"fp-info-cache", true},
+        {"p.kicad_prl", true}, {"copperline-schematic.json", true},
+        {"copperline-pins.json", true}, {"copperline-toolchain.json", true},
+        {"copperline-upgrade.json", true}, {"copperline-review/U1.svg", true},
+        /* KiCad can read these files if a text names them. */
+        {"copperline-review/model.lib", false}, {"model.lib", false},
+        {"copperline-generated.kicad_sym", false}, {"README.md", false},
+        {"sub/copperline-schematic.json", false}, {"a.svg", false},
+        {"p.kicad_sch", false}, {"p-backups/a.kicad_sch", false}};
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        check((bool)(cp_project_file_is_unread(rows[i].name) == rows[i].unread),
+              "unread file", rows[i].name);
+    }
+    check((bool)!cp_project_file_is_unread(NULL), "unread file", "none");
 }
 
 /* Limits of the reader */
@@ -649,6 +833,13 @@ static void test_limits(void)
     (void)snprintf(&text[used], sizeof text - used, "}}");
     cp_project_read(&states.objects.project, text, strlen(text), &pull);
     check(states.objects.project.lost, "limit", "variables");
+    used = (size_t)snprintf(text, sizeof text, "(sym_lib_table");
+    for (size_t i = 0U; i <= (size_t)CP_PROJECT_MAX_LIBRARIES; ++i) {
+        used += (size_t)snprintf(&text[used], sizeof text - used, " (lib)");
+    }
+    (void)snprintf(&text[used], sizeof text - used, ")");
+    uint64_t hash = 0U;
+    check((bool)!read_library(text, "Device:R", &hash), "limit", "libraries");
     used = (size_t)snprintf(text, sizeof text, "(kicad_sch (lib_symbols");
     for (size_t i = 0U; i <= (size_t)CP_RV_MAX_DEFINITIONS; ++i) {
         used += (size_t)snprintf(&text[used], sizeof text - used,
@@ -693,7 +884,7 @@ static void test_aliases(void)
     more ")"
     static const char before[] = BUS_AND("");
     static const char after[] = BUS_AND(LABEL("label", "l3", "Q", "63.5 0"));
-    const Case own = {"bus_to_net_conflict", 0U, {AT("b1", 0.0, 0.0), NO_ITEM}};
+    const Case own = {"bus_to_net_conflict", {AT("b1", 0.0, 0.0), NO_ITEM}};
     for (size_t i = 0U; i < 2U; ++i) {
         CpSnapshot *const sides[2] = {&left, &right};
         for (size_t k = 0U; k < 2U; ++k) {
@@ -736,7 +927,7 @@ static void test_objects(void)
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
         static char sheet[1024];
         Project p = make(NULL);
-        const Case own = {"generic-error", 0U,
+        const Case own = {"generic-error",
             {{"t1", rows[i].name, 0.0, 0.0}, NO_ITEM}};
         (void)snprintf(sheet, sizeof sheet, HEAD
             "(symbol \"P\" (symbol \"P_1_1\"))) %s %s)", rows[i].body,
@@ -767,11 +958,11 @@ static void test_label_pairs(void)
     for (size_t i = 0U; i < 2U; ++i) {
         static char sheet[4096];
         Project p = make(NULL);
-        const Case first = {"same_local_global_label", 0U,
+        const Case first = {"same_local_global_label",
             {AT("x1", 0.0, 0.0), AT("x2", 10.0, 10.0)}};
-        const Case second = {"same_local_global_label", 0U,
+        const Case second = {"same_local_global_label",
             {AT("g2", 0.0, 10.0), AT("x3", 10.0, 0.0)}};
-        const Case other = {"same_local_global_label", 0U,
+        const Case other = {"same_local_global_label",
             {AT("x4", 30.0, 0.0), AT("x5", 20.0, 0.0)}};
         (void)snprintf(sheet, sizeof sheet, HEAD
             "(symbol \"PW\" (power global) (symbol \"PW_1_1\" "
@@ -892,6 +1083,9 @@ int main(void)
     test_texts();
     test_classes();
     test_tables();
+    test_library_names();
+    test_footprint_variable();
+    test_unread_files();
     test_limits();
     test_definitions();
     test_aliases();

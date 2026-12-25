@@ -34,7 +34,7 @@ static const struct {
     {"limit", "a file of the project cannot be read or is over a limit"},
     {"text_value", "a text has a variable with a value that only KiCad knows"},
     {"other_library",
-     "a library table has a library that is not in the project or in KiCad"},
+     "the library of the symbol or its footprint is not in the project or in KiCad"},
     {"all_files", "it does not know each input of this rule"}
 };
 

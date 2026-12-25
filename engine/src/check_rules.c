@@ -1,4 +1,5 @@
 #include "check.h"
+#include "project_files.h"
 #include "text.h"
 
 /* The electrical rules check of a side. KiCad takes some objects of a report at
@@ -134,27 +135,31 @@ static uint64_t hash_tool(const CpCandidate *tool)
     return hash;
 }
 
-/* The digest of all that KiCad reads. A state that is not sure needs it. */
+/* The digest of all files that KiCad can read. A state that is not sure needs it.
+ * A backup, a lock or a record of Copperline is no change of the design. */
 static void store_digest(CpCheckSide *side, uint64_t tool)
 {
     char digest[32];
     uint64_t hash = tool;
-    cp_hash_fnv1a_text(&hash, side->digest);
+    for (size_t i = 0U; i < side->files.count; ++i) {
+        if (!cp_project_file_is_unread(side->files.names[i])) {
+            cp_hash_fnv1a_text(&hash, side->files.names[i]);
+            cp_hash_fnv1a_text(&hash, "\n");
+            cp_input_number(&hash, side->files.hashes[i]);
+        }
+    }
     side->snapshot.digest = cp_hash_format(digest, hash)
         ? cp_snap_store(&side->snapshot, digest) : 0U;
 }
 
-/* The files of the project that can have a library, and its library tables. */
+/* The library tables of the project, and the files that they name. */
 static bool read_libraries(CpCheck *c, CpCheckSide *side)
 {
     static const char *const tables[] = {"sym-lib-table", "fp-lib-table"};
+    static const CpTableKind kinds[] = {CP_TABLE_SYMBOLS, CP_TABLE_FOOTPRINTS};
     CpProjectInputs *project = &c->states.objects.project;
     const uint64_t tool = hash_tool(&c->kicad.tool);
-    for (size_t i = 0U; i < side->files.count; ++i) {
-        cp_project_library(project, side->files.names[i],
-                           side->files.hashes[i]);
-    }
-    cp_project_library(project, "", tool);
+    cp_project_tool(project, tool);
     store_digest(side, tool);
     for (size_t i = 0U; i < sizeof tables / sizeof tables[0]; ++i) {
         char path[CP_PATH_CAP];
@@ -169,7 +174,7 @@ static bool read_libraries(CpCheck *c, CpCheckSide *side)
             return refuse(c, CP_STATUS_INPUT, "unreadable_project",
                           "A library table of the copy cannot be read.");
         }
-        cp_project_table(project, c->text, length);
+        cp_project_table(project, kinds[i], c->text, length, &side->files);
     }
     return true;
 }

@@ -79,6 +79,28 @@ bool cp_project_file_is_local(const char *name)
                       || cp_text_is(base_of(name), "fp-info-cache")));
 }
 
+bool cp_project_file_is_unread(const char *name)
+{
+    static const char *const records[] = {"copperline-schematic.json",
+        "copperline-pins.json", "copperline-toolchain.json",
+        "copperline-upgrade.json"};
+    static const char drawings[] = "copperline-review/";
+    size_t i = 0U;
+    if (name == NULL) {
+        return false;
+    }
+    for (size_t k = 0U; k < sizeof records / sizeof records[0]; ++k) {
+        if (cp_text_is(name, records[k])) {
+            return true;
+        }
+    }
+    while (drawings[i] != '\0' && name[i] == drawings[i]) {
+        i++;
+    }
+    return (bool)((drawings[i] == '\0' && ends_with(name, ".svg"))
+                  || cp_project_file_is_local(name));
+}
+
 bool cp_project_file_hash(const char *root, const char *path,
                           char out[CP_SHA256_CAP])
 {
