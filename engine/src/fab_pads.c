@@ -26,7 +26,7 @@ enum {
     DENSE_PARTS = 2,
     DENSE_LINES = 32,
     /* A shape with more steps for one point has fewer tested points. */
-    FAST_STEPS = 4096,
+    FAST_STEPS = 8192,
     /* The shapes of a custom pad with kept lines. */
     KEPT_SHAPES = 32,
     /* The time of one kept line, in steps of a search. */

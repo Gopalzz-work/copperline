@@ -7,7 +7,7 @@ enum {
     /* The straight lines of KiCad for the round parts. */
     EDGE_STEP_NM = 6000,
     /* The time of one line here, in steps of the other searches. */
-    LINE_STEPS = 8
+    LINE_STEPS = 16
 };
 
 typedef CpFabLocal Point;
@@ -116,19 +116,23 @@ static double bow(Point a, Point b, Point c) // NOLINT(bugprone-easily-swappable
 
 static void see_curve(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
 {
-    Point last = point_of(board, shape, 0U);
+    const Point a = point_of(board, shape, 0U);
+    const Point b = point_of(board, shape, 1U);
+    const Point c = point_of(board, shape, 2U);
+    const Point d = point_of(board, shape, 3U);
+    /* The curve is a + t * (one + t * (two + t * three)). */
+    const Point one = {3.0 * (b.x - a.x), 3.0 * (b.y - a.y)};
+    const Point two = {3.0 * (c.x - b.x) - one.x, 3.0 * (c.y - b.y) - one.y};
+    const Point three = {d.x - a.x - one.x - two.x, d.y - a.y - one.y - two.y};
+    Point last = a;
     /* The second derivative of the curve is at most 6 times the larger bow. */
-    double largest = fmax(bow(last, point_of(board, shape, 1U), point_of(board, shape, 2U)),
-                       bow(point_of(board, shape, 1U), point_of(board, shape, 2U),
-                           point_of(board, shape, 3U)));
+    double largest = fmax(bow(a, b, c), bow(b, c, d));
     view->bend = (double)EDGE_STEP_NM
         + 0.75 * largest / ((double)CP_FAB_ROUND_PARTS * (double)CP_FAB_ROUND_PARTS);
     for (int i = 1; i <= (int)CP_FAB_ROUND_PARTS; ++i) {
         double t = (double)i / (double)CP_FAB_ROUND_PARTS;
-        Point ab = point_at(point_of(board, shape, 0U), point_of(board, shape, 1U), t);
-        Point bc = point_at(point_of(board, shape, 1U), point_of(board, shape, 2U), t);
-        Point cd = point_at(point_of(board, shape, 2U), point_of(board, shape, 3U), t);
-        Point next = point_at(point_at(ab, bc, t), point_at(bc, cd, t), t);
+        const Point next = {a.x + t * (one.x + t * (two.x + t * three.x)),
+                            a.y + t * (one.y + t * (two.y + t * three.y))};
         see_line(view, last, next);
         last = next;
     }
