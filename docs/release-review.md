@@ -1,8 +1,25 @@
 # Review of the first release
 
-Ticket [#27](https://github.com/Gopalzz-work/copperline/issues/27) makes the package. Ticket [#140](https://github.com/Gopalzz-work/copperline/issues/140) is this review, before the release. A person examines the package of [the example panel](../fixtures/panel/README.md) in KiCad, makes one edit, and signs the exact version. An agent cannot do these steps and must not fill the records at the end.
+The first release is version 1.0.0. [The release notes](release-notes-1.0.0.md) say what it does and what its limits are. Ticket [#27](https://github.com/Gopalzz-work/copperline/issues/27) makes the package. Ticket [#140](https://github.com/Gopalzz-work/copperline/issues/140) is this review, before the release. A person examines the package of [the example panel](../fixtures/panel/README.md) in KiCad, makes one edit, and signs the exact version. An agent cannot do these steps and must not fill the records at the end.
 
-**You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. A hosted run of the checks has both as downloads at the end of its page. The artifact `windows-engine-Release` has the program. The artifact `engine-handoff` has the package in the directory `evidence\handoff\package`: copy this directory and give the copy the name `handoff`. Every other step of the workflow is automatic.
+**You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. Every other step of the workflow is automatic.
+
+### Get the program and the package
+
+Take both from **one** hosted run, of a revision that has version 1.0.0.
+
+1. On GitHub, open **Actions**, **Copperline verification**, and select the branch `integration/phase-1`. Open the newest run. All its jobs must have passed.
+2. At the end of the page, download `windows-engine-Release` and `engine-handoff`.
+3. `windows-engine-Release` has `copperline.exe`. Put it in a new directory `review`.
+4. `engine-handoff` has the package in the directory `evidence\handoff\package`. Copy this directory next to `copperline.exe`, and give the copy the name `handoff`. The file `evidence\handoff\result.json` has the `revision`, which you need later.
+5. Open PowerShell in the directory `review`, and compare:
+
+```powershell
+.\copperline.exe --version
+.\copperline.exe check handoff handoff
+```
+
+The first command must write `copperline 1.0.0`. The second one must have `"ok":true` and no `problems`. If it has `other_version`, the program and the package have different versions, for example because one of them is from a run before version 1.0.0. Then download both again from one run.
 
 The example is synthetic. Your signature says that you examined this schematic package. It gives no permission to make a board, to order parts or to publish something.
 
@@ -24,7 +41,7 @@ The example is synthetic. Your signature says that you examined this schematic p
 
 ### Make the new package
 
-An agent can do this part. It needs Ubuntu 24.04 (x86-64), for example in WSL on the same computer, and a clone of this repository that Ubuntu made. Use the revision that made the first package. The tested versions are KiCad 10.0.9, ngspice 42 and OpenModelica 1.28.
+An agent can do this part. It needs Ubuntu 24.04 (x86-64), for example in WSL on the same computer, and a clone of this repository that Ubuntu made. Use the revision that made the first package (`git checkout <revision>`). The tested versions are KiCad 10.0.9, ngspice 42 and OpenModelica 1.28.
 
 ```sh
 sudo apt-get update
@@ -40,13 +57,25 @@ cmake --build build/engine
 cmake -DCLI=build/engine/copperline -DPROJECT=<edited-copy> -DOUTPUT=<new-directory> -P fixtures/panel/package.cmake
 ```
 
-In WSL, the desktop of Windows is `/mnt/c/Users/<user>/Desktop`. The last command stops with an error if the package is not complete, and `<new-directory>/handoff.json` has the reason. The new package is `<new-directory>/handoff`. Copy it to Windows.
+In WSL, the desktop of Windows is `/mnt/c/Users/<user>/Desktop`. `<new-directory>` must not exist. The last command needs approximately two minutes. It stops with an error if the package is not complete, and `<new-directory>/handoff.json` has the reason. The new package is `<new-directory>/handoff`.
 
-It has your edit, new drawings and new results, and a new manifest. A decision for the first package is not valid for it.
+Check that your text is in the new package. This command must name `panel/power.kicad_sch` and one drawing:
+
+```sh
+grep -rl "Reviewed in KiCad" <new-directory>/handoff
+```
+
+Copy the new package to Windows, next to `copperline.exe`, with another name than `handoff`.
+
+The new package has your edit, new drawings and new results, and a new manifest. A decision for the first package is not valid for it.
+
+An agent tried the build and the package command in WSL with version 1.0.0 and these versions of the tools. The edit was a text that the agent wrote in the file and that `kicad-cli` 10.0.9 saved on Windows. The package was complete. KiCad was already in this WSL, so `kicad-linux.sh` was not tried there. This trial does not replace your review.
 
 ## 3. Make your key
 
 You do this one time. Use the steps for Windows in [Set up one computer](review.md#set-up-one-computer). The key needs a password. Do not give the password to an agent.
+
+The administrator window must be of the same Windows account. If your computer has another account for the administrator, `$HOME` is a different directory there, so write the full path of `copperline-key.pub`.
 
 ## 4. Approve and sign
 
@@ -58,9 +87,10 @@ Put `copperline.exe` next to the directory of the new package, and not in it, be
 ..\copperline.exe review panel.review.json --sign 1 --key $HOME\copperline-key
 ```
 
-1. The first command shows `manifest`. Compare it with the one in `HANDOFF.html`. Use it in the second command.
-2. The third command shows what you sign, and then it asks for the password.
-3. If you do not agree with an item, use `--reject <item> --person <name> --reason "..."` and do not sign.
+1. The first command shows `manifest`. Compare it with the one in `HANDOFF.html`. Use it in the second command. The result is one long line. This command shows only the digest: `(..\copperline.exe review panel.review.json | ConvertFrom-Json).manifest`
+2. The second command prepares a record. The number for `--sign` is `record.sequence` in its result. It is 1 in a new package.
+3. The third command shows what you sign, and then it asks for the password with `Enter passphrase:`. The window shows no characters while you type. After the signature, `record.signature` is `valid`. With `no_approvers`, the list of [section 3](#3-make-your-key) is missing on this computer, and nothing is signed.
+4. If you do not agree with an item, use `--reject <item> --person <name> --reason "..."` and do not sign.
 
 Then write the approved package:
 
@@ -68,6 +98,60 @@ Then write the approved package:
 ..\copperline.exe generate handoff panel.review.json --output ..\handoff-approved --require approved
 ..\copperline.exe check handoff ..\handoff-approved --require approved
 ```
+
+Without a valid signature, the first command writes nothing and gives `not_approved`. After a later change of the package, make the package and the signature again. If only the version of the program is different, run `generate handoff` again. The manifest and the signature then stay valid, because the version is not a part of the manifest.
+
+An agent tried all commands of this section on Linux with version 1.0.0, a temporary key and a temporary list of approvers that only the trial could see. Each command gave the result that this guide says. The signature on Windows was not tried in this way: there, `unit_authority_faults` tests the method with a list of its own.
+
+## 5. Decide and release
+
+The maintainer does these steps, or an agent does one of them after a separate yes of the maintainer for that step. Do them in this order. The commands need [`gh`](https://cli.github.com) and a login. Each one also has a way in the browser. An agent uses the GitHub App of this repository, and not the login of the maintainer. If the App has no permission for a step, the maintainer does that step.
+
+1. **Decide about the exceptions.** Read [the list for the maintainer](release-exceptions-1.0.0.md). Write the decision in the [human review record](manual-review-c11.md#human-review-record).
+2. **Read the texts of the release.** Correct what the decisions changed in [the release notes](release-notes-1.0.0.md) and [the changelog](../CHANGELOG.md).
+3. **Open the pull request into `main`.** In the browser: **Pull requests**, **New pull request**, base `main`, compare `integration/phase-1`, **Create pull request**. Or:
+
+   ```powershell
+   gh pr create -R Gopalzz-work/copperline --base main --head integration/phase-1 --title "Release 1.0.0: the schematic program" --body "Phase 1. See docs/release-notes-1.0.0.md. Issue #140."
+   gh pr checks <number> -R Gopalzz-work/copperline --watch
+   ```
+
+4. **Merge it** when "Copperline required checks" is green. In the browser: **Merge pull request** with the type **Create a merge commit**. Or, with the commit that you examined:
+
+   ```powershell
+   gh pr view <number> -R Gopalzz-work/copperline --json headRefOid
+   gh pr merge <number> -R Gopalzz-work/copperline --merge --match-head-commit <commit>
+   gh pr view <number> -R Gopalzz-work/copperline --json mergeCommit
+   ```
+
+   `<commit>` is the full `headRefOid` with 40 characters. The last command shows the full merge commit for the next steps.
+
+5. **Get the files.** Wait until the run of the merge commit on `main` is green. Download its artifact `windows-engine-Release`. In the browser: **Actions**, **Copperline verification**, branch `main`. Or:
+
+   ```powershell
+   gh run list -R Gopalzz-work/copperline --branch main --limit 3 --json databaseId,headSha,conclusion
+   gh run download <run> -R Gopalzz-work/copperline -n windows-engine-Release -D release
+   cd release
+   .\copperline.exe --version
+   (Get-FileHash .\copperline.exe -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\copperline.exe.sha256
+   .\copperline.exe check handoff <directory of handoff-approved> --require approved
+   ```
+
+   `<run>` is the `databaseId` of the run whose `headSha` is the full merge commit. The version must be `copperline 1.0.0`. The two hashes must be equal. The last command must have `"ok":true`.
+6. **Publish.** Attach exactly two files: `copperline.exe` and `copperline.exe.sha256`. In the browser: **Releases**, **Draft a new release**, new tag `v1.0.0` on the merge commit, title `Copperline 1.0.0`, attach the files, **Publish release**. Or, in the directory `release`:
+
+   ```powershell
+   gh release create v1.0.0 .\copperline.exe .\copperline.exe.sha256 -R Gopalzz-work/copperline --target <merge commit> --title "Copperline 1.0.0" --notes "Release notes: https://github.com/Gopalzz-work/copperline/blob/v1.0.0/docs/release-notes-1.0.0.md"
+   ```
+
+   The text of the release is a link, because the links in the release notes work only in the repository.
+7. **Check the published files.** The hash must be the one of step 5.
+
+   ```powershell
+   gh release download v1.0.0 -R Gopalzz-work/copperline -D published
+   (Get-FileHash .\published\copperline.exe -Algorithm SHA256).Hash.ToLower()
+   ```
 
 ## What the tests show before the review
 

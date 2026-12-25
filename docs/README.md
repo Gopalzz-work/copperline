@@ -1,6 +1,6 @@
 # Copperline design documents
 
-Copperline is a proposed Python-free KiCad engine for AI agents. The first deliverable is a schematic that an engineer can inspect and edit in KiCad. The second is a PCB and a verified manufacturing package. The documents describe the target, not shipped software.
+Copperline is a Python-free KiCad engine for AI agents. The first deliverable is a schematic that an engineer can inspect and edit in KiCad. The second is a PCB and a verified manufacturing package. The specifications and the architecture describe the target. [The release notes](release-notes-1.0.0.md) describe version 1.0.0 of the schematic program.
 
 **Prerequisite:** A supported KiCad installation (initial target: KiCad 10) with `kicad-cli` and the official symbol and footprint libraries. Copperline [uses stock symbols first](specs/2026-12-17-copperline.md#symbol-selection-and-creation) and creates missing symbols in the project library.
 
@@ -36,6 +36,8 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I recover an interrupted change, or undo a finished one? | [Transactions](transactions.md) |
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade a project](upgrade.md), [upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
+| What does version 1.0.0 do, and how do I install it? | [Release notes](release-notes-1.0.0.md) |
+| Which exceptions must the maintainer accept or question for version 1.0.0? | [Exceptions](release-exceptions-1.0.0.md) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | What does the board (PCB) work change, and where are its documents? | [Changes of each part](changes/) |
 | How do I register board sources, tests and commands? | [Board parts](agents/board-parts.md) |
