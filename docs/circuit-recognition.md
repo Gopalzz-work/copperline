@@ -177,7 +177,7 @@ The rules read names. If a pin, net or part has a name that the rules do not kno
 | Test data | Matches | False | Missed |
 | --- | --- | --- | --- |
 | 280 circuits and 134 look-alikes in the unit test, each in four orders of the parts | All expected | 0 | 0 |
-| 80,732 changed circuits in the property test | 44,908 certain converters and gate drivers, 55,137 certain matches for decoupling | 0 | Not counted |
+| 80,732 changed circuits in the long run of the property test | 44,908 certain converters and gate drivers, 55,137 certain matches for decoupling | 0 | Not counted |
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
 | `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 
@@ -200,6 +200,15 @@ Twenty independent reviews read the rules and used circuits from data sheets, th
 - It gives half of the nets an automatic name, such as `Net-(Q1-3)`, and removes a third of the capacitors at random. The random numbers are the same in each run.
 
 Tables say which pins are one transistor or diode and which loops the circuit has, so the test does not read the names of the package. Each certain match must be a real circuit. Each loop must be closed: each pin of each capacitor, transistor, diode, resistor and IC must be the next one on the path of the current. A capacitor for decoupling must go from the net of its supply pin to a ground pin of the same IC, and all obligations of the match must name this capacitor and this ground. If only names or capacitors differ, each loop must also be in the table of the circuit, and a power path must have no certain match. The rules before the nineteenth review fail 57,714 times on the 100,686 boards of the first version of this test. The rules before the twentieth review fail 15,501 times on the 80,732 boards of this version.
+
+The test has two runs:
+
+| Run | Boards | What it covers |
+| --- | --- | --- |
+| Ordinary, in CTest | 9,022 | Each circuit in each package that can have it: complete, with two random sets of net names and capacitors, with more capacitors before and after a move, and with other grounds in two runs. Of the boards with one changed net, name or pair of pins, it takes one of 12 |
+| `copperline-recognise-property-tests --long` | 80,732 | The same, all these changed boards, 24 random sets, three sets of more capacitors and four sets of grounds |
+
+The ordinary run finds no failure with the current rules. It fails 12,562 times with the rules before the nineteenth review and 4,611 times with the rules before the twentieth one. The long run is not in CTest or in the hosted checks. After a change of a rule, start it by hand and write its numbers in this section.
 
 What this test does not show:
 
