@@ -641,7 +641,7 @@ void mt_input(uint32_t number, CpOblInputKind kind, int64_t value)
 
 const CpMeasureAnswer *mt_answer(uint32_t number)
 {
-    static const CpMeasureAnswer nothing; /* A test goes on after a failure. */
+    static CpMeasureAnswer nothing; /* A test goes on after a failure. */
     const size_t place = cp_obl_find(&set, number);
     const CpMeasureAnswer *answer = place < set.count
         ? cp_measure_obligation(&measure, &set, &set.items[place]) : NULL;

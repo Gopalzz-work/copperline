@@ -124,6 +124,8 @@ The search for a correction runs only if a value is outside of its limit. The te
 
 An answer after an edit is equal to the answer of a complete new measurement. The tests compare both after each edit, and also after many edits: the state, the value, the error, the counts, the places, the note and the correction. There is one exception. If two objects are equally near and an edit only changes their order in the file, the old answer can name the other object.
 
+The order of the objects in the board file, and the order of the objects with the same role in the obligation, change no state, value, error or count. If two places are equally bad, the answer can name the one or the other.
+
 ## Speed
 
 Measured on the test board with 500 parts and two planes, on a cloud computer. The first row has 50 obligations of most rules, 1,861 together. The second row also has the loop inductance of 150 decoupling capacitors.
@@ -173,15 +175,17 @@ The paired runs compare both programs: `ctest -R installed_measure_kicad`. They 
 
 ### Known differences
 
-The definition of a rule, or a limit of KiCad 10.0.9, permits these differences. The name is the one in the results of the paired runs. The runs check the cause of each difference that has a name. The differences of `pair.gap` and `pair.uncoupled_length` are in the [page of the pairs](measurements/pairs.md).
+The definition of a rule, or a limit of KiCad 10.0.9, permits these differences. The name is the one in the results of the paired runs. The runs check the cause of each difference that has a name. For the names `zones`, `two-layers`, `arc`, `over-edge` and `track`, a separate calculation must also give the value of Copperline. The differences of `pair.gap` and `pair.uncoupled_length` are in the [page of the pairs](measurements/pairs.md).
 
 | Rule | Name | Difference | Stricter |
 | --- | --- | --- | --- |
 | `critical.spacing`, `isolation.clearance` | | KiCad accepts a distance that is up to 0.5 µm smaller than the limit. This does not apply to two zones. | Copperline |
 | `critical.spacing` | `fan-out` | Copperline does not count the pads of a part that has both nets, and the traces from them. KiCad does. | KiCad |
 | `critical.spacing`, `isolation.clearance` | `zones` | KiCad compares two zones only if the boxes around their copper touch. It finds nothing for two zones beside each other. | Copperline |
-| `critical.spacing`, `isolation.clearance` | `two-layers` | KiCad compares only copper on the same layer. | Copperline |
+| `isolation.clearance` | `two-layers` | KiCad compares only copper on the same layer. | Copperline |
 | `critical.spacing`, `isolation.clearance` | `arc` | From an arc to a via, a round pad or another arc, the distance of KiCad is sometimes not the smallest one. It can lose the end of the arc through a rounding error, or keep a larger distance of two arcs. | Copperline |
+| `critical.spacing`, `isolation.clearance` | | KiCad ignores the width of the line of a circle on copper. Example: a circle with a line of 0.4 mm is 0.7 mm from a track, and KiCad gives 0.9 mm. | Copperline |
+| `critical.spacing`, `isolation.clearance` | | For a pad with cut and round corners, the distance of KiCad is 1 to 4 µm larger. | Copperline |
 | `current.copper_width` | | KiCad accepts a connection that is up to 12 µm narrower than the limit. | Copperline |
 | `current.copper_width` | `track` | KiCad finds a narrow place only between two corners of the copper, and not in a track. | Copperline |
 | `current.copper_width` | `branch` | KiCad measures all copper of the net. Copperline measures the widest path, and the note gives the width of the other ones. | KiCad |
@@ -191,6 +195,7 @@ The definition of a rule, or a limit of KiCad 10.0.9, permits these differences.
 | `isolation.creepage` | `over-edge` | KiCad never goes over the edge of the board. | Copperline |
 | `isolation.creepage` | | KiCad also measures on the inner layers. | KiCad |
 | `isolation.creepage` | | KiCad does not use the smallest groove width, and goes around each slot. | Copperline |
+| `isolation.creepage` | | KiCad can give a value that is too small around two holes that overlap or are less than 2 mm apart. | KiCad |
 | `isolation.creepage` | | KiCad can give a value that is too small if an arc of copper is near a round hole: it takes the arc as a full circle. | KiCad |
 | `mechanics.courtyard_overlaps` | | KiCad does not count a part without a courtyard. Copperline is then incomplete. | Copperline |
 | `general.via_count`, `matching.via_difference` | | KiCad counts no vias if the project does not use the stackup height for lengths. Each maximum then passes. | Copperline |

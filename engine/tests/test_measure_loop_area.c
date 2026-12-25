@@ -119,7 +119,7 @@ static void compare(uint32_t item, unsigned board, uint32_t *used)
 {
     const CpMeasureLoopPads pads = {{2U, 3U}, {0U, 1U}};
     CpMeasure *m = mt_work(item);
-    CpMeasureLoopSum all;
+    CpMeasureLoopSum all = {.least = 0.0};
     char label[64];
     const bool complete = (bool)(cp_measure_loop_read(m, &pads, 2U)
                                  && cp_measure_loop_bounds(m, &pads, &all));

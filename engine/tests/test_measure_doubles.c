@@ -102,8 +102,7 @@ static void test_random_doubles(void)
 }
 
 /* CK_N goes on for 3 mm without CK_P. A second track of CK_N on the first one adds the same length
- * to the line and to its part beside the other line, so KiCad gives 3 mm for each of them. With a
- * track of CK_N on both sides of CK_P, the second one is not beside a free side of the pair. */
+ * to the line and to its part beside the other line, so KiCad gives 3 mm for each of them. */
 static void test_length_of_doubles(void)
 {
     static const struct {
@@ -122,6 +121,23 @@ static void test_length_of_doubles(void)
         const uint32_t item = mt_obligation(CP_OBL_PAIR_UNCOUPLED_LENGTH, turns[i % 2], -1,
                                             3100 * UM);
         mt_expect(item, CP_OBL_PASS, 3 * MM, 2);
+    }
+}
+
+/* CK_N is beside only 10 of the 30 mm of CK_P, on one side or on both. KiCad counts the 10 mm on both
+ * sides as 20 mm, so it gives 10 mm. The other 20 mm have no line beside them. */
+static void test_line_on_both_sides(void)
+{
+    for (int i = 0; i < 4; ++i) {
+        mt_board();
+        mt_track("F.Cu", at_um(20000, 40000), at_um(50000, 40000), 200 * UM, "CK_P");
+        mt_track("F.Cu", at_um(20000, 40400), at_um(30000, 40400), 200 * UM, "CK_N");
+        if (i / 2 == 1) {
+            mt_track("F.Cu", at_um(20000, 39600), at_um(30000, 39600), 200 * UM, "CK_N");
+        }
+        CHECK(mt_open(), "open a line on both sides of the other one");
+        const uint32_t item = mt_obligation(CP_OBL_PAIR_UNCOUPLED_LENGTH, turns[i % 2], -1, 15 * MM);
+        mt_expect(item, CP_OBL_FAIL, 20 * MM, 2);
     }
 }
 
@@ -188,19 +204,26 @@ static void part_of_circle(double radius, const double degrees[2], const char *n
 }
 
 /* A short arc of CK_N hides the middle part of the long one, so the two long arcs are beside each
- * other in two parts. Their coupled length counts one time. A second arc of CK_P is alone. */
+ * other in two parts. Their coupled length counts one time, also if the long arc of CK_N is there two
+ * times. A second arc of CK_P is alone. */
 static void test_arcs_in_two_parts(void)
 {
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 4; ++i) {
         mt_board();
         part_of_circle(5.0, (const double[2]){0.0, 90.0}, "CK_P", "long1");
         part_of_circle(6.0, (const double[2]){0.0, 90.0}, "CK_N", "long2");
-        part_of_circle(5.5, (const double[2]){40.0, 50.0}, "CK_N", "short");
+        if (i / 2 == 0) {
+            part_of_circle(5.5, (const double[2]){40.0, 50.0}, "CK_N", "short");
+        } else {
+            part_of_circle(6.0, (const double[2]){0.0, 90.0}, "CK_N", "again");
+        }
         part_of_circle(5.0, (const double[2]){120.0, 210.0}, "CK_P", "alone");
         CHECK(mt_open(), "open two arcs with a third one between them");
-        const uint32_t item = mt_obligation(CP_OBL_PAIR_UNCOUPLED_LENGTH, turns[i], -1, 100 * UM);
-        /* KiCad has 5.3233 mm: pi/2 (5 + 5) of CK_P without pi/2 x 6 and pi/18 x 5.5 of CK_N. */
-        const double expected = acos(-1.0) * (5.0 - 3.0 - 5.5 / 18.0) * MM;
+        const uint32_t item = mt_obligation(CP_OBL_PAIR_UNCOUPLED_LENGTH, turns[i % 2], -1,
+                                            100 * UM);
+        /* CK_P has pi/2 (5 + 5) mm. Without pi/2 x 6 and pi/18 x 5.5 of CK_N, it is 5.3233 mm, as
+         * in KiCad. KiCad counts the arc that is there two times also two times. */
+        const double expected = acos(-1.0) * (i / 2 == 0 ? 2.0 - 5.5 / 18.0 : 2.0) * MM;
         mt_expect(item, CP_OBL_FAIL, llround(expected), 10);
     }
 }
@@ -399,6 +422,7 @@ void test_measure_doubles(void)
     test_wide_double();
     test_random_doubles();
     test_length_of_doubles();
+    test_line_on_both_sides();
     test_track_on_edge();
     test_flat_arcs();
     test_arcs_in_two_parts();

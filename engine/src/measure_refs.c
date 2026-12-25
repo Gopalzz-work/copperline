@@ -23,10 +23,10 @@ bool cp_measure_list_net(CpMeasureNetList *list, uint32_t net)
     return true;
 }
 
-bool cp_measure_name_before(const CpBoardIndex *index, uint32_t one, uint32_t two)
+bool cp_measure_name_before(const CpBoardIndex *index, const uint32_t nets[2])
 {
-    const CpBoardText first = index->nets[one].name;
-    const CpBoardText second = index->nets[two].name;
+    const CpBoardText first = index->nets[nets[0]].name;
+    const CpBoardText second = index->nets[nets[1]].name;
     const size_t least = first.len < second.len ? first.len : second.len;
     const int order = memcmp(index->text + first.start, index->text + second.start, least);
     return (bool)(order < 0 || (order == 0 && first.len < second.len));

@@ -54,7 +54,7 @@ uint32_t cp_measure_near_layers(const CpMeasureReference *reference, uint32_t la
 /* The nets with filled copper on a plane layer. Teardrops do not count. */
 bool cp_measure_plane_nets(CpMeasure *m, CpBoardLayer layer, CpMeasureNetList *list);
 /* The name of the first net is before that of the second one in the order of the letters. */
-bool cp_measure_name_before(const CpBoardIndex *index, uint32_t one, uint32_t two);
+bool cp_measure_name_before(const CpBoardIndex *index, const uint32_t nets[2]);
 
 /* ---- Lines above a plane (measure_opens.c) -------------------------------------------- */
 

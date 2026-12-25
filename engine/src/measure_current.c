@@ -21,7 +21,7 @@ const CpMeasureTie *cp_measure_narrowest_tie(const CpMeasurePassages *graph)
 /* The other ways between the same ends. */
 static void look_beside(CpMeasure *m, const CpMeasureTie *join, CpMeasureWidth *width)
 {
-    CpMeasureNarrowest narrow;
+    CpMeasureNarrowest narrow = {.width = 0};
     CpMeasureChange change;
     width->has_vias = (bool)(cp_measure_layer_change(m, join, &change) && change.found);
     cp_measure_find_ways(m, join);

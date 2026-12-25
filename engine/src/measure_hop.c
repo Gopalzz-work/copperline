@@ -76,21 +76,27 @@ static void add_touch(CpMeasure *m, const CpMeasureNode *via, const CpMeasureNod
     hop->layers |= layers;
 }
 
+static void clear_side(CpMeasureHopSide *side, CpBoardPoint at)
+{
+    if (side->count == 0U) {
+        side->away[0] = at; /* Only the point of the via itself. */
+        side->count = 1U;
+    }
+    for (uint32_t i = 0U; i < (uint32_t)CP_MEASURE_NEAR; ++i) {
+        for (uint32_t line = 0U; line < (uint32_t)CP_MEASURE_HOP_LINES; ++line) {
+            side->spots[i][line] = no_spot;
+            side->tied[i][line] = false;
+        }
+    }
+}
+
 /* Start a layer change without a reference. */
 static void clear_spots(CpMeasureHop *hop)
 {
     for (uint32_t i = 0U; i < (uint32_t)CP_GEOM_MAX_LAYERS; ++i) {
-        CpMeasureHopSide *side = &hop->sides[i];
-        if (side->count == 0U) {
-            side->away[0] = hop->at; /* Only the point of the via itself. */
-            side->count = 1U;
-        }
+        clear_side(&hop->sides[i], hop->at);
         for (uint32_t k = 0U; k < (uint32_t)CP_MEASURE_NEAR; ++k) {
             hop->spots[i][k] = no_spot;
-            for (uint32_t line = 0U; line < (uint32_t)CP_MEASURE_HOP_LINES; ++line) {
-                side->spots[k][line] = no_spot;
-                side->tied[k][line] = false;
-            }
         }
     }
 }
@@ -105,9 +111,8 @@ static uint32_t count_bits(uint32_t bits)
 }
 
 /* A node of the net can be a via that changes the layer. */
-static bool read_hop(CpMeasure *m, uint32_t node, uint32_t trace)
+static bool read_hop(CpMeasure *m, const CpMeasureNode *via, uint32_t trace)
 {
-    const CpMeasureNode *via = &m->join.nodes[node];
     /* The place after the last one is for a via that is perhaps no layer change. */
     CpMeasureHop *hop = &m->hops.list[m->hops.count];
     CpGeomLink link;
@@ -121,7 +126,7 @@ static bool read_hop(CpMeasure *m, uint32_t node, uint32_t trace)
     hop->box = via->box;
     hop->at = link.at;
     for (uint32_t i = 0U; i < m->join.count; ++i) {
-        if (i != node) {
+        if (&m->join.nodes[i] != via) {
             add_touch(m, via, &m->join.nodes[i], hop);
         }
     }
@@ -272,7 +277,7 @@ static bool read_trace(CpMeasure *m, const CpMeasureTraces *traces, uint32_t num
         return false;
     }
     for (uint32_t i = 0U; i < m->join.count; ++i) {
-        if (!read_hop(m, i, number)) {
+        if (!read_hop(m, &m->join.nodes[i], number)) {
             return false;
         }
     }

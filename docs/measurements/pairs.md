@@ -2,7 +2,7 @@
 
 A pair has two lines. With two nets, each net is a line. With parts in series, the nets with rank 1 are one line and the nets with rank 2 the other one. With one net, or without the ranks, a check is incomplete without a value.
 
-"Beside each other" means: two traces on the same layer with an angle of at most 1 degree, where a line at a right angle from the one meets the other one, and no other trace of the pair is between them. A third trace is between them where its middle line is outside of the copper of both. Two arcs count if the middles of their circles are nearer to each other than the width of a trace. An arc of less than 1 degree counts as a straight trace. Parts that follow each other at the same distance are one parallel part, also around a curve of short tracks. A parallel part that is shorter than the distance of its middle lines does not count, because this is only the effect of a bend. A parallel part from two pads or from two vias up to its first bend does not count if the same two nets have another part. So with parts in series, each section between two such parts has its own gap. Two nets are a section if one of them has its longest parallel part beside the other one.
+"Beside each other" means: two traces on the same layer with an angle of at most 1 degree, where a line at a right angle from the one meets the other one, and no other trace of the pair is between them. A third trace is between them where its middle line is outside of the copper of both. Two arcs count if the middles of their circles are nearer to each other than the width of a trace. For the gap, an arc of less than 1 degree counts as a straight trace. If a line has two tracks beside each other or on each other, each of them has its gap to the other line. A track does not hide another one if its middle line is on the copper of that track. Parts that follow each other at the same distance are one parallel part, also around a curve of short tracks. A parallel part that is shorter than the distance of its middle lines does not count, because this is only the effect of a bend. A parallel part from two pads or from two vias up to its first bend does not count if the same two nets have another part. So with parts in series, each section between two such parts has its own gap. Two nets are a section if one of them has its longest parallel part beside the other one.
 
 | Rule | How it measures | Error | Incomplete |
 |---|---|---|---|
@@ -19,9 +19,10 @@ A pair has two lines. With two nets, each net is a line. With parts in series, t
 
 **Known limits**
 
+- Spacing: copper of which the shape is not known, such as a zone without a fill, makes the check incomplete. It has no effect if it is farther away than the nearest known copper.
 - Width: a pair with a gap of less than 0.2 mm gets no fix, because the check of free space does not know the smaller clearance in a pair.
 - Zones and shapes of the two lines have no middle line, so the width, the gap and the length without the other line do not include them, and the answer is then incomplete. A teardrop does not count as a zone.
-- Length without the other line: if the arc of the net `_N` starts some nanometres before the arc of the net `_P`, KiCad counts no part of the two arcs, and so does Copperline. Without the names `_P` and `_N`, or `+` and `-`, KiCad has no pair, and the shorter one of the two possible lengths counts.
+- Length without the other line: if the arc of the net `_N` starts some nanometres before the arc of the net `_P`, KiCad counts no part of the two arcs, and so does Copperline. The two names must be the same except for `P` and `N`, or `+` and `-`, and only digits and `_` can follow, for example `CK_P_1` and `CK_N_1`. For other names, KiCad has no pair, and the shorter one of the two possible lengths counts.
 - Length without the other line: it counts tracks, and not the height of the vias. A trace that is near the pad is not shortened as in the routed length.
 - Spacing: without a ground net in the obligation, supply nets count as signals.
 - Spacing: the value for a limit that is a number of times the distance to the plane needs a stackup in the board file and a plane on another layer. For a pair on two layers it is the larger distance.
@@ -34,10 +35,11 @@ The definition above, or a limit of KiCad, permits these differences to `diff_pa
 
 | Rule | Name | Difference | Stricter |
 | --- | --- | --- | --- |
-| Gap | | KiCad accepts a gap that is up to 0.5 µm smaller or larger than the limit. | Copperline |
+| Gap | | KiCad accepts a gap that is up to 0.5 µm smaller or larger than the limit, and sometimes a little more between two arcs of less than 1 degree. | Copperline |
 | Both | `from-pads` | Copperline does not count the straight parts from two pads or two vias if the same two nets have another part. KiCad does. | Gap: KiCad. Length: Copperline |
 | Both | `corner` | KiCad does not count a part if another track of the pair is on the shortest line to the other part. Copperline measures at a right angle. | Gap: Copperline. Length: KiCad |
 | Gap | `not-parallel` | KiCad has no gap where the middle lines of two straight tracks meet within 2.1 m of the origin of the board. Copperline measures the gap for an angle of up to 1 degree. For two tracks that KiCad takes as parallel, it reads only the smallest gap. | Copperline |
 | Both | | Copperline does not count parts at a bend that are shorter than their distance. KiCad does. | Gap: KiCad. Length: Copperline |
 | Both | | Copperline also counts two traces with copper of another net between them. KiCad does not. | Gap: Copperline. Length: KiCad |
+| Length | | If a line has tracks on both sides of the other one, or an arc two times, KiCad counts the length beside each other two times. This can hide a part that is alone. Example: 10 of 30 mm have the other line on both sides. Copperline gives 20 mm, KiCad 10 mm. | Copperline |
 | Length | | With parts in series, KiCad has a value for each two nets. Copperline has one for the two lines. | Copperline |

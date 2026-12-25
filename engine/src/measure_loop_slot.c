@@ -477,28 +477,33 @@ static double line_more(const Line *line, const Section *section, double at, dou
     return least;
 }
 
-/* The mean of the lines across the width of the piece. next gets the values for the ends of the
- * openings. */
-static double section_more(const Line *line, const Section *section, CpMeasureLoopMirror *next)
+/* What the openings of one cross-section add for each mm. turn and half are for their ends: see
+ * CpMeasureLoopMirror. */
+typedef struct {
+    double more;
+    double turn;
+    double half;
+} Added;
+
+/* The mean of the lines across the width of the piece. */
+static Added section_more(const Line *line, const Section *section)
 {
-    double more = 0.0;
-    next->turn = 0.0;
-    next->half = 0.0;
+    Added added = {0.0, 0.0, 0.0};
     for (int i = 0; section->count > 0U && i < (int)ACROSS; ++i) {
         const double at = (((double)i + 0.5) / (double)ACROSS - 0.5) * line->piece->width;
         double sum = 0.0;
-        more += line_more(line, section, at, &sum) / (double)ACROSS;
-        next->turn += sum / (double)ACROSS;
+        added.more += line_more(line, section, at, &sum) / (double)ACROSS;
+        added.turn += sum / (double)ACROSS;
     }
     for (uint32_t i = 0U; i < section->count; ++i) {
-        next->half = fmax(next->half, (section->ranges[i].high - section->ranges[i].low) / 2.0);
+        added.half = fmax(added.half, (section->ranges[i].high - section->ranges[i].low) / 2.0);
     }
-    return more;
+    return added;
 }
 
 /* The current in the plane also goes around both ends of an opening, and this is similar to a
  * longer opening. */
-static double ends_more(const CpMeasureLoopMirror *last, const CpMeasureLoopMirror *next)
+static double ends_more(const CpMeasureLoopMirror *last, const Added *next)
 {
     const double change = last->half >= 0.0 ? fabs(next->turn - last->turn) : 0.0;
     return SLOT_TURN * change * fmin(SLOT_END, fmax(next->half, last->half));
@@ -523,14 +528,14 @@ bool cp_measure_loop_more(CpMeasure *m, CpMeasureLoopMirror *mirror, const CpLoo
         const double regular = step * ((double)(i - used) + 0.5);
         const bool narrow = (bool)(used < openings.narrow && (i - used >= count
                                                              || openings.at[used] < regular));
-        CpMeasureLoopMirror next = *mirror;
         Section section;
         if (!read_section(m, &line, &openings, narrow ? openings.at[used] : regular, &section)) {
             return false;
         }
-        sum += section_more(&line, &section, &next) * (narrow ? openings.step[used] : step)
-            + ends_more(mirror, &next);
-        *mirror = next;
+        const Added next = section_more(&line, &section);
+        sum += next.more * (narrow ? openings.step[used] : step) + ends_more(mirror, &next);
+        mirror->turn = next.turn;
+        mirror->half = next.half;
         used += narrow ? 1U : 0U;
     }
     *more = SLOT_MORE * sum;

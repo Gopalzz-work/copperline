@@ -19,7 +19,7 @@ The three checks give no value if a part that is no subject connects the two sid
 
 **Known limits**
 
-- KiCad has its own check for the creepage. It compares each layer alone, and never goes over the edge. Without a hidden setting ("EnableCreepageSlot") KiCad 10 does not use the groove width: it goes around each slot. The engine gives the same value as KiCad for boards with a groove width of 0, with copper on one face only and without tracks that are arcs. At an arc, KiCad can give a value that is much too small: in one test it gave 21.4 mm, and the correct value was 31.2 mm.
+- KiCad has its own check for the creepage. It compares each layer alone, and never goes over the edge. Without a hidden setting ("EnableCreepageSlot") KiCad 10 does not use the groove width: it goes around each slot. The engine gives the same value as KiCad for boards with a groove width of 0, with copper on one face only, without tracks that are arcs, and with holes that are 2 mm or more apart. Around two holes that overlap or are nearer, KiCad can give a value that is too small: 9.91 mm and 11.74 mm in two tests. The engine gave 10.33 mm and 12.55 mm, and a separate calculation the same. At an arc, KiCad can give a value that is much too small: in one test it gave 21.4 mm, and the correct value was 31.2 mm.
 - Only the two outer faces have a creepage distance. Copper on inner layers has a clearance, and the insulation between the layers is not a part of these checks.
 - The solder mask does not make the creepage distance longer or shorter.
 - Copper without a side does not make the creepage distance shorter. Use the rule "copper without a side" together with the creepage.
