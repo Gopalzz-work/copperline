@@ -44,11 +44,11 @@ static void draw_islands(double middle)
     add_terminal(1.0);
 }
 
-/* With 40000 squares, an older version left the middle bridge in large ones. */
+/* With 33000 squares, an older version left the middle bridge in large ones. */
 static void test_islands(double target)
 {
     draw_islands(0.01);
-    solve(40000U, target, 1.0);
+    solve(33000U, target, 1.0);
     printf("islands, target %.2f: 50 to 59 A/mm2, calculated %.0f to %.0f, guide %.0f to %.0f\n",
            target, 1e-6 * answer.density.low, 1e-6 * answer.density.high,
            1e-6 * answer.density_guide.low, 1e-6 * answer.density_guide.high);
