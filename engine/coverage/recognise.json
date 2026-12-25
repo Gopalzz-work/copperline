@@ -4,18 +4,18 @@
   "measured_utc": "2026-12-25",
   "files": {
     "engine/src/recognise.c": {"line_percent": 99.0, "branch_percent": 84.0, "measured_line_percent": 100.00, "measured_branch_percent": 85.71},
-    "engine/src/recognise_circuit.c": {"line_percent": 94.0, "branch_percent": 82.0, "measured_line_percent": 95.89, "measured_branch_percent": 83.49},
+    "engine/src/recognise_circuit.c": {"line_percent": 94.0, "branch_percent": 82.0, "measured_line_percent": 95.96, "measured_branch_percent": 84.46},
     "engine/src/recognise_diode.c": {"line_percent": 96.0, "branch_percent": 92.0, "measured_line_percent": 97.45, "measured_branch_percent": 93.18},
-    "engine/src/recognise_guard.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 98.37, "measured_branch_percent": 93.06},
+    "engine/src/recognise_guard.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 98.37, "measured_branch_percent": 92.96},
     "engine/src/recognise_identity.c": {"line_percent": 93.0, "branch_percent": 78.0, "measured_line_percent": 94.73, "measured_branch_percent": 79.85},
     "engine/src/recognise_name.c": {"line_percent": 97.0, "branch_percent": 90.0, "measured_line_percent": 98.31, "measured_branch_percent": 91.96},
     "engine/src/recognise_order.c": {"line_percent": 99.0, "branch_percent": 99.0, "measured_line_percent": 100.00, "measured_branch_percent": 100.00},
-    "engine/src/recognise_pair.c": {"line_percent": 91.0, "branch_percent": 81.0, "measured_line_percent": 92.00, "measured_branch_percent": 82.98},
-    "engine/src/recognise_part.c": {"line_percent": 95.0, "branch_percent": 88.0, "measured_line_percent": 96.11, "measured_branch_percent": 89.84},
-    "engine/src/recognise_pin.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 99.04, "measured_branch_percent": 93.78},
-    "engine/src/recognise_power.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.16, "measured_branch_percent": 94.54},
+    "engine/src/recognise_pair.c": {"line_percent": 91.0, "branch_percent": 81.0, "measured_line_percent": 92.56, "measured_branch_percent": 83.10},
+    "engine/src/recognise_part.c": {"line_percent": 95.0, "branch_percent": 88.0, "measured_line_percent": 96.10, "measured_branch_percent": 89.69},
+    "engine/src/recognise_pin.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 99.28, "measured_branch_percent": 93.14},
+    "engine/src/recognise_power.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.31, "measured_branch_percent": 94.49},
     "engine/src/recognise_proof.c": {"line_percent": 95.0, "branch_percent": 82.0, "measured_line_percent": 96.00, "measured_branch_percent": 83.33},
     "engine/src/recognise_report.c": {"line_percent": 89.0, "branch_percent": 63.0, "measured_line_percent": 90.78, "measured_branch_percent": 64.70},
-    "engine/src/recognise_signal.c": {"line_percent": 96.0, "branch_percent": 89.0, "measured_line_percent": 97.86, "measured_branch_percent": 90.33}
+    "engine/src/recognise_signal.c": {"line_percent": 96.0, "branch_percent": 89.0, "measured_line_percent": 97.92, "measured_branch_percent": 90.68}
   }
 }
