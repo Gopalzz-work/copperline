@@ -8,7 +8,7 @@ if(NOT _cp_multi_config AND NOT CMAKE_BUILD_TYPE
   set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
 endif()
 
-project(copperline VERSION 0.1.0 LANGUAGES C)
+project(copperline VERSION 1.0.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -1285,6 +1285,7 @@ if(BUILD_TESTING)
     add_test(NAME ${name}
       COMMAND ${CMAKE_COMMAND}
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DVERSION=${PROJECT_VERSION}"
         "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
         "-DNGSPICE_STUB_EXE=$<TARGET_FILE:copperline-ngspice-stub>"
         "-DDIVIDER_STUB_EXE=$<TARGET_FILE:copperline-divider-stub>"

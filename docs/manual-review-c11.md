@@ -58,7 +58,7 @@ The historical counts, assertion inventory and analyzer exceptions below describ
 
 These `NOLINT` annotations are in OS adapters or owned policy scopes and are recorded for reviewer acceptance in the ticket #3 scope. The ticket #6 annotations are listed under Current inventory and ticket #6 evidence:
 
-- `platform/posix.c`: `getenv`, `readdir`, `environ` and test fault counters. `getenv`/`readdir` are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. The engine creates no threads.
+- `platform/posix.c`: `getenv`, `setenv`, `unsetenv`, `readdir` (`concurrency-mt-unsafe`), `environ` and test fault counters. These functions are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. `setenv` and `unsetenv` change the variables of this process before it starts another program. The engine creates no threads. Risk: with a second thread, one thread could read a value while another one changes it. See [all annotations](#all-analyzer-annotations-of-version-100).
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
 - `sexpr.c`: `bugprone-easily-swappable-parameters` on `move_tail`, which has two offsets and a count. Shorter, equal and longer edits in `installed_roundtrip_line_endings` cover their order.
 - `roundtrip.c`: `cppcoreguidelines-avoid-non-const-global-variables` on `rt_planned_sheet`, the copy (at most 16 MiB) of the edit sheet at planning time. It is static because it is too large for the stack. One run of the command uses it, and the engine has one thread. `installed_roundtrip_integrity` covers each comparison with it.
@@ -554,7 +554,7 @@ This section records the additions of ticket #162. It does not claim approval.
 
 - **New sources:** `net_members.c` (all objects of a net for a finding), `net_sheet.c` (the objects of one sheet file by their places), `net_graph.c` (the nets of all sheets), `net_state.c` (the hash of the connections of a net), `net_bus.c` (the members of a bus by name), `label_pairs.c` (labels without UUIDs that KiCad takes at random), `rule_inputs.c` (the table of the inputs of each rule), `object_inputs.c` (the texts of an object), `symbol_inputs.c` (a symbol definition without the order of its parts), `project_inputs.c` (text variables, net classes and libraries), `finding_state.c` (the hash of the inputs of each finding) and `symbol_pins.c` (the pins of a symbol definition with each text of a number), with their headers.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. Each loop over a file has the token limit of the reader. The places and the names are sorted with `index_sort.c` and found with a binary search, and the nets of all sheets are joined with a union-find list. So the time grows with n log n. The wires that go through a place are found with a binary search in sorted rows. Only many long wires on top of each other need more time. A net with 10,000 objects is a unit test. A group has at most 8 objects in the list, and one sum of hashes for all.
-- **Bounds:** a net of all sheets can use 524,288 nets of single sheets and 524,288 names of ports and global nets. A finding can have more than one net, and all findings have at most 262,144 nets. With more, each finding of a net needs a review. A finding has at most two objects with texts. A project has at most 4,096 text variables and 1,024 rows in its library tables, and a group in a symbol definition has at most 32 levels. Over a limit, the finding has the reason `limit`. The work areas are members of `CpCheck`.
+- **Bounds:** a net of all sheets can use 524,288 nets of single sheets and 524,288 names of ports and global nets. A finding can have more than one net, and all findings have at most 262,144 nets. With more, each finding of a net needs a review. A finding has at most two objects with texts. A project has at most 4,096 text variables and 1,024 rows in its library tables, and a group in a symbol definition has at most 32 levels. Over a limit, the finding has the reason `limit`. Only the limit of the library tables is different: with more than 1,024 rows, a finding that depends on a library has the reason [`other_library`](schematic-check.md#inputs-that-are-not-sure). The work areas are members of `CpCheck`.
 - **Stack and static storage:** the largest frame of the new sources is 2,592 bytes, in `cp_symbol_inputs_read` (GCC 13.3.0, `-O3 -fstack-usage`). The installed program needs 1,120 MiB (before: 1,040 MiB), and the limit of `installed_image_size` stays 1,280 MiB.
 - **Hash:** parts without an order are a sum of hashes. `cp_hash_add` mixes each hash first, because two small changes of a plain FNV-1a hash can cancel each other, for example `V` to `W` in one text and `W` to `V` in another one. The sums find accidental changes only. An equal sum of two different nets is possible, but not by accident in practice. The hash is not a protection against a person who wants to hide a change.
 - **OS calls:** the new sources contain no OS call.
@@ -571,6 +571,35 @@ This section records the additions of ticket #162. It does not claim approval.
 - **POSIX:** `unlinkat` and `renameat` do not depend on open files, so `posix.c` has only an empty `cp_platform_operation_begin`. An open file in a directory on NFS keeps a name there, and the cleanup then fails with the name of the directory. This was not tested.
 - **Accepted risks:** a file that stays open for more than two seconds keeps the private directory, and the error names it. A private file that another program moves out during the cleanup stays at its new place without a report: a removed file that another program had open looks the same, and a virus scanner can move a file to its quarantine. A FAT drive can give a new file the identity of the first one.
 - Human review is pending.
+
+## All analyzer annotations of version 1.0.0
+
+This section completes the entries above. It does not claim approval. A script compared each `NOLINT` in `engine/src` and `engine/include` at 1be43991 with this document. An entry counted if it named the rule and the file, or the rule and the new sources of its ticket. The tests, the fuzz harness and the benchmark are not in the numbers.
+
+| Rule | Marks | Files | Reason | Risk |
+| --- | ---: | ---: | --- | --- |
+| `bugprone-easily-swappable-parameters` | 1,036 | 269 | A function has parameters of one type next to each other, for example two indexes. The order is that of the related functions. | A caller can exchange two values, and the compiler does not report it. Only the tests find it. |
+| `cppcoreguidelines-avoid-non-const-global-variables` | 158 | 78 | Large objects are static, because the stack is limited and there is no dynamic allocation. The other ones are the `environ` of the system, records of signals, and hooks and counters of test builds. | The objects are not safe for more than one thread, and a function can find data of an earlier call. One process runs one command, and the MCP server runs one operation at a time. |
+| `concurrency-mt-unsafe` | 7 | 2 | `getenv`, `setenv`, `unsetenv` and three calls of `readdir` in `platform/posix.c`, and `gmtime` in `decision_record.c` for the date of a decision. ISO C11 without its optional Annex K has no other function for `gmtime`. | With a second thread, the result can be wrong. The engine has one thread, and it uses the result of `gmtime` at once. |
+| `readability-avoid-nested-conditional-operator` | 1 | 1 | `order_net_pin` in `expectation.c` gives -1, 0 or 1 in one line. | Style only: the line is more difficult to read. |
+| `readability-non-const-parameter` | 1 | 1 | `cp_expect_write` in `expectation.c` writes the digest to its parameter `e` through another function. A tool that does not see this can ask for `const`, and that would be wrong. | Style only. |
+
+The policy in `.clang-tidy` does not select the last two rules. So these two marks have no effect now, and a later change can remove them.
+
+The comparison found these marks without an entry. The table above is their entry:
+
+- **`bugprone-easily-swappable-parameters`:** 181 marks in 52 files: `check_rules.c` (5), `circuit.h`, `circuit_inspect.c` (2), `decision_log.c` (2), `decision_record.c` (3), `finding_state.c` (9), `inspect.c`, `json_write.h`, `kicad_adapter.c` (3), `label_pairs.c` (2), `net_bus.c` (3), `net_graph.c` (3), `net_members.c` (13), `net_names.c` (7), `net_sheet.c` (5), `net_state.c` (5), `object_inputs.c` (2), `project_inputs.c` (4), `requirements_operation.c`, `review_affected.c` (3), `review_decide.c` (3), `review_find.c` (7), `review_input.c` (7), `review_items.c`, `review_report.c`, `review_rows.c`, `review_show.c`, `simulate.c` (3), `simulate_run.c` (18), `spice_bench.c` (6), `spice_bench_check.c` (2), `spice_bind.c` (15), `spice_deck.c`, `spice_deck.h`, `spice_element.c`, `spice_expression.c`, `spice_measure.c`, `spice_model.c` (4), `spice_model.h`, `spice_names.c` (2), `spice_notes.c` (5), `spice_raw.c`, `spice_scope.c` (3), `spice_syntax.c` (4), `symbol_pins.c`, `vary_check.c` (2), `vary_math.c` (2), `vary_notes.c` (2), `vary_run.c`, `vary_samples.c` (2), `vary_stats.c` (3), `vary_study.c` (3).
+- **`cppcoreguidelines-avoid-non-const-global-variables`:** 27 marks in 11 files: `decision_log.c` (4), `decision_record.c`, `platform/stop_posix.c` (2), `platform/stop_win32.c` (2), `review_affected.c` (3), `review_cli.c` (4), `review_find.c` (6), `review_input.c`, `review_sign.c` (2), `simulate_cli.c`, `vary_cli.c`.
+- **`concurrency-mt-unsafe`:** `gmtime` in `decision_record.c`, and `setenv` and `unsetenv` in `platform/posix.c`.
+- **Both `readability` rules:** the two marks in `expectation.c`.
+
+A number in parentheses is the number of marks in the file. This command gives the numbers of the table:
+
+```sh
+git grep -h -o -E 'NOLINT(NEXTLINE)?\([^)]*\)' -- engine/src engine/include | sed 's/.*(//' | sort | uniq -c
+```
+
+[The list for the maintainer](release-exceptions-1.0.0.md) explains the exceptions without the terms of C. Nobody has accepted them yet. Human review is pending.
 
 ## Human review record
 
