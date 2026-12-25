@@ -681,9 +681,10 @@ static bool is_crossing(const Frame *frame, const Line lines[2])
     return (bool)(fmin(x, y) >= 0.0 && fmax(x, y) <= side);
 }
 
-/* True if not more than two straight lines come near these small squares. Two lines cross only one
- * time. They can have a sharp corner or a slit between them, but no narrow copper goes over it:
- * that has an edge on each side. */
+/* True if not more than two straight lines come near these small squares. Then they probably have
+ * only a sharp corner or an open slit between them, and small squares there would not help. This is
+ * not a proof: two round edges can cross two times, and the neck between them stays in large
+ * squares. */
 static bool is_corner(const CpSheetWork *work, const CpSheetProblem *problem, const Frame *frame, // NOLINT(bugprone-easily-swappable-parameters)
                       const Bits *bits, bool crossing)
 {

@@ -8,7 +8,8 @@
 #include "calc_copper_sheet.h"
 
 /* Direct current in the copper of one net: the voltage drop, the power, and the
- * place with the highest current density. Values are in the units of calc.h. */
+ * place where the current density is probably the highest. Values are in the units of
+ * calc.h. */
 
 /* An input with its tolerance. Without given, the results that need it are NOT
  * CHECKED, and they name the input. */
@@ -82,15 +83,13 @@ typedef struct {
 typedef struct {
     CpCalcResult drop[CP_SHEET_MAX_TERMINALS]; /* From the reference, in V. */
     CpCalcResult power;
-    CpCalcResult density; /* The highest one in the layers. */
-    CpCopperRange density_guide; /* If density is NOT_CONVERGED: the values of the two
-                                    solutions. They can only guide. The real density can be
-                                    higher or lower. */
-    CpBoardPoint density_at;
-    uint32_t density_layer;
+    /* These two are always NOT CHECKED, because no proof gives their range. */
+    CpCalcResult density;      /* The highest one in the layers. */
     CpCalcResult hole_density; /* The highest one in the plating of a hole. */
-    CpCalcResult hole_current; /* The current in the same hole. */
-    uint32_t hole;             /* The contact, or CP_SHEET_NO_TERMINAL. */
+    /* Where to look first, with a value in A/m2. */
+    CpSheetGuide density_guide;
+    CpSheetGuide hole_guide;
+    uint32_t hole;          /* The contact of hole_guide, or CP_SHEET_NO_TERMINAL. */
     uint32_t open_terminal; /* It has no copper path to the reference, or
                                CP_SHEET_NO_TERMINAL. */
     CpSheetResult sheet;

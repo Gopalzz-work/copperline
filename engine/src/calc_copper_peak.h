@@ -19,7 +19,7 @@ void cp_peak_start(CpSheetWork *work);
 void cp_peak_add(CpSheetWork *work, uint32_t leaf, CpSheetKind kind, double density,
                  double area);
 /* Find the highest density of the layer, and the places to look at again. */
-void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak);
+void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetGuide *peak);
 /* Divide the squares near these places in all layers. Their size becomes at most
  * a 1/8 of the window, or at most a quarter of the distance from the window. */
 void cp_peak_divide(CpSheetWork *work, const CpSheetProblem *problem, uint32_t max_cells);

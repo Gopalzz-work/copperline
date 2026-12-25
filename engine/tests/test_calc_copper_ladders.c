@@ -12,7 +12,7 @@ static void solve(uint32_t max_cells, double target, double window)
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = (int32_t)lround(1e6 * window);
     net.max_cells = max_cells;
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
 }
 
 /* Square islands with straight tracks between them: rows of a ladder. */
@@ -131,51 +131,18 @@ static Ladder draw_ladder(uint32_t seed)
     return ladder;
 }
 
-/* Compare a solution with the resistors. They have an error of some percent, because the current
- * turns in the islands. True if the density is known. */
-static bool check_ladder(uint32_t seed, uint32_t max_cells, double target) // NOLINT(bugprone-easily-swappable-parameters)
+/* Compare the guide with the resistors. They have an error of some percent, because the current
+ * turns in the islands. */
+int main(void)
 {
-    const Ladder ladder = draw_ladder(seed);
-    const double density = solve_ladder(&ladder) / 35e-9;
-    solve(max_cells, target, 0.5);
-    const bool known = (bool)(answer.density.state == CP_CALC_CALCULATED);
-    const bool right = known ? (bool)(answer.density.high >= 0.95 * density
-                                      && answer.density.low <= 1.1 * density)
-                             : refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED);
-    printf("%s ladder %u, %u squares: resistors %.1f A/mm2, calculated %.1f to %.1f, guide %.1f "
-           "to %.1f\n", right ? "right" : "WRONG", (unsigned)seed, (unsigned)max_cells,
-           1e-6 * density, 1e-6 * answer.density.low, 1e-6 * answer.density.high,
-           1e-6 * answer.density_guide.low, 1e-6 * answer.density_guide.high);
-    check(right, "ladder: density");
-    return known;
-}
-
-static void test_ladders(void)
-{
-    static const uint32_t known[] = {161U, 1067U};
-    for (size_t i = 0U; i < sizeof known / sizeof known[0]; ++i) {
-        check(check_ladder(known[i], 20000U, 0.3), "ladder: enough squares");
-    }
-    check(!check_ladder(1U, 5000U, 0.3), "ladder: not enough squares");
-}
-
-/* The arguments "first count" compare these ladders. It needs some seconds for each one. */
-static void search(uint32_t first, uint32_t count) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    static const uint32_t cells[] = {20000U, 35000U, 60000U, 0U};
-    for (uint32_t seed = first; seed - first < count; ++seed) {
-        for (size_t i = 0U; i < sizeof cells / sizeof cells[0]; ++i) {
-            (void)check_ladder(seed, cells[i], 0.3);
-        }
-    }
-}
-
-int main(int argc, char **argv)
-{
-    if (argc == 3) {
-        search(read_number(argv[1]), read_number(argv[2]));
-    } else {
-        test_ladders();
+    static const uint32_t seeds[] = {1U, 161U, 1067U};
+    for (size_t i = 0U; i < sizeof seeds / sizeof seeds[0]; ++i) {
+        const Ladder ladder = draw_ladder(seeds[i]);
+        const double density = solve_ladder(&ladder) / 35e-9;
+        solve(20000U, 0.3, 0.5);
+        printf("ladder %u: resistors %.1f A/mm2, guide %.1f\n", (unsigned)seeds[i],
+               1e-6 * density, 1e-6 * answer.density_guide.value);
+        check(can_guide(&answer.density_guide, density), "ladder: density");
     }
     if (failures > 0) {
         printf("%d calc_copper_ladders checks failed\n", failures);

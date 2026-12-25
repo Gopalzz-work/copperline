@@ -22,7 +22,8 @@ typedef enum {
  * this area at one place and leaves it at another one, or it ends at a contact. If each piece
  * of copper meets the edge of the area at one place only, no narrow copper goes through it.
  * The copper is also narrow if the drawing is too fine, or if the real edges can close or open
- * a gap in the tolerance. */
+ * a gap in the tolerance. A place between two edges only does not count, so the function can miss
+ * a neck between two round edges. It chooses squares and proves nothing. */
 CpLocalFit cp_local_fit(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell,
                         uint32_t layer);
 

@@ -106,15 +106,19 @@ typedef enum {
 typedef struct {
     double low;
     double high;
-    double worst; /* Of a density: the highest value of CP_SHEET_WORST. */
     CpBoardPoint at;
     uint32_t layer;
     bool found;
-    bool settled; /* Of a density: the squares are small enough at each place that
-                     can have it. */
-    bool unresolved; /* Of a density: there can be copper that is narrower than its
-                        squares. */
 } CpSheetPeak;
+
+/* A value that only shows where to look first. No proof gives its error, and it can be much too
+ * low. So never compare it with a requirement. */
+typedef struct {
+    double value;
+    CpBoardPoint at;
+    uint32_t layer;
+    bool found;
+} CpSheetGuide;
 
 typedef struct {
     CpSheetStatus status;
@@ -122,11 +126,11 @@ typedef struct {
     double power[CP_SHEET_KINDS]; /* The lower and the upper limit. */
     double low[CP_SHEET_MAX_TERMINALS]; /* Potential of each terminal. */
     double high[CP_SHEET_MAX_TERMINALS];
-    /* The highest flow for each metre of width in a layer. An estimate. */
-    CpSheetPeak density[CP_COPPER_MAX_LAYERS];
+    /* The highest flow for each metre of width in a layer. */
+    CpSheetGuide density[CP_COPPER_MAX_LAYERS];
     CpSheetPeak potential; /* The highest one. An estimate. */
-    CpSheetPeak barrel;    /* The flow in the hole that has the most for each
-                              part of its plating. An estimate. */
+    CpSheetGuide barrel;   /* The flow in the hole that has the most for each
+                              part of its plating. */
     uint32_t barrel_contact;
     int32_t window_nm; /* The side of the squares that was used. */
     uint32_t loss_count;

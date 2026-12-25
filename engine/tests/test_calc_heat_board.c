@@ -30,12 +30,18 @@ static CpCopperNet draw_heater(double current)
     return net;
 }
 
+static void solve_joule(const CpCopperNet *net, const CpHeatBoard *board)
+{
+    cp_heat_joule(&work, net, board, &joule);
+    check(has_no_density(&joule.copper), "joule: each density is NOT CHECKED");
+}
+
 /* No result can stay when the other half has none: the resistance of the copper
  * needs its temperature. */
 static bool joule_refused(CpCalcReason reason)
 {
     return (bool)(refused(&joule.copper.power, reason) && refused(&joule.copper.drop[1], reason)
-                  && refused(&joule.copper.density, reason) && refused(&joule.heat.peak, reason));
+                  && !joule.copper.density_guide.found && refused(&joule.heat.peak, reason));
 }
 
 static void test_joule(void)
@@ -43,7 +49,7 @@ static void test_joule(void)
     CpCopperNet net = draw_heater(10.0);
     CpHeatBoard board = make_board(0U);
     board.contact_count = 0U;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     /* rise * 2 * 10 * 6e-4 = 100 * r20 * (1 + 0.00393 * (5 + rise)) */
     const double r20 = CP_COPPER_RESISTIVITY * 59.0e-3 / (10e-3 * 35e-6);
     const double cooling = 2.0 * 10.0 * 6e-4;
@@ -66,19 +72,19 @@ static void test_joule_inputs(void)
     CpHeatBoard board = make_board(0U);
     board.contact_count = 0U;
     board.top.given = false;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
                  && strcmp(joule.copper.power.subject, joule.heat.peak.subject) == 0),
           "joule: a missing input of the board");
     board.top = exactly(10.0);
     board.ambient.given = false;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
                  && strcmp(joule.copper.power.subject, "ambient temperature") == 0
                  && strcmp(joule.heat.peak.subject, "ambient temperature") == 0),
           "joule: the ambient temperature is missing");
     board.ambient = exactly(500.0);
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check((bool)(joule_refused(CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
                  && joule.copper.power.given == 500.0
                  && strcmp(joule.copper.power.limit.input, "ambient temperature") == 0),
@@ -87,34 +93,34 @@ static void test_joule_inputs(void)
     /* The heat of another net has no place in this calculation. */
     board.losses = patches;
     board.loss_count = 1U;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check((bool)(joule_refused(CP_CALC_REASON_INVALID_INPUT)
                  && strcmp(joule.heat.peak.subject, "losses of the board") == 0),
           "joule: the board has losses");
     board.loss_count = 0U;
     /* The losses of a net with one layer have no place in a board with two. */
     net.sheet_count = 1U;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check((bool)(joule_refused(CP_CALC_REASON_INVALID_INPUT)
                  && strcmp(joule.heat.peak.subject, "layers of the net") == 0),
           "joule: the layers of the net and of the board");
     net.sheet_count = 2U;
     net.loss_capacity = 5U;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: few places for the losses");
     /* Here the copper has no constant temperature. */
     net = draw_heater(45.0);
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check(joule_refused(CP_CALC_REASON_OUTSIDE_MODEL_RANGE), "joule: no constant temperature");
     net.edge.given = false;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
                  && strcmp(joule.copper.power.subject, joule.heat.peak.subject) == 0),
           "joule: a missing input of the net");
     net.losses = NULL;
-    cp_heat_joule(&work, &net, &board, &joule);
+    solve_joule(&net, &board);
     check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: no room");
-    cp_heat_joule(&work, NULL, &board, &joule);
+    solve_joule(NULL, &board);
     check(joule_refused(CP_CALC_REASON_NOTHING_EXAMINED), "joule: no net");
     cp_heat_joule(&work, &net, &board, NULL);
 }

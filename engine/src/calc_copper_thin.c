@@ -145,9 +145,8 @@ static bool is_at_top(const CpSheetWork *work, uint32_t cell, uint32_t layer) //
 }
 
 /* If the first network closes a slit at one place only, all the current over the slit goes through
- * this place. The upper value is then right, but much too high. The second network has a much
- * higher voltage around this square than the first one. So make the square smaller, but do not
- * refuse the density for it. */
+ * this place. The guide is then much too high. The second network has a much higher voltage around
+ * this square than the first one. */
 static bool is_closed(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell, // NOLINT(bugprone-easily-swappable-parameters)
                       uint32_t layer, double strongest) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -163,19 +162,16 @@ static bool is_closed(const CpSheetWork *work, const CpSheetProblem *problem, ui
 }
 
 void cp_thin_find(CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer,
-                  CpSheetPeak *peak)
+                  const CpSheetGuide *peak)
 {
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
         const Role role = cp_tree_leaf(&work->tree, i) ? role_of(work, i, layer) : NO_COPPER;
-        if (role == PLAIN && peak->found && is_at_top(work, i, layer)
-            && is_closed(work, problem, i, layer, peak->high)) {
+        if (role == NARROW
+            || (role == PLAIN && peak->found && is_at_top(work, i, layer)
+                && is_closed(work, problem, i, layer, peak->value))) {
             work->split[i] = true;
-        } else if (role == NARROW) {
-            work->split[i] = true;
-            peak->unresolved = true;
         } else if (role == LOOSE) {
             split_around(work, problem, i, layer);
-            peak->unresolved = true;
         }
     }
 }

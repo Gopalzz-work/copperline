@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added calculators for the voltage drop, the current density and the temperature of a given copper shape, with several layers and plated holes. Each voltage and each temperature of a part has a range that contains the exact solution of the model. With the heat of a current, the ranges are estimates. The tests reproduce published examples. The highest current density is an estimate in a window that the caller gives. No command uses them yet. [Issue #70](https://github.com/Gopalzz-work/copperline/issues/70).
+- Added calculators for the voltage drop, the current density and the temperature of a given copper shape, with several layers and plated holes. Each voltage and each temperature of a part has a range that contains the exact solution of the model. With the heat of a current, the ranges are estimates. The tests reproduce published examples. The highest current density is always `NOT CHECKED`, because its range has no complete proof. The result has a value and a place that only show where to look first. No command uses them yet. [Issue #70](https://github.com/Gopalzz-work/copperline/issues/70).
 
 ## Documents
 

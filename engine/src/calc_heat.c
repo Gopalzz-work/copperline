@@ -660,12 +660,13 @@ static void withdraw(CpCalcResult *result, const CpCalcResult *cause)
  * result. */
 static void withdraw_all(CpHeatJoule *answer, const CpCalcResult *cause)
 {
+    static const CpSheetGuide no_guide = {0.0, {0, 0}, 0U, false};
     const CpCalcResult reason = *cause;
+    answer->copper.density_guide = no_guide;
+    answer->copper.hole_guide = no_guide;
+    answer->copper.hole = CP_SHEET_NO_TERMINAL;
     withdraw(&answer->heat.peak, &reason);
     withdraw(&answer->copper.power, &reason);
-    withdraw(&answer->copper.density, &reason);
-    withdraw(&answer->copper.hole_density, &reason);
-    withdraw(&answer->copper.hole_current, &reason);
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
         withdraw(&answer->heat.source[i], &reason);
         withdraw(&answer->copper.drop[i], &reason);

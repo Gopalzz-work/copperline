@@ -21,21 +21,27 @@ static void solve(double window, uint32_t max_cells) // NOLINT(bugprone-easily-s
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = (int32_t)lround(1e6 * window);
     net.max_cells = max_cells;
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
 }
 
-/* The density is known with few squares only if no narrow copper can carry a current. */
+/* The squares that the search still takes as narrow copper after the last solution. */
+static uint32_t count_narrow(void)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < work.tree.count; ++i) {
+        count += work.tree.cells[i].child == CP_TREE_NONE && work.narrow[i] != 0U ? 1U : 0U;
+    }
+    return count;
+}
+
+/* With few squares, only narrow copper that carries a current stays in squares that are too
+ * large. */
 static void check_narrow(bool carries, uint32_t max_cells, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
     solve(0.5, max_cells);
-    printf("%s: %s, %.1f to %.1f A/mm2 with %u squares %s\n", label,
-           answer.density.state == CP_CALC_CALCULATED ? "calculated" : "refused",
-           1e-6 * answer.density.low, 1e-6 * answer.density.high, (unsigned)answer.sheet.cells,
-           answer.density.subject != NULL ? answer.density.subject : "");
-    check(carries ? (bool)(refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED)
-                           && strstr(answer.density.subject, "squares for narrow copper") != NULL
-                           && answer.density_guide.given)
-                  : (bool)(answer.density.state == CP_CALC_CALCULATED), label);
+    const uint32_t count = count_narrow();
+    printf("%s: %u narrow of %u squares\n", label, (unsigned)count, (unsigned)answer.sheet.cells);
+    check((bool)(answer.power.state == CP_CALC_CALCULATED && (count > 0U) == carries), label);
 }
 
 /* Lengths are in mm. A plate with a slit from the top. The current goes around the slit. */
@@ -101,7 +107,8 @@ static void test_strip(void)
         if (longer) {
             add_shape(box(0U, 2.9, 6.0, 3.5, 6.004));
         }
-        check_narrow(longer, longer ? 3000U : 6000U, longer ? "a strip that goes on" : "a strip beside a pad");
+        check_narrow(longer, longer ? 3000U : 6000U,
+                     longer ? "a strip that goes on" : "a strip beside a pad");
     }
 }
 
@@ -124,7 +131,7 @@ static void solve_layers(uint32_t layers)
     net.sheet_count = layers;
     net.window_nm = 2000000;
     net.max_cells = 3000U;
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
 }
 
 static void test_edges(void)
@@ -146,7 +153,7 @@ static void test_edges(void)
         solve_layers(layers);
         const bool full = (bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
                                  && strcmp(answer.power.subject, reason) == 0);
-        check(i == 0 ? (bool)(full && refused(&answer.density, CP_CALC_REASON_INVALID_INPUT))
+        check(i == 0 ? full
                      : (bool)(answer.power.state == CP_CALC_CALCULATED), "edges of all layers");
     }
 }

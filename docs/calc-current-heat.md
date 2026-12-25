@@ -10,8 +10,8 @@ No command uses these calculators yet. They need the real copper of a board, whi
 | --- | --- | --- | --- |
 | What is the resistance of a straight track? | `cp_copper_trace` | `copper.trace.v1` | Limit |
 | How much voltage and power does a net lose? | `cp_copper_solve` | `copper.sheet_drop.v1` | Limit |
-| Where is the highest current density? | `cp_copper_solve` | `copper.sheet_density.v1` | Estimate |
-| Which hole has the highest density in its plating? | `cp_copper_solve` | `copper.hole_density.v1` | Estimate |
+| Where is the highest current density? | `cp_copper_solve` | `copper.sheet_density.v1` | None: always NOT CHECKED, with a guide |
+| Which hole has the highest density in its plating? | `cp_copper_solve` | `copper.hole_density.v1` | None: always NOT CHECKED, with a guide |
 | What is the thermal resistance of a straight piece? | `cp_heat_slab` | `heat.slab.v1` | Limit |
 | What is the thermal resistance of a surface? | `cp_heat_face` | `heat.face.v1` | Limit |
 | How well does still air cool a surface? | `cp_heat_still_air` | `heat.air_vertical.v1`, `heat.air_up.v1`, `heat.air_down.v1` | Estimate |
@@ -62,83 +62,50 @@ The memory of the solver (`CpSheetWork`, about 150 MB) comes from the caller. It
 
 ## The highest current density
 
-The density of an ideal sharp inner corner is infinite, so a limit for the density needs a size. This size is the window, which you give. The density in a window is a mean with the current as the weight:
+This version does not check a current density. The highest density in the copper and the highest density in the plating of a hole are always NOT CHECKED, with the reason "no complete proof of the range". So a comparison with a requirement also gives NOT CHECKED. The voltage drop, the power and the temperatures do not use the density.
+
+`density_guide` and `hole_guide` show where to look first. Each one is one value in A/m2 with its place and its layer. It is not a limit, and the real density can be much higher.
+
+The density is a mean in a square window with the current as the weight, because the density at an ideal sharp corner is infinite:
 
     density = integral of J^2 / integral of J
 
-The solver moves the window in steps of a quarter of its side and reports the highest mean. The middle of the window must be at copper. Then the solver divides the squares at the highest places and calculates again. The goal is a size of 1/8 of the window or less. If the memory is full before that, a result needs two things: the squares in the window with the highest density are not larger than 1/2 of the window, and the squares at each other place that can have the highest density are not larger than the window. If not, the density is NOT CHECKED. A layer whose density is below a quarter of the highest one does not need small squares.
+You give the side of the window. The solver moves it in steps of a quarter of its side and takes the highest mean of the two networks. It divides the squares at the highest places, and the squares where the drawn shapes show narrow copper. This makes the guide better, but it does not find each narrow place, for example a neck between two round edges. Use a window of at most 0.8 of the length of the shortest neck, and at most the distance between tracks. In a shorter neck, the mean is lower than the density of the neck.
 
-The range goes from the highest lower value to the highest upper value of all windows and layers. The two values of a window come from the two networks.
+### How good the guide is
 
-### Narrow copper
+The tests compare the guide with known values: necks, bends, slits, tracks beside a wide way, bridges and ladders of narrow tracks. They permit a value from 1/3 to 3 times the known one. The bends are nearer: the guide is 0.1 to 7 % above the exact value.
 
-Copper can be narrower than its squares: a thin track beside a wide way, a neck, a spoke of a pad, or a bridge over a slit that large squares close. Then the first network shows it too wide, and the second one does not have it. So its real density can be higher than both values. The density is CALCULATED only if there is no such place:
+473 random drawings with narrow copper, each with 4000 and 12000 squares, gave 737 guides. In 656 of them (89 %), the guide is between 1/3 and 3 times a fine solution of the same solver. In 70 it is lower, and in 11 it is higher. In 164 guides (22 %), the value is more than 10 % too low. The other 209 solutions have no guide, because the voltage drop also has no result with so few squares. With too few squares, the place of the guide can be wrong.
 
-1. The drawn shapes tell which squares narrow copper can go through. "Narrow" means a width of up to 2.2 squares plus 3.4 times the edge tolerance. For each square at an edge, the solver draws the copper up to this distance. Narrow copper comes into this area at one place and leaves it at another one, or it ends at a pad or a hole. If the real edges can close or open a gap in their tolerance, or if the drawing is too fine, the solver takes the copper as narrow.
-2. A piece of full copper without a path in the second network is also such a place: only narrow copper can join it.
-3. The solver divides these squares, first the largest ones, down to a quarter of the edge tolerance. If one of them stays, the density is NOT CHECKED with the name "squares for narrow copper: use a larger window, a smaller edge tolerance or more squares".
+### Known cases where the guide is too low
 
-The proof has five steps:
+The reviews found these drawings. All values are for 1 A in copper of 35 um, in A/mm2. "Old range" is the range that an earlier version gave as CALCULATED. For some of them, the guide is better now, but nothing proves this for a similar drawing.
 
-1. A piece of copper that is wider than 2.12 squares plus 2.83 tolerances has, at each angle, a path of squares that are fully copper. The solver also finds the squares that only several shapes together fill. So the second network has this copper.
-2. If no square is left in the rules above, each piece of copper in the drawing is that wide, or no current goes along it. So the second network joins the same pieces as the drawing.
-3. The second network only has squares that are fully copper. So it does not join other pieces, and a slit in the drawing is also open there.
-4. So the drawing and the second network have the same ways for the current, for each number of narrow places and for each number of pads, holes and layers. Only the places of the edges are different, by the size of the squares there.
-5. This does not hold if one place is left. An open or closed bridge changes the voltage over the others. So the solver uses no limit for the density in that case.
+| Drawing | Real density | Old range | Guide now |
+| --- | --- | --- | --- |
+| Review 7: a bridge over a slit, with an edge tolerance of half its width | 143 to 167 | 0 to 60 | 56, at another place |
+| Review 7: the same for a longer slit | 106 to 130 | 11 to 72 | 32 to 37 |
+| Review 7: a bridge over a slit parallel to the current | 118 to 147 | 57 to 82 | 143 to 223 |
+| Review 8: a chain of 14 islands with a very narrow bridge | 50 to 59 | 24 to 45 | 39 with 33000 squares, at another place; 61 with more |
+| Review 9: two discs of 10 mm that overlap by 0.2 um, with a second way between them | About 200, by a formula | 84 to 100 | 96 or 322, for different targets |
+| Review 9: a track of 0.18 mm with a neck of 0.4 mm x 0.09 mm, beside a way of 3 mm | 17.6 | 12.7 to 15.6 | 17 |
 
-Narrow copper at three places does not count, because no current goes along it:
+### What a person can do
 
-- a tip that joins only one piece of copper in the area around the square,
-- a sharp corner: only two straight edges are near it. Two lines cross only one time, so there is no copper with an edge on each side. With an edge tolerance, or beside a pad, the two edges must cross in the area,
-- a strip along one pad: it has the potential of the pad along its side.
+Calculate the narrowest neck by hand:
 
-The proof is about the ways of the current and not about the exact value. The value in a window comes from the squares, so it stays an estimate. If the second network has less than 1/3 of the density of the first one, the squares show the narrow place too roughly, and the density is NOT CHECKED with the name "squares for the density window".
+1. Look at the place of the guide first. Then look at each other narrow place that can carry current: necks, spokes of pads, bridges between pours and thin tracks beside wide ones.
+2. Measure the width there. Subtract the edge tolerance two times. Use the lowest thickness of the copper.
+3. Use the current that goes through this place. If you do not know it, use the full current of the net: the sum of all currents that go into it. No neck has more.
+4. The mean density in the neck is current / (width x thickness).
+5. For a hole, use current / (pi x (drill - plating) x plating), with the lowest thickness of the plating.
 
-The voltage drop, the power and the temperatures stay available, because their limits do not need these rules. When the density is NOT CHECKED for one of these two reasons, `density_guide` has the values of the two networks. They can only guide: the real density can be higher.
+Compare this value with the requirement. It is the mean in the neck. Near a sharp corner, the density is higher.
 
-An upper limit is possible for one source and one sink: without all narrow copper, each resistance is the highest one, so no bridge has more than the full voltage of that network. We do not use it. In the random drawings below, it was 80 to 800 times higher than the density. It also needs a second proof for a window that contains only a part of a neck.
+## Other comparisons
 
-### What the result means
-
-- In a neck of 1.25 windows or longer, the result is the density of the neck. The width, the position and the angle of the neck do not matter. So use a window of at most 0.8 of the length of the shortest neck.
-- In a shorter neck, the result is lower than the density of the neck. For a neck with the length of the window, it can be up to 16 % lower, also with very small squares. For a neck of half the window, it is about half of the density of the neck or more.
-- If other copper of the net is in the same window, the result is the mean of both. A thin track with little current can then be hidden by a wide track beside it. Use a window that is smaller than the distance between the tracks.
-- The range includes 7 % for the position, the angle and the size of the squares. If the lower value is less than half of the upper one, the upper value has 5 % more, because then only the second network shows the end of a slit.
-- A small neck can have less power than the range of the total power. If it is narrower than about two squares, the search for narrow copper finds it. If it is a little wider, the range can be wide. Use a smaller `target` if a net has long tracks and also small necks.
-- The first network closes a slit that is narrower than its squares. If it closes the slit at one place only, all the current over the slit goes through this place, and the upper value is much too high. So the solver divides the squares there. If it closes the full slit, the upper value comes from the second network. The second network never has copper over an open slit. The lower value can be much too low. In the 800 drawings with slits below, the upper value is up to 14 times the lower one. For a bridge over a slit, the lower value can be 0.
-
-The tests compare the density with values that do not come from this solver:
-
-| Drawing | Reference |
-| --- | --- |
-| Necks of 1.25 to 2.4 windows, 1/20 to 1/4 of the window wide, at different positions and angles | Current / (width x thickness) |
-| A neck of half the window, 1/5 of the window wide | 0.660 of the density in the neck, from finite differences |
-| Two necks of 1/10 and 1/8 of the window with wide copper between them, 1/20 of the window wide | 0.305 and 0.350 of the density in the necks, from finite differences |
-| A track with a square bend, for windows of 1/500, 1/10 and 3/10 of its width | 9.525, 2.596 and 1.807 times the density in the track, from a conformal map |
-| Tracks of 0.02 to 0.24 mm beside a wide way of the same net | The number of squares of the two ways |
-| Two slits with nearly the same depth in the edge of a track, 0.15 to 0.25 of the window wide | The formula for the end of a crack |
-| Narrow bridges over slits, spokes, star points and pours in random drawings | A fine solution of the same solver |
-| A track with a square bend and a neck behind it | The higher one of the two exact values |
-
-At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map. At the end of a narrow slit with the depth d in the edge of a track of the width w, the density is the density in the track times sqrt((w / (pi r)) tan(pi d / (2 w))). The highest mean in a window of the side s is 1.994 times this value for r = s.
-
-We also made 800 random drawings with 2 to 5 slits in the edge of a track. The slits are 0.1 to 0.4 windows wide, and the targets are 20 % and 30 %. 793 ranges contain the value from the formula. The other 7 drawings are NOT CHECKED. In a regular set of 810 drawings with two slits, 809 ranges contain this value and 1 drawing is NOT CHECKED.
-
-For a narrow bridge over a slit, we made 240 random hairpins and calculated each one with 8 limits from 3000 to 40000 squares. The slits are 0.1 to 0.8 mm wide, and the bridges are 0.08 to 0.6 times as wide. In 1149 results, the range contains the middle value of a solution with all squares and a target of 5 %. The other 771 results are NOT CHECKED. No range is wrong. This compares the solver only with itself.
-
-For narrow copper at each place, we made 1055 random drawings with `unit_calc_copper_random`. 941 of them have a slit from 0.08 to 0.8 mm at each angle, and copper of 0.08 to 0.7 times this width: a bridge over a slit across or parallel to the current, at a pad, at a round end, at a hole or on one of two layers, two bridges, a T-shaped slit, the spokes of a pad, a star point, two pours with rows of holes, and a neck. The other 114 drawings have chains and rings of islands, with weak strips to the other copper and narrow bridges between them. Half of all drawings have an edge tolerance of up to 0.8 times the width of the bridge. Each drawing has 4 limits for the squares and targets of 10 % and 30 %. In 2296 results, the upper value is not below the fine solution by more than the target. The other 1924 results are NOT CHECKED. No result is wrong. If the range of the fine solution is wide, the comparison uses its limits and not its middle value. An older version of the solver without a rule for narrow copper had wrong results in at least 32 of 589 such drawings.
-
-This comparison uses the solver as its own reference. For a different reference, `unit_calc_copper_ladders` made 160 random ladders of 8 islands with 10 narrow tracks of 0.01 to 0.35 mm between them. A network of 10 resistors gives the current of each track, with the known value for a step in the width at each end. Each ladder has 4 limits for the squares and a target of 30 %. In 426 results, the upper value is at least 0.95 times the value of the resistors, and the lower value is at most 1.1 times it. The other 214 results are NOT CHECKED. With all squares, each ladder has a density.
-
-With all squares, 67 of 78 drawings with spokes, 70 of 79 star points and 75 of 79 pairs of pours have a density. So 10 % of these drawings are NOT CHECKED. The main cause is the edge tolerance: with all squares, each of the 477 drawings without a tolerance has a density. With a tolerance of less than 1/10 of the width of the bridge, 205 of 206 drawings have one, and with more than 1/4, 9 of 158. So give the real edge tolerance and not a larger one.
-
-For tracks that can be narrower than their squares, 860 random drawings have a comparison with the number of squares. A track of 0.01 to 0.3 mm goes from pad to pad beside a wide way of the same net. Half of the first 660 drawings have a limit for the number of squares. In 260 drawings, a long track is in series with the two ways. 560 ranges contain the exact density for each place of the edges in the tolerance, and 1 range starts 0.2 % above it. 264 drawings are NOT CHECKED, because the squares are too large for the track. The upper value of a range is up to 4.1 times the lower one. In the other 35 drawings, another place can have the highest density, so there is no exact value.
-
-We also compared the solver with itself in smaller squares. This shows only the effect of the size of the squares. We made 201 random drawings of turned tracks with 2 to 5 bends and calculated them with a target of 20 %, 4 % and 0.4 %. Three of them have no finest solution. In all 396 comparisons of the others, the range contains the middle value of the finest solution. We also made 390 drawings with 3 to 6 steps and slits, 0.08 to 2 mm wide, in the edge of a plane. They have a window of 0.05 mm and targets of 30 %, 20 %, 10 % and 1 %. In all 1170 comparisons, the range contains the middle value of the finest solution.
-
-For the voltage drop, 60 random winding tracks have a comparison with an exact answer: the squares of the straight parts, and 0.5589 squares for each corner. They have 2 to 5 arms, with a distance of 0.08 to 1.5 times the width of the track. All 120 ranges contain this answer. The widest range goes from 0.91 to 1.14 of it.
-
-For the current in a hole, 200 random drawings have two equal holes, so each one has half of the current. 199 ranges contain this value, and 1 range starts 0.04 % above it. This range is an estimate.
+60 random winding tracks have a comparison of the voltage drop with an exact answer: the squares of the straight parts, and 0.5589 squares for each corner. They have 2 to 5 arms, with a distance of 0.08 to 1.5 times the width of the track. All 120 ranges contain this answer. The widest range goes from 0.91 to 1.14 of it.
 
 ## Published examples
 
@@ -150,7 +117,7 @@ The tests calculate each example with its printed input. Then they change one un
 | The same, four corners | 0.9952, 0.9939, 0.9991, 0.9966 V | 0.9958, 0.9945, 0.9992, 0.9970 V |
 | [ROHM](https://techweb.rohm.com/?p=5048): track of 3 mm x 50 mm x 35 um at 25 degC | 8.17 mohm | 8.16 mohm |
 | Ganssle and others, Embedded Hardware: Know It All (2008), appendix C, as quoted in the [specification](specs/2026-12-22-phase-2-pcb.md): track of 0.25 mm in 1 oz copper at 25 degC | 19 mohm for 1 cm | 19.5 mohm for 1 cm |
-| [Chalmers, 2025](https://odr.chalmers.se/bitstreams/feaba1a8-7ebe-425c-ac44-2707e5485e9a/download), table 4.11: current density of 2 A in tracks of 0.5, 0.9 and 1.3 mm x 35 um | 114, 63.5, 44 A/mm2 | 106 to 128, 61 to 77, 42 to 56 A/mm2 |
+| [Chalmers, 2025](https://odr.chalmers.se/bitstreams/feaba1a8-7ebe-425c-ac44-2707e5485e9a/download), table 4.11: current density of 2 A in tracks of 0.5, 0.9 and 1.3 mm x 35 um | 114, 63.5, 44 A/mm2 | Guide: 120, 72, 53 A/mm2 |
 | [TI SNVA419](https://www.ti.com/lit/pdf/snva419): 1 cm square of 1 oz copper | 71.4 K/W | 71.4 K/W |
 | The same: thermal via | 261 K/W | 261 K/W |
 | The same: 1 cm square of FR-4, 0.32 mm | 13.9 K/W | 13.9 K/W |
@@ -168,7 +135,7 @@ We do not use equation 4 of [TI SLVA959B](https://www.ti.com/lit/pdf/slva959) (5
 
 We found no complete published example for these questions:
 
-- the resistance of a plated hole and the density in its plating: the test compares them with the formula for a tube,
+- the resistance of a plated hole: the test compares it with the formula for a tube,
 - the hottest place of a board (`heat.board_peak.v1`): the test compares it with an exact answer, and the next section with a measured board,
 - the heat of a current (`cp_heat_joule`): the test compares it with an exact answer.
 
@@ -206,7 +173,7 @@ Import each layout with `kicad-cli pcb import --format altium`. Do not fill the 
 
 - Direct current and constant temperature only. There is no skin effect and no heating over time.
 - A pad with its solder has one potential and one temperature. The part itself is not in the model.
-- The current density is a mean in a square window. At a sharp inner corner it depends on the size of the window, so a limit must name the window. Use a window of at most 0.8 of the length of the shortest neck, and at most the distance between tracks.
+- The highest current density is always NOT CHECKED. Calculate the narrowest neck by hand.
 - The rule of 300 degC uses the upper limit of the calculated temperature. A solution with a wide range can thus be NOT CHECKED although the board is colder. A smaller `target` or smaller tolerances can correct this.
 - A check of the temperature does not find thermal vias that are just outside their pad but still in its copper. In the test, the pad then has 101 to 107 degC instead of 99 to 105 degC. Ticket #58 must find this fault in the drawing. The temperature check finds vias that are outside the copper: 119 to 130 degC with a limit of 115 degC.
 - The coefficients for still air have an error of 25 %. The correlations for a vertical surface and for an upper side have a step at a Rayleigh number of 1e9 and 1e7. If the inputs contain the step, the range contains the values on both sides of it, and it is wider than necessary. For the lower side of a small board, the Rayleigh number is below the limit of the correlation, and the result is NOT CHECKED. Give a measured or an assumed coefficient.
@@ -216,6 +183,7 @@ Import each layout with `kicad-cli pcb import --format altium`. Do not fill the 
 
 ## Work that waits
 
+- A checked density needs a new proof. It must cover narrow copper between round edges, both networks at the same neck, the place of the window and the edge tolerance.
 - Ticket #58 gives the real copper of a board. Until then, only the tests make drawings.
 - The routed boards of ticket #66 are necessary for the last criteria of ticket #70: the seeded faults of O4 on a real board and the evaluation board (F4) in one automatic run. The tests here have a narrowed pour and moved thermal vias as drawings. The third fault of O4, a pair over a split plane, is for tickets #58 and #64.
 - A command that uses the solver must put `CpSheetWork` in the shared storage for commands (`engine/src/command_storage.h`, which comes from Phase 1). A separate static object of this size can make the Windows program too large to start.

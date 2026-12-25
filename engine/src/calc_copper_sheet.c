@@ -645,7 +645,7 @@ static void settle_holes(Run *run)
             const double gap = run->problem->layers[layer].gap[CP_SHEET_BEST];
             most = gap > 0.0 ? fmax(most, fabs(step) * contact->barrel[CP_SHEET_BEST] / gap) : most;
         }
-        if (most > hole_share * run->result->barrel.high
+        if (most > hole_share * run->result->barrel.value
             && contact->terminal == CP_SHEET_NO_TERMINAL
             && run->work->tree.count < run->max_cells) {
             settle_contact(run, contact);

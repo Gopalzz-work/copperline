@@ -5,6 +5,15 @@
 
 static CpCopperAnswer answer;
 
+/* True if the guide has the density and its place is in the necks between two values of x. */
+static bool is_in_neck(double density, double left, double right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSheetGuide *guide = &answer.density_guide;
+    const double away = distance_to(guide, 0.5 * (left + right), 1.0);
+    printf("neck: %.1f A/mm2, guide %.1f at %.3f mm\n", 1e-6 * density, 1e-6 * guide->value, away);
+    return (bool)(can_guide(guide, density) && away < 0.5 * (right - left) + 0.25);
+}
+
 /* Two squares of 2 mm with a neck between them. shift makes the first one longer,
  * so that the neck is not in the middle. The window is 0.5 mm. */
 static CpCopperNet draw_long_neck(double width, double length, double shift, double turn, // NOLINT(bugprone-easily-swappable-parameters)
@@ -32,13 +41,9 @@ static void test_narrow_copper(void)
     for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
         const double width = 0.5 / parts[i];
         const CpCopperNet net = draw_long_neck(width, 1.2, 0.0, i % 2U == 0U ? 0.0 : 0.4, 0.06);
-        cp_copper_solve(&work, &net, &answer);
+        solve_copper(&net, &answer);
         const double density = 0.06 / (width * 1e-3 * 35e-6);
-        printf("neck of %.4f mm: %.1f A/mm2, calculated %.1f to %.1f\n", width, 1e-6 * density,
-               1e-6 * answer.density.low, 1e-6 * answer.density.high);
-        check((bool)(contains(&answer.density, density)
-                     && answer.density.high < 1.6 * density
-                     && answer.density.low > 0.6 * density), "narrow copper: density");
+        check(is_in_neck(density, 2.0, 3.2), "narrow copper: density");
     }
 }
 
@@ -56,9 +61,8 @@ static void test_short_necks(void)
         const CpCopperNet net = draw_long_neck(width, lengths[i % 2U], shift,
                                                turns[i / 2U % 2U], 0.06);
         const double density = 0.06 / (width * 1e-3 * 35e-6);
-        cp_copper_solve(&work, &net, &answer);
-        check((bool)(contains(&answer.density, density) && answer.density.high < 1.3 * density),
-              "short neck: density");
+        solve_copper(&net, &answer);
+        check(is_in_neck(density, 2.0, 2.0 + lengths[i % 2U]), "short neck: density");
     }
 }
 
@@ -90,17 +94,15 @@ static void test_neck_means(void)
     static const double pairs[2][3] = {{0.05, 0.25, 0.305}, {0.0625, 0.35, 0.350}};
     /* One neck of 0.1 mm x 0.25 mm. */
     CpCopperNet net = draw_long_neck(0.1, 0.25, 0.0, 0.0, 0.06);
-    cp_copper_solve(&work, &net, &answer);
-    check(contains(&answer.density, 0.660 * 0.06 / (0.1e-3 * 35e-6)), "neck of half a window");
+    solve_copper(&net, &answer);
+    check(is_in_neck(0.660 * 0.06 / (0.1e-3 * 35e-6), 2.0, 2.25), "neck of half a window");
     /* The highest mean is where both necks are in the window. In the second drawing,
      * its middle has a low density. */
     for (size_t i = 0U; i < 2U; ++i) {
         const double density = pairs[i][2] * 0.06 / (0.025e-3 * 35e-6);
         net = draw_two_necks(pairs[i][0], pairs[i][1]);
-        cp_copper_solve(&work, &net, &answer);
-        printf("two short necks: %.1f A/mm2, calculated %.1f to %.1f\n", 1e-6 * density,
-               1e-6 * answer.density.low, 1e-6 * answer.density.high);
-        check(contains(&answer.density, density), "two short necks");
+        solve_copper(&net, &answer);
+        check(is_in_neck(density, 2.0, 2.0 + 2.0 * pairs[i][0] + pairs[i][1]), "two short necks");
     }
 }
 

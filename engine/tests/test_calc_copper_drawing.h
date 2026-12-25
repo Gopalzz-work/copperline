@@ -50,7 +50,14 @@ void add_terminal(double current);
 void clear_drawing(double turn);
 /* Copper with a sheet resistance of 1 mohm: 20 degC and 17.241 um. */
 CpCopperNet make_net(uint32_t layers, double target);
-/* A number from the command line, or 0. */
-uint32_t read_number(const char *text);
+/* Solve the net and check that the two densities are NOT CHECKED. Each test uses this function, so
+ * the check has all drawings and all wrong inputs. */
+void solve_copper(const CpCopperNet *net, CpCopperAnswer *answer);
+/* A density has no value, and no requirement can pass or fail with it. */
+bool has_no_density(const CpCopperAnswer *answer);
+/* True if the guide is not below 1/3 of the density and not above 3 times it. */
+bool can_guide(const CpSheetGuide *guide, double density);
+/* The distance of the guide from a place in the drawing, in mm. */
+double distance_to(const CpSheetGuide *guide, double x, double y);
 
 #endif

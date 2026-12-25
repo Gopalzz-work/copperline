@@ -19,7 +19,6 @@ typedef struct {
     double turn;
     uint32_t max_cells;
     uint8_t layer; /* Of the track. */
-    bool known;    /* The squares can be small enough for the track. */
 } Track;
 
 static CpCopperAnswer answer;
@@ -67,39 +66,28 @@ static double exact_density(const Track *track, double beside)
     return ohm / (CP_COPPER_RESISTIVITY * track->length * 1e-3);
 }
 
-/* The range must contain the density for each place of the real edges. With squares that
- * are too large for the track, only the reason of the missing result is right. */
+/* In the last three, the squares are too large for the track. */
 static void test_tracks(void)
 {
-    static const Track tracks[8] = {
-        {0.237, 1.85, 0.63, 6.5, 0.32, 10e-6, 0.02, 0.0, 3161U, 1U, true},
-        {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U, true},
-        {0.153, 1.88, 0.73, 3.2, 0.48, 5e-6, 0.30, 1.5, 7436U, 0U, true},
-        {0.087, 2.30, 0.49, 3.4, 0.48, 0.0, 0.10, 0.0, 7901U, 0U, true},
-        {0.104, 0.99, 0.85, 4.5, 0.15, 25e-6, 0.30, 0.0, 3500U, 0U, false},
-        {0.054, 1.05, 0.99, 5.7, 0.50, 5e-6, 0.02, 0.0, 2001U, 0U, false},
-        {0.030, 1.50, 0.52, 3.9, 0.34, 10e-6, 0.10, 0.59, 2500U, 0U, false},
-        {0.023, 1.91, 0.51, 3.2, 0.28, 25e-6, 0.30, 0.0, 3000U, 1U, false}
+    static const Track tracks[7] = {
+        {0.237, 1.85, 0.63, 6.5, 0.32, 10e-6, 0.02, 0.0, 3161U, 1U},
+        {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U},
+        {0.153, 1.88, 0.73, 3.2, 0.48, 5e-6, 0.30, 1.5, 7436U, 0U},
+        {0.087, 2.30, 0.49, 3.4, 0.48, 0.0, 0.10, 0.0, 7901U, 0U},
+        {0.104, 0.99, 0.85, 4.5, 0.15, 25e-6, 0.30, 0.0, 3500U, 0U},
+        {0.054, 1.05, 0.99, 5.7, 0.50, 5e-6, 0.02, 0.0, 2001U, 0U},
+        {0.030, 1.50, 0.52, 3.9, 0.34, 10e-6, 0.10, 0.59, 2500U, 0U}
     };
-    for (size_t i = 0U; i < 8U; ++i) {
+    for (size_t i = 0U; i < 7U; ++i) {
         const Track *track = &tracks[i];
         const CpCopperNet net = draw_track(track);
-        cp_copper_solve(&work, &net, &answer);
-        const CpCalcResult *density = &answer.density;
-        printf("track of %.3f mm: %.0f to %.0f A/mm2, calculated %.0f to %.0f with %u squares\n",
-               track->width, 1e-6 * exact_density(track, 1e3 * track->edge),
-               1e-6 * exact_density(track, -1e3 * track->edge), 1e-6 * density->low,
-               1e-6 * density->high, (unsigned)answer.sheet.cells);
-        if (track->known) {
-            check((bool)(contains(density, exact_density(track, 1e3 * track->edge))
-                         && contains(density, exact_density(track, 0.0))
-                         && contains(density, exact_density(track, -1e3 * track->edge))
-                         && answer.density_layer == track->layer), "density in a thin track");
-        } else {
-            check((bool)(refused(density, CP_CALC_REASON_NOT_CONVERGED)
-                         && strstr(density->subject, "squares for narrow copper") != NULL),
-                  "a track that is thinner than its squares");
-        }
+        solve_copper(&net, &answer);
+        const double density = exact_density(track, 0.0);
+        printf("track of %.3f mm: %.0f A/mm2, guide %.0f in layer %u with %u squares\n",
+               track->width, 1e-6 * density, 1e-6 * answer.density_guide.value,
+               (unsigned)answer.density_guide.layer, (unsigned)answer.sheet.cells);
+        check((bool)(can_guide(&answer.density_guide, density)
+                     && answer.density_guide.layer == track->layer), "density in a thin track");
         check(answer.power.state == CP_CALC_CALCULATED, "power beside a thin track");
     }
 }
@@ -120,9 +108,9 @@ static void test_turned_track(void)
         CpCopperNet net = make_net(1U, 0.3);
         net.edge = exactly(5e-6);
         net.max_cells = most[i];
-        cp_copper_solve(&work, &net, &answer);
+        solve_copper(&net, &answer);
         check((bool)(contains(&answer.drop[1], 1e-3 * (length[i] - 1.0) / 0.129)
-                     && contains(&answer.density, 1.0 / (0.129e-3 * 17.241e-6))),
+                     && can_guide(&answer.density_guide, 1.0 / (0.129e-3 * 17.241e-6))),
               "a narrow track at 45 degrees");
     }
 }
@@ -136,19 +124,19 @@ static bool is_same(const CpCalcResult *a, const CpCalcResult *b)
 /* The memory of the solver can have any content before it starts. */
 static void test_memory(void)
 {
-    static const Track track = {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 3000U, 1U, true};
+    static const Track track = {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 3000U, 1U};
     static const int patterns[2] = {0x5A, 0x3F};
     const CpCopperNet net = draw_track(&track);
     (void)memset(&work, 0, sizeof work);
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
     for (size_t i = 0U; i < 2U; ++i) {
         (void)memset(&work, patterns[i], sizeof work);
-        cp_copper_solve(&work, &net, &other);
-        check((bool)(is_same(&answer.density, &other.density)
-                     && is_same(&answer.power, &other.power)
+        solve_copper(&net, &other);
+        check((bool)(is_same(&answer.power, &other.power)
                      && is_same(&answer.drop[1], &other.drop[1])
-                     && answer.density_at.x == other.density_at.x
-                     && answer.density_at.y == other.density_at.y
+                     && answer.density_guide.value == other.density_guide.value
+                     && answer.density_guide.at.x == other.density_guide.at.x
+                     && answer.density_guide.at.y == other.density_guide.at.y
                      && answer.sheet.cells == other.sheet.cells
                      && answer.sheet.rounds == other.sheet.rounds), "old data in the memory");
     }

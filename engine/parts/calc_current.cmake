@@ -22,10 +22,6 @@ copperline_part(calc_current
     FILES
       engine/tests/test_calc_copper_bridges.c
       engine/tests/test_calc_copper_drawing.c
-  PROGRAM copperline-calc-copper-chains-tests
-    FILES
-      engine/tests/test_calc_copper_chains.c
-      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-density-tests
     FILES
       engine/tests/test_calc_copper_density.c
@@ -56,10 +52,6 @@ copperline_part(calc_current
       engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-parts-tests
     FILES engine/tests/test_calc_copper_parts.c
-  PROGRAM copperline-calc-copper-random-tests
-    FILES
-      engine/tests/test_calc_copper_random.c
-      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-slits-tests
     FILES
       engine/tests/test_calc_copper_slits.c
@@ -85,18 +77,6 @@ copperline_part(calc_current
   CASE unit_calc_copper_bridges
     RUN copperline-calc-copper-bridges-tests
     TIMEOUT 60
-  CASE unit_calc_copper_chains_2
-    RUN copperline-calc-copper-chains-tests
-    ARGS "2"
-    TIMEOUT 60
-  CASE unit_calc_copper_chains_5
-    RUN copperline-calc-copper-chains-tests
-    ARGS "5"
-    TIMEOUT 60
-  CASE unit_calc_copper_chains_30
-    RUN copperline-calc-copper-chains-tests
-    ARGS "30"
-    TIMEOUT 60
   CASE unit_calc_copper_density
     RUN copperline-calc-copper-density-tests
     TIMEOUT 60
@@ -120,9 +100,6 @@ copperline_part(calc_current
     TIMEOUT 60
   CASE unit_calc_copper_parts
     RUN copperline-calc-copper-parts-tests
-    TIMEOUT 60
-  CASE unit_calc_copper_random
-    RUN copperline-calc-copper-random-tests
     TIMEOUT 60
   CASE unit_calc_copper_slits
     RUN copperline-calc-copper-slits-tests

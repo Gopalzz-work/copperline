@@ -14,13 +14,13 @@ static void solve(uint32_t layers, double target, double window) // NOLINT(bugpr
         drawing.sheets[i].thickness = exactly(35e-6);
     }
     net.window_nm = (int32_t)lround(window * 1e6);
-    cp_copper_solve(&work, &net, &answer);
+    solve_copper(&net, &answer);
 }
 
 static bool has_bare_hole(void)
 {
     return (bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
-                  && refused(&answer.density, CP_CALC_REASON_INVALID_INPUT)
+                  && !answer.density_guide.found
                   && strcmp(answer.power.subject, "hole without copper") == 0);
 }
 
@@ -102,7 +102,7 @@ static void test_pad_beside(void)
         net.edge = exactly(25e-6);
         net.window_nm = 500000;
         net.max_cells = 3000U;
-        cp_copper_solve(&work, &net, &answer);
+        solve_copper(&net, &answer);
         check(i % 4U == 3U ? answer.power.state == CP_CALC_CALCULATED
                            : (bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
                                     && answer.open_terminal == 1U), "a pad beside the edge");
@@ -168,8 +168,7 @@ static void test_no_path(void)
  * squares, and its two holes and wide ends have between 4 and 8. */
 static void test_bridge(void)
 {
-    const double low = 2.0 * 24.1 / (24.1 + 118.0) / (0.1e-3 * 35e-6);
-    const double high = 2.0 * 24.1 / (24.1 + 114.0) / (0.1e-3 * 35e-6);
+    const double density = 2.0 * 24.1 / (24.1 + 116.0) / (0.1e-3 * 35e-6);
     draw_arms(10.0, 0.0);
     add_shape(box(1U, 29.95, 0.7, 30.05, 13.3));
     add_shape(box(1U, 29.6, 0.7, 30.4, 1.5));
@@ -177,12 +176,10 @@ static void test_bridge(void)
     add_hole(30.0, 1.0, 0.4, 1U, exactly(25e-6));
     add_hole(30.0, 13.0, 0.4, 1U, exactly(25e-6));
     solve(2U, 0.3, 0.5);
-    printf("bridge: %.0f to %.0f A/mm2, calculated %.0f to %.0f in layer %u\n", 1e-6 * low,
-           1e-6 * high, 1e-6 * answer.density.low, 1e-6 * answer.density.high,
-           (unsigned int)answer.density_layer);
-    check((bool)(contains(&answer.density, low) && contains(&answer.density, high)
-                 && answer.density.high < 1.8 * answer.density.low
-                 && answer.density_layer == 1U), "a narrow track on the second layer");
+    printf("bridge: %.0f A/mm2, guide %.0f in layer %u\n", 1e-6 * density,
+           1e-6 * answer.density_guide.value, (unsigned int)answer.density_guide.layer);
+    check((bool)(can_guide(&answer.density_guide, density) && answer.density_guide.layer == 1U),
+          "a narrow track on the second layer");
 }
 
 int main(void)
