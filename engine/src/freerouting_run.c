@@ -56,10 +56,19 @@ static bool fail_tool(const Route *route, const char *reason, const char *messag
         " installation, or route this board without the external router.");
 }
 
+static const char io_recovery[] = "The board is unchanged. Check the permissions and free space of the temporary directory.";
+
 static bool fail_io(const Route *route, const char *reason, const char *message)
 {
-    return fail(route, CP_STATUS_INTERNAL, reason, message,
-        "The board is unchanged. Check the permissions and free space of the temporary directory.");
+    return fail(route, CP_STATUS_INTERNAL, reason, message, io_recovery);
+}
+
+/* The private directory can stay after an earlier error. */
+static bool fail_close(const Route *route)
+{
+    cp_error_replace(route->error, CP_STATUS_INTERNAL, "io_error", "cleanup_failed",
+        "A directory of the router cannot be closed.", io_recovery);
+    return false;
 }
 
 static void add_json_string(CpText *out, const char *value)
@@ -364,8 +373,7 @@ static bool route_in_stage(const Route *route)
     if (!open_stage(route, &stage)) {
         bool closed = cp_platform_dir_close(&stage.root);
         closed = (bool)(cp_platform_dir_close(&stage.parent) && closed);
-        return closed ? false : fail_io(route, "cleanup_failed",
-            "A directory of the router cannot be closed.");
+        return closed ? false : fail_close(route);
     }
     bool routed = use_stage(route, &stage);
     bool removed = cp_platform_remove_owned_at(&stage.parent, stage_name, stage.path,
@@ -376,8 +384,7 @@ static bool route_in_stage(const Route *route)
         return fail_stage(route, &stage);
     }
     if (!root_closed || !parent_closed) {
-        return fail_io(route, "cleanup_failed",
-            "A directory of the router cannot be closed.");
+        return fail_close(route);
     }
     return routed;
 }

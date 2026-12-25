@@ -8,7 +8,8 @@
 ## Corrected
 
 - A copy of a board with a long name works on Windows, if the path of the copy has at most 237 characters. The private directory and its file have short names. The errors `staging_exists` and `cleanup_failed` name the private directory that stays.
-- If a board command cannot remove its private directory or its preview, the error has the full path of the directory.
+- If a board command cannot remove its private directory or its preview, the error has the full path of the directory. A later error also has it.
+- A change of a board record, for example `<board>.obligations.jsonl`, does not make a finding of the schematic check new.
 
 ## Documents
 

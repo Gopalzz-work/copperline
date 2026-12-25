@@ -32,10 +32,19 @@ static bool fail_input(CpError *error, const char *reason, const char *message)
     return false;
 }
 
+static const char io_recovery[] = "Check the permissions, the free space and the length of the path, then retry with a new file name or a shorter directory.";
+
 static bool fail_io(CpError *error, const char *reason, const char *message)
 {
-    cp_error_set(error, CP_STATUS_INTERNAL, "io_error", reason, message,
-        "Check the permissions, the free space and the length of the path, then retry with a new file name or a shorter directory.");
+    cp_error_set(error, CP_STATUS_INTERNAL, "io_error", reason, message, io_recovery);
+    return false;
+}
+
+/* The staging directory can stay after an earlier error. */
+static bool fail_close(CpError *error, const char *message)
+{
+    cp_error_replace(error, CP_STATUS_INTERNAL, "io_error", "cleanup_failed", message,
+        io_recovery);
     return false;
 }
 
@@ -339,14 +348,14 @@ bool cp_board_copy_write_batch(const CpBoardCopyRequest *request,
     }
     if (!create_stage(&dest, error)) {
         return close_handles(&dest) ? false
-            : fail_io(error, "cleanup_failed", "A directory handle cannot be closed.");
+            : fail_close(error, "A directory handle cannot be closed.");
     }
     bool written = fill_and_publish(request, cursor, &dest, error);
     bool removed = cp_platform_remove_owned_at(&dest.parent, dest.stage_name,
         dest.stage_path, &dest.stage, &dest.owned);
     bool closed = close_handles(&dest);
     if (removed && !closed) {
-        return fail_io(error, "cleanup_failed", written
+        return fail_close(error, written
             ? "The copy is complete, but a directory handle cannot be closed."
             : "The copy failed, and a directory handle cannot be closed.");
     }

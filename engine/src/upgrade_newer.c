@@ -350,6 +350,7 @@ static bool stopped_by_other(const CpUpgrade *u, bool board, bool library)
 bool cp_upgrade_explain_newer(CpUpgrade *u)
 {
     static CpError ignored; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static CpError earlier; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const bool board = cp_text_is(u->error.reason, "board_incompatible");
     const bool malformed = cp_text_is(u->error.reason, "malformed_library");
     const bool library = (bool)(malformed
@@ -365,15 +366,19 @@ bool cp_upgrade_explain_newer(CpUpgrade *u)
         cp_zero_bytes(&u->newer, sizeof u->newer);
         return false;
     }
+    earlier = u->error;
     cp_error_clear(&u->error);
     u->source_index = u->recorded.present
         ? cp_upgrade_find_tool(u, &u->source_tool) : u->tools.candidate_count;
     u->newer.copy = has_record(u);
     u->newer.original = (bool)(u->newer.copy && cp_upgrade_original_ready(u));
     (void)cp_copy(u->state, sizeof u->state, "newer_project");
-    return refuse_newer(u, "saved_by_newer_kicad", !design
+    (void)refuse_newer(u, "saved_by_newer_kicad", !design
         ? "Nothing was changed. The sheets of the design are not newer. If the design does not use the newer files, remove them from a copy of the project and upgrade that copy. 'choices' in the report has the other ways."
         : "Nothing was changed. Keep the new files and wait for a Copperline release that supports this KiCad, or go back to the last good revision with --back --from. 'choices' in the report has both.");
+    /* The preview can stay after the first error. */
+    cp_error_keep_directories(&u->error, earlier.recovery);
+    return false;
 }
 
 /* The way back to a revision that the person gives */

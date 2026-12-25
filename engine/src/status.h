@@ -36,11 +36,20 @@ typedef struct {
 void cp_error_clear(CpError *error);
 void cp_error_set(CpError *error, CpStatus status, const char *category,
                   const char *reason, const char *message, const char *recovery);
+/* The same, but the new recovery also names each directory that the recovery of the
+ * earlier error names. Use this for an error that can come after a failed removal.
+ * The error must be clear or set before. */
+void cp_error_replace(CpError *error, CpStatus status, const char *category,
+                      const char *reason, const char *message, const char *recovery);
+/* Name each directory that the recovery of another error names. */
+void cp_error_keep_directories(CpError *error, const char *earlier);
 /* The error cleanup_failed for a private directory that stays. The recovery names
- * the directory, and then has the text next. */
+ * the directory, then has the text next, and then names the directories of an
+ * earlier error. */
 void cp_error_cleanup(CpError *error, const char *category, const char *message,
                       const char *directory, const char *next);
-/* Another error came first and stays. Its recovery also names the directory. */
+/* Another error came first and stays. Its recovery also names the directory, one
+ * time. */
 void cp_error_add_directory(CpError *error, const char *directory);
 void cp_text_init(CpText *text, char *data, size_t cap);
 void cp_text_add(CpText *text, const char *value);

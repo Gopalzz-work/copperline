@@ -1,9 +1,11 @@
 /* Tests of the router process (R2).
  * Usage: copperline-router-tests <router> <router-fixtures> <work-directory>
- *        [real|environment]
+ *        [real|environment|uncertain]
  * With "real" the router is Freerouting itself, and only the complete routes of
  * the test board and of a board with two net classes are tested. With "environment" one of the variables that change
- * the network settings of the router must be set, and no router can start. */
+ * the network settings of the router must be set, and no router can start. With
+ * "uncertain" the program has the test faults: the identity of the private directory
+ * is not known, and no directory handle closes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -434,6 +436,20 @@ static void test_environment(void)
     check(only(0U), "no file stays after the refusal");
 }
 
+/* The directory stays, so the error of a handle that does not close names it. */
+static void test_uncertain_stage(void)
+{
+    CpDsnJob job = test_job();
+    char stage[CP_PATH_CAP];
+    check((bool)(!route(&job) && cp_text_is(error.reason, "cleanup_failed")),
+          "an unknown identity and an open handle");
+    check((bool)(path_of(stage, work_dir, "copperline-route.stage")
+                 && cp_platform_entry_kind(stage) == CP_ENTRY_DIR),
+          "the directory stays");
+    check(strstr(error.recovery, "/copperline-route.stage' after") != NULL,
+          "the name of the directory that stays");
+}
+
 int main(int argc, char **argv)
 {
     static char program[CP_PATH_CAP];
@@ -449,6 +465,8 @@ int main(int argc, char **argv)
         test_real();
         test_real_classes(MM(0.2));
         test_real_classes(MM(0.7));
+    } else if (argc == 5 && strcmp(argv[4], "uncertain") == 0) {
+        test_uncertain_stage();
     } else if (argc == 5) {
         test_environment();
     } else {

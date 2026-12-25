@@ -42,38 +42,142 @@ void cp_error_set(CpError *error, CpStatus status, const char *category,
     copy_field(error->recovery, sizeof error->recovery, recovery);
 }
 
+/* The parts of a recovery that name a directory that stays. */
+static const char stay_start[] = "emove the directory '";
+static const char stay_end[] = "' after you check who owns it.";
+#define STAY_LONG "Its path is too long for this text."
+
+/* The place of the part at the start or after it, or the end of the text. */
+static size_t find_part(const char *text, size_t start, const char *part)
+{
+    size_t at = start;
+    while (text[at] != '\0') {
+        size_t i = 0U;
+        while (part[i] != '\0' && text[at + i] == part[i]) {
+            i++;
+        }
+        if (part[i] == '\0') {
+            break;
+        }
+        at++;
+    }
+    return at;
+}
+
+/* Find the next directory of the recovery from the place at. */
+static bool next_directory(const char *recovery, size_t *at, size_t *length)
+{
+    const size_t start = find_part(recovery, *at, stay_start);
+    if (recovery[start] == '\0') {
+        return false;
+    }
+    *at = start + sizeof stay_start - 1U;
+    const size_t end = find_part(recovery, *at, stay_end);
+    *length = end - *at;
+    return (bool)(recovery[end] != '\0');
+}
+
+static bool names_directory(const char *recovery, const char *directory,
+                            size_t wanted)
+{
+    size_t at = 0U;
+    size_t length = 0U;
+    while (next_directory(recovery, &at, &length)) {
+        size_t i = 0U;
+        while (i < length && i < wanted && recovery[at + i] == directory[i]) {
+            i++;
+        }
+        if (i == length && i == wanted) {
+            return true;
+        }
+        at += length;
+    }
+    return false;
+}
+
+static void add_note(CpError *error)
+{
+    const size_t end = find_part(error->recovery, 0U, STAY_LONG);
+    if (error->recovery[end] == '\0'
+        && !cp_append(error->recovery, sizeof error->recovery,
+                      " A private directory also stays. " STAY_LONG)) {
+        /* No part of the note. */
+        error->recovery[end] = '\0';
+    }
+}
+
+static void add_directory(CpError *error, const char *directory, size_t length)
+{
+    char recovery[CP_RECOVERY_CAP];
+    CpText text;
+    if (names_directory(error->recovery, directory, length)) {
+        return;
+    }
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, error->recovery);
+    cp_text_add(&text, " Also r");
+    cp_text_add(&text, stay_start);
+    for (size_t i = 0U; i < length; ++i) {
+        cp_text_char(&text, directory[i]);
+    }
+    cp_text_add(&text, stay_end);
+    if (text.failed) {
+        add_note(error);
+    } else {
+        copy_field(error->recovery, sizeof error->recovery, recovery);
+    }
+}
+
+void cp_error_add_directory(CpError *error, const char *directory)
+{
+    size_t length = 0U;
+    while (directory[length] != '\0') {
+        length++;
+    }
+    add_directory(error, directory, length);
+}
+
+void cp_error_keep_directories(CpError *error, const char *earlier)
+{
+    size_t at = 0U;
+    size_t length = 0U;
+    while (next_directory(earlier, &at, &length)) {
+        add_directory(error, &earlier[at], length);
+        at += length;
+    }
+    if (earlier[find_part(earlier, 0U, STAY_LONG)] != '\0') {
+        add_note(error);
+    }
+}
+
+void cp_error_replace(CpError *error, CpStatus status, const char *category,
+                      const char *reason, const char *message, const char *recovery)
+{
+    /* This is in the longest call paths. The engine has one thread. */
+    static char earlier[CP_RECOVERY_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    if (error == NULL) {
+        return;
+    }
+    copy_field(earlier, sizeof earlier,
+               error->status == CP_STATUS_OK ? "" : error->recovery);
+    cp_error_set(error, status, category, reason, message, recovery);
+    cp_error_keep_directories(error, earlier);
+}
+
 void cp_error_cleanup(CpError *error, const char *category, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
                       const char *directory, const char *next)
 {
     char recovery[CP_RECOVERY_CAP];
     CpText text;
     cp_text_init(&text, recovery, sizeof recovery);
-    cp_text_add(&text, "Remove the directory '");
+    cp_text_add(&text, "R");
+    cp_text_add(&text, stay_start);
     cp_text_add(&text, directory);
-    cp_text_add(&text, "' after you check who owns it.");
+    cp_text_add(&text, stay_end);
     cp_text_add(&text, next);
-    cp_error_set(error, CP_STATUS_INTERNAL, category, "cleanup_failed", message,
-        text.failed ? "Remove the private directory after you check who owns it. Its path is too long for this text."
+    cp_error_replace(error, CP_STATUS_INTERNAL, category, "cleanup_failed", message,
+        text.failed ? "Remove the private directory after you check who owns it. " STAY_LONG
                     : recovery);
-}
-
-void cp_error_add_directory(CpError *error, const char *directory)
-{
-    char recovery[CP_RECOVERY_CAP];
-    CpText text;
-    cp_text_init(&text, recovery, sizeof recovery);
-    cp_text_add(&text, error->recovery);
-    cp_text_add(&text, " Also remove the directory '");
-    cp_text_add(&text, directory);
-    cp_text_add(&text, "' after you check who owns it.");
-    if (text.failed) {
-        cp_text_init(&text, recovery, sizeof recovery);
-        cp_text_add(&text, error->recovery);
-        cp_text_add(&text, " A private directory also stays. Its path is too long for this text.");
-    }
-    if (!text.failed) {
-        copy_field(error->recovery, sizeof error->recovery, recovery);
-    }
 }
 
 void cp_text_init(CpText *text, char *data, size_t cap)

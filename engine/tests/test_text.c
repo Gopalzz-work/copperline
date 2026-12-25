@@ -1005,6 +1005,62 @@ static int run_json_char_tests(void)
     return failures;
 }
 
+/* A new error also names each directory of the earlier one, and each only one
+ * time. A clear error has no directory. */
+static int run_later_error_test(void)
+{
+    static const struct {
+        CpStatus status;
+        const char *earlier;
+        const char *later;
+    } rows[] = {
+        {CP_STATUS_TOOL, "Do this.", "Do that."},
+        {CP_STATUS_TOOL, "Remove the directory 'x' after lunch.", "Do that."},
+        {CP_STATUS_TOOL, "Remove the directory 'x", "Do that."},
+        {CP_STATUS_INTERNAL, "Remove the directory '/t/x-1' after you check who owns it.",
+         "Do that. Also remove the directory '/t/x-1' after you check who owns it."},
+        {CP_STATUS_OK, "Remove the directory '/t/x-1' after you check who owns it.",
+         "Do that."},
+        {CP_STATUS_TOOL,
+         "Do this. Also remove the directory '/t/it's' after you check who owns it."
+         " Also remove the directory 'C:\\t\\y' after you check who owns it.",
+         "Do that. Also remove the directory '/t/it's' after you check who owns it."
+         " Also remove the directory 'C:\\t\\y' after you check who owns it."},
+        {CP_STATUS_TOOL, "Do this. A private directory also stays. Its path is too long for this text.",
+         "Do that. A private directory also stays. Its path is too long for this text."},
+        {CP_STATUS_INTERNAL,
+         "Remove the private directory after you check who owns it. Its path is too long for this text.",
+         "Do that. A private directory also stays. Its path is too long for this text."}};
+    CpError error;
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        cp_error_set(&error, rows[i].status, "tool", "first", "It failed.", rows[i].earlier);
+        cp_error_replace(&error, CP_STATUS_INPUT, "input", "second", "It is wrong.", "Do that.");
+        failures += strcmp(error.recovery, rows[i].later) == 0
+            && strcmp(error.reason, "second") == 0
+            && error.status == CP_STATUS_INPUT ? 0 : 1;
+    }
+    cp_error_cleanup(&error, "internal", "It stays.", "/t/x", "");
+    cp_error_cleanup(&error, "internal", "It stays.", "/t/x-1", " Then run.");
+    cp_error_add_directory(&error, "/t/x-1");
+    cp_error_add_directory(&error, "/t/x");
+    failures += strcmp(error.recovery,
+        "Remove the directory '/t/x-1' after you check who owns it. Then run."
+        " Also remove the directory '/t/x' after you check who owns it.") == 0 ? 0 : 1;
+    /* A recovery without space for the note stays as it is. */
+    char full[CP_RECOVERY_CAP];
+    (void)memset(full, 'a', sizeof full - 1U);
+    full[sizeof full - 1U] = '\0';
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", full);
+    cp_error_add_directory(&error, "/t/x");
+    failures += strcmp(error.recovery, full) == 0 ? 0 : 1;
+    cp_error_replace(NULL, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    if (failures != 0) {
+        (void)fputs("FAIL later error\n", stderr);
+    }
+    return failures;
+}
+
 /* The error names the directory that stays. A path that does not fit gives a
  * complete text without it. */
 static int run_cleanup_error_test(void)
@@ -1019,6 +1075,7 @@ static int run_cleanup_error_test(void)
         && strcmp(error.category, "internal") == 0
         && error.status == CP_STATUS_INTERNAL ? 0 : 1;
     fill_base(path, 1023U, 'a', 0);
+    cp_error_clear(&error);
     cp_error_cleanup(&error, "internal", "It stays.", path, "");
     failures += strcmp(error.recovery,
         "Remove the private directory after you check who owns it. Its path is too long for this text.")
@@ -1030,6 +1087,10 @@ static int run_cleanup_error_test(void)
         && strcmp(error.reason, "first") == 0
         && error.status == CP_STATUS_TOOL ? 0 : 1;
     cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, path);
+    failures += strcmp(error.recovery,
+        "Do this. A private directory also stays. Its path is too long for this text.")
+        == 0 ? 0 : 1;
     cp_error_add_directory(&error, path);
     failures += strcmp(error.recovery,
         "Do this. A private directory also stays. Its path is too long for this text.")
@@ -1095,6 +1156,7 @@ int main(void)
     failures += run_value_edit_tests();
     failures += run_json_char_tests();
     failures += run_cleanup_error_test();
+    failures += run_later_error_test();
 
     if (failures != 0) {
         return 1;

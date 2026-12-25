@@ -16,9 +16,16 @@
 static const char stored_suffix[] = ".copperline-evidence.json";
 
 #ifdef COPPERLINE_TEST_FAULTS
+/* COPPERLINE_TEST_UPGRADE_LOSE has the path of a file to remove. A preview without
+ * its first file cannot be removed. */
 void cp_upgrade_test_stop(const char *step)
 {
     char wanted[32];
+    char lost[CP_PATH_CAP];
+    if (cp_platform_env_get("COPPERLINE_TEST_UPGRADE_LOSE", lost, sizeof lost)
+        == CP_ENV_OK) {
+        (void)cp_platform_unlink(lost);
+    }
     if (cp_platform_env_get("COPPERLINE_TEST_UPGRADE_STOP", wanted,
                             sizeof wanted) == CP_ENV_OK
         && cp_text_is(wanted, step)) {
@@ -611,6 +618,11 @@ static bool make_preview(CpUpgrade *u)
             "Report this defect with the command that you used.");
         if (!cp_preview_discard(u->preview, &ignored)) {
             cp_error_add_directory(&u->error, u->preview);
+        }
+        /* The report does not have these two errors now. */
+        cp_error_keep_directories(&u->error, u->board.error.recovery);
+        if (u->checked) {
+            cp_error_keep_directories(&u->error, u->check->error.recovery);
         }
         u->preview[0] = '\0';
         u->board_name[0] = '\0';

@@ -188,7 +188,7 @@ typedef enum {
 } CodeClass;
 
 /* Each code needs a class. unit_versions_board_checks and
- * installed_versions_upgrade compare this list with CpProofCode. */
+ * installed_versions_upgrade_checks compare this list with CpProofCode. */
 static const CodeClass code_classes[] = {
     [CP_PROOF_RULES_NOT_LOADED] = CODE_CHECK,
     [CP_PROOF_MANDATORY_IGNORED] = CODE_CHECK,
@@ -637,12 +637,11 @@ static void prove_both(const CpUpgradeBoardJob *job, CpUpgradeBoard *board)
     const bool source = (bool)(job->source_tool != NULL
         && prove(job->source_board, job->source_tool, &runs[0],
                  &libraries[0], board));
-    /* The error of the second proof replaces that of the first one. */
-    const bool stays = (bool)(job->source_tool != NULL && runs[0].stays);
     const bool target = prove(job->target_board, job->target_tool, &runs[1],
                               &libraries[1], board);
-    if (stays && !target) {
-        cp_error_add_directory(&board->error, runs[0].kicad.path);
+    /* The error of the second proof replaced that of the first one. */
+    if (job->source_tool != NULL && !target) {
+        cp_error_keep_directories(&board->error, runs[0].error.recovery);
     }
     cp_upgrade_board_compare(source ? &runs[0] : NULL,
                              target ? &runs[1] : NULL, libraries, board);

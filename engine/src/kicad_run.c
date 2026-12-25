@@ -159,20 +159,23 @@ bool cp_kicad_close(CpKicadRun *run, CpError *error)
         return true;
     }
     cp_platform_set_cleanup(NULL, NULL);
-    bool good = restore_environment(run);
+    bool closed = restore_environment(run);
     const bool removed = cp_platform_remove_owned_at(&run->parent, run->name,
         run->path, &run->root, &run->owned);
-    good = (bool)(removed && good);
-    good = (bool)(cp_platform_dir_close(&run->root) && good);
-    good = (bool)(cp_platform_dir_close(&run->parent) && good);
+    closed = (bool)(cp_platform_dir_close(&run->root) && closed);
+    closed = (bool)(cp_platform_dir_close(&run->parent) && closed);
     run->open = false;
-    if (!good && error->status == CP_STATUS_OK) {
+    if (!removed && error->status == CP_STATUS_OK) {
         cp_error_cleanup(error, "internal",
             "The private temporary directory cannot be removed.", run->path, "");
     } else if (!removed) {
         cp_error_add_directory(error, run->path);
+    } else if (!closed) {
+        (void)set_error(error, CP_STATUS_INTERNAL, "cleanup_failed",
+            "The private temporary directory is removed, but a directory handle or the environment is not as before.",
+            "Run the command again. If this error occurs again, report it.");
     }
-    return good;
+    return (bool)(removed && closed);
 }
 
 bool cp_kicad_path(const CpKicadRun *run, const char *name,

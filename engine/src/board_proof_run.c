@@ -697,13 +697,9 @@ static bool run(CpProofRun *r, const CpProofRequest *request)
         return false;
     }
     const bool proved = prove(r);
-    CpError last;
-    cp_error_clear(&last);
-    r->stays = (bool)!cp_kicad_close(&r->kicad, &last);
-    if (r->stays && r->error.status == CP_STATUS_OK) {
-        r->error = last;
-    }
-    return (bool)(proved && !r->stays);
+    /* If the private directory stays, the error names it. */
+    const bool closed = cp_kicad_close(&r->kicad, &r->error);
+    return (bool)(proved && closed);
 }
 
 /* The project file causes these errors. */
@@ -769,7 +765,7 @@ static void name_format(CpProofRun *r)
 static void set_stopped(CpProofRun *r)
 {
     CpBoardInfo *info = &r->heading.info;
-    cp_error_set(&r->error, CP_STATUS_TIMEOUT, "timeout", "stopped",
+    cp_error_replace(&r->error, CP_STATUS_TIMEOUT, "timeout", "stopped",
         "The proof was stopped before it was complete.", "Run the command again.");
     r->side = 0U;
     r->refused[0] = '\0';
@@ -788,9 +784,6 @@ static void name_error(CpProofRun *r, const CpProofRequest *request)
         /* A step without an error must not look like a proof. */
         (void)internal_error(r);
     }
-    if (r->stays && !cp_text_is(r->error.reason, "cleanup_failed")) {
-        cp_error_add_directory(&r->error, r->kicad.path);
-    }
     name_file(r, r->side == 0U ? request->board : request->baseline);
     name_format(r);
     r->heading.error = r->error;
@@ -807,7 +800,6 @@ CpStatus cp_proof_run(const CpProofRequest *request, CpProofRun *r)
     cp_board_info_init(&r->heading.info);
     r->heading.path = request->board;
     r->refused[0] = '\0';
-    r->stays = false;
     (void)cp_copy(r->measured, sizeof r->measured, "another file format");
     r->side = 0U;
     r->side_count = request->baseline == NULL ? 1U : 2U;

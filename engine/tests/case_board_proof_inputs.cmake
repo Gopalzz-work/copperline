@@ -192,6 +192,17 @@ foreach(entry IN ITEMS "proof.kicad_sch,sheets,256 sheet budget" "power/buck.kic
   object("${kind} in ${file}" "project/${file}")
 endforeach()
 
+# A directory handle does not close. The private directory is gone, so the error does
+# not name it.
+fresh()
+start("COPPERLINE_TEST_FAIL_DIR_CLOSE=1" "${FAULT_CLI}" check board "${base}/project/proof.kicad_pcb")
+cp_assert_eq("${result}" 1 "open handle: exit (${err}) ${out}")
+file(GLOB left "${base}/tmp/copperline*")
+cp_assert_eq("${left}" "" "open handle: temporary files")
+if("${out}" MATCHES "emove the directory")
+  cp_fail("open handle: a directory that is gone has a name in ${out}")
+endif()
+
 # Another program moves the private directory. The report has the first error, and
 # it also says what the user must remove. The other systems refuse this move.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
