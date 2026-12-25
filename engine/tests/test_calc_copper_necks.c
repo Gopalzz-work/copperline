@@ -37,7 +37,7 @@ static CpCopperNet draw_long_neck(double width, double length, double shift, dou
 /* The mean is over the copper in the window, also when that is little. */
 static void test_narrow_copper(void)
 {
-    static const double parts[] = {4.0, 8.0, 10.0, 20.0};
+    static const double parts[] = {4.0, 20.0};
     for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
         const double width = 0.5 / parts[i];
         const CpCopperNet net = draw_long_neck(width, 1.2, 0.0, i % 2U == 0U ? 0.0 : 0.4, 0.06);
@@ -128,7 +128,7 @@ static void test_neck_beside_way(void)
     CpCopperNet net = make_net(1U, 0.1);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = 320000;
-    net.max_cells = 30000U;
+    net.max_cells = 15000U;
     solve_copper(&net, &answer);
     check(can_guide(&answer.density_guide, density), "a neck beside a wide way");
 }

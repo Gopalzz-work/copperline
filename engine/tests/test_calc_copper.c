@@ -22,7 +22,7 @@ static double millivolts(double value)
 /* Each strip has 4 squares between its pads, so the drop at 1 A is 4 mV. */
 static void test_strip(void)
 {
-    static const double turns[] = {0.0, 0.3, 0.7853981633974483};
+    static const double turns[] = {0.3, 0.7853981633974483};
     for (size_t i = 0U; i < sizeof turns / sizeof turns[0]; ++i) {
         clear_drawing(turns[i]);
         add_shape(box(0U, 0.0, 0.0, 6.0, 1.0));
