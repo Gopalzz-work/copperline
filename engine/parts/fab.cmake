@@ -92,6 +92,9 @@ copperline_part(fab
   CASE installed_fab_margins
     SCRIPT engine/tests/case_fab_margins.cmake
     TIMEOUT 60
+  CASE installed_fab_pad_shapes
+    SCRIPT engine/tests/case_fab_pad_shapes.cmake
+    TIMEOUT 60
   CASE installed_fab_pads
     SCRIPT engine/tests/case_fab_pads.cmake
     TIMEOUT 60
