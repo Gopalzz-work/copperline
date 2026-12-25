@@ -37,6 +37,7 @@ CpRcItem cp_rc_item_pad(uint32_t pad)
 
 const CpBoardPad *cp_rc_pad_of(const CpRcCircuit *c, uint32_t pad)
 {
+    c->r->steps++;
     return &c->board->pads[pad];
 }
 
@@ -47,11 +48,13 @@ const CpBoardFootprint *cp_rc_part_of(const CpRcCircuit *c, uint32_t part)
 
 CpRcPartClass cp_rc_class_of(const CpRcCircuit *c, uint32_t part)
 {
+    c->r->steps++;
     return part < c->board->counts.footprints ? c->r->parts[part].type : CP_RC_PART_OTHER;
 }
 
 CpRcNetClass cp_rc_net_class(const CpRcCircuit *c, uint32_t net)
 {
+    c->r->steps++;
     return net < c->board->net_count ? (CpRcNetClass)c->r->nets[net] : CP_RC_NET_SIGNAL;
 }
 
@@ -62,6 +65,7 @@ bool cp_rc_net_real(const CpRcCircuit *c, uint32_t net)
 
 uint32_t cp_rc_pad_bits(const CpRcCircuit *c, uint32_t pad)
 {
+    c->r->steps++;
     return c->r->pins[pad];
 }
 

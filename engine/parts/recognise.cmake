@@ -36,5 +36,5 @@ copperline_part(recognise
 
   CASE unit_recognise_property
     RUN copperline-recognise-property-tests
-    TIMEOUT 240
+    TIMEOUT 120
 )

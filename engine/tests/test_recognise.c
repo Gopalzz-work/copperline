@@ -9,7 +9,6 @@
  * file. */
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 #include "recognise_board.h"
 #include "recognise_cases.h"
 #include "recognise_list.h"
@@ -564,61 +563,40 @@ static size_t large_used;
 #define ADD_LARGE(...) \
     (large_used += (size_t)snprintf(large + large_used, sizeof large - large_used, __VA_ARGS__))
 
-/* One ground net with many pull-down resistors, IC pins and capacitors. The work
- * must not grow with the product of their numbers. Count the CPU time, because
- * other tests run at the same time. A quadratic search needs minutes. */
-static void test_large(void)
+/* One ground net with many pull-down resistors, IC pins and capacitors. */
+static void make_ground_net(unsigned size)
 {
-    large_used = 0U;
     ADD_LARGE("J1|Connector:Conn|X|s1|0|0|0\n.1|1|passive|GND\n.2|2|passive|+3V3\n");
-    for (unsigned i = 1U; i <= 8000U; ++i) {
+    for (unsigned i = 1U; i <= 80U * size; ++i) {
         ADD_LARGE("R%u|Resistor_SMD:R_0402|10k|s1|0|0|0\n.1||passive|S%u\n.2||passive|GND\n", i, i);
     }
-    for (unsigned i = 1U; i <= 300U; ++i) {
+    for (unsigned i = 1U; i <= 3U * size; ++i) {
         ADD_LARGE("U%u|Package_BGA:BGA|CHIP|s1|0|0|0\n.1|VDD|power_in|+3V3\n.2|IO|bidirectional|S%u\n",
                   i, i);
         for (unsigned pad = 3U; pad < 100U; ++pad) {
             ADD_LARGE(".%u|VSS_%u|power_in|GND\n", pad, pad);
         }
     }
-    for (unsigned i = 1U; i <= 3000U; ++i) {
+    for (unsigned i = 1U; i <= 30U * size; ++i) {
         ADD_LARGE("C%u|Capacitor_SMD:C_0402|100n|s1|%u|9000|0\n.1||passive|+3V3\n.2||passive|GND\n", i, i);
     }
-    cp_obl_init(&set);
-    check(run(large, &set), "large", error.message);
-    clock_t start = clock();
-    check(cp_recognise(&again, &board.index, NULL, &error) && again.match_count == 300U,
-          "large", "the matches are wrong");
-    double seconds = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
-    printf("large board: %.2f s\n", seconds);
-    check(seconds < 5.0, "large", "too slow");
 }
 
-static void check_time(const char *label, size_t matches)
+/* Parallel resistors in front of many gates. */
+static void make_parallel_resistors(unsigned size)
 {
-    check(test_board_make(&board, large), label, "the board is wrong");
-    clock_t start = clock();
-    check(cp_recognise(&again, &board.index, NULL, &error) && again.match_count == matches, label,
-          "the matches are wrong");
-    double seconds = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
-    printf("%s: %.2f s\n", label, seconds);
-    check(seconds < 5.0, label, "too slow");
-}
-
-/* Parallel resistors in front of many gates, and an IC with many pads on one
- * net. The work must not grow with the third power of their number. */
-static void test_large_nets(void)
-{
-    large_used = 0U;
     ADD_LARGE("U1|Package_SO:SO-8|DRV|s1|0|0|0\n.1|IO|output|B\n.2|GND|power_in|GND\n");
-    for (unsigned i = 1U; i <= 2000U; ++i) {
+    for (unsigned i = 1U; i <= size; ++i) {
         ADD_LARGE("R%u|Resistor_SMD:R_0402|10R|s1|0|0|0\n.1||passive|A\n.2||passive|B\n", i);
         ADD_LARGE("Q%u|Package_TO:SOT-23|NMOS|s1|0|0|0\n.1|G|input|A\n.2|S|passive|S%u\n", i, i);
     }
-    check_time("parallel resistors", 0U);
-    large_used = 0U;
+}
+
+/* An IC with many pads on one net and 200 switch pins. */
+static void make_pads_on_one_net(unsigned size)
+{
     ADD_LARGE("U1|Package_BGA:BGA|PMIC|s1|0|0|0\n.1|GND|power_in|GND\n");
-    for (unsigned i = 1U; i <= 20000U; ++i) {
+    for (unsigned i = 1U; i <= size; ++i) {
         ADD_LARGE(".A%u|VIN|power_in|VRAW\n", i);
     }
     for (unsigned i = 1U; i <= 200U; ++i) {
@@ -628,43 +606,97 @@ static void test_large_nets(void)
         ADD_LARGE("L%u|Inductor_SMD:L|1u|s1|0|0|0\n.1||passive|LX%u\n.2||passive|O%u\n", i, i, i);
         ADD_LARGE("C%u|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|O%u\n.2||passive|GND\n", i, i);
     }
-    check_time("many pads on one net", 200U);
-    large_used = 0U;
+}
+
+static void make_return_pins(unsigned size)
+{
     ADD_LARGE("U1|Package_BGA:BGA|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|HO|output|G\n.3|N|input|A\n");
-    for (unsigned i = 1U; i <= 12000U; ++i) {
+    for (unsigned i = 1U; i <= size; ++i) {
         ADD_LARGE(".A%u|VS|power_in|VRAW\n.B%u|L|power_in|LINE\n", i, i);
         ADD_LARGE(".C%u|SWP|output|LINEP\n", i);
     }
     ADD_LARGE("Q1|Package_TO:TO-252|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n.3|S|passive|VRAW\n");
     ADD_LARGE("C1|Capacitor_SMD:C|1n|s1|0|0|0\n.1||passive|VRAW\n.2||passive|GND\n");
-    check_time("many pins with a return or mains name", 1U);
-    large_used = 0U;
+}
+
+static void make_supply_pins(unsigned size)
+{
     ADD_LARGE("U1|Package_BGA:BGA|MCU|s1|0|0|0\n.1|GND|power_in|GND\n");
-    for (unsigned i = 1U; i <= 20000U; ++i) {
+    for (unsigned i = 1U; i <= size; ++i) {
         ADD_LARGE(".A%u|VDD|power_in|+1V8\n", i);
     }
     ADD_LARGE("C1|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|+1V8\n.2||passive|GND\n");
-    check_time("many supply pins with a capacitor", 1U);
-    large_used = 0U;
+}
+
+/* 100 transistors with many source pins for the driver. */
+static void make_transistors(unsigned size)
+{
     ADD_LARGE("U1|SO8|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|HO|output|G\n.3|VS|passive|KH\n.4|VB|passive|B\n");
-    for (unsigned i = 1U; i <= 250U; ++i) {
+    for (unsigned i = 1U; i <= 100U; ++i) {
         ADD_LARGE("Q%u|MODULE|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n.3|S|passive|SW\n", i);
-        for (unsigned k = 4U; k < 250U; ++k) {
-            ADD_LARGE(".%u|KS|passive|K%u\n", k, (i + k) % 250U);
+        for (unsigned k = 4U; k < size; ++k) {
+            ADD_LARGE(".%u|KS|passive|K%u\n", k, (i + k) % size);
         }
     }
     ADD_LARGE("C1|Capacitor_SMD:C|1n|s1|0|0|0\n.1||passive|SW\n.2||passive|GND\n");
-    check_time("many transistors with many pads", 0U);
-    large_used = 0U;
+}
+
+/* One transistor with many source pins, each at an inductor. */
+static void make_sources(unsigned size)
+{
     ADD_LARGE("U1|SO8|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|LO|output|G\nQ1|MODULE|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n");
-    for (unsigned i = 3U; i <= 2000U; ++i) {
+    for (unsigned i = 3U; i <= size; ++i) {
         ADD_LARGE(".%u|S|passive|S%u\n", i, i);
     }
-    for (unsigned i = 3U; i <= 2000U; ++i) {
+    for (unsigned i = 3U; i <= size; ++i) {
         ADD_LARGE("L%u|L|1u|s1|0|0|0\n.1||passive|S%u\n.2||passive|O%u\n", i, i, i);
         ADD_LARGE("C%u|C|1u|s1|0|0|0\n.1||passive|O%u\n.2||passive|GND\n", i, i);
     }
-    check_time("a transistor with many nets", 0U);
+}
+
+/* A board that grows with size, and the matches at the full size. */
+typedef struct {
+    const char *label;
+    void (*make)(unsigned size);
+    unsigned size;
+    size_t matches;
+    unsigned growth; /* The largest correct growth of the work for two times the size, in percent. */
+    uint64_t limit;  /* The largest correct number of steps at the full size. */
+} Growth;
+
+/* The number of steps does not depend on the computer or on other processes. With two times
+ * the size, proportional work has two times the steps, quadratic work four times and cubic
+ * work eight times. Three boards have work that is a product of two numbers: the supply pins
+ * and the capacitors of a net, the gates and the resistors of a net, and the nets and the pads
+ * of a transistor. Their limits permit this work, but not one more factor. */
+static void test_growth(void)
+{
+    static const Growth items[] = {
+        {"large board", make_ground_net, 100U, 300U, 350U, 12000000U},
+        {"parallel resistors", make_parallel_resistors, 1000U, 0U, 420U, 20000000U},
+        {"many pads on one net", make_pads_on_one_net, 10000U, 200U, 250U, 34000000U},
+        {"many pins with a return or mains name", make_return_pins, 6000U, 1U, 250U, 2500000U},
+        {"many supply pins with a capacitor", make_supply_pins, 10000U, 1U, 250U, 1500000U},
+        {"many transistors with many pads", make_transistors, 200U, 0U, 250U, 5000000U},
+        {"a transistor with many nets", make_sources, 1000U, 0U, 420U, 28000000U}
+    };
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        uint64_t steps[2] = {0U, 0U};
+        bool good = true;
+        for (unsigned pass = 0U; pass < 2U; ++pass) {
+            large_used = 0U;
+            items[i].make(pass == 0U ? items[i].size / 2U : items[i].size);
+            good = (bool)(good && test_board_make(&board, large)
+                          && cp_recognise(&again, &board.index, NULL, &error));
+            steps[pass] = again.steps;
+        }
+        check(good && again.match_count == items[i].matches, items[i].label, "the matches are wrong");
+        printf("%s: %.2f million steps, %.2f times those of half the size\n", items[i].label,
+               (double)steps[1] / 1.0e6, steps[0] == 0U ? 0.0 : (double)steps[1] / (double)steps[0]);
+        check(steps[0] > 0U && steps[1] <= steps[0] / 100U * items[i].growth, items[i].label,
+              "the work grows too fast");
+        check(steps[1] <= items[i].limit, items[i].label, "the work is more than the limit");
+    }
 }
 
 /* The facts of a match are the same with and without a set for the obligations. */
@@ -1979,8 +2011,7 @@ int main(int argc, char **argv)
     test_moved();
     test_two_grounds();
     test_flipped();
-    test_large();
-    test_large_nets();
+    test_growth();
     test_same_facts();
     test_full();
     test_shared();

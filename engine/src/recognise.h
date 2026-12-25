@@ -162,6 +162,8 @@ typedef struct {
     size_t added; /* Obligations that were not in the set before. */
     uint64_t design_hash; /* Of the parts, values, pins and nets. Never 0. */
     CpRecogExamined examined;
+    uint64_t steps; /* How often the rules read a pad, a class or a pin name. It shows the
+                     * work for a board, and it does not depend on the computer. */
     CpRecogPart parts[CP_RECOG_MAX_PARTS];
     uint32_t only_ground; /* The only ground net with a pad, or CP_BOARD_NONE. */
     unsigned char nets[CP_RECOG_MAX_NETS]; /* CpRcNetClass */

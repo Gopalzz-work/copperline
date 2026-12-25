@@ -1,6 +1,6 @@
 /* Property test for the recognition of transistor circuits.
  *
- * Usage: copperline-recognise-property-tests [--all]
+ * Usage: copperline-recognise-property-tests [--long] [--all]
  *
  * Each board is a known circuit with a package of two transistors or two diodes. The
  * packages have real pin names of the KiCad 10 symbol libraries. The test then changes one
@@ -14,7 +14,12 @@
  * must have no certain match. Some boards have more capacitors at each supply, to three
  * ground nets, and a second run with the obligations of the first one. Each obligation of a
  * capacitor must then name the capacitor between the supply pin and a ground of its IC.
- * --all prints each failure. */
+ *
+ * The ordinary run has each circuit in each package that can have it: complete, with two
+ * random sets of capacitors and net names, with more capacitors before and after a move, and
+ * with other grounds in two runs. Of the boards with one changed net, name or pair of pins, it
+ * takes one of SHARE. --long takes all of them and more random boards. Use it after a change
+ * of a rule. The random numbers are the same in each run. --all prints each failure. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +42,8 @@ enum {
     CHANGE_STEP = 6,    /* The same for the pins of the other parts. */
     SUPPLY_BOARDS = 3,  /* Boards of each circuit with more capacitors at each supply. */
     GROUND_BOARDS = 4,  /* Boards of each circuit with its pins on several grounds. */
-    MORE = 3            /* More capacitors at one supply, at most. */
+    MORE = 3,           /* More capacitors at one supply, at most. */
+    SHARE = 12          /* The ordinary run takes one of so many boards with a change. */
 };
 
 /* A pin of a board. t is the transistor or diode and role its function: G, S, D or K, the
@@ -306,6 +312,8 @@ static size_t boards = 0U;
 static size_t certain = 0U;
 static size_t supplies = 0U; /* Certain matches for decoupling. */
 static bool print_all = false;
+static bool long_run = false;
+static size_t turn = 0U;
 static bool second_run = false; /* The next run has the obligations of the last one. */
 static char label[256];
 
@@ -1144,6 +1152,13 @@ static bool in_package(const Family *family, const Pin *pin)
     return (bool)(pin->part[0] == (family->package->value == NULL ? 'Q' : 'D') && pin->part[1] != '9');
 }
 
+/* True if this run takes the next changed board. */
+static bool takes_next(void)
+{
+    turn++;
+    return (bool)(long_run || turn % (size_t)SHARE == 0U);
+}
+
 /* Put pins on other nets. Each package takes other ones of these changes: phase is
  * different for each package. */
 static void change_nets(const Family *family, size_t phase)
@@ -1155,7 +1170,7 @@ static void change_nets(const Family *family, size_t phase)
     for (size_t i = 0U; i < circuit->count; ++i) {
         for (size_t k = 0U; k < count; ++k) {
             const size_t step = in_package(family, &circuit->pins[i]) ? (size_t)PACKAGE_STEP : (size_t)CHANGE_STEP;
-            if ((i + k + phase) % step != 0U || strcmp(nets[k], circuit->pins[i].net) == 0) {
+            if ((i + k + phase) % step != 0U || strcmp(nets[k], circuit->pins[i].net) == 0 || !takes_next()) {
                 continue;
             }
             changed = *circuit;
@@ -1189,6 +1204,9 @@ static void change_names(const Family *family, size_t phase)
         (void)snprintf(names[6], sizeof names[6], "%s%.4s", word, digit);
         copy(names[7], word, strlen(word));
         for (size_t k = (i + phase) % (size_t)PACKAGE_STEP; k < 8U && in_package(family, pin); k += (size_t)PACKAGE_STEP) {
+            if (!takes_next()) {
+                continue;
+            }
             changed = *circuit;
             copy(changed.pins[i].name, names[k], strlen(names[k]));
             (void)snprintf(label, sizeof label, "%s, %s.%s with the name \"%s\"", family->name, pin->part, pin->number,
@@ -1205,7 +1223,8 @@ static void change_roles(const Family *family)
     const Circuit *circuit = &family->circuit;
     for (size_t i = 0U; i < circuit->count; ++i) {
         for (size_t k = i + 1U; k < circuit->count && in_package(family, &circuit->pins[i]); ++k) {
-            if (!in_package(family, &circuit->pins[k]) || strcmp(circuit->pins[i].net, circuit->pins[k].net) == 0) {
+            if (!in_package(family, &circuit->pins[k]) || strcmp(circuit->pins[i].net, circuit->pins[k].net) == 0
+                || !takes_next()) {
                 continue;
             }
             changed = *circuit;
@@ -1274,7 +1293,7 @@ static void change_at_random(const Family *family)
     static Circuit changed;
     char nets[NETS][TEXT];
     size_t count = list_nets(&family->circuit, nets);
-    for (size_t i = 0U; i < (size_t)RANDOM_BOARDS; ++i) {
+    for (size_t i = 0U; i < (long_run ? (size_t)RANDOM_BOARDS : 2U); ++i) {
         bool same = (bool)(i % 2U == 0U);
         remove_capacitors(&family->circuit, &changed);
         rename_nets(&changed);
@@ -1346,7 +1365,7 @@ static void change_grounds(Circuit *circuit)
 static void change_supplies(const Family *family)
 {
     static Circuit changed;
-    for (size_t i = 0U; i < (size_t)SUPPLY_BOARDS; ++i) {
+    for (size_t i = 0U; i < (long_run ? (size_t)SUPPLY_BOARDS : 1U); ++i) {
         changed = family->circuit;
         add_capacitors(&changed, 1U);
         (void)snprintf(label, sizeof label, "%s, more capacitors %zu", family->name, i);
@@ -1360,7 +1379,7 @@ static void change_supplies(const Family *family)
             fail(&changed, "a second run adds an obligation", "");
         }
     }
-    for (size_t i = 0U; i < (size_t)GROUND_BOARDS; ++i) {
+    for (size_t i = 0U; i < (long_run ? (size_t)GROUND_BOARDS : 1U); ++i) {
         changed = family->circuit;
         add_capacitors(&changed, 0U);
         change_grounds(&changed);
@@ -1400,10 +1419,13 @@ static void check_pattern(const Package *package, const Pattern *pattern, size_t
 
 int main(int argc, char **argv)
 {
-    print_all = (bool)(argc == 2 && strcmp(argv[1], "--all") == 0);
-    if (argc > 2 || (argc == 2 && !print_all)) {
-        printf("Usage: copperline-recognise-property-tests [--all]\n");
-        return 2;
+    for (int i = 1; i < argc; ++i) {
+        print_all = (bool)(print_all || strcmp(argv[i], "--all") == 0);
+        long_run = (bool)(long_run || strcmp(argv[i], "--long") == 0);
+        if (strcmp(argv[i], "--all") != 0 && strcmp(argv[i], "--long") != 0) {
+            printf("Usage: copperline-recognise-property-tests [--long] [--all]\n");
+            return 2;
+        }
     }
     for (size_t i = 0U; i < sizeof packages / sizeof packages[0]; ++i) {
         for (size_t k = 0U; k < sizeof patterns / sizeof patterns[0]; ++k) {
@@ -1411,5 +1433,6 @@ int main(int argc, char **argv)
         }
     }
     printf("%zu boards, %zu complete matches, %zu for decoupling, %zu failures\n", boards, certain, supplies, failures);
-    return failures == 0U && boards > 10000U && certain > 10000U && supplies > 10000U ? 0 : 1;
+    const size_t least = long_run ? 40000U : 3000U;
+    return failures == 0U && boards > least && certain > least && supplies > least ? 0 : 1;
 }

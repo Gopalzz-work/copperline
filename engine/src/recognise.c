@@ -74,6 +74,7 @@ static void clear(CpRecognition *result, const CpBoardIndex *board)
     result->examined = nothing;
     result->draft.count = 0U;
     result->design_hash = 0U;
+    result->steps = 0U;
     for (size_t i = 0U; i < (size_t)CP_RECOG_SEEN; ++i) {
         result->seen[i] = unseen;
     }
