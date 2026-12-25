@@ -358,7 +358,7 @@ void cp_measure_thin(CpMeasure *m)
         if (!find_thin(m, part, &thin)) {
             return;
         }
-        cp_measure_compared_part(m, (unsigned)SUBJECT, part);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
     }
     if (thin.without > 0U && thin.without == m->answer->value.examined) {
         cp_measure_none_found(m, "No pad of a capacitor has a via.");

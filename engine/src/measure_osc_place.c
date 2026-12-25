@@ -244,6 +244,22 @@ static void add_box(CpBoardBox *box, CpBoardBox more)
     *box = box->min.x > box->max.x ? more : cp_measure_both_boxes(*box, more);
 }
 
+/* Add the boxes of the filled copper of the zone on this layer. */
+static void add_fills(const CpMeasure *m, const CpBoardZone *zone, CpBoardLayer layer,
+                      CpBoardBox *box)
+{
+    for (uint32_t i = 0U; i < zone->fill_count; ++i) {
+        const CpBoardPolygon *fill =
+            &m->index->polygons[zone->first_polygon + zone->outline_count + i];
+        const CpGeomShape area = {&m->index->points[fill->first_point], fill->point_count, 0, true};
+        CpBoardBox more = {{0, 0}, {0, 0}};
+        if (fill->layer == layer && fill->point_count >= 3U
+            && cp_geom_box(&area, &more) == CP_GEOM_OK) {
+            add_box(box, more);
+        }
+    }
+}
+
 /* The filled copper of the ground net on this layer is beneath or around the oscillator: its box
  * touches that of the oscillator. If the copper is not directly beneath, the plane has an opening
  * there, and a larger opening is not better. The ring of a via or a trace is no plane. */
@@ -254,18 +270,7 @@ static bool has_plane_there(const CpMeasure *m, const CpBoardNet *record, CpBoar
     CpBoardBox plane = {{1, 1}, {0, 0}};
     CpBoardBox own = {{1, 1}, {0, 0}};
     for (uint32_t i = 0U; i < record->zone_count; ++i) {
-        const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
-        for (uint32_t k = 0U; k < zone->fill_count; ++k) {
-            const CpBoardPolygon *fill =
-                &m->index->polygons[zone->first_polygon + zone->outline_count + k];
-            const CpGeomShape area = {&m->index->points[fill->first_point], fill->point_count, 0,
-                                      true};
-            CpBoardBox box = {{0, 0}, {0, 0}};
-            if (fill->layer == layer && fill->point_count >= 3U
-                && cp_geom_box(&area, &box) == CP_GEOM_OK) {
-                add_box(&plane, box);
-            }
-        }
+        add_fills(m, &m->index->zones[m->index->net_items[first + i].index], layer, &plane);
     }
     for (uint32_t i = 0U; i < m->counted[0].list.shape_count; ++i) {
         add_box(&own, m->counted[0].boxes[i]);

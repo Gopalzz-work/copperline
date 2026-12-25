@@ -15,16 +15,24 @@ enum {
 
 /* ---- The lines --------------------------------------------------------------------------- */
 
+static bool has_net(const CpMeasure *m, const CpMeasureObject *object, uint32_t net)
+{
+    for (uint32_t pad = 0U; cp_measure_pad_next(m, object, &pad); ++pad) {
+        if (m->index->pads[pad].net == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The line goes from its pin to the pads of the resistor on its last net. */
 static void say_compared(CpMeasure *m, const CpMeasureSenseLine *line)
 {
     const uint32_t net = cp_measure_sense_net(line);
     cp_measure_compared(m, line->pin);
     for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_SUBJECT, &i); ++i) {
-        for (uint32_t pad = 0U; cp_measure_pad_next(m, &m->objects[i], &pad); ++pad) {
-            if (m->index->pads[pad].net == net) {
-                cp_measure_compared(m, &m->objects[i]);
-            }
+        if (has_net(m, &m->objects[i], net)) {
+            cp_measure_compared(m, &m->objects[i]);
         }
     }
 }

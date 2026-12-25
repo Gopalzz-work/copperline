@@ -297,7 +297,7 @@ void cp_mech_polarity(CpMeasure *m)
         const bool read = read_lines(m, &mark);
         const bool marked = (bool)(read && is_marked(m, &mark));
         const bool drawing = (bool)(!marked && (!read || has_drawing(m, &mark)));
-        cp_measure_compared_part(m, (unsigned)SUBJECT, part);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
         cp_measure_examined(m, drawing ? 0U : 1U);
         cp_measure_skipped(m, drawing ? 1U : 0U);
         if (!marked && said < (int)NAMES_MAX) {

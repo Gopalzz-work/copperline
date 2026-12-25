@@ -18,10 +18,10 @@ void cp_measure_compared(CpMeasure *m, const CpMeasureObject *object)
     m->objects[object - m->objects].compared = true;
 }
 
-void cp_measure_compared_part(CpMeasure *m, unsigned roles, uint32_t part)
+void cp_measure_compared_part(CpMeasure *m, unsigned roles, CpBoardRef part)
 {
     for (uint32_t i = 0U; cp_measure_object_next(m, roles, &i); ++i) {
-        m->objects[i].compared = (bool)(m->objects[i].compared || m->objects[i].part == part);
+        m->objects[i].compared = (bool)(m->objects[i].compared || m->objects[i].part == part.index);
     }
 }
 

@@ -288,7 +288,7 @@ void cp_measure_value_ratio(CpMeasure *m)
         }
         cp_measure_examined(m, 1U);
         cp_measure_compared(m, pin);
-        cp_measure_compared_part(m, (unsigned)SUBJECT, next->part);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, part_ref(next->part));
         large = large == NULL || is_larger(next, large) ? next : large;
         small = small == NULL || is_larger(small, next) ? next : small;
     }
@@ -367,7 +367,7 @@ static bool read_order(CpMeasure *m, Capacitors *all)
         }
         cp_measure_examined(m, 1U);
         cp_measure_compared(m, pin);
-        cp_measure_compared_part(m, (unsigned)SUBJECT, next.part);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, part_ref(next.part));
         all->list[kept] = next;
         kept++;
     }

@@ -293,7 +293,7 @@ static double nearest_shape(const Search *search, const Body *other, const CpGeo
  * shape is too far for the nearest place. No place is farther than more from the middle, so no line
  * is farther than this from the line of the middle. */
 static bool hides_shape(CpMeasure *m, Search *search, const CpGeomShape *round,
-                        const CpGeomShape *shape, Limits limits)
+                        Limits limits, const CpGeomShape *shape)
 {
     CpGeomGap gap = {0, {0, 0}, {0, 0}};
     if (cp_geom_distance(round, shape, &gap) != CP_GEOM_OK
@@ -306,7 +306,7 @@ static bool hides_shape(CpMeasure *m, Search *search, const CpGeomShape *round,
 
 /* The same for each side of an outline, because each of them can have the nearest place. */
 static bool hides_sides(CpMeasure *m, Search *search, const CpGeomShape *round,
-                        const CpGeomShape *shape, Limits limits)
+                        Limits limits, const CpGeomShape *shape)
 {
     const uint32_t count = shape->filled ? cp_geom_side_count(shape) : 0U;
     bool hidden = true;
@@ -314,7 +314,7 @@ static bool hides_sides(CpMeasure *m, Search *search, const CpGeomShape *round,
         const CpGeomSide side = cp_geom_shape_side(shape, i);
         const CpBoardPoint ends[2] = {side.from, side.to};
         const CpGeomShape line = {ends, 2U, shape->radius, false};
-        hidden = hides_shape(m, search, round, &line, limits);
+        hidden = hides_shape(m, search, round, limits, &line);
     }
     return hidden;
 }
@@ -331,8 +331,8 @@ static bool hides_all(CpMeasure *m, Search *search, const Body *other, const CpG
     for (uint32_t i = 0U; hidden && i < other->count; ++i) {
         hidden = (bool)(layer_of(other, i) != search->two || !counts(other, i)
                         || cp_measure_box_gap(box, other->boxes[i]) > limits.most
-                        || (hides_shape(m, search, round, &other->shapes[i], limits)
-                            && hides_sides(m, search, round, &other->shapes[i], limits)));
+                        || (hides_shape(m, search, round, limits, &other->shapes[i])
+                            && hides_sides(m, search, round, limits, &other->shapes[i])));
     }
     return hidden;
 }

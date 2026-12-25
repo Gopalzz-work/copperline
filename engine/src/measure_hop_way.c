@@ -61,20 +61,22 @@ static uint32_t add_point(CpMeasure *m, const CpMeasureHopPoint *point)
     return place;
 }
 
-/* The track is not on the way yet, or the way comes to it on a shorter line. */
+/* The way comes to a track. If it was there before, the shorter line counts. */
 static void arrive(Way *way, const Arrival *next)
 {
+    uint32_t place = 0U;
     if (next->distance > rank_distance[RANKS - 1]) {
         return;
     }
-    for (uint32_t i = 0U; i < way->count; ++i) {
-        Arrival *old = &way->list[i];
-        if (old->node == next->node) {
-            if (!old->done && next->distance < old->distance) {
-                *old = *next;
-            }
-            return;
+    while (place < way->count && way->list[place].node != next->node) {
+        place++;
+    }
+    if (place < way->count) {
+        Arrival *old = &way->list[place];
+        if (!old->done && next->distance < old->distance) {
+            *old = *next;
         }
+        return;
     }
     if (way->count >= (uint32_t)TRACKS) {
         way->full = true;

@@ -8,7 +8,7 @@
 | Mark for the polarity (`mechanics.polarity`) | Counts the subjects without a mark on the silk screen. | 0 | A part with only a drawing or a text of the board near it (2 mm) is not compared: a person must look if this is the mark. | None |
 | Access for test needles (`mechanics.test_access`) | Counts the nodes without a target. A target is a pad or a via without solder mask on one side, and not beneath a part there. | 0 | Incomplete if a courtyard is open | None. A new test point needs a place that a person selects. |
 
-**Height of a part.** KiCad has no field for the height, and the size of a 3D model is not in the board file. The check reads each property of the part with the word "height" in its name, such as "Height" or "MAXIMUM_PACKAGE_HEIGHT". It reads "1.2", "1.2 mm", "47 mil", "0.047 in (1.20mm)" and "900 um". Without a unit, the number is in millimetres. If there are more numbers, the largest one counts. Other texts are not a known height. Give the part a field "Height", for example "1.2 mm".
+**Height of a part.** KiCad has no field for the height, and the size of a 3D model is not in the board file. The check reads each property of the part with the word "height" in its name, such as "Height" or "MAXIMUM_PACKAGE_HEIGHT". It reads "1.2", "1.2 mm", "47 mil", "0.047 in (1.20mm)" and "900 um". Without a unit, the number is in millimetres. If there are more numbers, such as "0.5 mm - 1.5 mm", the largest one counts. Only numbers, units and "max" can be in the text. Any other text is not a known height, also one with a tolerance, such as "1.2 mm +/- 0.3 mm", or with "typ". Give the part a field "Height", for example "1.2 mm".
 
 **When a part has a mark.** The check turns the pads of the part by 90, 180 and 270 degrees. If the pads then come to pads again, the part fits in more than one direction, and something must show the correct one:
 
@@ -18,7 +18,7 @@
 
 A part that fits in only one direction needs no mark.
 
-**Nodes and targets.** Without a subject, each net with two or more pads is a node. A subject can be a net, a pin or a part with all its nets. The note gives the nodes that only one side reaches, and the size of the smallest target. The pad of a mounted part is beneath this part, so it is no target. The pads of test points and of parts that are not in the list of parts are targets. The solder mask on a via comes from the via, or else from the settings of the board. If both say nothing, the via has solder mask.
+**Nodes and targets.** Without a subject, each net with two or more pads is a node. A subject can be a net, a pin or a part with all its nets. The note gives the nodes that only one side reaches, and the size of the smallest target. The pad of a part is beneath this part, so it is no target. Only two kinds of parts have no body, and their pads are targets: a test point, with a reference such as TP1, and an edge connector, with only contact pads on the board edge. Each other part has a body, also if it is not in the list of parts, such as a shield. A named pin without a net is not compared, and the check is then incomplete. The solder mask on a via comes from the via, or else from the settings of the board. If both say nothing, the via has solder mask.
 
 **Known limits**
 

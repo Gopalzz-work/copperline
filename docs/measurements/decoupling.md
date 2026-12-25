@@ -1,6 +1,6 @@
 # Decoupling capacitors
 
-The subjects are the capacitors or their pads. More than one pad of a part is one capacitor. The role "serves" has the supply pin, and the role "reference" has the ground net. With more capacitors, the value is that of the worst one. The other rules of this group are in [loop inductance](loop-inductance.md) and [capacitor values](capacitor-values.md).
+The subjects are the capacitors or their pads. More than one pad of a part is one capacitor. A capacitor that is marked as not fitted is not compared, and the check is then incomplete. The role "serves" has the supply pin, and the role "reference" has the ground net. With more capacitors, the value is that of the worst one. The other rules of this group are in [loop inductance](loop-inductance.md) and [capacitor values](capacitor-values.md).
 
 | Rule | How it measures | Error | Incomplete, absent or none found | Fix |
 |---|---|---|---|---|

@@ -17,7 +17,7 @@ With two or more pins on a net, the path is between these pins. With a net only,
 
 So the rule passes or fails only if both limits agree. In 48 random grids of tracks, the density from a separate resistor network was always between the two limits.
 
-**Voltage drop.** The highest temperature of the copper needs the cooling of the board, and the drop needs the plating of the vias. Neither the board file nor the obligation gives them. The check guesses neither. It calculates the drop with all copper at the ambient temperature, and with a plating of 0.2 mm in each hole, which is more than any real plating. A real board has a higher drop. So the rule fails if this drop is above the limit, and else it is not checked. The calculation is that of `calc_copper.h`. All copper is at 40 °C and 0.035 mm thick.
+**Voltage drop.** The highest temperature of the copper needs the cooling of the board, and the drop needs the plating of the vias. Neither the board file nor the obligation gives them. The check guesses neither. It calculates the drop with all copper at the ambient temperature, and with a plating of 0.2 mm in each hole, which is more than any real plating. The thickness of the copper is that of the stackup. The check assumes that the finished copper is not thicker than this. Then a real board has a higher drop, so the rule fails if this drop is above the limit, and else it is not checked. If the plating makes the outer layers thicker than the stackup says, a real board can have a lower drop, and a `fail` near the limit is not certain. Write the finished thickness into the stackup. The calculation is that of `calc_copper.h`. All copper is at 40 °C and 0.035 mm thick.
 
 | Layout | Exact drop | Value of the check |
 |---|---|---|
@@ -46,5 +46,5 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 - Density: if a track is wider than the pad at its end, the copper beside the pad can count as a branch. The upper limit is then too high, and the rule can stay not checked.
 - Voltage drop with several nets: the drops add up only if these pads make one chain from part to part, for example J1 - F1 - U1. Else the check uses the largest drop of one net, and the note says this. Name the pins of the path to get a chain.
 - Voltage drop: the lower limit of a long track is too low. Straight tracks of 20 mm to 90 mm: 0.5 % to 8 % with a width of 1 mm, 11 % to 18 % with 0.5 mm, and 14 % to 30 % with 0.25 mm or 0.3 mm. With 0.15 mm or 0.2 mm, it is 22 % to 25 % too low at a length of 20 mm, and longer tracks usually have no result: the calculation then stops before its end, and the rule is not checked.
-- Voltage drop: the calculation needs 0.15 s to 0.25 s for a net and about 130 MB, which the program must give.
+- Voltage drop: the calculation needs 0.15 s to 0.25 s for a net and about 150 MB, which the program must give.
 - On a board with 250 pads and 1200 holes in one net, the width needs 30 ms to 50 ms and the density 60 ms to 130 ms. The speed test ran while other programs used the processors.

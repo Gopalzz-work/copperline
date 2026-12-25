@@ -63,7 +63,7 @@ static void capacitor_gaps(CpMeasure *m, uint32_t capacitor, Gaps *gaps)
         } else {
             cp_measure_examined(m, 1U);
             cp_measure_compared(m, &m->objects[i]);
-            cp_measure_compared_part(m, (unsigned)SUBJECT, part.index);
+            cp_measure_compared_part(m, (unsigned)SUBJECT, part);
             cp_measure_spread_add(&gaps->all, gap.distance, cp_measure_gap_error(m, &gap));
             gaps->worst = !gaps->worst.found || gap.distance > gaps->worst.distance ? gap
                                                                                     : gaps->worst;
@@ -237,7 +237,7 @@ static bool find_grounds(CpMeasure *m, uint32_t net, Ground *worst, CpMeasureSpr
             continue;
         }
         cp_measure_examined(m, 1U);
-        cp_measure_compared_part(m, (unsigned)SUBJECT, part);
+        cp_measure_compared_part(m, (unsigned)SUBJECT, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
         if (m->answer->value.incomplete) {
             return false; /* With copper that is not known, a nearer via is possibly there. */
         }

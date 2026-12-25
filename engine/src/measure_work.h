@@ -300,7 +300,7 @@ bool cp_measure_reference_is(const CpMeasure *m, uint32_t part, const char *word
 void cp_measure_compared(CpMeasure *m, const CpMeasureObject *object);
 void cp_measure_compared_net(CpMeasure *m, uint32_t net);
 /* The same for each object of this part with one of the roles, as bits. */
-void cp_measure_compared_part(CpMeasure *m, unsigned roles, uint32_t part);
+void cp_measure_compared_part(CpMeasure *m, unsigned roles, CpBoardRef part);
 void cp_measure_account_start(CpMeasure *m);
 /* After the rule: each object that it did not compare counts as skipped. */
 void cp_measure_account(CpMeasure *m);

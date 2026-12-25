@@ -276,7 +276,9 @@ static void longest_gap(CpMeasure *m, uint32_t skip, Longest *longest)
         cp_measure_examined(m, 1U);
         /* The obligation can also name the nets at both ends. */
         cp_measure_compared(m, &m->objects[i]);
-        cp_measure_compared_part(m, (unsigned)SERVES, m->index->pads[gap.two.index].footprint);
+        const CpBoardRef chip = {CP_BOARD_KIND_FOOTPRINT,
+                                 m->index->pads[gap.two.index].footprint};
+        cp_measure_compared_part(m, (unsigned)SERVES, chip);
         cp_measure_compared_net(m, m->index->pads[pad].net);
         cp_measure_compared_net(m, m->index->pads[gap.two.index].net);
         cp_measure_spread_add(&longest->all, gap.distance, cp_measure_gap_error(m, &gap));

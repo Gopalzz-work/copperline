@@ -233,7 +233,7 @@ static bool measure_one(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
     }
     worst->least = fmax(worst->least, sum.least);
     cp_measure_compared(m, pin);
-    cp_measure_compared_part(m, (unsigned)SUBJECT, part);
+    cp_measure_compared_part(m, (unsigned)SUBJECT, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
     return true;
 }
 

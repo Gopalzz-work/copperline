@@ -73,9 +73,9 @@ static bool read_hop(CpMeasure *m, const CpMeasureNode *via, uint32_t trace)
 /* ---- The reference at a layer change ------------------------------------------------- */
 
 /* A point before this one has an area, so this point does not count. */
-static bool is_behind(const CpMeasureHops *hops, uint32_t point, uint32_t place)
+static bool is_behind(const CpMeasureHops *hops, const CpMeasureHopPoint *point, uint32_t place)
 {
-    uint32_t before = hops->points[point].before;
+    uint32_t before = point->before;
     while (before != CP_BOARD_NONE && hops->points[before].spots[place].net == CP_BOARD_NONE) {
         before = hops->points[before].before;
     }
@@ -91,7 +91,7 @@ static void look_at_plane(CpMeasure *m, const CpMeasureReference *reference,
         CpMeasureHopPoint *point = &m->hops.points[i];
         /* The plane above comes before the plane below. */
         const uint32_t place = (reference->near[point->layer] & (bit - 1U)) != 0U ? 1U : 0U;
-        if ((reference->near[point->layer] & bit) == 0U || is_behind(&m->hops, i, place)) {
+        if ((reference->near[point->layer] & bit) == 0U || is_behind(&m->hops, point, place)) {
             continue;
         }
         const uint32_t piece = cp_measure_cover_piece(m, cover, point->at);
@@ -114,7 +114,7 @@ static bool settle_side(const CpMeasureHops *hops, const CpMeasureHop *hop, CpMe
         const CpMeasureHopPoint *point = &hops->points[i];
         const CpMeasureSpot *next = &point->spots[place];
         if (point->layer != side.layer || next->net == CP_BOARD_NONE
-            || is_behind(hops, i, place)) {
+            || is_behind(hops, point, place)) {
             continue;
         }
         clear = (bool)(clear && !point->tied[place]

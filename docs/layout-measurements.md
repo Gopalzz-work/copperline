@@ -45,7 +45,7 @@ Some rules cannot give a `pass` with the information of today:
 ### Words
 
 - **Plane layer.** A copper layer that is mostly filled. The definition is in `layout_obligation.h`.
-- **Clearance hole.** The opening that a filled zone has around a via or pin of another net. The hole around one via or pin is no gap in a plane. A slot from two or more holes that overlap is one. The edge of a clearance hole is at most 2 mm from the copper of the via or pin, or as far as the clearance of the zone if this is more. A larger opening with a via or pin in it is a gap: usually a rule area without copper makes it. The engine does not know the clearance of a net class, of a pad or of a custom rule, so a clearance of more than 2 mm from one of these is also a gap.
+- **Clearance hole.** The opening that a filled zone has around a via or pin of another net. The hole around one via or drilled pin is no gap in a plane if it is at most 4 mm long and 4 mm wide. A larger hole is a gap, and so is the hole around a pad without a drilled hole, such as an SMD pad. A slot from two or more holes that overlap is a gap too. The limit comes from the largest usual hole: the pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. The definitions in `layout_obligation.h` have no limit for the size and no difference between pads, so this is stricter.
 - **Fan-out.** The part of a trace at a part with both nets, where the two traces must be near each other. It does not count for a distance between them.
 
 ## Use
@@ -60,7 +60,7 @@ ok = cp_measure_board(&measure, &index, &revision, &error);
 cp_measure_judge(&measure, &set, item, profile, &result);
 ```
 
-`CpMeasure` needs about 590 MiB, so it must be in the storage that the commands share. `CpMeasureRevision` has values that are not in the board file:
+`CpMeasure` needs about 580 MiB, so it must be in the storage that the commands share. `CpMeasureRevision` has values that are not in the board file:
 
 | Field | Meaning |
 | --- | --- |
@@ -69,18 +69,24 @@ cp_measure_judge(&measure, &set, item, profile, &result);
 | `groove` | The smallest groove width of the project (`rules.min_groove_width`), for the creepage. |
 | `heights` | The project setting for the height of the vias in a length (`use_height_for_length_calcs`). |
 
-`CpMeasure.flow` is the memory for the voltage drop, about 130 MB. If it is not there, `current.voltage_drop` stays `not_checked`, and all other rules work.
+`CpMeasure.flow` is the memory for the voltage drop, about 150 MB. If it is not there, `current.voltage_drop` stays `not_checked`, and all other rules work.
 
 ## Incomplete measurements
 
-`examined` is the number of objects that a check compared, and `skipped` the number that it could not compare. A check never gives `pass` in these cases:
+`examined` is the number of objects that a check compared, and `skipped` the number that it could not compare. Each object that the obligation names must be in one of the two numbers. If a rule does not use an object, the engine counts it as skipped after the rule, and the note names it. An object that only gives context, such as the ground net, does not count.
+
+A check never gives `pass` in these cases:
 
 - It compared nothing, or it skipped something.
 - A zone of a net that it needs has no fill, or `fills_old` is set. KiCad fills all layers of a zone together. So a zone with a fill on only some of its layers is complete: other copper takes all its space on the other layers.
 - A net that it needs is not completely routed, and the rule is about the route.
 - An object of the obligation is not on the board, or a role that the rule needs has another kind of object.
+- A part of a circuit is marked as not fitted. An IC or a connector is an exception, because somebody can fit it later. But no current flows through it in the loop of a converter.
 - The copper has a part that the index cannot measure, such as a text on copper, at a place where it can have an effect.
 - An array is too small for the board. The note says so.
+- The file has data that the engine does not know, for example a layer of an unknown type in the stackup, a tolerance in a height or more than one part in a value.
+
+If a value has an error, the limit is compared with both ends of its range. With more objects, the range contains the worst value of each of them, and not only that of the object that looks worst.
 
 The note names the reason in short sentences, for a person and for an AI agent.
 

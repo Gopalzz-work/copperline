@@ -390,8 +390,9 @@ static void compare_all(CpMeasure *m, uint32_t hot, CpMeasureGap *best)
             continue; /* The part itself, or one more pin of a part. */
         } else if (compare_parts(m, hot, part, best)) {
             cp_measure_examined(m, 1U);
-            cp_measure_compared_part(m, 1U << CP_OBL_ROLE_SUBJECT, hot);
-            cp_measure_compared_part(m, away, part);
+            cp_measure_compared_part(m, 1U << CP_OBL_ROLE_SUBJECT,
+                                     (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, hot});
+            cp_measure_compared_part(m, away, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
         } else {
             cp_measure_skipped(m, 1U);
         }
