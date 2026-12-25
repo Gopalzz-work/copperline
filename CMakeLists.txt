@@ -650,7 +650,17 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
     EXPORT_COMPILE_COMMANDS OFF)
 
+  # The engine stops a stub at any time, also when the stub ends. A stub then
+  # leaves a part of its coverage profile, and llvm-profdata refuses all profiles.
+  # Thus a stub has no profile runtime. The measured programs keep it.
+  function(copperline_stub_profile target)
+    if(CMAKE_C_FLAGS MATCHES "-fprofile-instr-generate")
+      target_link_options(${target} PRIVATE -noprofilelib)
+    endif()
+  endfunction()
+
   add_executable(copperline-kicad-stub engine/tests/stub_kicad.c)
+  copperline_stub_profile(copperline-kicad-stub)
   target_link_libraries(copperline-kicad-stub PRIVATE copperline_core)
   if(WIN32)
     target_compile_definitions(copperline-kicad-stub PRIVATE COPPERLINE_TEST_WINDOWS=1)
@@ -663,6 +673,7 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-omc-stub engine/tests/stub_omc.c)
+  copperline_stub_profile(copperline-omc-stub)
   target_link_libraries(copperline-omc-stub PRIVATE copperline_core)
   if(WIN32)
     target_compile_definitions(copperline-omc-stub PRIVATE COPPERLINE_TEST_WINDOWS=1)
@@ -675,12 +686,14 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-ngspice-stub engine/tests/stub_ngspice.c)
+  copperline_stub_profile(copperline-ngspice-stub)
   target_link_libraries(copperline-ngspice-stub PRIVATE copperline_core)
   set_target_properties(copperline-ngspice-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   # The answers of this stub come from the values in its input.
   add_executable(copperline-divider-stub engine/tests/stub_divider.c)
+  copperline_stub_profile(copperline-divider-stub)
   target_link_libraries(copperline-divider-stub PRIVATE copperline_core)
   set_target_properties(copperline-divider-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
