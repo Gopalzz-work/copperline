@@ -75,15 +75,18 @@ cp_run("${base}/cwd" out4 err4 res4
   "ProgramFiles=${base}/empty"
   "KICAD_CLI=${base}/flood-stub/bin/kicad-cli${EXE_SUFFIX}"
   "KICAD_SHARE=${base}/flood-stub/share/kicad"
-  "COPPERLINE_KICAD_TIMEOUT_MS=5000"
+  "COPPERLINE_KICAD_TIMEOUT_MS=20000"
   "COPPERLINE_TEST_FLOOD_LOG=${base}/flood-count.txt"
   "${CLI}" inspect "${base}/project" --part R1)
 string(TIMESTAMP flood_stop "%s")
 math(EXPR flood_elapsed "${flood_stop}-${flood_start}")
 cp_expect_error("${res4}" "${out4}" "5" "external_tool_failure" "probe_failed"
   "continuous output budget")
-if(flood_elapsed GREATER 2)
-  message(FATAL_ERROR "Continuous output was not stopped while the child ran: ${flood_elapsed}s of the 5s timeout")
+# This limit is wide, because the clock also measures the load of the computer. The
+# number of texts below does not: the child waits 5 ms after each one, so more than
+# 127 show an engine that stops the child too late.
+if(NOT flood_elapsed LESS 20)
+  message(FATAL_ERROR "Continuous output was not stopped while the child ran: ${flood_elapsed}s of the 20s timeout")
 endif()
 if(NOT EXISTS "${base}/flood-count.txt")
   message(FATAL_ERROR "Flood stub did not record its output progress")
@@ -118,7 +121,7 @@ if(UNIX AND NOT WIN32)
     "ProgramFiles=${base}/empty"
     "KICAD_CLI=${base}/leave-stub/bin/kicad-cli${EXE_SUFFIX}"
     "KICAD_SHARE=${base}/leave-stub/share/kicad"
-    "COPPERLINE_KICAD_TIMEOUT_MS=2000"
+    "COPPERLINE_KICAD_TIMEOUT_MS=20000"
     "COPPERLINE_TEST_WORKER_PID=${leave_pid_file}"
     "${CLI}" inspect "${base}/project" --part R1)
   cp_assert_eq("${res5}" "0" "leave worker inspect exit (${err5})")

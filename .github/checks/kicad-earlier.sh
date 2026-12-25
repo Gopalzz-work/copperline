@@ -8,6 +8,8 @@
 # <new-directory>/usr/lib and <new-directory>/usr/lib/x86_64-linux-gnu in
 # LD_LIBRARY_PATH, and the packages that kicad-linux.sh installs.
 set -euo pipefail
+# shellcheck source=packages.sh
+source "$(dirname "${BASH_SOURCE[0]}")/packages.sh"
 
 if [[ "$#" -ne 1 || -z "$1" || -e "$1" ]]; then
   echo "Usage: kicad-earlier.sh <new-directory>" >&2
@@ -33,11 +35,7 @@ mkdir -p "$work" "$1"
 for entry in "${packages[@]}"; do
   IFS='|' read -r file asset sha <<< "$entry"
   out="$work/$file"
-  if [[ ! -f "$out" ]] || ! echo "$sha  $out" | sha256sum -c --status; then
-    curl -fL --retry 3 --retry-delay 5 -o "$out" "$launchpad/$file" ||
-      curl -fL --retry 3 --retry-delay 5 -o "$out" "$mirror/$asset"
-    echo "$sha  $out" | sha256sum -c -
-  fi
+  cp_fetch "$out" "$sha" "$launchpad/$file" "$mirror/$asset"
   dpkg-deb -x "$out" "$1"
 done
 

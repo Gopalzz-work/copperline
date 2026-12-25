@@ -82,7 +82,7 @@ ctest --test-dir build/geom -L '^part-geom$' --no-tests=error --output-on-failur
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 
-`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 512 compile entries and stops the tests at 300 seconds. On 23 December 2026 the build has 573 entries with all parts and 390 without them. So the preset `local` sets `COPPERLINE_BOARD_PARTS=OFF`. It also does not run the `CONFIGURE` files. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh` and each hosted job with the production tests build and test all parts. Other jobs, such as `portable` and `engine-qualify.sh`, do not test them. To run all board tests, also those with KiCad 10.0.9, use a separate build:
+`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 512 compile entries and stops the tests at 300 seconds. On 23 December 2026 the build has 573 entries with all parts and 390 without them. So the preset `local` sets `COPPERLINE_BOARD_PARTS=OFF`. It also does not run the `CONFIGURE` files. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh production` and each hosted job with the production tests build and test all parts. Other jobs, such as `portable` and `engine-qualify.sh`, do not test them. To run all board tests, also those with KiCad 10.0.9, use a separate build:
 
 ```sh
 cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

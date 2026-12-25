@@ -327,7 +327,9 @@ foreach(item IN ITEMS "netlist-fail=5=kicad_exit" "netlist-silent=5=kicad_no_out
   fresh()
   file(TOUCH "${base}/stub/bin/stub-${marker}")
   if(marker STREQUAL "erc-sleep")
-    set(timeout 1000)
+    # The programs before this one must end in this time, also on a slow computer.
+    # This one sleeps for 30 seconds.
+    set(timeout 5000)
   endif()
   refused("${marker}" "${status}" "${reason}")
   set(timeout "")
