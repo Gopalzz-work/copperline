@@ -92,6 +92,31 @@ static bool find_step(const CpMeasureOutline *outline, CpBoardPoint at, Step *fo
     return (bool)(best <= (double)JOIN);
 }
 
+/* Add a short line between the ends of two lines of a loop. */
+static void add_joint(CpMeasureOutline *outline, CpGeomSide side, uint32_t line)
+{
+    CpGeomShapes *list = &outline->list;
+    const uint32_t next = list->shape_count;
+    if (cp_geom_is_point(side)) {
+        return;
+    }
+    if (next >= list->shape_capacity || list->point_capacity - list->point_count < 2U) {
+        outline->complete = false;
+        return;
+    }
+    CpBoardPoint *points = &list->points[list->point_count];
+    const CpGeomShape joint = {points, 2U, 0, false};
+    points[0] = side.from;
+    points[1] = side.to;
+    list->shapes[next] = joint;
+    list->shape_count++;
+    list->point_count += 2U;
+    outline->shape[next] = outline->shape[line];
+    outline->owner[next] = line;
+    outline->next[next] = outline->next[line];
+    (void)cp_geom_box(&joint, &outline->boxes[next]);
+}
+
 /* Follow the lines from one line until its start. All lines of a loop get the
  * number of the first line. Return two times the area, or 0 for an open line. */
 static double loop_area(CpMeasureOutline *outline, uint32_t first)
@@ -103,12 +128,14 @@ static double loop_area(CpMeasureOutline *outline, uint32_t first)
     for (uint32_t i = 0U; i < outline->list.shape_count; ++i) {
         const CpBoardPoint end = end_of(outline, step);
         if (near(end, start)) {
+            add_joint(outline, (CpGeomSide){end, start}, step.line);
             return fabs(sum + swept(end, start, outline->box.min));
         }
         if (!find_step(outline, end, &step)) {
             break;
         }
         outline->next[step.line] = first;
+        add_joint(outline, (CpGeomSide){end, start_of(outline, step)}, step.line);
         sum += swept(end, start_of(outline, step), outline->box.min) + line_swept(outline, step);
     }
     return 0.0;
@@ -122,8 +149,7 @@ static bool crosses(CpBoardPoint from, CpBoardPoint to, CpBoardPoint point)
     return (bool)((from.y > point.y) != (to.y > point.y) && (to.y > from.y ? turn > 0 : turn < 0));
 }
 
-/* The loop goes around the point. The short gaps between its lines have no
- * effect, because the point is on another loop. */
+/* The loop goes around the point. */
 static bool loop_has(const CpMeasureOutline *outline, uint32_t loop, CpBoardPoint point)
 {
     bool inside = false;
@@ -198,6 +224,7 @@ void cp_measure_outline_read(CpMeasureOutline *outline, const CpBoardIndex *inde
             add_line(outline, index, i);
         }
     }
+    outline->drawn = list->shape_count;
     if (list->shape_count == 0U) {
         outline->closed = false;
         return;
@@ -217,13 +244,16 @@ bool cp_measure_outline_follow(CpMeasureOutline *outline, const CpBoardIndex *in
         if (index->shapes[i].layer != layer || layer == (CpBoardLayer)CP_BOARD_NO_LAYER) {
             continue;
         }
-        if (count >= outline->list.shape_count) {
+        if (count >= outline->drawn) {
             return false;
         }
         outline->shape[count] = i;
         count++;
     }
-    return (bool)(outline->complete && count == outline->list.shape_count);
+    for (uint32_t i = outline->drawn; i < outline->list.shape_count; ++i) {
+        outline->shape[i] = outline->shape[outline->owner[i]];
+    }
+    return (bool)(outline->complete && count == outline->drawn);
 }
 
 bool cp_measure_outline_distance(const CpMeasureOutline *outline, const CpGeomShape *shape,

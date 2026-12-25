@@ -31,6 +31,7 @@ copperline_part(measure
     engine/src/measure_heat_fix.c
     engine/src/measure_heat_pad.c
     engine/src/measure_hop.c
+    engine/src/measure_hop_way.c
     engine/src/measure_impedance.c
     engine/src/measure_isolation.c
     engine/src/measure_isolation_bridge.c
@@ -177,6 +178,7 @@ copperline_part(measure
       engine/tests/test_measure_return.c
       engine/tests/test_measure_ringless.c
       engine/tests/test_measure_room.c
+      engine/tests/test_measure_same.c
       engine/tests/test_measure_samples.c
       engine/tests/test_measure_sense.c
       engine/tests/test_measure_speed.c
@@ -321,6 +323,10 @@ copperline_part(measure
   CASE unit_measure_less
     RUN copperline-measure-tests
     ARGS "less" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_same
+    RUN copperline-measure-tests
+    ARGS "same" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_doubles
     RUN copperline-measure-tests

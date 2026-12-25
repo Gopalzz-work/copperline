@@ -8,6 +8,9 @@ enum {
     PLANE_PARTS = 4 /* A plane layer has copper on one of four parts of the board. */
 };
 
+/* Two areas are equally large with this part. The corners of a fill are whole nanometres. */
+static const double EQUAL = 0.99999;
+
 /* ---- Filled copper of a layer --------------------------------------------------- */
 
 static double polygon_area(const CpBoardIndex *index, const CpBoardPolygon *polygon)
@@ -148,10 +151,13 @@ static void join_link(CpMeasurePlanes *planes, const CpGeomNet *net, const CpGeo
     }
 }
 
-static uint32_t largest_area(CpMeasurePlanes *planes, const CpGeomMesh *mesh, uint32_t layer)
+/* Mark the group of the largest area on a layer. If more areas are equally large, each of them is
+ * marked, so the order in the file has no effect. */
+static void mark_largest(CpMeasurePlanes *planes, const CpGeomMesh *mesh, uint32_t layer)
 {
     int64_t *sizes = &planes->sizes[planes->first[layer]];
-    uint32_t best = CP_BOARD_NONE;
+    const bool *filled = &planes->filled[planes->first[layer]];
+    int64_t most = 0;
     cp_measure_zero(sizes, mesh->piece_count * sizeof sizes[0]);
     for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
         const CpGeomTriangle *triangle = &mesh->triangles[i];
@@ -163,10 +169,20 @@ static uint32_t largest_area(CpMeasurePlanes *planes, const CpGeomMesh *mesh, ui
         }
     }
     for (uint32_t i = 0U; i < mesh->piece_count; ++i) {
-        const bool filled = planes->filled[planes->first[layer] + i];
-        best = filled && (best == CP_BOARD_NONE || sizes[i] > sizes[best]) ? i : best;
+        most = filled[i] && sizes[i] > most ? sizes[i] : most;
     }
-    return planes->first[layer] + best;
+    for (uint32_t i = 0U; i < mesh->piece_count; ++i) {
+        if (filled[i] && (double)sizes[i] >= EQUAL * (double)most) {
+            planes->main[root_of(planes, planes->first[layer] + i)] |= 1U << layer;
+        }
+    }
+}
+
+/* The area counts together with a largest area on this layer. */
+static bool is_main(const CpMeasurePlanes *planes, uint32_t area, uint32_t layer)
+{
+    return (bool)(area != CP_BOARD_NONE
+                  && (planes->main[root_of(planes, area)] & (1U << layer)) != 0U);
 }
 
 static uint32_t reach_of(const CpMeasurePlanes *planes, const CpGeomNet *net,
@@ -178,9 +194,7 @@ static uint32_t reach_of(const CpMeasurePlanes *planes, const CpGeomNet *net,
             continue;
         }
         const uint32_t area = area_at(planes, &net->layers[i], i, link->at);
-        const bool main = (bool)(area != CP_BOARD_NONE
-                                 && root_of(planes, area) == planes->main[i]);
-        reach |= main ? 1U << i : 0U;
+        reach |= is_main(planes, area, i) ? 1U << i : 0U;
     }
     return reach;
 }
@@ -201,6 +215,7 @@ static bool number_areas(CpMeasurePlanes *planes, const CpGeomNet *net, uint32_t
     for (uint32_t i = 0U; i < count; ++i) {
         planes->group[i] = i;
         planes->filled[i] = false;
+        planes->main[i] = 0U;
     }
     return true;
 }
@@ -286,9 +301,9 @@ static const CpGeomNet *read_planes(CpMeasure *m, uint32_t net)
         join_link(planes, geom, &geom->links[i]);
     }
     for (uint32_t i = 0U; i < geom->layer_count; ++i) {
-        const bool plane = (bool)((planes->planes & (1U << i)) != 0U);
-        planes->main[i] = plane
-            ? root_of(planes, largest_area(planes, &geom->layers[i], i)) : CP_BOARD_NONE;
+        if ((planes->planes & (1U << i)) != 0U) {
+            mark_largest(planes, &geom->layers[i], i);
+        }
     }
     for (uint32_t i = 0U; i < geom->link_count; ++i) {
         planes->reach[i] = reach_of(planes, geom, &geom->links[i]);
@@ -325,7 +340,7 @@ bool cp_measure_on_main_area(CpMeasure *m, uint32_t net, CpBoardPoint at, CpBoar
         return false;
     }
     const uint32_t area = area_at(&m->planes, &geom->layers[layer], layer, at);
-    return (bool)(area != CP_BOARD_NONE && root_of(&m->planes, area) == m->planes.main[layer]);
+    return is_main(&m->planes, area, (uint32_t)layer);
 }
 
 uint32_t cp_measure_area_count(CpMeasure *m, uint32_t net, CpBoardLayer layer)

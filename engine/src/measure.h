@@ -239,8 +239,8 @@ typedef struct {
     uint32_t layers; /* All plane layers of the board. */
     uint32_t planes; /* Those with a plane of this net. */
     uint32_t first[CP_GEOM_MAX_LAYERS + 1];
-    uint32_t main[CP_GEOM_MAX_LAYERS]; /* The group of the largest area. */
     uint32_t group[CP_MEASURE_AREAS];
+    uint32_t main[CP_MEASURE_AREAS]; /* The layers on which this group has a largest area. */
     bool filled[CP_MEASURE_AREAS];
     int64_t sizes[CP_MEASURE_AREAS]; /* Two times the area. */
     uint32_t reach[CP_MEASURE_LINKS]; /* For each link of the net. */

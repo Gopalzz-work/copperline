@@ -5,6 +5,10 @@
 static const double SAME_DISTANCE = 0.1;
 /* The points of a board are whole nanometres. */
 static const double ROUNDED = 2.0;
+/* A track is beside an arc up to this number of widths, and if it does not go away from the arc by more
+ * than this part of its length. */
+static const double FAR = 6.0;
+static const double ALONG = 0.35;
 
 void cp_measure_beside_clear(CpMeasureBeside *beside)
 {
@@ -672,6 +676,43 @@ double cp_measure_beside_open(CpMeasureBeside *beside, uint32_t line)
         if (beside->pieces[i].line == line) {
             measure_open(beside, i);
             sum += beside->open[i];
+        }
+    }
+    return sum;
+}
+
+/* The length of an arc that this straight track of the other line is beside. The track goes almost in
+ * the direction of the arc, and the copper is not farther than some widths. */
+static double beside_arc(const CpMeasureStretch *arc, const CpMeasureStretch *track)
+{
+    const double copper = (double)(arc->width > track->width ? arc->width : track->width);
+    const CpMeasurePosition one = cp_measure_stretch_sees(arc, cp_measure_stretch_at(track, 0.0));
+    const CpMeasurePosition two =
+        cp_measure_stretch_sees(arc, cp_measure_stretch_at(track, track->length));
+    const double from = fmax(0.0, fmin(one.x, two.x));
+    const double to = fmin(arc->length, fmax(one.x, two.x));
+    /* Behind a half circle, the two positions are not on one side. */
+    if (fabs(one.x - two.x) > 2.0 * arc->radius || fmin(fabs(one.y), fabs(two.y)) > FAR * copper
+        || fabs(one.y - two.y) > ALONG * track->length) {
+        return 0.0;
+    }
+    return fmax(0.0, to - from);
+}
+
+double cp_measure_beside_mixed(CpMeasureBeside *beside)
+{
+    double sum = 0.0;
+    for (uint32_t i = 0U; i < beside->piece_count; ++i) {
+        const CpMeasureStretch *arc = &beside->pieces[i];
+        double length = 0.0;
+        for (uint32_t k = 0U; arc->arc && k < beside->piece_count; ++k) {
+            const CpMeasureStretch *track = &beside->pieces[k];
+            length += !track->arc && track->line != arc->line && track->layer == arc->layer
+                ? beside_arc(arc, track) : 0.0;
+        }
+        if (length > 0.0) {
+            measure_open(beside, i);
+            sum += fmin(length, beside->open[i]);
         }
     }
     return sum;

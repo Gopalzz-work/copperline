@@ -9,11 +9,12 @@
  *     S1 |----------- width ----------| S2
  *        |--- d1 ---| piece |--- d2 ---|
  *
- * d2 is compared with the width at the nearest copper of S2, and d1 with the width at that of S1.
+ * d2 is compared with the width at the nearest copper of S2, and d1 with the width at that of S1. The
+ * two distances can be those of two objects, if all copper of the piece connects.
  * Thus a piece behind the copper of a side does not count, because it is farther away.
  *
  * CpMeasure.counted[1] has the copper of both sides, the first side first. CpMeasure.counted[0]
- * has the pieces, and from[i] is not 0 for a shape between the sides. */
+ * has the pieces, and from[i] has the bits of nearer_sides. */
 
 enum {
     SAME = 1000 /* A shape at the edge of a side is not between the sides. */
@@ -50,25 +51,29 @@ static bool is_nearer(const CpMeasure *m, const Barrier *barrier, const CpGeomGa
                   && gap->distance + (int64_t)SAME <= width.distance);
 }
 
-/* at is the point of the shape that is nearest to the second side. */
-static bool is_between(CpMeasure *m, const Barrier *barrier, const CpGeomShape *shape,
-                       CpBoardPoint *at)
+/* A bit for each side to which the shape is nearer than the copper of the other side is there. at is the
+ * point of the shape that is nearest to the second side. */
+static unsigned nearer_sides(CpMeasure *m, const Barrier *barrier, const CpGeomShape *shape,
+                             CpBoardPoint *at)
 {
     CpGeomGap one = {0, {0, 0}, {0, 0}};
     CpGeomGap two = {0, {0, 0}, {0, 0}};
     CpBoardBox box = {{0, 0}, {0, 0}};
+    unsigned sides = 0U;
     if (cp_geom_box(shape, &box) != CP_GEOM_OK) {
-        return false;
+        return 0U;
     }
     const CpIsoOutline outline = cp_iso_outline(m, shape, box);
-    if (!nearest(m, barrier, &outline, (unsigned)CP_ISO_SECOND, &two)
-        || !is_nearer(m, barrier, &two, (unsigned)CP_ISO_FIRST)
-        || !nearest(m, barrier, &outline, (unsigned)CP_ISO_FIRST, &one)
-        || !is_nearer(m, barrier, &one, (unsigned)CP_ISO_SECOND)) {
-        return false;
+    if (nearest(m, barrier, &outline, (unsigned)CP_ISO_SECOND, &two)
+        && is_nearer(m, barrier, &two, (unsigned)CP_ISO_FIRST)) {
+        sides |= (unsigned)CP_ISO_SECOND;
+        *at = two.from;
     }
-    *at = two.from;
-    return true;
+    if (nearest(m, barrier, &outline, (unsigned)CP_ISO_FIRST, &one)
+        && is_nearer(m, barrier, &one, (unsigned)CP_ISO_SECOND)) {
+        sides |= (unsigned)CP_ISO_FIRST;
+    }
+    return sides;
 }
 
 /* ---- The copper without a side ------------------------------------------------------- */
@@ -79,20 +84,20 @@ static uint32_t net_of(const CpMeasure *m, CpBoardRef ref)
     return cp_board_facts(m->index, ref, &facts) ? facts.net : CP_BOARD_NONE;
 }
 
-/* One of the shapes of the object is between the sides. */
-static bool object_between(CpMeasure *m, Barrier *barrier, CpBoardRef ref)
+/* The sides of nearer_sides for all shapes of the object. */
+static unsigned sides_of_object(CpMeasure *m, Barrier *barrier, CpBoardRef ref)
 {
     CpBoardPoint at = {0, 0};
-    bool between = false;
+    unsigned sides = 0U;
     cp_geom_shapes_clear(&m->shapes);
     if (!cp_iso_shapes(m, ref, cp_measure_all_layers(m), &m->shapes, NULL)) {
-        return false;
+        return 0U;
     }
-    for (uint32_t i = 0U; !between && i < m->shapes.shape_count; ++i) {
+    for (uint32_t i = 0U; sides != (unsigned)CP_ISO_BOTH && i < m->shapes.shape_count; ++i) {
         barrier->compared++;
-        between = is_between(m, barrier, &m->shapes.shapes[i], &at);
+        sides |= nearer_sides(m, barrier, &m->shapes.shapes[i], &at);
     }
-    return between;
+    return sides;
 }
 
 /* Step through the objects without a side. */
@@ -116,32 +121,34 @@ static void add_object(CpMeasure *m, CpBoardRef ref)
     }
 }
 
-/* All copper of a net with an object between the sides is a part of the pieces: a trace can go
- * out of the space and come back. CpMeasure.joined marks these nets before it has the pieces. */
+/* A piece is possibly between the sides if its net has copper that is nearer to the first side and
+ * copper that is nearer to the second one. It can be the same object or not: a division of a track has
+ * no effect. All copper without a net is like one net here. CpMeasure.joined marks these nets before it
+ * has the pieces. */
 static void read_pieces(CpMeasure *m, Barrier *barrier)
 {
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    unsigned loose = 0U;
     cp_piece_clear(m);
     for (uint32_t i = 0U; i < m->index->net_count; ++i) {
         m->joined[i] = 0U;
     }
     while (object_next(m, &ref)) {
         const uint32_t net = net_of(m, ref);
-        const bool known = (bool)(net != CP_BOARD_NONE && m->joined[net] != 0U);
-        if (known || !object_between(m, barrier, ref)) {
-            continue;
-        }
+        const unsigned known = net == CP_BOARD_NONE ? loose : m->joined[net];
+        const unsigned sides = known == (unsigned)CP_ISO_BOTH
+            ? known : known | sides_of_object(m, barrier, ref);
         if (net == CP_BOARD_NONE) {
-            add_object(m, ref);
+            loose = sides;
         } else {
-            m->joined[net] = 1U;
+            m->joined[net] = sides;
         }
     }
     const CpBoardRef start = {CP_BOARD_KIND_NONE, 0U};
     ref = start;
     while (object_next(m, &ref)) {
         const uint32_t net = net_of(m, ref);
-        if (net != CP_BOARD_NONE && m->joined[net] != 0U) {
+        if ((net == CP_BOARD_NONE ? loose : m->joined[net]) == (unsigned)CP_ISO_BOTH) {
             add_object(m, ref);
         }
     }
@@ -167,7 +174,7 @@ static bool text_between(CpMeasure *m, const Barrier *barrier)
         const CpGeomShape circle = {&label->position, 1U, (int32_t)(reach < most ? reach : most),
                                     false};
         CpBoardPoint at = {0, 0};
-        found = is_between(m, barrier, &circle, &at);
+        found = (bool)(nearer_sides(m, barrier, &circle, &at) == (unsigned)CP_ISO_BOTH);
     }
     return found;
 }
@@ -197,16 +204,23 @@ static bool read_sides(CpMeasure *m, Barrier *barrier)
     return true;
 }
 
-/* The first shape of the piece that is between the sides, or CP_BOARD_NONE. */
+/* A shape of the piece for its place, or CP_BOARD_NONE if the piece is not between the sides. A shape
+ * that is nearer to both sides comes first, and then one that is nearer to the second side. */
 static uint32_t between_in(const CpMeasure *m, uint32_t piece)
 {
     const CpMeasureCounted *kept = &m->counted[0];
+    unsigned sides = 0U;
+    unsigned best = 0U;
+    uint32_t shape = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < kept->list.shape_count; ++i) {
-        if (kept->from[i] > 0.0 && cp_piece_has(m, piece, i)) {
-            return i;
+        const unsigned own = (unsigned)kept->from[i];
+        if (own != 0U && cp_piece_has(m, piece, i)) {
+            sides |= own;
+            shape = own > best ? i : shape;
+            best = own > best ? own : best;
         }
     }
-    return CP_BOARD_NONE;
+    return sides == (unsigned)CP_ISO_BOTH ? shape : CP_BOARD_NONE;
 }
 
 static void place_piece(CpMeasure *m, const Barrier *barrier, uint32_t shape, bool first)
@@ -214,7 +228,7 @@ static void place_piece(CpMeasure *m, const Barrier *barrier, uint32_t shape, bo
     const CpMeasureCounted *kept = &m->counted[0];
     CpMeasurePlace place = {{0, 0}, kept->layers[shape], kept->refs[shape],
                             {CP_BOARD_KIND_NONE, 0U}};
-    (void)is_between(m, barrier, &kept->shapes[shape], &place.at);
+    (void)nearer_sides(m, barrier, &kept->shapes[shape], &place.at);
     cp_measure_place(m, &place);
     if (first) {
         cp_measure_say_object(m, kept->refs[shape]);
@@ -230,7 +244,7 @@ static size_t count_pieces(CpMeasure *m, const Barrier *barrier)
     size_t pieces = 0U;
     for (uint32_t i = 0U; i < kept->list.shape_count; ++i) {
         CpBoardPoint at = {0, 0};
-        kept->from[i] = is_between(m, barrier, &kept->shapes[i], &at) ? 1.0 : 0.0;
+        kept->from[i] = (double)nearer_sides(m, barrier, &kept->shapes[i], &at);
     }
     if (!cp_piece_join(m)) {
         cp_measure_incomplete(m, "There are too many pieces of copper to count them.");

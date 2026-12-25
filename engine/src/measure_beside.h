@@ -83,6 +83,9 @@ void cp_measure_beside_find(CpMeasureBeside *beside, bool starts);
 bool cp_measure_beside_only_starts(const CpMeasureBeside *beside, const uint32_t nets[2]);
 /* Only the parts count where the gap is at most this number of times the wider width. */
 void cp_measure_beside_limit(CpMeasureBeside *beside, int32_t times);
+/* The length of the arcs of both lines that have straight tracks of the other line beside them, and no
+ * parallel arc. KiCad does not compare these, so nobody knows their distance. */
+double cp_measure_beside_mixed(CpMeasureBeside *beside);
 /* Calculate open and middle for each piece. The result is the sum of one line. */
 double cp_measure_beside_open(CpMeasureBeside *beside, uint32_t line);
 

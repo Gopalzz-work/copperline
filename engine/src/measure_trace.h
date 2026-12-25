@@ -14,7 +14,7 @@ enum {
     CP_MEASURE_HOPS = 2048,
     CP_MEASURE_OPENS = 8192,
     CP_MEASURE_NEAR = 2, /* One plane layer above and one below can be equally near. */
-    CP_MEASURE_HOP_LINES = 4 /* The tracks of one layer that go to a layer change. */
+    CP_MEASURE_HOP_POINTS = 32768
 };
 
 /* Each net is one time in the list. */
@@ -52,26 +52,31 @@ typedef struct {
     uint32_t rank;
 } CpMeasureSpot;
 
-/* The trace beside a layer change on one layer. away has the other end of each track there, in no
- * order. For each of these tracks, and for the plane above and below, spots has the nearest area
- * of a plane. A spot with tied has another net at the same point. */
+/* A point of the trace beside a layer change on one layer. before is the point before it on the way
+ * from the via, or CP_BOARD_NONE for the via itself. spots has the area of the plane above and below
+ * the point, and tied is set if there are two. The trace can go on after a point with last. */
 typedef struct {
-    uint32_t count; /* It can be more than CP_MEASURE_HOP_LINES. */
-    CpBoardPoint away[CP_MEASURE_HOP_LINES];
-    CpMeasureSpot spots[CP_MEASURE_NEAR][CP_MEASURE_HOP_LINES];
-    bool tied[CP_MEASURE_NEAR][CP_MEASURE_HOP_LINES];
-} CpMeasureHopSide;
+    CpBoardPoint at;
+    uint32_t before;
+    uint32_t layer;
+    uint32_t rank;
+    bool last;
+    bool tied[CP_MEASURE_NEAR];
+    CpMeasureSpot spots[CP_MEASURE_NEAR];
+} CpMeasureHopPoint;
 
 /* A via or a plated pad of a trace that connects more layers. layers has the copper layers on
  * which other copper of the net touches it. spots has the reference on each of them, or no net
- * if unclear is set: the tracks there then have different ones. */
+ * if unclear is set: the tracks there then have different ones, or no point of the trace has one
+ * although the trace goes on. first_point and end_point give its points in CpMeasureHops. */
 typedef struct {
     CpBoardRef ref;
     uint32_t trace; /* The number of the net in CpMeasureTraces. */
     CpBoardPoint at;
     CpBoardBox box;
     uint32_t layers;
-    CpMeasureHopSide sides[CP_GEOM_MAX_LAYERS];
+    uint32_t first_point;
+    uint32_t end_point;
     CpMeasureSpot spots[CP_GEOM_MAX_LAYERS][CP_MEASURE_NEAR];
     bool unclear;
     bool changes; /* The reference is another plane. */
@@ -86,6 +91,9 @@ typedef struct {
 typedef struct {
     uint32_t count;
     CpMeasureHop list[CP_MEASURE_HOPS + 1]; /* The last place is only for the search. */
+    uint32_t point_count;
+    bool full;
+    CpMeasureHopPoint points[CP_MEASURE_HOP_POINTS];
 } CpMeasureHops;
 
 /* A straight part of the middle line of a track without a plane beneath it. from and to have

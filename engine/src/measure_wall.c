@@ -291,7 +291,7 @@ static bool read_edge(CpMeasure *m)
 {
     cp_geom_shapes_clear(&m->others);
     cp_yard_clear(m);
-    for (uint32_t i = 0U; i < m->outline.list.shape_count; ++i) {
+    for (uint32_t i = 0U; i < m->outline.drawn; ++i) {
         if (!cp_measure_add_shape(&m->others, &m->outline.lines[i])) {
             return false;
         }

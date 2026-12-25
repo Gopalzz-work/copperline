@@ -786,7 +786,7 @@ static void test_side_without_plane(void)
     const uint32_t missing = missing_rule();
     mt_expect(missing, CP_OBL_FAIL, ONE, 0);
     CHECK(mt_place_near(missing, at_mm(60, 30), 0), "V2");
-    CHECK(mt_note_has(missing, "At 1 layer change, one side of the trace has no plane."),
+    CHECK(mt_note_has(missing, "At 1 layer change, the trace has no plane for more than 4 mm"),
           "the note");
 }
 

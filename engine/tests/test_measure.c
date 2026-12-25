@@ -113,6 +113,8 @@ static bool run_property(const char *group)
         test_measure_samples();
     } else if (strcmp(group, "less") == 0) {
         test_measure_less();
+    } else if (strcmp(group, "same") == 0) {
+        test_measure_same();
     } else {
         return run_long_group(group);
     }

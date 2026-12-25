@@ -205,6 +205,7 @@ static bool add_pair(CpMeasure *m, const CpMeasureTraces *traces)
     if (!cp_measure_two_lines(m, lines) || !cp_measure_lines_beside(m, lines)) {
         return false;
     }
+    cp_measure_lines_mixed(m);
     const uint32_t firsts[2] = {first_net(m->index, &lines[1]), first_net(m->index, &lines[0])};
     const uint32_t line = cp_measure_name_before(m->index, firsts) ? 1U : 0U;
     bool fits = true;

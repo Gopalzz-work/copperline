@@ -71,6 +71,9 @@ bool cp_measure_opens_cut(CpMeasure *m, const CpMeasureTraces *traces, uint32_t 
 /* Find the layer changes of the traces, and the reference on each side of them, for
  * CpMeasure.hops. A net that is not completely routed makes the answer incomplete. */
 bool cp_measure_read_hops(CpMeasure *m, const CpMeasureTraces *traces);
+/* Add the points of the trace beside a layer change to CpMeasure.hops (measure_hop_way.c). via is its
+ * node, and the nodes are those of the net. Return false if there are too many. */
+bool cp_measure_hop_way(CpMeasure *m, CpMeasureHop *hop, const CpMeasureNode *via);
 /* The new vias of a fix. */
 typedef struct {
     const CpMeasureEdit *list;

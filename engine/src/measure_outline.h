@@ -14,7 +14,9 @@ enum {
     CP_MEASURE_EDGE_POINTS = 131072
 };
 
-/* Line i of the list is the record shape[i] of the index. complete is false if not
+/* Line i of the list is the record shape[i] of the index. The ends of two lines can be up to 0.01 mm
+ * from each other. The lines from drawn on close these gaps, so each loop is exactly closed. Line i of
+ * them has the record of the line owner[i]. complete is false if not
  * all lines fit. closed is true if the lines form closed loops and nothing else. area
  * is then the area of the board without its cutouts, in square nanometres. Without
  * closed loops it is the area of the box. */
@@ -24,6 +26,8 @@ typedef struct {
     CpBoardPoint points[CP_MEASURE_EDGE_POINTS];
     CpBoardBox boxes[CP_MEASURE_EDGES];
     uint32_t shape[CP_MEASURE_EDGES];
+    uint32_t owner[CP_MEASURE_EDGES];
+    uint32_t drawn;
     uint32_t next[CP_MEASURE_EDGES]; /* The loop of each line. */
     double areas[CP_MEASURE_EDGES];  /* Two times the area of each loop. */
     bool complete;
