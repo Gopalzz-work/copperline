@@ -57,7 +57,8 @@ endforeach()
 
 # 2. The shell checks and the workflow read these lists and have no copy.
 foreach(reader "engine-static.sh:LIST=sources" "engine-coverage.sh:LIST=programs"
-    "engine-coverage.sh:parts-coverage-gate.cmake" "engine-fuzz.sh:LIST=fuzz-modes"
+    "engine-coverage.sh:parts-coverage-gate.cmake" "engine-coverage.sh:coverage_merge"
+    "engine-coverage.sh:coverage_self_test" "engine-fuzz.sh:LIST=fuzz-modes"
     "engine-fuzz-test.sh:LIST=fuzz-modes" "parts.sh:list hosted"
     "verify.sh:parts.sh not-run" "verify.sh:parts.sh check")
   string(REPLACE ":" ";" reader "${reader}")
@@ -79,12 +80,12 @@ function(cp_profile_list out_var script)
   endif()
   set(${out_var} "${result}" PARENT_SCOPE)
 endfunction()
-file(READ "${checks}/engine-coverage.sh" script)
+file(READ "${checks}/coverage-profiles.sh" script)
 cp_profile_list(good "${script}")
 if(NOT good)
-  message(FATAL_ERROR "engine-coverage.sh does not give the profile names to llvm-profdata in a file.")
+  message(FATAL_ERROR "coverage-profiles.sh does not give the profile names to llvm-profdata in a file.")
 endif()
-set(names_file "\"--input-files=$out/profile-files.txt\"")
+set(names_file "\"--input-files=$list\"")
 set(names_line "\"\${profraws[@]}\"")
 foreach(arguments "${names_line}" "\\\n  ${names_line}" "${names_file} ${names_line}"
     "-o x # ${names_file}" "-o x")
