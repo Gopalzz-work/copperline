@@ -41,12 +41,12 @@
 
 ## Next
 
-Version 1.0.0 is prepared, and not released. A person must do the open steps, in this order. [The release review](release-review.md) has each command.
+Version 1.0.0 is prepared, and not released. These steps are open, in this order. The decisions and the signature are those of a person. [The release review](release-review.md) has each command.
 
 1. Take `copperline.exe` and the package from one hosted run of a revision that has version 1.0.0.
 2. Examine the package, make one edit in KiCad, and make the package again.
 3. Approve and sign the new package.
-4. Decide about the exceptions in [the manual C11 review](manual-review-c11.md), about the merge of `integration/phase-1` into `main`, and about the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)).
+4. Decide about [the exceptions](release-exceptions-1.0.0.md), then about the merge of `integration/phase-1` into `main`, and then about the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). An agent can do the merge or the publication only after a separate yes for that step.
 
 Work on boards is in [Phase 2](specs/2026-12-22-phase-2-pcb.md). Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) for each ticket, and keep the experimental branch separate.
 

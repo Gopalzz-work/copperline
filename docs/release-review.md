@@ -88,8 +88,8 @@ Put `copperline.exe` next to the directory of the new package, and not in it, be
 ```
 
 1. The first command shows `manifest`. Compare it with the one in `HANDOFF.html`. Use it in the second command. The result is one long line. This command shows only the digest: `(..\copperline.exe review panel.review.json | ConvertFrom-Json).manifest`
-2. The second command prepares a record. The number for `--sign` is `sequence` in its result. It is 1 in a new package.
-3. The third command shows what you sign, and then it asks for the password. With `no_approvers`, the list of [section 3](#3-make-your-key) is missing on this computer, and nothing is signed.
+2. The second command prepares a record. The number for `--sign` is `record.sequence` in its result. It is 1 in a new package.
+3. The third command shows what you sign, and then it asks for the password with `Enter passphrase:`. The window shows no characters while you type. After the signature, `record.signature` is `valid`. With `no_approvers`, the list of [section 3](#3-make-your-key) is missing on this computer, and nothing is signed.
 4. If you do not agree with an item, use `--reject <item> --person <name> --reason "..."` and do not sign.
 
 Then write the approved package:
@@ -101,15 +101,53 @@ Then write the approved package:
 
 Without a valid signature, the first command writes nothing and gives `not_approved`. After a later change of the package, make the package and the signature again. If only the version of the program is different, run `generate handoff` again. The manifest and the signature then stay valid, because the version is not a part of the manifest.
 
+An agent tried all commands of this section on Linux with version 1.0.0, a temporary key and a temporary list of approvers that only the trial could see. Each command gave the result that this guide says. The signature on Windows was not tried in this way: there, `unit_authority_faults` tests the method with a list of its own.
+
 ## 5. Decide and release
 
-Each step needs the decision of the maintainer. Do them in this order.
+The maintainer does these steps, or an agent does one of them after a separate yes of the maintainer for that step. Do them in this order. The commands need [`gh`](https://cli.github.com) and a login. Each one also has a way in the browser.
 
-1. Accept or question the exceptions in [the manual C11 review](manual-review-c11.md). Write the decision in its table [Human review record](manual-review-c11.md#human-review-record).
-2. Read [the release notes](release-notes-1.0.0.md) and [the changelog](../CHANGELOG.md). Correct what the decisions changed.
-3. Merge `integration/phase-1` into `main` through a pull request. Its check "Copperline required checks" must pass.
-4. Wait for the hosted run of the merge commit on `main`. Take `copperline.exe` and `copperline.exe.sha256` for the release from this run. `--version` must write `copperline 1.0.0`. With this program, `check handoff` must still accept the approved package.
-5. Publish the release for this merge commit, with the release notes.
+1. **Decide about the exceptions.** Read [the list for the maintainer](release-exceptions-1.0.0.md). Write the decision in the [human review record](manual-review-c11.md#human-review-record).
+2. **Read the texts of the release.** Correct what the decisions changed in [the release notes](release-notes-1.0.0.md) and [the changelog](../CHANGELOG.md).
+3. **Open the pull request into `main`.** In the browser: **Pull requests**, **New pull request**, base `main`, compare `integration/phase-1`, **Create pull request**. Or:
+
+   ```powershell
+   gh pr create -R Gopalzz-work/copperline --base main --head integration/phase-1 --title "Release 1.0.0: the schematic program" --body "Phase 1. See docs/release-notes-1.0.0.md. Issue #140."
+   gh pr checks <number> -R Gopalzz-work/copperline --watch
+   ```
+
+4. **Merge it** when "Copperline required checks" is green. In the browser: **Merge pull request** with the type **Create a merge commit**. Or, with the commit that you examined:
+
+   ```powershell
+   gh pr merge <number> -R Gopalzz-work/copperline --merge --match-head-commit <commit>
+   ```
+
+5. **Get the files.** Wait until the run of the merge commit on `main` is green. Download its artifact `windows-engine-Release`. In the browser: **Actions**, **Copperline verification**, branch `main`. Or:
+
+   ```powershell
+   gh run list -R Gopalzz-work/copperline --branch main --limit 3
+   gh run download <run> -R Gopalzz-work/copperline -n windows-engine-Release -D release
+   cd release
+   .\copperline.exe --version
+   (Get-FileHash .\copperline.exe -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\copperline.exe.sha256
+   .\copperline.exe check handoff <directory of handoff-approved> --require approved
+   ```
+
+   The version must be `copperline 1.0.0`. The two hashes must be equal. The last command must have `"ok":true`.
+6. **Publish.** Attach exactly two files: `copperline.exe` and `copperline.exe.sha256`. In the browser: **Releases**, **Draft a new release**, new tag `v1.0.0` on the merge commit, title `Copperline 1.0.0`, attach the files, **Publish release**. Or, in the directory `release`:
+
+   ```powershell
+   gh release create v1.0.0 .\copperline.exe .\copperline.exe.sha256 -R Gopalzz-work/copperline --target <merge commit> --title "Copperline 1.0.0" --notes "Release notes: https://github.com/Gopalzz-work/copperline/blob/v1.0.0/docs/release-notes-1.0.0.md"
+   ```
+
+   The text of the release is a link, because the links in the release notes work only in the repository.
+7. **Check the published files.** The hash must be the one of step 5.
+
+   ```powershell
+   gh release download v1.0.0 -R Gopalzz-work/copperline -D published
+   (Get-FileHash .\published\copperline.exe -Algorithm SHA256).Hash.ToLower()
+   ```
 
 ## What the tests show before the review
 
