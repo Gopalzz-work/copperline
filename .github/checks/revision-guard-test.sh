@@ -32,6 +32,8 @@ revision="$(git -C "$base" rev-parse HEAD)"
 tree="$(git -C "$base" rev-parse "HEAD^{tree}")"
 [[ -n "$revision" && -n "$tree" ]] || fail "fixture revision or tree is empty"
 
+# Do not send a text through a pipe to "grep -q": grep closes the pipe at the first
+# match, and pipefail then gives the failure of printf, which depends on the speed.
 guard_run() {
   local copy="$1" expected="$2" log="$3"
   bash "$copy/.github/checks/revision-guard.sh" "$copy" "$expected" "$log"
@@ -40,11 +42,11 @@ guard_run() {
 # Clean checkout passes and reports revision, tree and clean state.
 clean_log="$tmp_root/clean.log"
 clean_out="$(guard_run "$base" "" "$clean_log")"
-printf '%s\n' "$clean_out" | grep -Fq "revision=${revision}" ||
+grep -Fq "revision=${revision}" <<< "$clean_out" ||
   fail "clean guard output missing revision"
-printf '%s\n' "$clean_out" | grep -Fq "tree=${tree}" ||
+grep -Fq "tree=${tree}" <<< "$clean_out" ||
   fail "clean guard output missing tree"
-printf '%s\n' "$clean_out" | grep -Fq "worktree=clean" ||
+grep -Fq "worktree=clean" <<< "$clean_out" ||
   fail "clean guard output missing clean state"
 grep -Fq "revision=${revision}" "$clean_log" ||
   fail "clean guard log missing revision"
@@ -56,7 +58,7 @@ mismatch_out="$(guard_run "$base" "0000000000000000000000000000000000000000" "$t
 mismatch_rc=$?
 set -e
 [[ "$mismatch_rc" -ne 0 ]] || fail "revision mismatch was accepted"
-printf '%s\n' "$mismatch_out" | grep -Fq "not candidate revision" ||
+grep -Fq "not candidate revision" <<< "$mismatch_out" ||
   fail "revision mismatch message missing: ${mismatch_out}"
 printf 'PASS revision guard mismatch rejected\n'
 

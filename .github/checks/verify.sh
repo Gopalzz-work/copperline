@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
+# Check the production engine. Usage: verify.sh [all|local|production]
+#   local       Run the local verifier on this project and on the pinned prototype.
+#   production  Build and install the program, run all tests, and make the evidence.
+#   all         Do both. This is the default.
+# In the workflow, the job "engineering (verify)" does "local" and the job
+# "production" does "production". Together they do each check one time.
 set -euo pipefail
+scope="${1:-all}"
+case "$scope" in
+  all|local|production) ;;
+  *)
+    echo "Usage: verify.sh [all|local|production]" >&2
+    exit 2
+    ;;
+esac
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Only the three runs of the local verifier use a part of the tests.
 unset COPPERLINE_TEST_PART
@@ -266,6 +280,11 @@ work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; }
 trap cleanup EXIT
 
+parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
+
+# The property test reads required_cases from the start of a line, so the lines in
+# this condition and in the next one have no indentation.
+if [[ "$scope" != production ]]; then
 # 1. Build the bundled verifier and prove .c-cpp.json uses the production host.
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
@@ -277,7 +296,6 @@ rm -f -- evidence/local.err evidence/local-diagnostics.log \
 # The checker stops CTest after 300 seconds. So it runs three times, each time
 # with one part of the tests, and four tests run at the same time: a hosted Linux
 # runner has four processors. Each test has its own work directory.
-parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
 run_local_part() {
   local part="$1" local_start=$SECONDS local_status
   set +e
@@ -450,6 +468,9 @@ for case in "${required_cases[@]}"; do
 done
 
 bash .github/checks/parts.sh not-run "$normal_log" "${test_logs[@]}"
+fi
+
+if [[ "$scope" != local ]]; then
 
 # 2. Build the production target from clean output directories, then install it
 #    outside the build and source trees and test the installed executable.
@@ -617,11 +638,6 @@ jq -e '.schema == "copperline.circuit-json.v1" and .ok and
 ) > "$work/circuit.sha256.after"
 cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 
-# The local verifier does not build or test engine/parts. The build above has all
-# parts. Run their tests alone, in parallel. The complete run below then runs them
-# again for the evidence.
-bash .github/checks/parts.sh run build/verify
-
 # 3. Run the named production CTest cases and require the exact mandatory set.
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
 binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
@@ -629,6 +645,9 @@ rm -f -- "$binding_src"
 CTEST_PARALLEL_LEVEL="$parallel_level" \
   ctest --test-dir build/verify --no-tests=error --output-on-failure \
   --output-junit "$junit"
+# The local verifier does not build or test engine/parts. The complete run has
+# their tests. Require each part source in the build and each case in the report.
+bash .github/checks/parts.sh check build/verify "$junit"
 if [[ ! -f "$binding_src" ]]; then
   echo "CTest did not record the tested executable binding: $binding_src" >&2
   exit 1
@@ -697,10 +716,11 @@ jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.name == "executable_report_mismatch" and .reason == "executable_report_mismatch")] | length) == 1 and
   ([.cases[] | select(.name == "stale_gate_result" and .passed == true)] | length) == 1' \
   evidence/production/failure-proofs.json
+fi
 
 # Keep the prototype analyzer regression gate when its pinned fixture is present.
 # It is additional evidence, never a substitute for the production gate above.
-if [[ -d .ci-fixture/prototype ]]; then
+if [[ "$scope" != production && -d .ci-fixture/prototype ]]; then
   cp .clang-tidy .ci-fixture/prototype/.clang-tidy
   status=0
   ./build/checker/c-cpp verify --project .ci-fixture/prototype --json > evidence/verification.json || status=$?
