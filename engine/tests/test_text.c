@@ -1040,6 +1040,7 @@ static int run_later_error_test(void)
             && strcmp(error.reason, "second") == 0
             && error.status == CP_STATUS_INPUT ? 0 : 1;
     }
+    cp_error_clear(&error);
     cp_error_cleanup(&error, "internal", "It stays.", "/t/x", "");
     cp_error_cleanup(&error, "internal", "It stays.", "/t/x-1", " Then run.");
     cp_error_add_directory(&error, "/t/x-1");
