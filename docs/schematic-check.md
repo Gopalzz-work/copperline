@@ -346,7 +346,7 @@ These errors are about the input or the computer:
 | `limit_exceeded` | More than a [limit](#limits) |
 | `destination_exists`, `write_failed` | The output file exists or cannot be written |
 | `copy_failed`, `design_failed`, `check_failed` | A private copy, the design of a plan or the check stopped with an internal error |
-| `cleanup_failed` | The private directory cannot be removed |
+| `cleanup_failed` | The private directory cannot be removed. The error names it. On Windows, another program can have [a file of it open](roundtrip-cli.md#files-in-use-on-windows). |
 
 Each of these gives `complete: false` and the verdict `incomplete`.
 

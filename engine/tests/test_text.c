@@ -1005,6 +1005,41 @@ static int run_json_char_tests(void)
     return failures;
 }
 
+/* The error names the directory that stays. A path that does not fit gives a
+ * complete text without it. */
+static int run_cleanup_error_test(void)
+{
+    char path[CP_PATH_CAP];
+    CpError error;
+    cp_error_clear(&error);
+    cp_error_cleanup(&error, "internal", "It stays.", "/t/x-1", " Then run.");
+    int failures = strcmp(error.recovery,
+        "Remove the directory '/t/x-1' after you check who owns it. Then run.") == 0
+        && strcmp(error.reason, "cleanup_failed") == 0
+        && strcmp(error.category, "internal") == 0
+        && error.status == CP_STATUS_INTERNAL ? 0 : 1;
+    fill_base(path, 1023U, 'a', 0);
+    cp_error_cleanup(&error, "internal", "It stays.", path, "");
+    failures += strcmp(error.recovery,
+        "Remove the private directory after you check who owns it. Its path is too long for this text.")
+        == 0 ? 0 : 1;
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, "/t/x-1");
+    failures += strcmp(error.recovery,
+        "Do this. Also remove the directory '/t/x-1' after you check who owns it.") == 0
+        && strcmp(error.reason, "first") == 0
+        && error.status == CP_STATUS_TOOL ? 0 : 1;
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, path);
+    failures += strcmp(error.recovery,
+        "Do this. A private directory also stays. Its path is too long for this text.")
+        == 0 ? 0 : 1;
+    if (failures != 0) {
+        (void)fputs("FAIL cleanup error\n", stderr);
+    }
+    return failures;
+}
+
 int main(void)
 {
     char base[CP_PATH_CAP + 1];
@@ -1059,6 +1094,7 @@ int main(void)
     failures += run_sheet_text_tests();
     failures += run_value_edit_tests();
     failures += run_json_char_tests();
+    failures += run_cleanup_error_test();
 
     if (failures != 0) {
         return 1;

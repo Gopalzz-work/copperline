@@ -634,7 +634,7 @@ static bool prepare_destination(const CpContext *context,
     return true;
 }
 
-static void rt_set_cleanup_failed(CpError *error);
+static void rt_set_cleanup_failed(CpError *error, const char *staging);
 
 static bool rt_create_stage(const char *parent_path, const char *stage_name,
                             CpDirRef *parent_dir,
@@ -652,7 +652,7 @@ static bool rt_create_stage(const char *parent_path, const char *stage_name,
         return false;
     }
     if (made == CP_DIR_UNCERTAIN) {
-        rt_set_cleanup_failed(error);
+        rt_set_cleanup_failed(error, staging);
         return false;
     }
     if (made != CP_DIR_OK) {
@@ -1000,11 +1000,11 @@ static bool rt_cleanup_tree(CpDirRef *parent_dir, const char *stage_name,
                                        stage_dir, owned);
 }
 
-static void rt_set_cleanup_failed(CpError *error)
+static void rt_set_cleanup_failed(CpError *error, const char *staging)
 {
-    cp_error_set(error, CP_STATUS_INTERNAL, "io_error", "cleanup_failed",
+    cp_error_cleanup(error, "io_error",
         "The private staging directory could not be fully removed after a failed copy.",
-        "Inspect and remove the staging path after checking ownership, then retry with a new destination.");
+        staging, " Then retry with a new destination.");
 }
 
 static void rt_hash_text(uint64_t *hash, const char *text)
@@ -2978,9 +2978,9 @@ static bool rt_close_after_create_fail(CpDirRef *parent_dir, CpDirRef *stage_dir
 }
 
 static bool rt_fail_cleanup(CpDirRef *stage_dir, CpDirRef *parent_dir,
-                            CpError *error)
+                            const char *stage_root, CpError *error)
 {
-    rt_set_cleanup_failed(error);
+    rt_set_cleanup_failed(error, stage_root);
     bool closed = rt_close_stage_handles(stage_dir, parent_dir);
     if (!closed) {
         return false;
@@ -2994,7 +2994,7 @@ static bool rt_fail_after_copy(CpDirRef *parent_dir, const char *stage_name,
                                const CpDirIdentity *owned, CpError *error)
 {
     if (!rt_cleanup_tree(parent_dir, stage_name, stage_root, stage_dir, owned)) {
-        return rt_fail_cleanup(stage_dir, parent_dir, error);
+        return rt_fail_cleanup(stage_dir, parent_dir, stage_root, error);
     }
     if (!rt_close_stage_handles(stage_dir, parent_dir)) {
         return rt_set_io(error, "write_failed",
@@ -3009,7 +3009,7 @@ static bool rt_fail_after_publish(CpDirRef *parent_dir, const char *stage_name,
                                   const CpDirIdentity *owned, CpError *error)
 {
     if (!rt_cleanup_tree(parent_dir, stage_name, stage_root, stage_dir, owned)) {
-        return rt_fail_cleanup(stage_dir, parent_dir, error);
+        return rt_fail_cleanup(stage_dir, parent_dir, stage_root, error);
     }
     if (!rt_close_stage_handles(stage_dir, parent_dir)) {
         return rt_set_io(error, "publish_failed",
