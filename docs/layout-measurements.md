@@ -141,6 +141,8 @@ Measured on the test board with 500 parts and two planes, on a cloud computer. T
 | 47 rules | 0.35 s | 20 ms |
 | The same and 150 loops | 1.05 s | 42 to 53 ms |
 
+A second computer (Intel Core i9-10850K, Linux in WSL, with other programs on it) needs 0.39 s to 0.62 s for the first row, and 19 ms to 24 ms after a move. The last corrections did not change the speed: the version before them needs the same time there.
+
 The loop inductance reads only the copper near its pads, so a move makes only the loops near the changed copper old. A new fill of a zone counts as a change only at the places where the copper is different.
 
 The rules below need more time for each answer. Most of them need the complete ground or supply net, so a move of a part with a pad on this net makes nearly all of their answers old. A board with many of these obligations does not meet the limits.
