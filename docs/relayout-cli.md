@@ -108,7 +108,7 @@ Only then does the directory get its final name. The command never replaces an e
 | --- | ---: |
 | Files, directories, depth of the project directory | 256, 16, 8 |
 | Entries in one directory | 128 |
-| One file, all files | 16 MiB, 64 MiB |
+| One file, all files | 16 MiB, 64 MiB, with the boards |
 | Elements of the sheet, visible texts, text areas with bodies and pins | 16,384 each |
 | Definitions in the sheet | 1,024 |
 | Headings | 256 |

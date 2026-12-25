@@ -378,9 +378,39 @@ static void test_size(void)
     memcpy(large, head, sizeof head - 1U);
     memcpy(large + end, tail, sizeof tail);
     start(large);
-    check(run(edits, 1U) && batch.base_len == (size_t)LARGE && store(), "a large board");
-    put_sparse("p/z.kicad_pcb", (long)LARGE);
-    check(store(), "two large boards");
+    /* Two large boards. Each one alone is above the limit of the other files. */
+    put_sparse("p/z.kicad_pcb", (long)CP_MAX_TREE_FILE_BYTES + 1L);
+    check(run(edits, 1U) && batch.base_len == (size_t)LARGE && store(), "two large boards");
+}
+
+/* A board grows over the limit after a preview, and after its apply. Copperline
+ * changes nothing until the boards are smaller again. */
+static void test_growth(void)
+{
+    static const char *const name = "p/p.kicad_pcb";
+    const long above = (long)CP_MAX_TREE_BOARD_BYTES + 1L;
+    const CpBoardOp edit = edit_of(CP_EDIT_MOVE, ID "01");
+    char number[CP_TX_NAME_CAP];
+    char path[CP_PATH_CAP];
+    unsigned long long size = 0ULL;
+    check(cp_path_join(path, root, name), "path");
+    start(board_text);
+    check(run(&edit, 1U) && store(), "a preview of a small board");
+    put_sparse(name, above);
+    check(!apply(number) && strcmp(error.reason, "limit_exceeded") == 0
+              && !cp_tx_is_pending(directory), "no apply to a board above the limit");
+    check(cp_platform_file_size(path, &size) && size == (unsigned long long)above,
+          "the board above the limit stays");
+    put_text(name, board_text);
+    check(apply(number), "the apply to the board of the preview");
+    /* The other board grows, so its size stops the undo before a hash of it. */
+    put_sparse("p/z.kicad_pcb", above);
+    check(!undo(number) && strcmp(error.reason, "limit_exceeded") == 0
+              && !cp_tx_is_pending(directory), "no undo with a board above the limit");
+    check(strlen(get(name)) == board.len && memcmp(file_text, board.data, board.len) == 0,
+          "the new board stays after the refusal");
+    check(cp_preview_take(root, "p/z.kicad_pcb", &error), "take the large board");
+    check(undo(number) && strcmp(get(name), board_text) == 0, "the undo without the large board");
 }
 
 static bool list_files(void)
@@ -399,6 +429,9 @@ static void test_size_limits(void)
     check(list_files(), "boards of the limit");
     put_sparse("p/z.kicad_pcb", rest + 1L);
     check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "one byte more");
+    put_sparse("p/p.kicad_pcb", (long)CP_MAX_TREE_BOARD_BYTES + 1L);
+    check(cp_preview_take(root, "p/z.kicad_pcb", &error) && !list_files()
+              && strcmp(error.reason, "limit_exceeded") == 0, "one board above the limit");
     start(board_text);
     put_sparse(names[0], (long)CP_MAX_TREE_FILE_BYTES + 1L);
     check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "a large other file");
@@ -870,16 +903,21 @@ static void test_digest_undo(void)
 int main(int argc, char **argv)
 {
     const bool sizes = (bool)(argc == 3 && strcmp(argv[2], "sizes") == 0);
-    if ((argc != 2 && !sizes) || !cp_platform_canonical(root, argv[1])
+    const bool limits = (bool)(argc == 3 && strcmp(argv[2], "limits") == 0);
+    if ((argc != 2 && !sizes && !limits) || !cp_platform_canonical(root, argv[1])
         || !cp_path_join(directory, root, "p")
         || !cp_path_join(preview, root, "p.copperline-preview")) {
-        printf("usage: copperline-board-save-tests <directory> [sizes]\n");
+        printf("usage: copperline-board-save-tests <directory> [sizes|limits]\n");
         return 2;
     }
     toolchain.candidate_count = 1U;
-    if (sizes) {
-        test_size();
-        test_size_limits();
+    if (sizes || limits) {
+        if (sizes) {
+            test_size();
+            test_growth();
+        } else {
+            test_size_limits();
+        }
         cp_board_workspace_release(&board);
         printf("%d failures\n", failures);
         return failures == 0 ? 0 : 1;

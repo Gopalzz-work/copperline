@@ -112,7 +112,7 @@ A signature in the package adds a file to `<name>.decisions/`, and nothing else 
 
 ## Limits
 
-- 1024 files, 16 MiB for each file, and the [limits of the review](review.md).
+- 1024 files, 16 MiB for each file, and the [limits of the review](review.md). A review can have a board of up to 128 MiB, but a package cannot: more than 16 MiB gives `limit_exceeded`, and nothing is written.
 - The reports of KiCad and of the simulators can have the paths of temporary files. On Windows, such a path can have the name of the user. Read the files in `evidence/` before you give a package to other persons.
 - The package has the evidence, and not the programs. To repeat a simulation, install the versions in the reports.
 - The installed libraries of KiCad are not in the package. The toolchain record has their fingerprints, and each sheet has a copy of its symbols.
