@@ -22,7 +22,8 @@ enum {
     PADS = 4,
     PRIMITIVES = 3,
     CORNERS = 8,
-    TEXT_CAP = 32
+    TEXT_CAP = 32,
+    NET_CAP = 96
 };
 
 /* The style is a set of these letters. */
@@ -39,6 +40,12 @@ typedef struct {
     bool inner;
     /* d: the first two pads of a part have one number, and the last pad has no net. */
     bool doubles;
+    /* n: the first two pads of a part cover each other and have one number without a
+     * connection. As in KiCad, each of them has its own generated net. */
+    bool open_pins;
+    /* s: a custom pad is a rectangle of parts that touch or overlap, and its openings are
+     * smaller than the pad. */
+    bool seams;
 } Style;
 
 typedef struct {
@@ -266,8 +273,28 @@ static void write_primitive(Board *board)
     }
 }
 
+/* A rectangle from parts. The first part has the anchor. */
+static void write_parts(Board *board)
+{
+    int32_t half = length(board, 200000, 700000);
+    int32_t from = -length(board, 200000, 400000);
+    int32_t count = pick(board, 2, 4);
+    for (int32_t i = 0; i < count; ++i) {
+        int32_t to = from + length(board, 250000, 400000);
+        (void)fprintf(board->out, "(gr_rect (start %s %s) (end %s %s) (width 0) (fill yes))\n",
+                      mm(from), mm(-half), mm(to), mm(half));
+        from = to - (one_of(board, 2) ? 0 : length(board, 10000, 200000));
+    }
+}
+
 static void write_custom(Board *board)
 {
+    if (board->style.seams) {
+        (void)fprintf(board->out, "(options (clearance outline) (anchor rect)) (primitives\n");
+        write_parts(board);
+        (void)fprintf(board->out, ")\n");
+        return;
+    }
     (void)fprintf(board->out, "(options (clearance outline) (anchor %s)) (primitives\n",
                   one_of(board, 2) ? "circle" : "rect");
     int32_t count = pick(board, 1, PRIMITIVES);
@@ -330,6 +357,11 @@ static void write_drill(const Board *board, const Pad *pad)
 
 static void write_margins(Board *board)
 {
+    if (board->style.seams) {
+        (void)fprintf(board->out, "(solder_mask_margin %s) (solder_paste_margin %s)\n",
+                      mm(length(board, -150000, -20000)), mm(length(board, -150000, -20000)));
+        return;
+    }
     if (!board->style.margins || one_of(board, 2)) {
         return;
     }
@@ -370,6 +402,9 @@ static void write_pad(Board *board, const Pad *pad, Point at, const char *name, 
     if (net[0] != '\0') {
         (void)fprintf(board->out, "(net \"%s\") ", net);
     }
+    if (net[0] == 'u') {
+        (void)fprintf(board->out, "(pintype \"passive+no_connect\") ");
+    }
     write_id(board);
     (void)fprintf(board->out, ")\n");
 }
@@ -408,7 +443,7 @@ static void write_part(Board *board, int32_t number, FILE *bom)
     bool bottom = one_of(board, 3);
     Pad pads[PADS];
     Point middles[PADS];
-    char nets[PADS][TEXT_CAP];
+    char nets[PADS][NET_CAP];
     char reference[TEXT_CAP];
     (void)snprintf(reference, sizeof reference, "U%" PRId32, number + 1);
     (void)fprintf(board->out, "(footprint \"fab:Random\" (layer \"%s.Cu\") ", bottom ? "B" : "F");
@@ -421,20 +456,33 @@ static void write_part(Board *board, int32_t number, FILE *bom)
         char name[TEXT_CAP];
         pads[i] = random_pad(board);
         pads[i].angle = board->style.common ? angle : pads[i].angle;
+        if (pads[i].shape == SHAPE_CUSTOM && board->style.seams) {
+            pads[i].size.x = pads[i].size.y = 100000;
+        }
+        Point place = places[i];
+        if (i == 1 && board->style.open_pins) {
+            place.x = places[0].x + length(board, -300000, 300000);
+            place.y = places[0].y + length(board, -300000, 300000);
+        }
         Point middle = turned(pads[i].offset, pads[i].angle);
-        middles[i] = add(add(at, turned(places[i], angle)), middle);
-        (void)snprintf(name, sizeof name, "%" PRId32, i == 1 && board->style.doubles ? 1 : i + 1);
+        middles[i] = add(add(at, turned(place, angle)), middle);
+        bool second = (bool)(i == 1 && (board->style.doubles || board->style.open_pins));
+        (void)snprintf(name, sizeof name, "%" PRId32, second ? 1 : i + 1);
         (void)snprintf(nets[i], sizeof nets[i], "N%" PRId32 "_%" PRId32, number + 1, i == 1 ? 1 : i + 1);
+        if (i < 2 && board->style.open_pins) {
+            (void)snprintf(nets[i], sizeof nets[i], "unconnected-(%s-NC-Pad1)%s", reference,
+                           i == 0 ? "" : "_1");
+        }
         if (!pads[i].plated || pads[i].paste_only) {
             name[0] = '\0';
         }
         if (name[0] == '\0' || (i == PADS - 1 && board->style.doubles)) {
             nets[i][0] = '\0';
         }
-        write_pad(board, &pads[i], places[i], name, nets[i], bottom);
+        write_pad(board, &pads[i], place, name, nets[i], bottom);
     }
     (void)fprintf(board->out, "(embedded_fonts no))\n");
-    if (nets[0][0] != '\0' && nets[1][0] != '\0') {
+    if (nets[0][0] != '\0' && nets[1][0] != '\0' && !board->style.open_pins) {
         write_track(board, middles[0], middles[1], nets[0], bottom);
     }
     if (nets[2][0] != '\0' && !board->style.no_holes) {
@@ -501,7 +549,8 @@ int main(int argc, char **argv)
     board.random = ((uint32_t)strtoul(argv[1], NULL, 10) * 2654435761U) | 1U;
     board.style = (Style){(bool)(strchr(style, 'h') != NULL), (bool)(strchr(style, 'o') != NULL),
                           (bool)(strchr(style, 'c') != NULL), (bool)(strchr(style, 'm') != NULL),
-                          (bool)(strchr(style, 'i') != NULL), (bool)(strchr(style, 'd') != NULL)};
+                          (bool)(strchr(style, 'i') != NULL), (bool)(strchr(style, 'd') != NULL),
+                          (bool)(strchr(style, 'n') != NULL), (bool)(strchr(style, 's') != NULL)};
     board.out = fopen(argv[3], "wb");
     FILE *bom = fopen(argv[4], "wb");
     bool ok = (bool)(board.out != NULL && bom != NULL);

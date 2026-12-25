@@ -72,6 +72,16 @@ function(cp_fab_random_agrees label package board)
   cp_fab_expect_no_difference("${report}" "${label} alone")
 endfunction()
 
+# A correct package where the pad U3.1 has a curve with a sharp turn. KiCad cuts off more than
+# the tolerance there, so this pad has no result.
+function(cp_fab_random_sharp label package board)
+  cp_fab_check(3 "${label} with its board" "${package}" --board "${board}")
+  cp_fab_expect_no_difference("${report}" "${label} with its board")
+  cp_fab_expect_state("${report}" "connections" "pass" "${label} with its board")
+  cp_fab_expect_reason("${report}" "copper" "copper_shape" "U3 pin 1" "${label} with its board")
+  cp_fab_expect_reason("${report}" "openings" "opening_size" "U3 pin 1" "${label} with its board")
+endfunction()
+
 # Copy the package and find the file with this end of its name.
 macro(cp_fab_fresh package)
   cp_make_empty("${base}/fault")

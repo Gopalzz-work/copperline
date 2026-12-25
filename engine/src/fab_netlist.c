@@ -16,8 +16,8 @@ enum {
     ACCESS_START = 38,
     X_START = 41,
     Y_START = 49,
-    RECORD_BYTES = 56,
     COORDINATE_BYTES = 8,
+    RECORD_BYTES = Y_START + COORDINATE_BYTES,
     /* "L01L02", the layers of a blind or buried via. */
     SPAN_START = 74,
     SPAN_BYTES = 6,

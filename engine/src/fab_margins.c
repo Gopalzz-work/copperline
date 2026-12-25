@@ -202,13 +202,20 @@ CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste)
     if (!on_copper(work, pad) || work->board.pads[pad].copper_count == 0U) {
         return margin;
     }
+    const CpBoardCopper *copper = &work->board.copper[work->board.pads[pad].first_copper];
     if (!paste) {
         margin.x = (int32_t)setting(work, pad, 0U);
+        /* KiCad takes at most half of the size from each side. For a custom pad this is
+         * the size of the anchor, also when the shapes are larger. It does not do this for
+         * the paste. */
+        int32_t least = -(copper->size.x < copper->size.y ? copper->size.x : copper->size.y) / 2;
+        bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
+        margin.x = custom && margin.x < least ? least : margin.x;
         margin.y = margin.x;
         return margin;
     }
     /* The paste has a length and a part of the size of the pad. */
-    CpBoardPoint size = work->board.copper[work->board.pads[pad].first_copper].size;
+    CpBoardPoint size = copper->size;
     double most = (double)CP_GERBER_MAX_NM / 2.0;
     double fixed = (double)setting(work, pad, 1U);
     double part = (double)setting(work, pad, 2U) / 1000000.0;

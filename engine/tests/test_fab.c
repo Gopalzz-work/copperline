@@ -400,6 +400,14 @@ static void test_netlist(void)
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check(!netlist_lines(bad[i]) && error.status != CP_GERBER_OK, bad[i]);
     }
+    /* The last row ends before the last digit of Y. The reader must not look at the data
+     * after the end of the file. */
+    static const char shorter[] = "P  UNITS CUST 0\n"
+        "317GND              J1    -2    D0394PA00X+001969Y-00443";
+    (void)snprintf(input, sizeof input, "%s7\n999\n", shorter);
+    check(!read_kind(NETLIST, sizeof shorter - 1U) && netlist.count == 0U
+          && strcmp(error.message, "A record of the netlist is not valid.") == 0, "row that is too short");
+    check(read_kind(NETLIST, strlen(input)) && netlist.count == 1U, "shortest row");
 }
 
 static void test_table(void)

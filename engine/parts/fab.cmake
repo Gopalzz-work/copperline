@@ -23,6 +23,7 @@ copperline_part(fab
     engine/src/fab_package.c
     engine/src/fab_pads.c
     engine/src/fab_parts.c
+    engine/src/fab_pins.c
     engine/src/fab_place.c
     engine/src/fab_placement.c
     engine/src/fab_profile.c
@@ -102,6 +103,12 @@ copperline_part(fab
   CASE installed_fab_pads
     SCRIPT engine/tests/case_fab_pads.cmake
     TIMEOUT 60
+  CASE installed_fab_pins
+    SCRIPT engine/tests/case_fab_pins.cmake
+    TIMEOUT 60
+  CASE installed_fab_pin_rows
+    SCRIPT engine/tests/case_fab_pin_rows.cmake
+    TIMEOUT 60
   CASE installed_fab_faults
     SCRIPT engine/tests/case_fab_faults.cmake
     TIMEOUT 120
@@ -141,6 +148,10 @@ copperline_part(fab
   CASE installed_fab_random_kicad
     SCRIPT engine/tests/case_fab_random_kicad.cmake
     DEFINES "FAB_RANDOM=$<TARGET_FILE:copperline-fab-random>"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_fab_pins_kicad
+    SCRIPT engine/tests/case_fab_pins_kicad.cmake
     REAL_KICAD
     TIMEOUT 120
   CASE installed_fab_real_kicad

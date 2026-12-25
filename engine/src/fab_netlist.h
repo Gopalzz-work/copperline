@@ -11,7 +11,10 @@ enum {
     /* KiCad writes D9999 for each hole of this size or larger. */
     CP_FAB_NETLIST_HOLE_NM = 25397460,
     /* KiCad writes only the last characters of a longer name. */
-    CP_FAB_NETLIST_NAME = 58
+    CP_FAB_NETLIST_NAME = 58,
+    /* The characters of a part and of a pin. */
+    CP_FAB_NETLIST_PART = 6,
+    CP_FAB_NETLIST_PIN = 4
 };
 
 /* One pad, via or hole of an IPC-D-356 netlist. The names are positions in the

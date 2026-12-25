@@ -16,6 +16,22 @@ foreach(name areas doubles)
   cp_fab_random_agrees("${name}" "${base}/${name}" "${board}")
   cp_fab_random_rows("${name}" "${base}/${name}" "${board}")
 endforeach()
+# Two pads of one pin without a connection cover each other. A free pad can have parts that
+# touch or overlap, with openings that are smaller than the pad.
+cp_fab_random_saved("seams" "${base}/seams")
+cp_fab_random_correct("seams" "${base}/seams" "${fab_fixture}/random/seams.kicad_pcb")
+cp_fab_check(3 "seams alone" "${base}/seams")
+cp_fab_expect_state("${report}" "clearance" "pass" "seams alone")
+# KiCad can remove the unused copper of a hole also from the outer layers.
+file(READ "${fab_fixture}/random/seams.kicad_pcb" text)
+string(REPLACE "(keep_end_layers yes)" "(keep_end_layers no)" text "${text}")
+file(WRITE "${base}/unused.kicad_pcb" "${text}")
+cp_fab_check(3 "unused layers" "${base}/seams" --board "${base}/unused.kicad_pcb")
+cp_fab_expect_no_difference("${report}" "unused layers")
+cp_fab_expect_state("${report}" "connections" "pass" "unused layers")
+cp_fab_random_rows("seams" "${base}/seams" "${fab_fixture}/random/seams.kicad_pcb")
+cp_fab_random_saved("open-pins" "${base}/open-pins")
+cp_fab_random_sharp("open-pins" "${base}/open-pins" "${fab_fixture}/random/open-pins.kicad_pcb")
 # A pad without a net has another name in the netlist.
 cp_fab_fresh("${base}/doubles")
 cp_fab_one("*.d356" path)

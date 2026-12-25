@@ -56,7 +56,7 @@ kicad-cli pcb render --side top -o out/board-top.png board.kicad_pcb
 kicad-cli sch export bom --exclude-dnp --fields "Reference,Value,Footprint,QUANTITY,DNP,LCSC" --labels "Refs,Value,Footprint,Qty,DNP,LCSC" -o out/board-bom.csv board.kicad_sch
 ```
 
-To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. Do not use the option `--no-netlist`: without the names of the nets, `copper` is NOT CHECKED. With `--disable-aperture-macros`, KiCad draws some pads as areas. The check compares them too, but `connections` can be NOT CHECKED when a pad has an offset. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`. When the board has a drill origin but no copper, nothing shows which origin the files have, and `outline`, `drill` and `placement` are NOT CHECKED.
+To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. Do not use the option `--no-netlist`: without the names of the nets, `copper` is NOT CHECKED, and also `connections` when the board has a net tie or when the netlist cuts a name. With `--disable-aperture-macros`, KiCad draws some pads as areas. The check compares them too, but `connections` can be NOT CHECKED when a pad has an offset. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`. When the board has a drill origin but no copper, nothing shows which origin the files have, and `outline`, `drill` and `placement` are NOT CHECKED.
 
 ## Files of a package
 
@@ -105,9 +105,26 @@ There is one rule for each pad, via and opening, also when it is turned or has a
 | Circle, oval, rectangle, round or cut corners, trapezoid, and a custom pad without a curve | 0.006 mm |
 | Custom pad with a Bézier curve, and the opening of a custom pad with a margin | 0.012 mm, because KiCad makes straight lines two times |
 
-When a custom pad with a curve has an image that is between 0.012 mm and 0.024 mm away, the check cannot decide it. It gives NOT CHECKED with `copper_shape` or `opening_size` and the name of the pad.
+When a custom pad with a curve has an image that is between 0.012 mm and 0.024 mm away, the check cannot decide it. It gives NOT CHECKED with `copper_shape` or `opening_size` and the name of the pad. When the curve turns by more than 60 degrees at one point, the end of this range is 0.048 mm, because KiCad cuts off more there.
+
+The shapes of a custom pad can touch, overlap or be apart. The check compares the image with the edge of all shapes together, so a strip that is missing between two shapes is found. When two round shapes only just overlap, KiCad can leave a slit between them. Then the result is NOT CHECKED. As in KiCad, a negative mask margin of a custom pad is at most half of the smaller side of its anchor. This does not apply to the paste.
 
 The position of a pad in the netlist can be outside of its copper. So a row of the netlist belongs to the copper with the same part and pin. The board gives the correct offset. Without `--board`, a position outside of the copper gives NOT CHECKED. It also gives NOT CHECKED when pads of one part have the same number and different offsets.
+
+### Pads of one pin
+
+A footprint can have more than one pad with the same number, for example a thermal pad with its vias, or a mounting hole with a ring of vias. When the pin has no connection, KiCad gives each of these pads a net of its own with a name such as `unconnected-(U1-DRAIN-Pad57)_1`. The checks `connections`, `clearance` and `hole_clearance` have one rule for a contact of two pads with the same part and number:
+
+| Nets of the two pads | Result of the contact |
+| --- | --- |
+| The same net, or one pad has no net | Correct |
+| Two generated names `unconnected-(…)`, and no pad of another pin has one of these nets | Correct |
+| Two other nets | `short_circuit` |
+| A net and a generated name | `short_circuit` |
+| A generated name that a pad of another pin has too | `short_circuit`. The DRC of KiCad 10.0.9 does not report this case, because it looks only at the name. |
+| The files have no names, and the netlist cuts the name of the part, the pin or the net | NOT CHECKED with `missing_input` |
+
+The netlist cuts a part to 6 characters, a pin to 4 and a net to its last 58. A shorter name is complete.
 
 ## Fabrication profiles
 
@@ -126,7 +143,7 @@ Copperline uses only the profile that you give. A limit without a value is NOT C
 
 The JLCPCB profile is for boards with 2, 4 and 6 to 32 layers, and with 1 oz or 2 oz of outer copper. The page has no values for 3 and 5 layers. Copperline does not check boards with one layer, or the 2-layer boards with thicker copper. The page has no tolerance for holes without plating, so `npth_hole_tolerance` is NOT CHECKED for a board that has them.
 
-The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile. The maintainer has not decided this choice yet.
+The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71) has no recorded decision of the maintainer about this choice.
 
 A limit can have these members:
 
@@ -308,7 +325,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Objects near one place in one search | 65,536 |
 | Steps of all searches of one check | 1,000,000,000 |
 
-Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad with the most copper needs 9 percent of the steps. A test board with four filled planes and 2,500 vias needs 31 percent, and one with 4,900 vias needs 71 percent.
+Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad that needs the most, `jetson-agx-thor-baseboard`, uses 66 percent of the steps. A board with four filled planes and 2,500 vias of two nets needs 27 percent, and one with 4,900 vias needs 61 percent.
 
 The check does not find these faults:
 
@@ -318,7 +335,7 @@ The check does not find these faults:
 - **Contents of the legend:** only the place of the legend is compared. A wrong text is not found.
 - **Order numbers:** the number of the part at the supplier is only checked for an empty field.
 - **Unused layers:** when the board removes the copper of a via or pad from layers without a connection, the check does not know which layers have one. Missing copper on such a layer is found only when the connection is open.
-- **Without the board:** a wrong slot length, a missing hole that has only an opening of the mask, and a pad that is missing on only one layer, are found only with `--board`. When the files of two inner layers have exchanged content, only the check `copper` can find it, so the result has `ok` with the value `true` and `copper` is NOT CHECKED. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`. When a complete outer row of a regular grid of holes is missing in the drill files, the check finds this, but the report can name the row on the other side.
+- **Without the board:** a wrong slot length, a missing hole that has only an opening of the mask, and a pad that is missing on only one layer, are found only with `--board`. When the files of two inner layers have exchanged content, only the check `copper` can find it, so the result has `ok` with the value `true` and `copper` is NOT CHECKED. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. Without the board, a net tie gives `short_circuit`. When a complete outer row of a regular grid of holes is missing in the drill files, the check finds this, but the report can name the row on the other side.
 - **Small turns:** a record and pin 1 agree when the directions differ by less than 20 degrees.
 - **Origin of the netlist:** KiCad writes the netlist relative to the drill origin of the board, also when the other files are absolute. Copperline finds this origin with the holes, with the pads, and with `--board`. All pads can have one common offset, so without a hole and without `--board` the pads can support a pass, but never a failure. Then `drill` and `connections` are NOT CHECKED in these cases: a point is not in the copper with its name, for example after a pad moved, or two pads have the same first 6 characters of the reference and 4 of the pin. `drill` then compares only the number of the holes. The result is the same when the board has another drill origin now and does not have the pads of the package. Use `--board` with the drill origin of the export.
 - **Holes of 25.4 mm or more:** the netlist has one number for all of them, so only `--board` shows a wrong diameter.

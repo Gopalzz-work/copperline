@@ -855,6 +855,171 @@ static void test_board_origin(void)
     work.has_board = false;
 }
 
+/* A pad of rectangles in columns and rows, its opening, and how they are turned. The
+ * lengths are along the sides of the pad, from its first corner. */
+enum { SEAM_COLUMNS = 3, SEAM_ROWS = 2, SEAM_PARTS = SEAM_COLUMNS * SEAM_ROWS, SEAM_ROUNDS = 400 };
+
+typedef struct {
+    CpBoardPoint points[4 * SEAM_PARTS];
+    CpBoardShape shapes[SEAM_PARTS];
+    CpBoardCopper copper;
+    double angle;
+    uint32_t windows[2];
+    size_t window_count;
+} SeamPad;
+
+typedef struct {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} Rect;
+
+static CpBoardPoint seam_corner(const SeamPad *pad, const Rect *rect, size_t corner)
+{
+    double x = (double)(corner == 1U || corner == 2U ? rect->right : rect->left);
+    double y = (double)(corner >= 2U ? rect->bottom : rect->top);
+    CpBoardPoint point = {50000000 + (int32_t)lround(x * cos(pad->angle) - y * sin(pad->angle)),
+                          70000000 + (int32_t)lround(x * sin(pad->angle) + y * cos(pad->angle))};
+    return point;
+}
+
+static void add_seam_part(SeamPad *pad, const Rect *rect)
+{
+    uint32_t part = pad->copper.primitive_count;
+    CpBoardShape *shape = &pad->shapes[part];
+    (void)memset(shape, 0, sizeof *shape);
+    shape->kind = CP_BOARD_SHAPE_RECT;
+    shape->fill = CP_BOARD_FILL_SOLID;
+    shape->first_point = 4U * part;
+    shape->point_count = 4U;
+    for (size_t i = 0U; i < 4U; ++i) {
+        pad->points[shape->first_point + i] = seam_corner(pad, rect, i);
+    }
+    pad->copper.primitive_count++;
+}
+
+static void add_window(SeamPad *pad, const Rect *rect)
+{
+    CpGerberObject object = {0};
+    object.kind = CP_GERBER_FLASH;
+    bool added = (bool)(cp_gerber_add_object(&work.store, &object)
+                        && cp_gerber_add_shape(&work.store, true, 0));
+    for (size_t i = 0U; i < 4U; ++i) {
+        CpBoardPoint corner = seam_corner(pad, rect, i);
+        CpGerberPoint point = {corner.x, -corner.y};
+        added = (bool)(added && cp_gerber_add_point(&work.store, point));
+    }
+    cp_gerber_end_object(&work.store);
+    check(added, "opening of the test", "too many windows");
+    pad->windows[pad->window_count] = (uint32_t)(work.store.object_count - 1U);
+    pad->window_count++;
+}
+
+/* The fit of the opening with these windows. The second one can be empty. */
+static CpFabFit seam_fit(SeamPad *pad, int32_t margin, const Rect *first, const Rect *second)
+{
+    const CpFabMargin same = {margin, margin};
+    const CpFabExpected expected = {&pad->copper, 0.0, same};
+    const CpBoardPoint zero = {0, 0};
+    cp_gerber_store_init(&work.store);
+    pad->window_count = 0U;
+    add_window(pad, first);
+    if (second != NULL) {
+        add_window(pad, second);
+    }
+    const CpFabImage image = {pad->windows, pad->window_count};
+    work.origin = zero;
+    work.board.shapes = pad->shapes;
+    work.board.points = pad->points;
+    cp_gerber_grid_init(&work.grid, &work.store);
+    check(cp_gerber_grid_build(&work.grid, &work.store, 0U, work.store.object_count,
+                               (int32_t)CP_GERBER_TOUCH_NM), "opening of the test", "grid");
+    return cp_fab_fit(&work, &expected, &image);
+}
+
+/* The places of the seams. Each part has 0.4 mm to 0.9 mm. */
+static void make_seams(int32_t *places, size_t parts)
+{
+    places[0] = 0;
+    for (size_t i = 0U; i < parts; ++i) {
+        places[i + 1U] = places[i] + 400000 + (int32_t)random_to(500000U);
+    }
+}
+
+/* Two parts touch in one half of the cases. In the others they overlap. */
+static int32_t seam_overlap(size_t part)
+{
+    return part == 0U || random_to(2U) == 0U ? 0 : 1000 + (int32_t)random_to(200000U);
+}
+
+/* The parts of a pad join to one rectangle, so its opening is this rectangle without the
+ * margin at its sides. The seams change nothing. An opening that lost a strip at a seam
+ * is wrong. When the parts are apart, each part has an opening of its own. */
+static void test_seams(void)
+{
+    static SeamPad pad;
+    char detail[120];
+    size_t sure = 0U;
+    for (size_t round = 0U; round < (size_t)SEAM_ROUNDS; ++round) {
+        int32_t x[SEAM_COLUMNS + 1];
+        int32_t y[SEAM_ROWS + 1];
+        size_t columns = 2U + random_to((size_t)SEAM_COLUMNS - 1U);
+        size_t rows = 1U + random_to((size_t)SEAM_ROWS);
+        int32_t cut = 20000 + (int32_t)random_to(130000U);
+        int32_t half = (30000 + (int32_t)random_to(270000U)) / 2;
+        (void)memset(&pad, 0, sizeof pad);
+        pad.angle = round % 4U == 0U ? 0.0 : (double)random_to(36000U) / 18000.0 * 3.14159265358979323846;
+        pad.copper.outline = CP_BOARD_OUTLINE_CUSTOM;
+        pad.copper.anchor = CP_BOARD_OUTLINE_CIRCLE;
+        pad.copper.size.x = 100000;
+        pad.copper.size.y = 100000;
+        make_seams(x, columns);
+        make_seams(y, rows);
+        const Rect anchor = {200000, 200000, 200000, 200000};
+        pad.copper.center = seam_corner(&pad, &anchor, 0U);
+        for (size_t i = 0U; i < columns * rows; ++i) {
+            size_t column = i % columns;
+            size_t row = i / columns;
+            const Rect part = {x[column] - seam_overlap(column), y[row] - seam_overlap(row),
+                               x[column + 1U], y[row + 1U]};
+            add_seam_part(&pad, &part);
+        }
+        const Rect whole = {cut, cut, x[columns] - cut, y[rows] - cut};
+        (void)snprintf(detail, sizeof detail, "round %zu, %zu x %zu parts, margin %ld, strip %ld", round,
+                       columns, rows, -(long)cut, 2L * half);
+        check(seam_fit(&pad, -cut, &whole, NULL) == CP_FAB_FIT_SAME, "opening of a pad with seams", detail);
+        /* A strip is missing at a seam of the columns or of the rows. */
+        Rect before = whole;
+        Rect after = whole;
+        if (rows > 1U && round % 2U == 0U) {
+            before.bottom = y[1] - half;
+            after.top = y[1] + half;
+        } else {
+            size_t seam = 1U + random_to(columns - 1U);
+            before.right = x[seam] - half;
+            after.left = x[seam] + half;
+        }
+        CpFabFit fit = seam_fit(&pad, -cut, &before, &after);
+        check(fit != CP_FAB_FIT_SAME, "strip at a seam", detail);
+        sure += fit == CP_FAB_FIT_OTHER ? 1U : 0U;
+        /* The last column is apart from the others. */
+        pad.copper.primitive_count = 0U;
+        const Rect left = {0, 0, x[1], y[1]};
+        const Rect right = {x[1] + 2 * half, 0, x[2] + 2 * half, y[1]};
+        const Rect left_window = {cut, cut, x[1] - cut, y[1] - cut};
+        const Rect right_window = {right.left + cut, cut, right.right - cut, y[1] - cut};
+        const Rect joined = {cut, cut, right.right - cut, y[1] - cut};
+        add_seam_part(&pad, &left);
+        add_seam_part(&pad, &right);
+        check(seam_fit(&pad, -cut, &left_window, &right_window) == CP_FAB_FIT_SAME,
+              "openings of two parts", detail);
+        check(seam_fit(&pad, -cut, &joined, NULL) != CP_FAB_FIT_SAME, "one opening for two parts", detail);
+    }
+    (void)snprintf(detail, sizeof detail, "%zu of %d", sure, (int)SEAM_ROUNDS);
+    check(sure * 10U >= (size_t)SEAM_ROUNDS * 9U, "strips with a certain result", detail);
+}
+
 /* One package and the inputs of its check. */
 typedef struct {
     const char *directory;
@@ -1009,5 +1174,6 @@ int main(int argc, char **argv)
     test_many_points();
     test_grid_without_sides();
     test_board_origin();
+    test_seams();
     return finish();
 }

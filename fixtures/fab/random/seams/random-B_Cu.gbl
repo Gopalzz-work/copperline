@@ -1,0 +1,385 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.9-10.0.9~ubuntu24.04.1*%
+%TF.CreationDate,2026-12-26T01:42:20+07:00*%
+%TF.ProjectId,random,72616e64-6f6d-42e6-9b69-6361645f7063,A*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Copper,L2,Bot*%
+%TF.FilePolarity,Positive*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 10.0.9-10.0.9~ubuntu24.04.1) date 2026-12-26 01:42:20*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+G04 Aperture macros list*
+%AMRoundRect*
+0 Rectangle with rounded corners*
+0 $1 Rounding radius*
+0 $2 $3 $4 $5 $6 $7 $8 $9 X,Y pos of 4 corners*
+0 Add a 4 corners polygon primitive as box body*
+4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*
+0 Add four circle primitives for the rounded corners*
+1,1,$1+$1,$2,$3*
+1,1,$1+$1,$4,$5*
+1,1,$1+$1,$6,$7*
+1,1,$1+$1,$8,$9*
+0 Add four rect primitives between the rounded corners*
+20,1,$1+$1,$2,$3,$4,$5,0*
+20,1,$1+$1,$4,$5,$6,$7,0*
+20,1,$1+$1,$6,$7,$8,$9,0*
+20,1,$1+$1,$8,$9,$2,$3,0*%
+%AMHorizOval*
+0 Thick line with rounded ends*
+0 $1 width*
+0 $2 $3 position (X,Y) of the first rounded end (center of the circle)*
+0 $4 $5 position (X,Y) of the second rounded end (center of the circle)*
+0 Add line between two ends*
+20,1,$1,$2,$3,$4,$5,0*
+0 Add two circle primitives to create the rounded ends*
+1,1,$1,$2,$3*
+1,1,$1,$4,$5*%
+%AMRotRect*
+0 Rectangle, with rotation*
+0 The origin of the aperture is its center*
+0 $1 length*
+0 $2 width*
+0 $3 Rotation angle, in degrees counterclockwise*
+0 Add horizontal line*
+21,1,$1,$2,0,0,$3*%
+%AMOutline4P*
+0 Free polygon, 4 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 4*
+0 $1 to $8 corner X, Y*
+0 $9 Rotation angle, in degrees counterclockwise*
+0 create outline with 4 corners*
+4,1,4,$1,$2,$3,$4,$5,$6,$7,$8,$1,$2,$9*%
+%AMOutline5P*
+0 Free polygon, 5 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 5*
+0 $1 to $10 corner X, Y*
+0 $11 Rotation angle, in degrees counterclockwise*
+0 create outline with 5 corners*
+4,1,5,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$1,$2,$11*%
+%AMOutline6P*
+0 Free polygon, 6 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 6*
+0 $1 to $12 corner X, Y*
+0 $13 Rotation angle, in degrees counterclockwise*
+0 create outline with 6 corners*
+4,1,6,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$1,$2,$13*%
+%AMOutline7P*
+0 Free polygon, 7 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 7*
+0 $1 to $14 corner X, Y*
+0 $15 Rotation angle, in degrees counterclockwise*
+0 create outline with 7 corners*
+4,1,7,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$1,$2,$15*%
+%AMOutline8P*
+0 Free polygon, 8 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 8*
+0 $1 to $16 corner X, Y*
+0 $17 Rotation angle, in degrees counterclockwise*
+0 create outline with 8 corners*
+4,1,8,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$1,$2,$17*%
+%AMFreePoly0*
+4,1,18,-0.855000,0.265928,-0.487765,0.633163,0.779020,0.633163,0.808096,0.627379,0.832746,0.610909,0.849216,0.586259,0.855000,0.557183,0.855000,-0.557183,0.849216,-0.586259,0.832746,-0.610909,0.808096,-0.627379,0.779020,-0.633163,-0.779020,-0.633163,-0.808096,-0.627379,-0.832746,-0.610909,-0.849216,-0.586259,-0.855000,-0.557183,-0.855000,0.265928,-0.855000,0.265928,$1*%
+%AMFreePoly1*
+4,1,5,0.382765,-0.590000,-0.349999,-0.590000,-0.349999,0.590000,0.382765,0.590000,0.382765,-0.590000,0.382765,-0.590000,$1*%
+%AMFreePoly2*
+4,1,12,-0.450000,0.735293,-0.377999,0.807294,0.315001,0.807294,0.366662,0.797018,0.410459,0.767753,0.439724,0.723956,0.450000,0.672295,0.450000,-0.735293,0.377999,-0.807294,-0.377999,-0.807294,-0.450000,-0.735293,-0.450000,0.735293,-0.450000,0.735293,$1*%
+G04 Aperture macros list end*
+%TA.AperFunction,ComponentPad*%
+%ADD10Outline6P,-0.675000X0.515000X0.160000X0.515000X0.675000X0.000000X0.675000X-0.515000X-0.160000X-0.515000X-0.675000X0.000000X49.500000*%
+%TD*%
+%TA.AperFunction,WasherPad*%
+%ADD11RoundRect,0.168000X0.147000X0.132000X-0.147000X0.132000X-0.147000X-0.132000X0.147000X-0.132000X0*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD12HorizOval,1.440000X-0.016286X-0.118890X0.016286X0.118890X0*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD13R,1.445958X2.190000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD14RotRect,1.432394X1.550000X135.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD15Outline4P,-0.530000X-0.897646X0.530000X-0.897646X1.440000X0.897646X-1.440000X0.897646X0.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD16Outline4P,-0.805000X-1.020000X0.805000X-1.020000X0.535000X1.020000X-0.535000X1.020000X89.600000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD17RoundRect,0.117000X-0.468000X0.803000X-0.468000X-0.803000X0.468000X-0.803000X0.468000X0.803000X0*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD18HorizOval,1.140000X-0.032380X0.313331X0.032380X-0.313331X0*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD19RoundRect,0.236800X0.057048X-0.447319X0.215393X-0.396175X-0.057048X0.447319X-0.215393X0.396175X0*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD20O,1.810000X1.450000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD21RotRect,2.070000X1.990000X288.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD22Outline5P,-0.800000X1.070000X0.800000X1.070000X0.800000X-1.070000X0.000000X-1.070000X-0.800000X-0.270000X81.700000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD23C,2.140000*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD24FreePoly0,180.000000*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD25HorizOval,0.968270X-0.107789X-0.105555X0.107789X0.105555X0*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD26Outline4P,-1.020000X-0.450000X1.020000X-1.480000X1.020000X1.480000X-1.020000X0.450000X202.100000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD27Outline4P,-0.710000X-0.360000X0.710000X-0.360000X0.130000X0.360000X-0.130000X0.360000X90.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD28Outline5P,-0.450000X0.380000X0.351200X0.380000X0.450000X0.281200X0.450000X-0.380000X-0.450000X-0.380000X270.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD29C,1.760000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD30RoundRect,0.555000X0.000010X0.310000X-0.000010X0.310000X-0.000010X-0.310000X0.000010X-0.310000X0*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD31C,1.820000*%
+%TD*%
+%TA.AperFunction,WasherPad*%
+%ADD32HorizOval,0.950000X0.125884X0.121565X-0.125884X-0.121565X0*%
+%TD*%
+%TA.AperFunction,WasherPad*%
+%ADD33Outline4P,-1.035000X-0.215000X1.035000X-0.385000X1.035000X0.385000X-1.035000X0.215000X225.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD34RotRect,1.648037X2.040000X151.100000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD35Outline4P,-0.330000X-0.210000X0.330000X-1.280000X0.330000X1.280000X-0.330000X0.210000X180.000000*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD36RoundRect,0.307679X0.102533X-0.259928X-0.036339X0.277047X-0.102533X0.259928X0.036339X-0.277047X0*%
+%TD*%
+%TA.AperFunction,ComponentPad*%
+%ADD37Outline4P,-0.985000X-0.395851X0.985000X-1.174149X0.985000X1.174149X-0.985000X0.395851X178.400000*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD38Outline7P,-0.320000X0.880000X0.044800X0.880000X0.320000X0.604800X0.320000X-0.604800X0.044800X-0.880000X-0.044800X-0.880000X-0.320000X-0.604800X180.000000*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD39FreePoly1,135.000000*%
+%TD*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD40RoundRect,0.500400X0.275573X0.325615X-0.103499X0.413828X-0.275573X-0.325615X0.103499X-0.413828X0*%
+%TD*%
+%TA.AperFunction,WasherPad*%
+%ADD41FreePoly2,135.000000*%
+%TD*%
+%TA.AperFunction,ViaPad*%
+%ADD42C,0.600000*%
+%TD*%
+%TA.AperFunction,Conductor*%
+%ADD43C,0.200000*%
+%TD*%
+G04 APERTURE END LIST*
+D10*
+%TO.P,U1,1*%
+%TO.N,unconnected-(U1-NC-Pad1)_1*%
+X102462488Y-103836923D03*
+D11*
+%TO.P,U1,*%
+%TO.N,*%
+X107849865Y-106159437D03*
+%TD*%
+D12*
+%TO.P,U2,4*%
+%TO.N,N2_4*%
+X117000000Y-107000000D03*
+%TD*%
+D13*
+%TO.P,U3,4*%
+%TO.N,N3_4*%
+X127000000Y-103150000D03*
+%TD*%
+D14*
+%TO.P,U4,3*%
+%TO.N,N4_3*%
+X137000000Y-103000000D03*
+D15*
+%TO.P,U4,4*%
+%TO.N,N4_4*%
+X133000000Y-103000000D03*
+%TD*%
+D16*
+%TO.P,U5,1*%
+%TO.N,unconnected-(U5-NC-Pad1)_1*%
+X146708663Y-102797429D03*
+%TD*%
+D17*
+%TO.P,U6,1*%
+%TO.N,unconnected-(U6-NC-Pad1)_1*%
+X107578855Y-114422294D03*
+D18*
+%TO.P,U6,3*%
+%TO.N,N6_3*%
+X104321269Y-112499162D03*
+D19*
+%TO.P,U6,4*%
+%TO.N,N6_4*%
+X102184305Y-115727990D03*
+%TD*%
+D20*
+%TO.P,U7,3*%
+%TO.N,N7_3*%
+X112381243Y-113701305D03*
+D21*
+%TO.P,U7,4*%
+%TO.N,N7_4*%
+X113931305Y-117618757D03*
+%TD*%
+D22*
+%TO.P,U8,1*%
+%TO.N,unconnected-(U8-NC-Pad1)_1*%
+X127941564Y-115296985D03*
+%TD*%
+D23*
+%TO.P,U9,1*%
+%TO.N,unconnected-(U9-NC-Pad1)_1*%
+X135284801Y-118125158D03*
+%TD*%
+D24*
+%TO.P,U11,1*%
+%TO.N,unconnected-(U11-NC-Pad1)*%
+X103000000Y-123000000D03*
+D25*
+%TO.N,unconnected-(U11-NC-Pad1)_1*%
+X103062403Y-122432291D03*
+D26*
+%TO.P,U11,3*%
+%TO.N,N11_3*%
+X103000000Y-127000000D03*
+D27*
+%TO.P,U11,4*%
+%TO.N,N11_4*%
+X107000000Y-127000000D03*
+%TD*%
+D28*
+%TO.P,U12,1*%
+%TO.N,unconnected-(U12-NC-Pad1)*%
+X113000000Y-123000000D03*
+D29*
+%TO.P,U12,4*%
+%TO.N,N12_4*%
+X117000000Y-127000000D03*
+%TD*%
+D30*
+%TO.P,U13,4*%
+%TO.N,N13_4*%
+X127000000Y-123000000D03*
+%TD*%
+D31*
+%TO.P,U14,1*%
+%TO.N,unconnected-(U14-NC-Pad1)_1*%
+X137689862Y-125036475D03*
+D32*
+%TO.P,U14,*%
+%TO.N,*%
+X134807238Y-122165276D03*
+%TD*%
+D33*
+%TO.P,U17,*%
+%TO.N,*%
+X112980000Y-136970000D03*
+D34*
+%TO.P,U17,3*%
+%TO.N,N17_3*%
+X117288903Y-137159483D03*
+D35*
+%TO.P,U17,4*%
+%TO.N,N17_4*%
+X117000000Y-133000000D03*
+%TD*%
+D36*
+%TO.P,U19,1*%
+%TO.N,unconnected-(U19-NC-Pad1)_1*%
+X136722428Y-132856052D03*
+D37*
+%TO.P,U19,4*%
+%TO.N,N19_4*%
+X133229910Y-137006422D03*
+%TD*%
+D38*
+%TO.P,U20,1*%
+%TO.N,unconnected-(U20-NC-Pad1)*%
+X143742382Y-132466545D03*
+D39*
+%TO.N,unconnected-(U20-NC-Pad1)_1*%
+X143732540Y-132589846D03*
+D40*
+%TO.P,U20,3*%
+%TO.N,N20_3*%
+X142466545Y-136257618D03*
+D41*
+%TO.P,U20,*%
+%TO.N,*%
+X146257618Y-137533455D03*
+%TD*%
+D42*
+%TO.N,N1_3*%
+X105000000Y-105000000D03*
+%TO.N,N2_3*%
+X115000000Y-105000000D03*
+%TO.N,N4_3*%
+X135000000Y-105000000D03*
+%TO.N,N5_3*%
+X145000000Y-105000000D03*
+%TO.N,N6_3*%
+X105000000Y-115000000D03*
+%TO.N,N7_3*%
+X115000000Y-115000000D03*
+%TO.N,N8_3*%
+X125000000Y-115000000D03*
+%TO.N,N9_3*%
+X135000000Y-115000000D03*
+%TO.N,N10_3*%
+X145000000Y-115000000D03*
+%TO.N,N11_3*%
+X105000000Y-125000000D03*
+%TO.N,N12_3*%
+X115000000Y-125000000D03*
+%TO.N,N13_3*%
+X125000000Y-125000000D03*
+%TO.N,N15_3*%
+X145000000Y-125000000D03*
+%TO.N,N17_3*%
+X115000000Y-135000000D03*
+%TO.N,N18_3*%
+X125000000Y-135000000D03*
+%TO.N,N19_3*%
+X135000000Y-135000000D03*
+%TO.N,N20_3*%
+X145000000Y-135000000D03*
+%TD*%
+%TO.N,N11_3*%
+D43*
+X103000000Y-127000000D02*
+X105000000Y-125000000D01*
+%TO.N,N20_3*%
+X142466545Y-136257618D02*
+X145000000Y-135000000D01*
+%TD*%
+M02*

@@ -23,8 +23,8 @@ enum {
     /* The shapes of a pad that count for its box. */
     PAD_SHAPES = 4,
     /* The characters of a part and of a pin in the netlist. */
-    PART_BYTES = 6,
-    PIN_BYTES = 4
+    PART_BYTES = CP_FAB_NETLIST_PART,
+    PIN_BYTES = CP_FAB_NETLIST_PIN
 };
 
 /* The copper that a row of the netlist is for. Another row is for a hole without
@@ -247,7 +247,21 @@ static CpFabPoint board_name(CpFabWork *work, uint32_t pad)
     return point;
 }
 
-/* The board gives the offset of the copper from the position of a pad. */
+/* The files have a pad with the name and the net of this pad of the board. */
+static bool has_net_pad(CpFabWork *work, uint32_t pad, const CpFabPoint *point, const CpFabLayer *layer)
+{
+    bool found = false;
+    for (size_t i = first_name(work, point); same_name(work, i, point) && !found
+         && cp_gerber_step(&work->grid, 1U); ++i) {
+        uint32_t object = work->pad_names[i].object;
+        found = (bool)(object >= layer->first && object < layer->end
+                       && cp_fab_same_net(work, object, work->board.pads[pad].net_name));
+    }
+    return found;
+}
+
+/* The board gives the offset of the copper from the position of a pad. Pads of one pin
+ * can have different nets and different offsets. */
 static void give_offset(CpFabWork *work, uint32_t pad, const CpFabPoint *point, size_t side)
 {
     const CpFabLayer *layer = &work->layers[side];
@@ -258,12 +272,14 @@ static void give_offset(CpFabWork *work, uint32_t pad, const CpFabPoint *point, 
     }
     int32_t x = copper->center.x - work->board.pads[pad].position.x;
     int32_t y = work->board.pads[pad].position.y - copper->center.y;
+    bool nets = has_net_pad(work, pad, point, layer);
     for (size_t i = first_name(work, point); same_name(work, i, point)
          && cp_gerber_step(&work->grid, 1U); ++i) {
         CpFabPadName *name = &work->pad_names[i];
         const CpGerberObject *object = &work->store.objects[name->object];
         if (name->object < layer->first || name->object >= layer->end
-            || object->kind != CP_GERBER_FLASH) {
+            || object->kind != CP_GERBER_FLASH
+            || (nets && !cp_fab_same_net(work, name->object, work->board.pads[pad].net_name))) {
             continue;
         }
         CpGerberPoint at = {object->a.x - x, object->a.y - y};
@@ -937,11 +953,20 @@ void cp_fab_align_netlist(CpFabWork *work)
     }
 }
 
+static bool same_net(const CpFabWork *work, const CpFabPoint *point, uint32_t object)
+{
+    uint32_t net = work->store.objects[object].net;
+    return cp_fab_no_net(work, net) ? (bool)(point->net == 0U)
+        : cp_fab_short_net(&work->store.names[point->net_name], &work->store.names[net]);
+}
+
 CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFabLayer *layer,
                             uint32_t *object)
 {
     CpFabNamed best = CP_FAB_NAMED_NONE;
-    bool taken = true;
+    /* Pads of one pin can cover each other. Then the pad with the net of the point is
+     * better, and then the pad at the position, and the pad that has no point yet. */
+    int rank = -1;
     int32_t radius = point->drill > 0 ? point->drill / 2 : (int32_t)CP_FAB_POSITION_NM;
     for (size_t i = first_name(work, point); same_name(work, i, point)
          && cp_gerber_step(&work->grid, 1U); ++i) {
@@ -955,10 +980,12 @@ CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFa
         CpFabNamed next = !known && gap <= (double)OFFSET_NM ? CP_FAB_NAMED_NEAR : CP_FAB_NAMED_NONE;
         next = gap <= 0.0 ? CP_FAB_NAMED_HERE : next;
         next = middle && (known || gap <= 0.0) ? CP_FAB_NAMED_MIDDLE : next;
-        if (next > best || (next == best && taken && !work->matched[pad->object])) {
+        int order = (same_net(work, point, pad->object) ? 8 : 0) + (next >= CP_FAB_NAMED_HERE ? 4 : 0)
+            + (next == CP_FAB_NAMED_MIDDLE ? 2 : 0) + (work->matched[pad->object] ? 0 : 1);
+        if (next != CP_FAB_NAMED_NONE && order > rank) {
             best = next;
-            taken = work->matched[pad->object];
-            *object = next != CP_FAB_NAMED_NONE ? pad->object : *object;
+            rank = order;
+            *object = pad->object;
         }
     }
     return best;

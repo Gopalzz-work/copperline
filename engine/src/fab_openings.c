@@ -89,27 +89,32 @@ static Found find_opening(const Side *side, const CpFabExpected *expected)
     return found;
 }
 
-/* An area is completely in the box of a pad. */
-static bool in_box(const CpFabWork *work, const CpGerberObject *object, const CpBoardCopper *copper)
+bool cp_fab_in_box(const CpFabWork *work, const CpGerberObject *object, const CpFabExpected *expected)
 {
-    CpGerberPoint low = cp_fab_to_gerber(work->origin, copper->box.min);
-    CpGerberPoint high = cp_fab_to_gerber(work->origin, copper->box.max);
+    const CpBoardBox *box = &expected->copper->box;
+    int64_t larger = expected->margin.x > 0 ? (int64_t)expected->margin.x + OPENING_STEP_NM : 0;
+    CpBoardPoint first = {cp_fab_nm((double)box->min.x - (double)larger),
+                          cp_fab_nm((double)box->min.y - (double)larger)};
+    CpBoardPoint last = {cp_fab_nm((double)box->max.x + (double)larger),
+                         cp_fab_nm((double)box->max.y + (double)larger)};
+    CpGerberPoint low = cp_fab_to_gerber(work->origin, first);
+    CpGerberPoint high = cp_fab_to_gerber(work->origin, last);
     bool inside = (bool)(object->kind == CP_GERBER_REGION && object->shapes > 0U);
     for (uint32_t i = 0U; i < object->shapes && inside; ++i) {
-        const CpGerberBox *box = &work->store.shapes[object->shape + i].box;
-        inside = (bool)(box->left >= low.x && box->right <= high.x && box->bottom >= high.y
-                        && box->top <= low.y);
+        const CpGerberBox *part = &work->store.shapes[object->shape + i].box;
+        inside = (bool)(part->left >= low.x && part->right <= high.x && part->bottom >= high.y
+                        && part->top <= low.y);
     }
     return inside;
 }
 
 /* The pieces of an opening: KiCad flashes each of them at the middle of the pad, or it
  * draws areas. */
-static void find_pieces(const Side *side, const CpBoardCopper *copper, uint32_t pieces[MAX_PIECES],
+static void find_pieces(const Side *side, const CpFabExpected *expected, uint32_t pieces[MAX_PIECES],
                         CpFabImage *image)
 {
     CpFabWork *work = side->work;
-    CpGerberPoint point = cp_fab_to_gerber(work->origin, copper->center);
+    CpGerberPoint point = cp_fab_to_gerber(work->origin, expected->copper->center);
     image->objects = pieces;
     image->count = 0U;
     if (!cp_gerber_step(&work->grid, side->layer->end - side->layer->first)) {
@@ -118,7 +123,7 @@ static void find_pieces(const Side *side, const CpBoardCopper *copper, uint32_t 
     for (size_t i = side->layer->first; i < side->layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         bool flash = (bool)(object->kind == CP_GERBER_FLASH && same_place(object->a, point));
-        if ((flash || in_box(work, object, copper)) && image->count < (size_t)MAX_PIECES) {
+        if ((flash || cp_fab_in_box(work, object, expected)) && image->count < (size_t)MAX_PIECES) {
             pieces[image->count] = (uint32_t)i;
             image->count++;
         }
@@ -136,17 +141,21 @@ static bool match_image(CpFabWork *work, const CpFabImage *image)
     return all;
 }
 
-/* A smaller opening can be more than one piece, or nothing, and it can be beside the
- * middle of the pad. So first compare all pieces as one image. */
-static Found find_smaller(const Side *side, const CpFabExpected *expected)
+/* The opening of a free pad can be more than one piece. A smaller opening can also be
+ * nothing, and it can be beside the middle of the pad. So compare all pieces as one image. */
+static Found find_as_pieces(const Side *side, const CpFabExpected *expected)
 {
     CpFabWork *work = side->work;
     uint32_t pieces[MAX_PIECES];
     CpFabImage image;
-    find_pieces(side, expected->copper, pieces, &image);
-    if (cp_fab_fit(work, expected, &image) == CP_FAB_FIT_SAME) {
+    find_pieces(side, expected, pieces, &image);
+    CpFabFit fit = cp_fab_fit(work, expected, &image);
+    if (fit == CP_FAB_FIT_SAME) {
         (void)match_image(work, &image);
         return OPENING_FOUND;
+    }
+    if (fit == CP_FAB_FIT_UNKNOWN && image.count == 0U) {
+        return OPENING_OTHER_SIZE;
     }
     /* Very thin pieces can be in the tolerance alone, but not as one image. */
     Found found = find_opening(side, expected);
@@ -168,9 +177,14 @@ static void compare_pad(const Side *side, uint32_t pad)
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
     bool free = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM
                        || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
-    Found found = free && margin.x < 0 ? find_smaller(side, &expected) : find_opening(side, &expected);
-    bool open = (bool)((int64_t)copper->size.x + 2 * (int64_t)margin.x > 0
-                       && (int64_t)copper->size.y + 2 * (int64_t)margin.y > 0);
+    bool smaller = (bool)(free && margin.x < 0);
+    Found found = smaller ? OPENING_NONE : find_opening(side, &expected);
+    if (free && found != OPENING_FOUND) {
+        found = find_as_pieces(side, &expected);
+    }
+    /* find_as_pieces also finds an opening of which nothing is left. */
+    bool open = (bool)(smaller || ((int64_t)copper->size.x + 2 * (int64_t)margin.x > 0
+                                   && (int64_t)copper->size.y + 2 * (int64_t)margin.y > 0));
     cp_fab_pad_name(work, pad, name);
     if (open && found == OPENING_NONE) {
         opening_finding(side, CP_FAB_OPENING_MISSING, copper->center, name);

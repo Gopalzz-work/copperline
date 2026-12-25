@@ -31,6 +31,9 @@ bool cp_fab_one_net(CpFabWork *work, uint32_t left, uint32_t right)
 {
     const CpGerberObject *a = &work->store.objects[left];
     const CpGerberObject *b = &work->store.objects[right];
+    if (cp_fab_one_pin(work, left, right)) {
+        return true;
+    }
     if (cp_fab_root(work, left) == cp_fab_root(work, right)) {
         return (bool)(a->net == b->net || a->net == 0U || b->net == 0U);
     }
@@ -131,6 +134,7 @@ void cp_fab_read_copper(CpFabWork *work)
         }
     }
     work->has_nets = find_nets(work);
+    cp_fab_find_pins(work);
 }
 
 /* Two objects touch, so they are one piece of copper, but for a net tie. */
@@ -217,7 +221,7 @@ static void check_point_net(CpFabWork *work, const CpFabPoint *point, uint32_t o
 {
     const CpGerberObject *pad = &work->store.objects[object];
     const char *net = &work->store.names[pad->net];
-    bool none = (bool)(pad->net == 0U || cp_text_is(net, "N/C"));
+    bool none = cp_fab_no_net(work, pad->net);
     if (!work->has_nets || pad->kind != CP_GERBER_FLASH || pad->pin == 0U
         || (none ? point->net == 0U : cp_fab_short_net(&work->store.names[point->net_name], net))) {
         return;
@@ -309,13 +313,16 @@ static void name_of(const CpFabWork *work, uint32_t name, char out[CP_FAB_OBJECT
     cp_fab_text(out, name == 0U ? "no net" : &work->store.names[name]);
 }
 
-/* Pads of one part without a net can be connected in the part. */
-static bool conflict(const CpFabPoint *left, const CpFabPoint *right)
+/* Pads of one part without a net can be connected in the part. mixed means that the
+ * piece of the first point has such pads of more than one pin. */
+static CpFabOnePin allowed(const CpFabWork *work, uint32_t known, uint32_t index, bool mixed)
 {
-    if (left->net == right->net) {
-        return (bool)(left->net == 0U && left->part != right->part);
+    const CpFabPoint *first = &work->netlist.points[known];
+    const CpFabPoint *point = &work->netlist.points[index];
+    if (first->net == point->net) {
+        return first->net != 0U || first->part == point->part ? CP_FAB_PIN_SAME : CP_FAB_PIN_OTHER;
     }
-    return true;
+    return mixed ? CP_FAB_PIN_OTHER : cp_fab_one_point(work, known, index);
 }
 
 static uint64_t order_key(CpFabWork *work, uint32_t point)
@@ -363,7 +370,21 @@ static void check_short(CpFabWork *work, uint32_t index)
         return;
     }
     const CpFabPoint *first = &work->netlist.points[known];
-    if (conflict(first, point)) {
+    CpFabOnePin kind = allowed(work, known, index, work->matched[root]);
+    /* Without the names, nothing shows which copper is a net tie of the board. */
+    if (kind == CP_FAB_PIN_OTHER && !work->has_nets && work->tie_part_count > 0U) {
+        kind = CP_FAB_PIN_UNKNOWN;
+    }
+    if (kind == CP_FAB_PIN_UNKNOWN) {
+        cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT,
+                     "names of the nets in the copper files");
+    }
+    if (kind != CP_FAB_PIN_OTHER) {
+        /* The points without a net come first. Compare the next points with a net. */
+        work->matched[root] = (bool)(work->matched[root]
+                                     || (point->net == 0U && first->pin != point->pin));
+        work->piece_points[root] = first->net == 0U ? index : known;
+    } else {
         CpFabFinding finding;
         cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_SHORT);
         name_of(work, first->net_name, finding.object);
@@ -380,6 +401,7 @@ static void find_shorts(CpFabWork *work)
     uint64_t last = UINT64_MAX;
     for (size_t i = 0U; i < work->store.object_count; ++i) {
         work->piece_points[i] = UINT32_MAX;
+        work->matched[i] = false;
     }
     for (size_t i = 0U; i < work->netlist.count; ++i) {
         uint32_t index = work->order[i];
@@ -532,6 +554,30 @@ static Rows rows_of(CpFabWork *work, size_t layer, uint32_t object)
     return rows >= pads ? ROWS_ALL : ROWS_SOME;
 }
 
+static bool same_pad(const CpGerberObject *left, const CpGerberObject *right)
+{
+    return (bool)(left->kind == CP_GERBER_FLASH && right->kind == CP_GERBER_FLASH
+                  && left->a.x == right->a.x && left->a.y == right->a.y && left->part == right->part
+                  && left->pin == right->pin && left->net == right->net);
+}
+
+/* KiCad flashes the separate pieces of a free pad one after the other at its middle, and the
+ * netlist has one row for them. Return true when another piece has this row. */
+static bool has_row(CpFabWork *work, const CpFabLayer *layer, size_t index)
+{
+    const CpGerberObject *objects = work->store.objects;
+    bool found = false;
+    for (size_t i = index; i > layer->first && same_pad(&objects[i - 1U], &objects[index]) && !found
+         && cp_gerber_step(&work->grid, 1U); --i) {
+        found = work->matched[i - 1U];
+    }
+    for (size_t i = index + 1U; i < layer->end && same_pad(&objects[i], &objects[index]) && !found
+         && cp_gerber_step(&work->grid, 1U); ++i) {
+        found = work->matched[i];
+    }
+    return found;
+}
+
 /* A pad of a part that the netlist does not have. The connection check looks
  * only at the pads of the netlist, so it would not see its faults. The areas of one
  * pad can be several objects, so only a name without a row is certainly missing.
@@ -542,7 +588,8 @@ static void missing_points(CpFabWork *work, size_t index)
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         bool flash = (bool)(object->kind == CP_GERBER_FLASH);
-        if (!(flash || object->kind == CP_GERBER_REGION) || object->pin == 0U || work->matched[i]) {
+        if (!(flash || object->kind == CP_GERBER_REGION) || object->pin == 0U || work->matched[i]
+            || has_row(work, layer, i)) {
             continue;
         }
         Rows rows = rows_of(work, index, (uint32_t)i);

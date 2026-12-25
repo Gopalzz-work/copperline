@@ -380,6 +380,36 @@ static CpFabFit find_parts(const Compare *c, const Pad *pad, const CpFabExpected
     return fit;
 }
 
+/* These shapes can also be areas in the box of the pad. */
+static CpFabFit find_areas(const Compare *c, const Pad *pad, const CpFabExpected *expected)
+{
+    CpFabWork *work = c->work;
+    const CpBoardBox *box = &expected->copper->box;
+    uint32_t parts[MAX_PARTS];
+    CpFabImage image = {parts, 0U};
+    CpGerberProbe probe = {to_gerber(c, box->min), to_gerber(c, box->max), 0};
+    /* The line between two corners with this radius covers the box. */
+    probe.radius = (int32_t)(((int64_t)box->max.x - box->min.x + box->max.y - box->min.y) / 2);
+    if (expected->copper->outline != CP_BOARD_OUTLINE_CUSTOM) {
+        return CP_FAB_FIT_OTHER;
+    }
+    cp_gerber_find(&work->grid, &probe, 0, &work->hits);
+    for (size_t i = 0U; i < work->hits.count && image.count < (size_t)MAX_PARTS; ++i) {
+        uint32_t object = work->hits.objects[i];
+        if (!work->matched[object] && cp_fab_in_box(work, &work->store.objects[object], expected)
+            && (!work->has_nets || cp_fab_same_net(work, object, pad->net))) {
+            parts[image.count] = object;
+            image.count++;
+        }
+    }
+    CpFabFit fit = image.count > 1U ? cp_fab_fit(work, expected, &image) : CP_FAB_FIT_OTHER;
+    for (size_t i = 0U; i < image.count && fit != CP_FAB_FIT_OTHER; ++i) {
+        work->matched[parts[i]] = true;
+        check_net(c, parts[i], pad->net, pad->position);
+    }
+    return fit;
+}
+
 static void compare_pad(const Compare *c, const Pad *pad)
 {
     CpFabWork *work = c->work;
@@ -406,6 +436,7 @@ static void compare_pad(const Compare *c, const Pad *pad)
     }
     best = best == CP_FAB_FIT_OTHER ? find_parts(c, pad, &expected) : best;
     best = best == CP_FAB_FIT_OTHER ? find_image(c, pad, &expected) : best;
+    best = best == CP_FAB_FIT_OTHER ? find_areas(c, pad, &expected) : best;
     cp_fab_count(work, CP_FAB_COPPER, 1U);
     if (best == CP_FAB_FIT_UNKNOWN && !work->grid.incomplete) {
         cp_fab_block(&work->results, CP_FAB_COPPER, CP_FAB_COPPER_SHAPE, pad->name);

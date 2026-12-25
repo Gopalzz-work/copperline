@@ -115,6 +115,14 @@ typedef enum {
     CP_FAB_NAMED_MIDDLE
 } CpFabNamed;
 
+/* If the contact of two points is inside one pin. */
+typedef enum {
+    CP_FAB_PIN_OTHER = 0,
+    CP_FAB_PIN_SAME,
+    /* The names in the package are not complete. */
+    CP_FAB_PIN_UNKNOWN
+} CpFabOnePin;
+
 /* What the contact of two objects of one layer means. */
 typedef enum {
     /* They are one piece of copper. */
@@ -223,6 +231,8 @@ typedef struct {
     CpFabLayer pastes[2];
     CpFabMargins margins;
     CpFabEdges edges;
+    /* For each name of a net, its first pad, if the net has no pad of another pin. */
+    uint32_t net_pads[CP_GERBER_NAME_BYTES];
     CpFabTie ties[CP_FAB_MAX_TIES];
     size_t tie_count;
     /* The names of the net ties of the board, and the objects of these parts. */
@@ -336,6 +346,14 @@ bool cp_fab_open_board(CpFabWork *work, const char *path, CpError *error);
 void cp_fab_close_board(CpFabWork *work);
 /* The pairs of nets that a net tie of the board connects. */
 void cp_fab_find_ties(CpFabWork *work);
+/* Find the nets that have only one pin. The next three functions need them. */
+void cp_fab_find_pins(CpFabWork *work);
+bool cp_fab_no_net(const CpFabWork *work, uint32_t net);
+/* Two objects are pads of one pin of one part, and their nets do not differ: they have
+ * one net, a pad has no net, or KiCad gave a pin without a connection two nets. */
+bool cp_fab_one_pin(const CpFabWork *work, uint32_t left, uint32_t right);
+/* The same for two points of the netlist that have copper. */
+CpFabOnePin cp_fab_one_point(const CpFabWork *work, uint32_t left, uint32_t right);
 /* Compare the parts of the board with the BOM. */
 void cp_fab_check_board_bom(CpFabWork *work);
 void cp_fab_board_name(const CpFabWork *work, CpBoardText text, char out[CP_FAB_OBJECT_CAP]);
@@ -410,6 +428,8 @@ typedef enum {
 /* Compare an image with a shape of the board. The image must contain the shape made
  * smaller by CP_FAB_SHAPE_NM, and be inside the shape made larger by it. */
 CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabImage *image);
+/* An area is completely in the box of a pad or of its opening. */
+bool cp_fab_in_box(const CpFabWork *work, const CpGerberObject *object, const CpFabExpected *expected);
 /* Read the settings of the board. Do it before the next two functions. */
 void cp_fab_read_margins(CpFabWork *work);
 CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste);

@@ -29,6 +29,16 @@ enum {
     FAST_STEPS = 8192,
     /* The shapes of a custom pad with kept lines. */
     KEPT_SHAPES = 32,
+    /* The smallest cells of a circle in a custom pad, and the cells that wait. */
+    CELL_NM = 3000,
+    CELLS = 64,
+    /* The place directly behind an edge, and the looks for another shape there. */
+    SEAM_NM = 20,
+    SEAM_LOOKS = 4,
+    /* The coordinates of two shapes of a turned pad are rounded. */
+    ROUND_NM = 3,
+    /* The tolerances at a sharp turn of a curve. KiCad 10.0.9 cut off 0.027 mm there. */
+    SHARP_STEPS = 8,
     /* The time of one kept line, in steps of a search. */
     KEPT_STEPS = 4
 };
@@ -64,6 +74,8 @@ typedef struct {
     /* The tolerance, and the distance of a tested point from an edge. */
     double step;
     double away;
+    /* The round shapes are smaller by this, or 0. */
+    double slack;
     uint64_t steps;
     /* The steps of a look without the shapes with kept lines. Most looks need only the
      * box of these shapes. */
@@ -330,18 +342,27 @@ static double kept_gap(CpFabWork *work, const Kept *kept, const CpBoardShape *sh
     return least(best, (filled ? -gap : gap) - half);
 }
 
+/* KiCad draws the round parts of a shape with straight lines. */
+static bool is_round(const CpBoardShape *shape)
+{
+    /* Without a width, an arc and a curve have no copper. */
+    return (bool)(shape->width > 0 || shape->corner_radius > 0 || shape->arc_count > 0U
+                  || shape->kind == CP_BOARD_SHAPE_CIRCLE);
+}
+
 /* The distance from the copper of the pad. Inside a custom pad it can be too near to 0,
  * because a point can be on the edge of one shape and inside another. */
 static double pad_gap(const Compare *compare, Point at)
 {
     const CpBoardCopper *copper = compare->copper;
     const CpBoardIndex *board = &compare->work->board;
-    double gap = body_gap(&compare->body, at);
+    double gap = body_gap(&compare->body, at) + (compare->body.radius > 0.0 ? compare->slack : 0.0);
     for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
         const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
         bool kept = (bool)(i < (uint32_t)KEPT_SHAPES && compare->kept[i].count > 0U);
-        gap = kept ? kept_gap(compare->work, &compare->kept[i], shape, at, gap)
-            : least(gap, cp_fab_primitive_gap(board, shape, at));
+        double slack = is_round(shape) ? compare->slack : 0.0;
+        gap = kept ? kept_gap(compare->work, &compare->kept[i], shape, at, gap - slack) + slack
+            : least(gap, cp_fab_primitive_gap(board, shape, at) + slack);
     }
     return gap;
 }
@@ -371,18 +392,147 @@ static Point direction(int index)
     return way;
 }
 
-/* A point belongs to a smaller opening when the pad has copper in a circle around it
- * with the size of the margin. This is also correct where the shapes of a custom pad
- * touch. */
-static bool deep_inside(Compare *compare, Point at)
+/* If a circle is completely in the union of the shapes of a custom pad. */
+typedef enum {
+    DEPTH_NO = 0,
+    DEPTH_YES,
+    /* Two shapes are so near that they can touch or not. */
+    DEPTH_UNKNOWN
+} Depth;
+
+typedef struct {
+    Point middle;
+    double half;
+} Cell;
+
+/* One look at the pad with its steps. After the last step, each point is outside. */
+static double counted_gap(Compare *compare, Point at)
 {
-    double radius = -compare->grow - compare->step;
-    bool inside = (bool)(compare->copper->primitive_count > 0U && compare->grow < 0.0
-        && cp_gerber_step(&compare->work->grid, (uint64_t)DIRECTIONS * compare->look_steps));
-    for (int i = 0; i < (int)DIRECTIONS && inside; ++i) {
-        inside = (bool)(pad_gap(compare, moved(at, direction(i), fmax(radius, 0.0))) <= 0.0);
+    return cp_gerber_step(&compare->work->grid, compare->look_steps) ? pad_gap(compare, at)
+        : (double)CP_GERBER_MAX_NM;
+}
+
+/* The direction to the nearest edge from a point inside a shape. */
+static Point edge_way(Compare *compare, Point at, double gap)
+{
+    Point right = {at.x + 1.0, at.y};
+    Point below = {at.x, at.y + 1.0};
+    Point way = {counted_gap(compare, right) - gap, counted_gap(compare, below) - gap};
+    double length = hypot(way.x, way.y);
+    way.x = length > 0.0 ? way.x / length : 1.0;
+    way.y = length > 0.0 ? way.y / length : 0.0;
+    return way;
+}
+
+/* A point is inside a shape, and the edge of this shape is near. Look directly behind
+ * the edge: if another shape begins there, the edge is only a seam. The result has the
+ * place that is outside. */
+static Depth behind_edge(Compare *compare, Point *at, double gap)
+{
+    for (int i = 0; i < (int)SEAM_LOOKS && gap <= 0.0; ++i) {
+        *at = moved(*at, edge_way(compare, *at, gap), (double)SEAM_NM - gap);
+        gap = counted_gap(compare, *at);
+        if (gap <= 0.01 - (double)SEAM_NM) {
+            return DEPTH_YES;
+        }
+        if (gap <= (double)ROUND_NM - (double)SEAM_NM) {
+            return DEPTH_UNKNOWN;
+        }
     }
-    return inside;
+    return gap > 0.0 ? DEPTH_NO : DEPTH_UNKNOWN;
+}
+
+/* What the part of the circle in one cell says. YES means that the cell needs no parts. */
+static Depth look_cell(Compare *compare, const Cell *cell, Point at, double radius, bool *parts)
+{
+    double beside = fmax(fabs(cell->middle.x - at.x) - cell->half, 0.0);
+    double above = fmax(fabs(cell->middle.y - at.y) - cell->half, 0.0);
+    *parts = false;
+    if (hypot(beside, above) >= radius) {
+        return DEPTH_YES;
+    }
+    double gap = counted_gap(compare, cell->middle);
+    bool in_circle = (bool)(hypot(cell->middle.x - at.x, cell->middle.y - at.y) < radius);
+    if (gap <= -cell->half * sqrt(2.0) || (gap > 0.0 && in_circle)) {
+        return gap > 0.0 ? DEPTH_NO : DEPTH_YES;
+    }
+    if (cell->half > (double)CELL_NM) {
+        *parts = true;
+        return DEPTH_YES;
+    }
+    Point place = cell->middle;
+    Depth depth = gap > 0.0 ? DEPTH_YES : behind_edge(compare, &place, gap);
+    return hypot(place.x - at.x, place.y - at.y) < radius ? depth : DEPTH_YES;
+}
+
+/* The distance to the nearest edge of one shape is too small at a seam between two
+ * shapes. So divide the circle into cells until each cell is in one shape or very small. */
+static Depth depth_of(Compare *compare, Point at, double radius)
+{
+    Cell cells[CELLS];
+    size_t count = 1U;
+    double gap = counted_gap(compare, at);
+    if (gap > 0.0) {
+        return DEPTH_NO;
+    }
+    /* Most circles without the depth end behind the nearest edge. */
+    if (counted_gap(compare, moved(at, edge_way(compare, at, gap), radius * 0.999)) > 0.0) {
+        return DEPTH_NO;
+    }
+    Depth result = DEPTH_YES;
+    cells[0] = (Cell){at, radius};
+    while (count > 0U) {
+        bool parts = false;
+        const Cell cell = cells[count - 1U];
+        count--;
+        Depth depth = look_cell(compare, &cell, at, radius, &parts);
+        if (depth == DEPTH_NO) {
+            return DEPTH_NO;
+        }
+        result = depth == DEPTH_UNKNOWN ? depth : result;
+        if (parts && count + 4U > (size_t)CELLS) {
+            return DEPTH_UNKNOWN;
+        }
+        double half = cell.half / 2.0;
+        for (int i = 0; i < 4 && parts; ++i) {
+            cells[count].middle.x = cell.middle.x + (i % 2 == 0 ? -half : half);
+            cells[count].middle.y = cell.middle.y + (i < 2 ? -half : half);
+            cells[count].half = half;
+            count++;
+        }
+    }
+    return result;
+}
+
+/* If a point is in the shape that the margin made larger or smaller, at least this far
+ * from its edge. gap is the distance from the copper of the pad. */
+static Depth in_shape(Compare *compare, Point at, double gap, double depth) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    double radius = depth - compare->grow;
+    if (gap <= -radius) {
+        return DEPTH_YES;
+    }
+    return compare->copper->primitive_count > 0U && radius > 0.0 && gap <= 0.0
+        ? depth_of(compare, at, radius) : DEPTH_NO;
+}
+
+/* If the image must have this point. The round shapes of KiCad are a little smaller, so
+ * two of them that only just overlap can have a slit. Then nothing says if the image is
+ * correct. Near the end of such an overlap the edge moves by more than the tolerance, so
+ * only a point that is deeper by one tolerance counts there. */
+static Depth must_have(Compare *compare, Point at, double gap, bool far)
+{
+    double depth = far ? 0.0 : compare->step;
+    if (gap <= compare->grow - depth) {
+        return DEPTH_YES;
+    }
+    compare->slack = compare->step;
+    Depth sure = in_shape(compare, at, gap, depth);
+    compare->slack = 0.0;
+    if (sure == DEPTH_YES || !far) {
+        return sure == DEPTH_YES ? DEPTH_YES : DEPTH_NO;
+    }
+    return in_shape(compare, at, gap, compare->step) == DEPTH_NO ? DEPTH_NO : DEPTH_UNKNOWN;
 }
 
 /* Apply the rule to one point. */
@@ -396,16 +546,17 @@ static void look(Compare *compare, Point at)
         return;
     }
     double step = compare->step;
-    double shape = pad_gap(compare, at) - compare->grow;
+    double gap = pad_gap(compare, at);
     double image = image_gap(compare, at);
-    if (compare->work->grid.incomplete) {
-        compare->fit = CP_FAB_FIT_UNKNOWN;
-        return;
+    Depth missing = DEPTH_NO;
+    if (image > 0.0) {
+        missing = must_have(compare, at, gap, (bool)(image > step));
     }
-    bool missing = (bool)((image > 0.0 && shape <= -step) || (image > step && shape <= 0.0));
     /* KiCad flashes an aperture without a size when nothing of a pad is left. */
-    bool extra = (bool)(image < 0.0 && shape > step && !deep_inside(compare, at));
-    if (missing || extra) {
+    bool extra = (bool)(image < 0.0 && in_shape(compare, at, gap, -step) == DEPTH_NO);
+    if (compare->work->grid.incomplete || missing == DEPTH_UNKNOWN) {
+        compare->fit = CP_FAB_FIT_UNKNOWN;
+    } else if (missing == DEPTH_YES || extra) {
         compare->fit = CP_FAB_FIT_OTHER;
     }
 }
@@ -541,6 +692,28 @@ static bool has_curve(const CpBoardIndex *board, const CpBoardCopper *copper)
     return curve;
 }
 
+/* One of the curves turns by more than 60 degrees at one point. */
+static bool has_sharp_turn(const CpBoardIndex *board, const CpBoardCopper *copper)
+{
+    const Point zero = {0.0, 0.0};
+    bool sharp = false;
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
+        CpFabLines lines;
+        lines.first = 0U;
+        lines.count = 0U;
+        if (shape->kind == CP_BOARD_SHAPE_CURVE) {
+            (void)cp_fab_shape_lines(board, shape, zero, &lines);
+        }
+        for (uint32_t k = 1U; k < lines.count; ++k) {
+            Point a = {lines.to[k - 1U].x - lines.from[k - 1U].x, lines.to[k - 1U].y - lines.from[k - 1U].y};
+            Point b = {lines.to[k].x - lines.from[k].x, lines.to[k].y - lines.from[k].y};
+            sharp = (bool)(sharp || a.x * b.x + a.y * b.y < 0.5 * hypot(a.x, a.y) * hypot(b.x, b.y));
+        }
+    }
+    return sharp;
+}
+
 static CpFabFit fit_with(Compare *compare, double step)
 {
     const CpFabWork *work = compare->work;
@@ -566,6 +739,7 @@ CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabI
     const CpBoardCopper *copper = expected->copper;
     const double step = (double)CP_FAB_SHAPE_NM;
     compare.work = work;
+    compare.slack = 0.0;
     compare.copper = copper;
     compare.image = *image;
     make_body(&compare, expected->margin);
@@ -579,7 +753,8 @@ CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabI
     bool moved_edge = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM && fabs(compare.grow) > 0.0);
     CpFabFit fit = fit_with(&compare, curve || moved_edge ? 2.0 * step : step);
     /* The lines for a very narrow curve can be farther from it. */
-    if (fit == CP_FAB_FIT_OTHER && curve && fit_with(&compare, 4.0 * step) == CP_FAB_FIT_SAME) {
+    double most = curve && has_sharp_turn(&work->board, copper) ? (double)SHARP_STEPS : 4.0;
+    if (fit == CP_FAB_FIT_OTHER && curve && fit_with(&compare, most * step) == CP_FAB_FIT_SAME) {
         return CP_FAB_FIT_UNKNOWN;
     }
     return fit;
