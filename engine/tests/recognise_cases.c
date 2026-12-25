@@ -2999,7 +2999,63 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|+5V\n.2||passive|GND\nR1|R|40k\n.1||passive|+5V\n.2||passive|INV\nR2|R|10k\n"
      ".1||passive|INV\n.2||passive|GND\nR5|R|40k\n.1||passive|+5V\n.2||passive|FBA\nR6|R|10k\n"
      ".1||passive|FBA\n.2||passive|GND\nR4|R|100k\n.1||passive|RT\n.2||passive|GND\n",
-     "converter U1;decoupling U1;"}
+     "converter U1;decoupling U1;"},
+    {"step-down controller whose limit pin reads the input and whose divider has two upper resistors",
+     "U1|MSOP-8|LM25085MM\n.1|ADJ|input|ADJ\n.2|RT|input|RT\n.3|FB|input|FB\n"
+     ".4|GND|power_in|GND\n.5|ISEN|input|SNS\n.6|PGATE|output|G\n.7|VCC|power_out|VCC\n"
+     ".8|VIN|power_in|+12V\nC5|C|470n\n.1||passive|+12V\n.2||passive|VCC\n"
+     "R4|R|24k\n.1||passive|ADJ\n.2||passive|+12V\nR5|R|100\n.1||passive|SNS\n.2||passive|SHN\n"
+     "R6|R|120k\n.1||passive|RT\n.2||passive|SW\n"
+     "Q1|MLP-6|FDFMA2P853\n.1|A|passive|GND\n.2|NC|no_connect|\n.3|D|passive|SW\n.4|S|passive|SHN\n"
+     ".5|G|input|G\n.6|K|passive|SW\nR1|R_2512|50m\n.1||passive|SHN\n.2||passive|+12V\n"
+     "L1|L|10u\n.1||passive|SW\n.2||passive|+3V3\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|22u\n.1||passive|+3V3\n.2||passive|GND\n"
+     "R2|R|10k\n.1||passive|MID\n.2||passive|FB\nR7|R|10k\n.1||passive|+3V3\n.2||passive|MID\n"
+     "R3|R|4k7\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;?gate_driver U1;sense_resistor R1;?decoupling U1;decoupling U1;"},
+    {"step-down controller whose limit pin reads the input and whose divider starts behind a ferrite bead",
+     "U1|MSOP-8|LM25085MM\n.1|ADJ|input|ADJ\n.2|RT|input|RT\n.3|FB|input|FB\n"
+     ".4|GND|power_in|GND\n.5|ISEN|input|SNS\n.6|PGATE|output|G\n.7|VCC|power_out|VCC\n"
+     ".8|VIN|power_in|+12V\nC5|C|470n\n.1||passive|+12V\n.2||passive|VCC\n"
+     "R4|R|24k\n.1||passive|ADJ\n.2||passive|+12V\nR5|R|100\n.1||passive|SNS\n.2||passive|SHN\n"
+     "R6|R|120k\n.1||passive|RT\n.2||passive|SW\n"
+     "Q1|MLP-6|FDFMA2P853\n.1|A|passive|GND\n.2|NC|no_connect|\n.3|D|passive|SW\n.4|S|passive|SHN\n"
+     ".5|G|input|G\n.6|K|passive|SW\nR1|R_2512|50m\n.1||passive|SHN\n.2||passive|+12V\n"
+     "L1|L|10u\n.1||passive|SW\n.2||passive|+3V3\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|22u\n.1||passive|+3V3\n.2||passive|GND\n"
+     "R2|R|10k\n.1||passive|MID\n.2||passive|FB\nFB1|L_0805|600R@100MHz\n.1||passive|+3V3\n.2||passive|MID\n"
+     "R3|R|4k7\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;?gate_driver U1;sense_resistor R1;?decoupling U1;decoupling U1;"},
+    {"step-down controller whose limit pin reads the input and whose FB pin reads the output",
+     "U1|MSOP-8|LM25085MM\n.1|ADJ|input|ADJ\n.2|RT|input|RT\n.3|FB|input|FB\n"
+     ".4|GND|power_in|GND\n.5|ISEN|input|SNS\n.6|PGATE|output|G\n.7|VCC|power_out|VCC\n"
+     ".8|VIN|power_in|+12V\nC5|C|470n\n.1||passive|+12V\n.2||passive|VCC\n"
+     "R4|R|24k\n.1||passive|ADJ\n.2||passive|+12V\nR5|R|100\n.1||passive|SNS\n.2||passive|SHN\n"
+     "R6|R|120k\n.1||passive|RT\n.2||passive|SW\n"
+     "Q1|MLP-6|FDFMA2P853\n.1|A|passive|GND\n.2|NC|no_connect|\n.3|D|passive|SW\n.4|S|passive|SHN\n"
+     ".5|G|input|G\n.6|K|passive|SW\nR1|R_2512|50m\n.1||passive|SHN\n.2||passive|+12V\n"
+     "L1|L|10u\n.1||passive|SW\n.2||passive|+3V3\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|22u\n.1||passive|+3V3\n.2||passive|GND\n"
+     "R2|R|10k\n.1||passive|+3V3\n.2||passive|FB\n"
+     "R3|R|4k7\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;?gate_driver U1;sense_resistor R1;?decoupling U1;decoupling U1;"},
+    {"inverting controller with a P transistor whose limit pin reads the input",
+     "U1|SOIC-8|LM5085\n.1|ADJ|input|ADJ\n.3|FB|input|FB\n.4|GND|power_in|GND\n.6|PGATE|output|G\n"
+     ".8|VIN|power_in|+12V\nQ1|SO8|PMOS\n.1|S|passive|+12V\n.4|G|input|G\n.5|D|passive|SW\n"
+     "D1|D_SMA|SS34\n.1|K|passive|SW\n.2|A|passive|-5V\nL1|L|10u\n.1||passive|SW\n"
+     ".2||passive|GND\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\nC2|C|10u\n.1||passive|-5V\n"
+     ".2||passive|GND\nR4|R|24k\n.1||passive|ADJ\n.2||passive|+12V\nR3|R|10k\n.1||passive|FB\n"
+     ".2||passive|GND\nR2|R|10k\n.1||passive|-5V\n.2||passive|FB\n",
+     "converter L1;gate_driver U1;decoupling U1;"},
+    {"inverting controller with a P transistor whose limit pin reads the input and whose divider has two upper resistors",
+     "U1|SOIC-8|LM5085\n.1|ADJ|input|ADJ\n.3|FB|input|FB\n.4|GND|power_in|GND\n.6|PGATE|output|G\n"
+     ".8|VIN|power_in|+12V\nQ1|SO8|PMOS\n.1|S|passive|+12V\n.4|G|input|G\n.5|D|passive|SW\n"
+     "D1|D_SMA|SS34\n.1|K|passive|SW\n.2|A|passive|-5V\nL1|L|10u\n.1||passive|SW\n"
+     ".2||passive|GND\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\nC2|C|10u\n.1||passive|-5V\n"
+     ".2||passive|GND\nR4|R|24k\n.1||passive|ADJ\n.2||passive|+12V\nR3|R|10k\n.1||passive|FB\n"
+     ".2||passive|GND\nR2|R|10k\n.1||passive|MID\n.2||passive|FB\nR7|R|10k\n.1||passive|MID\n"
+     ".2||passive|-5V\n",
+     "converter L1;gate_driver U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -4406,8 +4462,89 @@ const RecogniseObjects recognise_objects[] = {
     {"step-down converter whose output pin reads the output, not its FB pin", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
      NULL},
     {"step-down converter with two feedback pins that fit equally", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
-     NULL}
+     NULL},
+    {"step-down controller whose limit pin reads the input and whose divider has two upper resistors",
+     CP_OBL_SWITCHING_FEEDBACK_DISTANCE, NULL},
+    {"step-down controller whose limit pin reads the input and whose divider starts behind a ferrite bead",
+     CP_OBL_SWITCHING_FEEDBACK_DISTANCE, NULL},
+    {"step-down controller whose limit pin reads the input and whose FB pin reads the output",
+     CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:FB A:SW A:L1"},
+    {"inverting controller with a P transistor whose limit pin reads the input",
+     CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:FB A:SW A:L1"},
+    {"inverting controller with a P transistor whose limit pin reads the input and whose divider has two upper resistors",
+     CP_OBL_SWITCHING_FEEDBACK_DISTANCE, NULL}
 };
 
 const unsigned recognise_objects_count =
     (unsigned)(sizeof recognise_objects / sizeof recognise_objects[0]);
+
+/* Read from the circuits by hand: the net behind the inductor of a step-down converter, or the
+ * net that receives the current of another converter. */
+const RecogniseOutput recognise_outputs[] = {
+    {"buck converter", "SW1=+3V3"},
+    {"converter with three channels", "LX_A=+3V3;LX_B=+1V8;LX_C=+1V2"},
+    {"converter with quiet and power pins", "SW1=+3V3"},
+    {"converter with a fixed output", "SW1=+3V3"},
+    {"converter with an output pin and a diode", "SWOUT=+5V"},
+    {"converter in a controller with other supply pins", "LXN=VCORE"},
+    {"converter with the name of a voltage regulator", "LXN=+1V1"},
+    {"buck-boost converter with the inductor in the other direction", "/LX1=+3V3"},
+    {"two channels and one input without a capacitor", "LXB=+5V"},
+    {"input of the third channel and a logic supply", "LXC=+1V2"},
+    {"converter with a feedback pin and an output sense pin", "SW1=+3V3"},
+    {"converter with the output sense pin first", "SW1=+3V3"},
+    {"boost converter with a battery pin", "SW1=+5V"},
+    {"boost converter with the switch pin L", "SW1=+3V3"},
+    {"step-down converter with an emitter pin", "SW1=+3V3"},
+    {"step-up converter with a collector pin", "SW1=+28V"},
+    {"inverting converter in one IC", "SWN=-15V"},
+    {"charger with the input of its switches on PMID", "Net-(U1-SW-Pad19)=VSYS"},
+    {"step-down converter with a current limit resistor at its transistor", "Net-(D1-K)=+5V"},
+    {"buck-boost converter with a quiet supply pin before its input", "LL1=+3V3"},
+    {"converter with two channels and one input", "SW1=+1V8;SW2=+2V5"},
+    {"step-up converter with two outputs", "SW=+15V VAUX"},
+    {"converter with four transistors in parallel", "SW=+12V"},
+    {"converter with a quiet supply pin before its input", "SW=+3V3"},
+    {"buck controller with a shunt at the low transistor", "SW=+5V"},
+    {"buck-boost controller with four transistors and one shunt", "SW1=+12V"},
+    {"step-up controller without a pin on the switch net", "SW=+12V"},
+    {"step-up controller with an output pin OUTPUT", "SW=+48V"},
+    {"converter in a radio with its own supply pin", "VLX=+1V4"},
+    {"buck controller with a shunt and a diode at the low transistor", "SW=+5V"},
+    {"step-up controller for the voltage only", "SW=+48V"},
+    {"tab of the low transistor on a switch net with a voltage in its name", "SW_3V3=+3V3"},
+    {"controller with a capacitor at the switch net", "SW=+3V3"},
+    {"converter with a clamp diode before its own diode", "PH=+3V3"},
+    {"converter with a module name and two grounds", "SW=+3V3"},
+    {"a step-up converter with a Zener diode at its switch", "SW=+12V"},
+    {"a step-up converter with a clamp diode of an unknown series at its switch", "SW=+12V"},
+    {"a step-down controller with a P transistor and a diode", "VSOL=LOAD"},
+    {"a step-down converter whose output pin has a divider behind the inductor", "OUT=LOAD"},
+    {"a step-down converter whose output pin has a sense line behind a shunt", "OUT=LX2 LOAD"},
+    {"a step-down converter with a fixed voltage whose sense pin is behind the inductor", "OUT=LOAD"},
+    {"a step-up controller with an output pin and an oscillator at RC", "SW=+24V"},
+    {"two converters with a capacitor at one switch net", "SW1=SP1 VO1;SW2=SP2 VO2"},
+    {"step-down converter that also measures at its switch net", "VSW=VLOAD"},
+    {"boost converter with the outputs GDRV1 and GDRV2", "SWN=VOUT"},
+    {"controller with a P transistor, its diode at ground and a shunt", "SW=+3V3"},
+    {"step-down converter with a thermistor in its transistor", "SW=+5V"},
+    {"step-down converter with a transistor that detects its switch net", "SW=+3V3"},
+    {"a dual diode with a common cathode and numbers in a step-up converter", "SW=VOUT"},
+    {"a dual diode with a common cathode and the other pin order in a step-up converter", "SW=VOUT"},
+    {"a dual diode BAT54C without pin names in a step-up converter", "SW=VOUT"},
+    {"a dual diode BAV99 as a clamp and an output diode of a step-up converter", "SW=VOUT"},
+    {"a dual diode BAV99 with the wrong names of its symbol", "SW=VOUT"},
+    {"a dual diode with a common anode at the switch net of a step-up converter", "SW=VOUT VBUS"},
+    {"a dual diode with a common anode whose cathodes have one net", "SW=VOUT"},
+    {"two separate diodes in one part of a step-up converter", "SW=VOUT"},
+    {"two separate diodes with other pairs in one part of a step-up converter", "SW=VOUT VBUS"},
+    {"step-down converter with a nearer capacitor to the analog ground", "SW=+3V3"},
+    {"step-up converter with two grounds at its output", "SW=+12V"},
+    {"step-down converter with an FB pin for the compensation", "SW=+5V"},
+    {"step-down converter with an FB pin for the compensation, with its other pin first", "SW=+5V"},
+    {"a converter with five pins in one line and two grounds does not isolate", "SW=+5V"},
+    {"step-down controller whose limit pin reads the input and whose FB pin reads the output", "SW=+3V3"},
+    {"common-circuits", "/power/SW=/power/VOUT"},
+    {"inverting controller with a P transistor whose limit pin reads the input", "SW=-5V"}
+};
+const unsigned recognise_outputs_count = sizeof recognise_outputs / sizeof recognise_outputs[0];

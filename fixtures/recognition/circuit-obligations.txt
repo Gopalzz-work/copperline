@@ -523,7 +523,6 @@ decoupling.thin_connection | S:C2.1 S:C2.2
 ## converter with BVIN beside the USB input
 switching.loop_length switching.loop_layers | S:C1.1 S:U1.12 S:U1.21 S:C1.2 V:SW1
 switching.node_area | S:SW1
-switching.feedback_distance | S:FBN A:SW1 A:L1
 current.copper_width current.density current.via_count | S:VSYS
 current.copper_width current.density current.via_count | S:SW1
 current.copper_width current.density current.via_count | S:+1V8
@@ -724,7 +723,6 @@ decoupling.thin_connection | S:C3.1 S:C3.2
 ## controller and a driver in another IC
 switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW
 switching.node_area | S:SW
-switching.feedback_distance | S:FB A:SW A:L1
 current.copper_width current.density current.via_count | S:+48V
 current.copper_width current.density current.via_count | S:SW
 current.copper_width current.density current.via_count | S:+3V3
@@ -2512,6 +2510,61 @@ decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+## step-down controller whose limit pin reads the input and whose divider has two upper resistors
+switching.loop_length switching.loop_layers | S:C1.1 S:R1.2 S:R1.1 S:Q1.4 S:Q1.1 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SHN
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+3V3
+sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R1.1 S:R1.2 V:U1.5 V:U1.8
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## step-down controller whose limit pin reads the input and whose divider starts behind a ferrite bead
+switching.loop_length switching.loop_layers | S:C1.1 S:R1.2 S:R1.1 S:Q1.4 S:Q1.1 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SHN
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+3V3
+sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R1.1 S:R1.2 V:U1.5 V:U1.8
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## step-down controller whose limit pin reads the input and whose FB pin reads the output
+switching.loop_length switching.loop_layers | S:C1.1 S:R1.2 S:R1.1 S:Q1.4 S:Q1.1 S:C1.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SHN
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+3V3
+sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R1.1 S:R1.2 V:U1.5 V:U1.8
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## inverting controller with a P transistor whose limit pin reads the input
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:-5V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.6 S:Q1.4 S:Q1.1 S:U1.8
+current.copper_width current.density | S:G
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## inverting controller with a P transistor whose limit pin reads the input and whose divider has two upper resistors
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:-5V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.6 S:Q1.4 S:Q1.1 S:U1.8
+current.copper_width current.density | S:G
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
 ## a switched supply with a capacitor and an IC with a pin SW is not a half bridge
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND

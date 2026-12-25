@@ -29,8 +29,10 @@ bool test_same_lines(const char *left, const char *right);
 bool test_reorder(const char *source, unsigned order, char out[LINES_CAP]);
 
 /* Look at all obligations of this result. Each object of a certain match must be one of its proven
- * objects, a possible match has none, and the feedback net of a converter must have a resistor
- * to its output or to its supply. Return NULL, or the text of the first error. */
-const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *index, const CpOblSet *set);
+ * objects, and a possible match has none. outputs has the output nets of each switch net, from a
+ * table that does not come from the rules, such as "SW1=+3V3;SW2=+5V VAUX". The feedback net of a
+ * converter must have a resistor to one of them. Return NULL, or the text of the first error. */
+const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *index, const CpOblSet *set,
+                               const char *outputs);
 
 #endif

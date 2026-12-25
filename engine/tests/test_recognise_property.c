@@ -45,6 +45,8 @@ enum {
     CHANGE_STEP = 6,    /* The same for the pins of the other parts. */
     SUPPLY_BOARDS = 3,  /* Boards of each circuit with more capacitors at each supply. */
     GROUND_BOARDS = 4,  /* Boards of each circuit with its pins on several grounds. */
+    OUTPUTS = 256,
+    SENSED = 9,         /* Kinds of boards with one more feedback pin. */
     MORE = 3,           /* More capacitors at one supply, at most. */
     SHARE = 12          /* The ordinary run takes one of so many boards with a change. */
 };
@@ -780,6 +782,19 @@ static bool is_return(const char *output, const char *back, bool supply)
                   || (supply && (strcmp(back, "VCC") == 0 || strcmp(back, "VIN") == 0 || strcmp(back, "V_{S}") == 0)));
 }
 
+/* True if a net without a label has the ground pin of an IC. It is then the ground of this IC, also
+ * if the test put the pin there. */
+static bool takes_ground(const Circuit *circuit, const char *net)
+{
+    static const char *const names[] = {"GND", "COM", "VSS"};
+    bool found = false;
+    for (size_t i = 0U; i < circuit->count * 3U && strncmp(board_name(circuit, net), "Net-(", 5U) == 0; ++i) {
+        const Pin *pin = &circuit->pins[i / 3U];
+        found = (bool)(found || (pin->part[0] == 'U' && on(pin, net) && strcmp(pin->name, names[i % 3U]) == 0));
+    }
+    return found;
+}
+
 /* True if a transistor with this number switches: it is at the switch net of a converter, or
  * it connects a signal to ground. If not, it can be in a power path. */
 static bool is_switch(const Circuit *circuit, int t)
@@ -795,7 +810,7 @@ static bool is_switch(const Circuit *circuit, int t)
         if (is_bridge(circuit, pin->net)) {
             return true;
         }
-        low = (bool)(low || (source && to_ground(circuit, pin->net)));
+        low = (bool)(low || (source && (to_ground(circuit, pin->net) || takes_ground(circuit, pin->net))));
         signal = (bool)(signal || (!source && !is_ground(pin->net) && !is_supply(circuit, pin->net)));
     }
     return (bool)(low && signal);
@@ -999,13 +1014,69 @@ static void check_decoupling(const Circuit *circuit, const CpRecogMatch *match)
     }
 }
 
+/* Add the output for one switch net to the list. */
+static void add_output(const Circuit *circuit, char out[OUTPUTS], const char *sw, const char *net)
+{
+    const size_t used = strlen(out);
+    if (sw[0] != '\0' && net[0] != '\0') {
+        (void)snprintf(out + used, (size_t)OUTPUTS - used, " %s", board_name(circuit, net));
+    }
+}
+
+/* Write the outputs of the converters of this board. The name of the pattern says if they step
+ * the voltage up. Then the output is at the cathode of each diode whose anode is at the switch
+ * net, or at the output pin of the IC. If not, it is behind the inductor. */
+static void list_outputs(const Circuit *circuit, const Pattern *pattern, char out[OUTPUTS])
+{
+    const bool up = (bool)(strstr(pattern->name, "step-up") != NULL);
+    const char *ends[2] = {"", ""};
+    out[0] = '\0';
+    for (size_t i = 0U; i < circuit->count; ++i) {
+        const Pin *pin = &circuit->pins[i];
+        if (strcmp(pin->part, "L1") == 0) {
+            ends[pin->number[0] == '1' ? 0U : 1U] = pin->net;
+        }
+    }
+    for (size_t side = 0U; side < 2U && ends[side][0] != '\0'; ++side) {
+        const char *sw = ends[side];
+        const size_t used = strlen(out);
+        (void)snprintf(out + used, (size_t)OUTPUTS - used, "%s%s=", side == 0U ? "" : ";", board_name(circuit, sw));
+        const size_t start = strlen(out);
+        if (!up) {
+            add_output(circuit, out, sw, ends[1U - side]);
+        }
+        for (size_t i = 0U; i < circuit->count && up; ++i) {
+            const Pin *pin = &circuit->pins[i];
+            if (strcmp(pin->name, "VOUT") == 0) {
+                add_output(circuit, out, sw, pin->net);
+            }
+            for (size_t k = 0U; k < circuit->count; ++k) {
+                const Pin *near = &circuit->pins[k];
+                bool cathode = false;
+                for (size_t r = 0U; r < 4U; ++r) {
+                    cathode = (bool)(cathode || (pin->role[r / 2U] == 'C' && near->role[r % 2U] == 'A'
+                                                 && pin->t[r / 2U] == near->t[r % 2U]));
+                }
+                if (cathode && on(near, sw) && !on(pin, sw)) {
+                    add_output(circuit, out, sw, pin->net);
+                }
+            }
+        }
+        if (out[start] == ' ') {
+            memmove(out + start, out + start + 1U, strlen(out + start));
+        }
+    }
+}
+
 /* Look at each match that is not marked as possible. path: there must be none. */
-static void check_matches(const Circuit *circuit, bool path)
+static void check_matches(const Circuit *circuit, const Pattern *pattern, bool path)
 {
     char net[TEXT];
-    const char *unproven = test_find_unproven(&result, &board.index, &set);
+    char outputs[OUTPUTS];
+    list_outputs(circuit, pattern, outputs);
+    const char *unproven = test_find_unproven(&result, &board.index, &set, outputs);
     if (unproven != NULL) {
-        fail(circuit, unproven, "");
+        fail(circuit, unproven, outputs);
     }
     loops.count = 0U;
     for (size_t i = 0U; i < result.match_count; ++i) {
@@ -1145,7 +1216,7 @@ static void check_circuit(const Circuit *circuit, const Package *package, const 
         fail(circuit, "the search stopped:", error.message);
         return;
     }
-    check_matches(circuit, (bool)(pattern->kind == KIND_NEVER || (pattern->kind == KIND_PATH && state != STATE_CHANGED)));
+    check_matches(circuit, pattern, (bool)(pattern->kind == KIND_NEVER || (pattern->kind == KIND_PATH && state != STATE_CHANGED)));
     if (state != STATE_CHANGED) {
         check_table(circuit, pattern->loops,
                     (bool)(pattern->kind == KIND_SWITCH && package->clear && state == STATE_COMPLETE));
@@ -1407,6 +1478,75 @@ static void change_supplies(const Family *family)
     }
 }
 
+/* Add a pin at the end of the first IC. */
+static bool insert_pin(Circuit *circuit, const char *name, const char *net)
+{
+    size_t at = 0U;
+    while (at < circuit->count && strcmp(circuit->pins[at].part, "U1") != 0) {
+        at++;
+    }
+    while (at < circuit->count && strcmp(circuit->pins[at].part, "U1") == 0) {
+        at++;
+    }
+    if (at == 0U || circuit->count + 1U > (size_t)PINS || strcmp(circuit->pins[at - 1U].part, "U1") != 0) {
+        return false;
+    }
+    memmove(&circuit->pins[at + 1U], &circuit->pins[at], (circuit->count - at) * sizeof circuit->pins[0]);
+    memmove(circuit->heads[at + 1U], circuit->heads[at], (circuit->count - at) * sizeof circuit->heads[0]);
+    Pin *pin = &circuit->pins[at];
+    *pin = circuit->pins[at - 1U];
+    circuit->heads[at][0] = '\0';
+    copy(pin->number, "90", 2U);
+    copy(pin->name, name, strlen(name));
+    copy(pin->type, "input", 5U);
+    copy(pin->net, net, strlen(net));
+    circuit->count++;
+    return true;
+}
+
+/* Give the IC of a converter one more pin with the name of a feedback pin. It measures the input,
+ * another supply or a signal. The divider of the output then has one upper
+ * resistor, two of them, or a ferrite bead before it. With the last two, no pin reads the output
+ * directly, so no obligation can name a feedback net. */
+static void change_feedback(const Family *family)
+{
+    static const char *const names[] = {"ADJ", "FB", "VSENSE", "INV", "VFB", "FB2"};
+    static const char *const uppers[] = {
+        "", "R8|R|10k\n.1||passive|MID\n.2||passive|", "FB8|L_0805|600R@100MHz\n.1||passive|MID\n.2||passive|"};
+    static Circuit changed;
+    const bool up = (bool)(strstr(family->pattern->name, "step-up") != NULL);
+    const char *const others[] = {up ? "+3V3" : "HV", "+9V", "DET"};
+    const size_t first = next_random((size_t)SENSED);
+    if (!up && strstr(family->pattern->name, "step-down") == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i < (long_run ? (size_t)SENSED : 1U); ++i) {
+        const size_t kind = (first + i) % (size_t)SENSED;
+        const char *name = names[next_random(sizeof names / sizeof names[0])];
+        const char *other = others[kind / 3U];
+        char text[128];
+        changed = family->circuit;
+        bool made = insert_pin(&changed, name, "SNS9");
+        (void)snprintf(text, sizeof text, "R7|R|24k\n.1||passive|SNS9\n.2||passive|%s\n", other);
+        made = (bool)(made && add_text(&changed, text));
+        for (size_t k = 0U; k < changed.count && made && kind % 3U > 0U; ++k) {
+            Pin *pin = &changed.pins[k];
+            const char *output = up ? "HV" : "+3V3";
+            if (strcmp(pin->part, "R2") == 0 && on(pin, output)) {
+                copy(pin->net, "MID", 3U);
+                (void)snprintf(text, sizeof text, "%s%s\n", uppers[kind % 3U], output);
+                made = add_text(&changed, text);
+            }
+        }
+        (void)snprintf(label, sizeof label, "%s, a pin %s measures %s, divider %zu", family->name, name, other, kind % 3U);
+        if (!made) {
+            fail(&changed, "the board has too many pins", "");
+            continue;
+        }
+        check_circuit(&changed, family->package, family->pattern, STATE_SAME);
+    }
+}
+
 static void check_pattern(const Package *package, const Pattern *pattern, size_t phase)
 {
     static Family family;
@@ -1429,6 +1569,7 @@ static void check_pattern(const Package *package, const Pattern *pattern, size_t
     change_roles(&family);
     change_at_random(&family);
     change_supplies(&family);
+    change_feedback(&family);
 }
 
 int main(int argc, char **argv)

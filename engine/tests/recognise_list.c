@@ -175,28 +175,61 @@ static bool has_resistor(const CpBoardIndex *index, const char *left, const char
     return false;
 }
 
-/* True if the feedback net of this obligation reads a net with the current of the match, that is
- * not one of its switch nets. */
-static bool reads_output(const CpRecognition *result, const CpRecogMatch *match, const CpBoardIndex *index,
-                         const CpOblSet *set, const CpObligation *item)
+/* The next net in the list of the outputs of this switch net. at is the place in the text. Return
+ * false after the last one. */
+static bool next_output(const char *outputs, const char *sw, size_t *at, char net[CP_OBL_NET_CAP])
 {
-    const char *feedback = cp_obl_object(set, item, 0U)->name;
-    for (size_t i = 0U; i < match->number_count; ++i) {
-        const CpObligation *other = &set->items[result->numbers[match->first_number + i] - 1U];
-        const char *net = cp_obl_object(set, other, 0U)->name;
-        bool output = (bool)(other->rule == CP_OBL_CURRENT_COPPER_WIDTH);
-        for (size_t k = 1U; k < item->object_count && output; ++k) {
-            output = (bool)(strcmp(cp_obl_object(set, item, k)->name, net) != 0);
+    const size_t len = strlen(sw);
+    if (*at == 0U) {
+        const char *item = outputs;
+        while (item != NULL && (strncmp(item, sw, len) != 0 || item[len] != '=')) {
+            item = strchr(item, ';');
+            item = item == NULL ? NULL : item + 1;
         }
-        if (output && has_resistor(index, feedback, net)) {
-            return true;
+        if (item == NULL) {
+            return false;
+        }
+        *at = (size_t)(item - outputs) + len + 1U;
+    }
+    const size_t size = strcspn(outputs + *at, " ;");
+    if (size == 0U || size >= (size_t)CP_OBL_NET_CAP) {
+        return false;
+    }
+    memcpy(net, outputs + *at, size);
+    net[size] = '\0';
+    *at += size + (outputs[*at + size] == ' ' ? 1U : 0U);
+    return true;
+}
+
+/* True if the subject of the obligation reads the output of the converter that the test expects: a
+ * net with a resistor to it, or a pin on it. */
+static bool reads_output(const CpBoardIndex *index, const CpOblSet *set, const CpObligation *item, const char *outputs)
+{
+    const CpOblObject *subject = cp_obl_object(set, item, 0U);
+    const CpOblObject *sw = cp_obl_object(set, item, 1U);
+    char net[CP_OBL_NET_CAP];
+    size_t at = 0U;
+    while (outputs != NULL && next_output(outputs, sw->name, &at, net)) {
+        if (subject->kind == CP_OBL_OBJECT_NET) {
+            if (has_resistor(index, subject->name, net)) {
+                return true;
+            }
+            continue;
+        }
+        for (uint32_t pad = 0U; pad < index->counts.pads; ++pad) {
+            const CpBoardPad *own = &index->pads[pad];
+            if (own->net != CP_BOARD_NONE && same_text(index, index->nets[own->net].name, net)
+                && same_text(index, index->footprints[own->footprint].source.uuid, subject->uuid)
+                && same_text(index, own->number, subject->pin)) {
+                return true;
+            }
         }
     }
     return false;
 }
 
 static const char *find_unproven(const CpRecognition *result, const CpRecogMatch *match,
-                                 const CpBoardIndex *index, const CpOblSet *set)
+                                 const CpBoardIndex *index, const CpOblSet *set, const char *outputs)
 {
     for (size_t i = 0U; i < match->number_count; ++i) {
         const CpObligation *item = &set->items[result->numbers[match->first_number + i] - 1U];
@@ -209,14 +242,17 @@ static const char *find_unproven(const CpRecognition *result, const CpRecogMatch
                 return "an obligation has an object that is not proven";
             }
         }
-        if (item->rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE && !reads_output(result, match, index, set, item)) {
+        const bool feedback = (bool)(item->rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE
+                                     || (item->rule == CP_OBL_GENERAL_PERSON_CHECK && match->kind == CP_RECOG_CONVERTER));
+        if (feedback && !reads_output(index, set, item, outputs)) {
             return "the feedback net does not read the output";
         }
     }
     return NULL;
 }
 
-const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *index, const CpOblSet *set)
+const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *index, const CpOblSet *set,
+                               const char *outputs)
 {
     const char *error = result->late > 0U ? "an object was recorded after the proof" : NULL;
     for (size_t i = 0U; i < result->match_count && error == NULL; ++i) {
@@ -224,7 +260,7 @@ const char *test_find_unproven(const CpRecognition *result, const CpBoardIndex *
         if (match->possible) {
             error = match->object_count > 0U ? "a possible match has proven objects" : NULL;
         } else {
-            error = find_unproven(result, match, index, set);
+            error = find_unproven(result, match, index, set, outputs);
         }
     }
     return error;

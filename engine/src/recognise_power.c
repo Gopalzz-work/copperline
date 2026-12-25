@@ -1519,8 +1519,9 @@ typedef struct {
                       * pins on two nets fit equally. */
     uint32_t direct; /* It is at the output itself, such as "VOS" or "FB" for a fixed output. */
     bool two;        /* Two pins on two nets fit equally. */
-    bool down;       /* One of them reads the net behind the inductor. */
+    bool down;       /* A feedback pin reads the net behind the inductor. */
     bool up;         /* None does, but one reads the supply of the switched current. */
+    bool known;      /* The names and parts show which net is the output. */
 } Feedback;
 
 /* The IC that controls the converter, and the channel of its pins. */
@@ -1541,8 +1542,9 @@ static CpRcPinQuery feedback_query(const CpRcCircuit *c, const SwitchNode *node)
 static unsigned feedback_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query, bool two_nodes)
 {
     uint32_t net = cp_rc_pad_of(c, pad)->net;
-    if (!cp_rc_net_real(c, net) || cp_rc_net_class(c, net) == CP_RC_NET_GROUND
-        || (!two_nodes && cp_rc_pin_other_channel(c, pad, query))) {
+    /* Read the name of a pin only if it can be a feedback pin. */
+    if ((cp_rc_pad_bits(c, pad) & query->bits) == 0U || !cp_rc_net_real(c, net)
+        || cp_rc_net_class(c, net) == CP_RC_NET_GROUND || (!two_nodes && cp_rc_pin_other_channel(c, pad, query))) {
         return 0U;
     }
     return cp_rc_pin_score(c, pad, query);
@@ -1581,27 +1583,10 @@ static bool read_output(const CpRcCircuit *c, const CpRcPinQuery *query, bool tw
     return (bool)(best > 0U || direct > 0U);
 }
 
-/* Find the pins of the IC that read the output of the converter: the net behind the inductor
- * of a step-down converter, or a supply behind the switches of a step-up converter. */
-static Feedback find_feedback(const CpRcCircuit *c, const SwitchNode *nodes, size_t count)
-{
-    Feedback found = {CP_BOARD_NONE, CP_BOARD_NONE, false, false, false};
-    const uint32_t behind[2] = {nodes[0].out, nodes[0].far};
-    const uint32_t supply[2] = {nodes[count - 1U].hot, nodes[count - 1U].second};
-    if (nodes[0].control == CP_BOARD_NONE) {
-        return found;
-    }
-    const CpRcPinQuery query = feedback_query(c, &nodes[0]);
-    found.down = read_output(c, &query, (bool)(count > 1U), behind, &found);
-    found.up = (bool)(!found.down && supply[0] != CP_BOARD_NONE
-                      && read_output(c, &query, (bool)(count > 1U), supply, &found));
-    return found;
-}
-
 /* True if a feedback pin of the IC reads this net. */
 static bool feedback_reads(const CpRcCircuit *c, const SwitchNode *node, uint32_t net)
 {
-    Feedback found = {CP_BOARD_NONE, CP_BOARD_NONE, false, false, false};
+    Feedback found = {CP_BOARD_NONE, CP_BOARD_NONE, false, false, false, false};
     const uint32_t nets[2] = {net, net};
     if (node->control == CP_BOARD_NONE || net == CP_BOARD_NONE) {
         return false;
@@ -1790,6 +1775,8 @@ static void feedback_missing(CpRcCircuit *c, const SwitchNode *node, const Feedb
     }
     uint32_t chip = cp_rc_pad_of(c, node->control)->footprint;
     const char *text = "No feedback pin of $1 reads the output of this converter.";
+    text = feedback->known ? text
+        : "Nothing shows which side of the converter of $1 is its output, so no obligation names its feedback net.";
     text = cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) == CP_BOARD_NONE
         ? "No pin of $1 has the name of a feedback pin." : text;
     text = feedback->two ? "Two feedback pins of $1 read the output, and nothing shows which one is correct." : text;
@@ -2301,6 +2288,204 @@ static bool is_inverting(const CpRcCircuit *c, const SwitchNode *node)
     char name[CP_NAME_CAP];
     cp_rc_net_name(c, node->out, name);
     return (bool)(cp_rc_name_ground(name) && !node->to_ground && node->rail != CP_BOARD_NONE);
+}
+
+/* ---- The output of a converter ----------------------------------------- */
+
+/* The direction in which a converter changes the voltage. */
+typedef enum {
+    WAY_UNKNOWN = 0,
+    WAY_DOWN = 1, /* From the supply of the switched current to the net behind the inductor. */
+    WAY_UP = 2    /* From the net behind the inductor to this supply. */
+} Way;
+
+/* The two directions that the names of the supply pins show. */
+typedef struct {
+    bool forward;
+    bool back;
+} Shown;
+
+/* Look at the pins of the IC at two nets. An input pin at the first net or an output pin at the
+ * second one shows the direction from the first to the second. */
+static Shown show_way(const CpRcCircuit *c, uint32_t chip, const uint32_t nets[2], uint32_t input)
+{
+    const uint32_t places[2][2] = {{chip, nets[0]}, {chip, nets[1]}};
+    static const uint32_t output = (uint32_t)CP_RC_PIN_POWER_OUT;
+    const Shown shown = {
+        (bool)(pin_there(c, places[0], input) != CP_BOARD_NONE || pin_there(c, places[1], output) != CP_BOARD_NONE),
+        (bool)(pin_there(c, places[1], input) != CP_BOARD_NONE || pin_there(c, places[0], output) != CP_BOARD_NONE)
+    };
+    return shown;
+}
+
+/* The direction between two nets from the names of the supply pins: 1 from the first to the
+ * second net, 2 back, 0 not known. A pin such as "VIN" comes before a pin such as "VCC", because
+ * an IC can take its own supply from its output. */
+static unsigned pins_show(const CpRcCircuit *c, uint32_t chip, const uint32_t nets[2])
+{
+    static const uint32_t power = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_SWITCH_SUPPLY;
+    Shown shown = show_way(c, chip, nets, power);
+    if (!shown.forward && !shown.back) {
+        shown = show_way(c, chip, nets, power | (uint32_t)CP_RC_PIN_SUPPLY);
+    }
+    if (shown.forward == shown.back) {
+        return 0U;
+    }
+    return shown.forward ? 1U : 2U;
+}
+
+/* True if the net is the ground side of the switch node, or the net given. */
+static bool is_end(const CpRcCircuit *c, const SwitchNode *node, uint32_t end, uint32_t net)
+{
+    if (end == CP_BOARD_NONE || end == node->sw) {
+        return false;
+    }
+    if (net == CP_BOARD_NONE) {
+        return (bool)(cp_rc_net_class(c, end) == CP_RC_NET_GROUND
+                      || (node->shunt != CP_BOARD_NONE && end == node->foot));
+    }
+    return (bool)(end == net || (net == node->hot && end == node->head));
+}
+
+/* True if a transistor of the part goes from the switch net to this net, or to ground without a
+ * net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool part_goes(const CpRcCircuit *c, const SwitchNode *node, uint32_t part, uint32_t net)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    bool known = false;
+    const CpRecogRoles there = roles_on(c, part, node->sw, &known);
+    const unsigned own = (unsigned)there.source | (unsigned)there.drain;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && own != 0U; ++pad) {
+        const CpRecogRoles roles = cp_rc_roles_of(c, pad);
+        if (is_end(c, node, cp_rc_pad_of(c, pad)->net, net)
+            && (own & ((unsigned)roles.source | (unsigned)roles.drain)) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The same for all parts at the switch net. */
+static bool transistor_goes(const CpRcCircuit *c, const SwitchNode *node, uint32_t net)
+{
+    bool found = false;
+    for (size_t i = 0U; i < node->part_count && !found; ++i) {
+        found = part_goes(c, node, node->parts[i], net);
+    }
+    return found;
+}
+
+/* The direction of a switch node with an own transistor. A transistor at one side and a diode at
+ * the other one show it. With two transistors only the names of the supply pins do. */
+static Way way_of_transistors(const CpRcCircuit *c, const SwitchNode *node, unsigned pins)
+{
+    const bool high = transistor_goes(c, node, node->hot);
+    const bool low = transistor_goes(c, node, CP_BOARD_NONE);
+    if (high && low) {
+        return pins == 1U ? WAY_DOWN : (pins == 2U ? WAY_UP : WAY_UNKNOWN);
+    }
+    if (high && node->to_ground && pins != 2U) {
+        return WAY_DOWN;
+    }
+    return low && node->hot == node->rail && pins != 1U ? WAY_UP : WAY_UNKNOWN;
+}
+
+/* The direction of one switch node. */
+static Way way_of(const CpRcCircuit *c, const SwitchNode *node)
+{
+    if (node->hot == CP_BOARD_NONE || node->control == CP_BOARD_NONE) {
+        return WAY_UNKNOWN;
+    }
+    const uint32_t chip = cp_rc_pad_of(c, node->control)->footprint;
+    const uint32_t ends[2][2] = {{node->hot, node->out}, {node->hot, node->far}};
+    unsigned pins = pins_show(c, chip, ends[0]);
+    const unsigned far = node->far == node->out ? pins : pins_show(c, chip, ends[1]);
+    pins = pins == 0U || far == 0U ? pins + far : (pins == far ? pins : 0U);
+    if (node->transistors > 0U) {
+        return way_of_transistors(c, node, pins);
+    }
+    if (node->hot == node->rail) {
+        return steps_up(c, node) ? WAY_UP : WAY_UNKNOWN;
+    }
+    /* The IC has one transistor with the names of its pins, and a diode goes to ground. */
+    const uint32_t places[2][2] = {{node->chip, node->hot}, {node->chip, node->head}};
+    if (node->chip != CP_BOARD_NONE && node->pin == node->output && node->to_ground
+        && (pin_there(c, places[0], weak_switch) != CP_BOARD_NONE
+            || (node->head != CP_BOARD_NONE && pin_there(c, places[1], weak_switch) != CP_BOARD_NONE))) {
+        return pins == 2U ? WAY_UNKNOWN : WAY_DOWN;
+    }
+    return pins == 1U ? WAY_DOWN : (pins == 2U ? WAY_UP : WAY_UNKNOWN);
+}
+
+/* The negative output of an inverting converter: the net of its diode, not that of its
+ * transistor or of an input pin of its IC. */
+static uint32_t negative_output(const CpRcCircuit *c, const SwitchNode *node)
+{
+    static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_SWITCH_SUPPLY
+        | (uint32_t)CP_RC_PIN_SUPPLY;
+    const uint32_t nets[2] = {node->rail, node->second};
+    uint32_t found = CP_BOARD_NONE;
+    size_t count = 0U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        const uint32_t place[2] = {cp_rc_pad_of(c, node->control)->footprint, nets[i]};
+        if (nets[i] != CP_BOARD_NONE && pin_there(c, place, input) == CP_BOARD_NONE
+            && !transistor_goes(c, node, nets[i])) {
+            found = nets[i];
+            count++;
+        }
+    }
+    return count == 1U ? found : CP_BOARD_NONE;
+}
+
+/* Find the output of the converter: the net behind the inductor of a step-down converter, or
+ * the supply that receives the current of a step-up converter, an inverting converter or a
+ * converter with two switch nodes. Return false if nothing proves it. */
+static bool find_output(const CpRcCircuit *c, const SwitchNode *nodes, size_t count, uint32_t outputs[2])
+{
+    const SwitchNode *first = &nodes[0];
+    outputs[1] = CP_BOARD_NONE;
+    if (count > 1U) {
+        const uint32_t chip = cp_rc_pad_of(c, first->control)->footprint;
+        const uint32_t ends[2] = {nodes[0].hot, nodes[1].hot};
+        const unsigned pins = ends[0] == CP_BOARD_NONE || ends[1] == CP_BOARD_NONE ? 0U : pins_show(c, chip, ends);
+        outputs[0] = pins == 0U ? CP_BOARD_NONE : ends[pins == 1U ? 1U : 0U];
+        return (bool)(pins != 0U);
+    }
+    if (cp_rc_net_class(c, first->out) == CP_RC_NET_GROUND) {
+        outputs[0] = negative_output(c, first);
+        return (bool)(outputs[0] != CP_BOARD_NONE);
+    }
+    const Way way = way_of(c, first);
+    outputs[0] = way == WAY_DOWN ? first->out : first->hot;
+    outputs[1] = way == WAY_DOWN ? first->far : first->second;
+    return (bool)(way != WAY_UNKNOWN);
+}
+
+/* Find the pins of the IC that read the output of the converter. down and up are only evidence
+ * for the supply of the switched current: a pin that measures the input also reads one of these
+ * nets. So the pins come only from the nets that are proven to be the output. */
+static Feedback find_feedback(const CpRcCircuit *c, const SwitchNode *nodes, size_t count)
+{
+    static const Feedback none = {CP_BOARD_NONE, CP_BOARD_NONE, false, false, false, false};
+    Feedback found = none;
+    Feedback other = none;
+    const uint32_t behind[2] = {nodes[0].out, nodes[0].far};
+    const uint32_t supply[2] = {nodes[count - 1U].hot, nodes[count - 1U].second};
+    uint32_t outputs[2] = {CP_BOARD_NONE, CP_BOARD_NONE};
+    const bool two = (bool)(count > 1U);
+    if (nodes[0].control == CP_BOARD_NONE) {
+        return found;
+    }
+    const CpRcPinQuery query = feedback_query(c, &nodes[0]);
+    const bool known = find_output(c, nodes, count, outputs);
+    if (known) {
+        (void)read_output(c, &query, two, outputs, &found);
+    }
+    found.known = known;
+    found.down = read_output(c, &query, two, behind, &other);
+    found.up = (bool)(!found.down && supply[0] != CP_BOARD_NONE && read_output(c, &query, two, supply, &other));
+    return found;
 }
 
 /* What the proof of a converter found. The loops are those of each switch node, and after each

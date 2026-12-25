@@ -34,4 +34,14 @@ extern const unsigned recognise_decoy_count;
 extern const RecogniseObjects recognise_objects[];
 extern const unsigned recognise_objects_count;
 
+/* The nets of the output of each converter with an obligation for its feedback, such as
+ * "SW1=+3V3;SW2=+5V VAUX". The name is that of a circuit or of a board file. */
+typedef struct {
+    const char *name;
+    const char *outputs;
+} RecogniseOutput;
+
+extern const RecogniseOutput recognise_outputs[];
+extern const unsigned recognise_outputs_count;
+
 #endif

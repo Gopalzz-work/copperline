@@ -92,10 +92,22 @@ static void check_evidence(const char *label)
     }
 }
 
-/* Each object of each obligation is a proven object of its match. */
-static void check_proven(const char *label, const CpBoardIndex *index)
+/* The outputs of the converters in this circuit or board, or NULL. */
+static const char *outputs_of(const char *name)
 {
-    const char *text = test_find_unproven(&result, index, &set);
+    for (unsigned i = 0U; i < recognise_outputs_count; ++i) {
+        if (strcmp(recognise_outputs[i].name, name) == 0) {
+            return recognise_outputs[i].outputs;
+        }
+    }
+    return NULL;
+}
+
+/* Each object of each obligation is a proven object of its match, and the feedback net of each
+ * converter reads one of these outputs. */
+static void check_proven(const char *label, const CpBoardIndex *index, const char *outputs)
+{
+    const char *text = test_find_unproven(&result, index, &set, outputs);
     check(text == NULL, label, text == NULL ? "" : text);
 }
 
@@ -254,7 +266,7 @@ static void check_case(const RecogniseCase *item)
     check(strcmp(found, item->expected) == 0, item->name, found);
     check(result.examined.unnamed == 0U, item->name, "an obligation has no usable objects");
     check_evidence(item->name);
-    check_proven(item->name, &board.index);
+    check_proven(item->name, &board.index, outputs_of(item->name));
     for (unsigned i = 0U; i < recognise_objects_count; ++i) {
         if (strcmp(recognise_objects[i].name, item->name) == 0) {
             check_objects(item->name, recognise_objects[i].rule, recognise_objects[i].objects);
@@ -685,12 +697,12 @@ static void test_growth(void)
     static const Growth items[] = {
         {"large board", make_ground_net, 100U, 300U, 350U, 12000000U, 0U},
         {"parallel resistors", make_parallel_resistors, 1000U, 0U, 420U, 20000000U, 0U},
-        {"many pads on one net", make_pads_on_one_net, 10000U, 200U, 250U, 55000000U, 0U},
-        {"many pins with a return or mains name", make_return_pins, 6000U, 1U, 250U, 2500000U, 0U},
-        {"many supply pins with a capacitor", make_supply_pins, 10000U, 1U, 250U, 1500000U, 0U},
+        {"many pads on one net", make_pads_on_one_net, 10000U, 200U, 250U, 42000000U, 0U},
+        {"many pins with a return or mains name", make_return_pins, 6000U, 1U, 250U, 2900000U, 0U},
+        {"many supply pins with a capacitor", make_supply_pins, 10000U, 1U, 250U, 1700000U, 0U},
         {"many transistors with many pads", make_transistors, 200U, 0U, 250U, 18000000U, 0U},
         {"a transistor with many nets", make_sources, 1000U, 0U, 420U, 28000000U, 0U},
-        {"large board with a set", make_ground_net, 20U, 60U, 350U, 1000000U, 1U},
+        {"large board with a set", make_ground_net, 20U, 60U, 350U, 1300000U, 1U},
         {"many supply pins with a set", make_supply_pins, 2000U, 1U, 420U, 20000000U, 1U},
         {"many supply pins with the set of the first run", make_supply_pins, 2000U, 1U, 420U, 18000000U, 2U}
     };
@@ -1346,6 +1358,88 @@ static void test_crowded(void)
           "the sentence is missing");
 }
 
+/* A converter, and the nets for a pin that only measures. upper is the resistor of its divider at
+ * the output. */
+typedef struct {
+    const char *name;
+    const char *input;
+    const char *output;
+    const char *upper;
+    bool certain; /* The converter is also certain without a pin that reads the output. */
+    bool alone;   /* It is not certain if a feedback pin reads its input. */
+} Sensed;
+
+/* Write the board with a pin "ADJ" that measures at the net other. way 1: the divider has two
+ * resistors at the output, 2: it starts behind a ferrite bead. Return false if the text does not
+ * have the parts. */
+static bool add_sense_pin(const Sensed *item, const char *other, unsigned way)
+{
+    const char *source = find_case(item->name)->board;
+    const char *line = strstr(source, "U1|");
+    line = line == NULL ? NULL : strchr(line, '\n');
+    const char *upper = strstr(source, item->upper);
+    char net[64];
+    (void)snprintf(net, sizeof net, "|%s\n", item->output);
+    const char *end = upper == NULL ? NULL : strstr(upper, net);
+    if (line == NULL || end == NULL || line > end) {
+        return false;
+    }
+    large_used = 0U;
+    ADD_LARGE("%.*s.90|ADJ|input|ADJ\n", (int)(line + 1 - source), source);
+    ADD_LARGE("%.*s|%s%s", (int)(end - line - 1), line + 1, way == 0U ? item->output : "MID", end + strlen(net) - 1U);
+    ADD_LARGE("R90|R_0402|24k\n.1||passive|ADJ\n.2||passive|%s\n", other);
+    if (way > 0U) {
+        ADD_LARGE("%s\n.1||passive|%s\n.2||passive|MID\n", way == 1U ? "R91|R_0402|10k" : "FB91|L_0805|600R@100MHz",
+                  item->output);
+    }
+    return true;
+}
+
+/* A pin with the name of a feedback pin can measure the input or another supply. The obligation
+ * names the net that reads the output, or there is no such obligation and a sentence says so. */
+static void test_sense_pins(void)
+{
+    static const Sensed items[] = {
+        {"converter with quiet and power pins", "+12V", "+3V3", "R1|", false, false},
+        {"step-down converter with an emitter pin", "+12V", "+3V3", "R1|", true, false},
+        {"a step-down controller with a P transistor and a diode", "+24V", "LOAD", "R1|", true, false},
+        {"converter with four transistors in parallel", "+48V", "+12V", "R1|", true, false},
+        {"boost converter with the switch pin L", "VBAT", "+3V3", "R1|", true, false},
+        {"step-up converter with a collector pin", "+12V", "+28V", "R1|", true, true},
+        {"step-up controller without a pin on the switch net", "+5V", "+12V", "R1|", true, false},
+        {"inverting converter in one IC", "+5V", "-15V", "R1|", true, false},
+        {"buck-boost converter with the inductor in the other direction", "VBAT", "+3V3", "R1|", true, false},
+        {"buck-boost controller with four transistors and one shunt", "+24V", "+12V", "R1|", true, false}
+    };
+    for (size_t i = 0U; i < 6U * (sizeof items / sizeof items[0]); ++i) {
+        const Sensed *item = &items[i / 6U];
+        const unsigned way = (unsigned)(i % 3U);
+        const char *other = i % 6U < 3U ? item->input : "+9V";
+        char label[256];
+        (void)snprintf(label, sizeof label, "%s, a pin measures %s, divider %u", item->name, other, way);
+        cp_obl_init(&set);
+        if (!add_sense_pin(item, other, way) || !run(large, &set)) {
+            check(false, label, "the board has an error");
+            continue;
+        }
+        size_t named = 0U;
+        for (size_t k = 0U; k < set.count; ++k) {
+            named += set.items[k].rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE ? 1U : 0U;
+        }
+        const CpRecogMatch *match = &result.matches[0];
+        const bool confused = (bool)(item->alone && i % 6U < 3U);
+        const bool certain = (bool)(!confused && (way == 0U || item->certain));
+        check_proven(label, &board.index, outputs_of(item->name));
+        check(result.match_count > 0U && match->kind == CP_RECOG_CONVERTER
+                  && !match->possible == certain, label, match->missing);
+        check(named == (certain && way == 0U ? 1U : 0U), label, "the number of the feedback obligations is wrong");
+        check(way == 0U || match->possible || strstr(match->missing, "No feedback pin of U1 reads the output") != NULL,
+              label, match->missing);
+    }
+    large_used = 0U;
+    cp_obl_init(&set);
+}
+
 /* The rules examine 256 pads of the net of a gate or a transistor. With more pads the match is only
  * possible, and it says so. */
 static void test_crowded_net(void)
@@ -1378,7 +1472,7 @@ static void test_crowded_net(void)
         }
         check(limited == (more == 1U ? 3U : 0U) && certain == (more == 1U ? 0U : 3U), label,
               "the matches or their sentences are wrong");
-        check_proven(label, &board.index);
+        check_proven(label, &board.index, "SW=+12V");
     }
     large_used = 0U;
     cp_obl_init(&set);
@@ -1424,7 +1518,7 @@ static void test_objects(void)
           "the object is not recorded");
     cp_rc_prove_object(&c, (uint32_t)CP_RC_SLOT_LINE, cp_rc_item_net(1U));
     check(result.object_count == 1U && result.late == 1U
-              && test_find_unproven(&result, &board.index, &set) != NULL, "objects", "an object follows the proof");
+              && test_find_unproven(&result, &board.index, &set, NULL) != NULL, "objects", "an object follows the proof");
     check(cp_rc_match_begin(&c, CP_RECOG_RESET, CP_BOARD_NONE, 0U), "objects", error.message);
     result.object_count = (size_t)CP_RECOG_MAX_OBJECTS;
     cp_rc_prove_object(&c, (uint32_t)CP_RC_SLOT_LINE, cp_rc_item_net(0U));
@@ -1904,7 +1998,7 @@ static void check_board(const char *directory, const char *name)
     }
     printf("%s: %zu matches, %zu false, %zu missed\n", name, result.match_count, wrong, missed);
     check_evidence(name);
-    check_proven(name, &saved);
+    check_proven(name, &saved, outputs_of(name));
     keep_texts();
     check_repeat(name, &saved, (size_t)RUNS);
     check(changed_texts() == 0U, name, "a later run changed a text");
@@ -2134,6 +2228,7 @@ int main(int argc, char **argv)
     test_voltage_names();
     test_changed_pads();
     test_crowded();
+    test_sense_pins();
     test_crowded_net();
     test_crowded_part();
     test_objects();

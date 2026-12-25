@@ -73,6 +73,7 @@ void cp_rc_circuit_upper(const CpRcCircuit *c, CpBoardText text, char out[CP_NAM
 {
     char raw[CP_NAME_CAP];
     out[0] = '\0';
+    c->r->steps++; /* To read a name costs more than to look at a pad. */
     if (text.len > 0U && cp_board_text_copy(c->board, text, raw, sizeof raw)
         && !cp_rc_name_upper(out, (size_t)CP_NAME_CAP, raw)) {
         out[0] = '\0';
