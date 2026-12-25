@@ -263,9 +263,9 @@ void cp_project_tool(CpProjectInputs *work, uint64_t tool)
 /* KiCad gives its own directories to names such as KICAD10_SYMBOL_DIR. */
 static bool is_installed(const char *uri, size_t length)
 {
-    static const char kicad[] = "${KICAD";
-    size_t at = sizeof kicad - 1U;
-    if (!starts_with(uri, length, kicad)) {
+    static const char prefix[] = "${KICAD";
+    size_t at = sizeof prefix - 1U;
+    if (!starts_with(uri, length, prefix)) {
         return false;
     }
     while (uri[at] >= '0' && uri[at] <= '9') {
