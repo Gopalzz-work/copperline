@@ -807,6 +807,10 @@ static void test_unread_files(void)
         {"p.kicad_prl", true}, {"copperline-schematic.json", true},
         {"copperline-pins.json", true}, {"copperline-toolchain.json", true},
         {"copperline-upgrade.json", true}, {"copperline-review/U1.svg", true},
+        {"p.requests/0001.json", true}, {"sub/p.requests/9999.json", true},
+        {".requests/0001.json", false}, {"requests/0001.json", false},
+        {"p.requests/001.json", false}, {"p.requests/0001.lib", false},
+        {"p.requests/a/0001.json", false}, {"0001.json", false},
         /* KiCad can read these files if a text names them. */
         {"copperline-review/model.lib", false}, {"model.lib", false},
         {"copperline-generated.kicad_sym", false}, {"README.md", false},

@@ -250,7 +250,7 @@ An expectation of an earlier version of Copperline has no `inputs`. Each finding
 
 #### Inputs that are not sure
 
-Sometimes Copperline does not know an input, or only KiCad can read it. **The finding is then `unchanged` only if no file of the project that KiCad can read is different,** and KiCad and the fingerprint of its libraries are the same. These files do not count, because KiCad never reads them as a part of the design: `*.kicad_prl`, `fp-info-cache`, the lock files `~*.lck`, the backups `<project>-backups/*.zip`, the records `copperline-schematic.json`, `copperline-pins.json`, `copperline-toolchain.json` and `copperline-upgrade.json`, and `copperline-review/*.svg`. Its text starts with "Copperline cannot find a new fault here, because", and `inputs` has a word for the reason and the digest of the files. After each edit, examine the finding in KiCad.
+Sometimes Copperline does not know an input, or only KiCad can read it. **The finding is then `unchanged` only if no file of the project that KiCad can read is different,** and KiCad and the fingerprint of its libraries are the same. These files do not count, because KiCad never reads them as a part of the design: `*.kicad_prl`, `fp-info-cache`, the lock files `~*.lck`, the backups `<project>-backups/*.zip`, the records `copperline-schematic.json`, `copperline-pins.json`, `copperline-toolchain.json` and `copperline-upgrade.json`, the [requests for a decision](board-requests.md) `<board>.requests/<number>.json`, and `copperline-review/*.svg`. Its text starts with "Copperline cannot find a new fault here, because", and `inputs` has a word for the reason and the digest of the files. After each edit, examine the finding in KiCad.
 
 | `inputs` | Reason |
 | --- | --- |

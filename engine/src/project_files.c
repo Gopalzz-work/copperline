@@ -79,6 +79,24 @@ bool cp_project_file_is_local(const char *name)
                       || cp_text_is(base_of(name), "fp-info-cache")));
 }
 
+/* A request for a decision about a board: "<board>.requests/0001.json". */
+static bool is_request(const char *name)
+{
+    static const char directory[] = ".requests/";
+    enum { DIGITS = 4 };
+    const size_t length = sizeof directory - 1U;
+    const char *file = base_of(name);
+    const size_t start = (size_t)(file - name);
+    bool good = (bool)(start > length);
+    for (size_t i = 0U; i < length && good; ++i) {
+        good = (bool)(name[start - length + i] == directory[i]);
+    }
+    for (size_t i = 0U; i < (size_t)DIGITS && good; ++i) {
+        good = (bool)(file[i] >= '0' && file[i] <= '9');
+    }
+    return (bool)(good && cp_text_is(&file[DIGITS], ".json"));
+}
+
 bool cp_project_file_is_unread(const char *name)
 {
     static const char *const records[] = {"copperline-schematic.json",
@@ -98,7 +116,7 @@ bool cp_project_file_is_unread(const char *name)
         i++;
     }
     return (bool)((drawings[i] == '\0' && ends_with(name, ".svg"))
-                  || cp_project_file_is_local(name));
+                  || is_request(name) || cp_project_file_is_local(name));
 }
 
 bool cp_project_file_hash(const char *root, const char *path,
