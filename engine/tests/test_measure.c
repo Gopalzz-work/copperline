@@ -61,6 +61,24 @@ static bool run_family(const char *group)
     return true;
 }
 
+static bool run_voltage(const char *group)
+{
+    if (strcmp(group, "voltage_drop") == 0) {
+        test_measure_voltage_drop();
+    } else if (strcmp(group, "voltage_branch") == 0) {
+        test_measure_voltage_branch();
+    } else if (strcmp(group, "voltage_pour") == 0) {
+        test_measure_voltage_pour();
+    } else if (strcmp(group, "voltage_nets") == 0) {
+        test_measure_voltage_nets();
+    } else if (strcmp(group, "voltage_none") == 0) {
+        test_measure_voltage_none();
+    } else {
+        return run_family(group);
+    }
+    return true;
+}
+
 /* The groups that run over all rules, and the groups that need the most time. */
 static bool run_long_group(const char *group)
 {
@@ -76,14 +94,8 @@ static bool run_long_group(const char *group)
         test_measure_doubles();
     } else if (strcmp(group, "current_random") == 0) {
         test_measure_current_random();
-    } else if (strcmp(group, "voltage_drop") == 0) {
-        test_measure_voltage_drop();
-    } else if (strcmp(group, "voltage_pour") == 0) {
-        test_measure_voltage_pour();
-    } else if (strcmp(group, "voltage_none") == 0) {
-        test_measure_voltage_none();
     } else {
-        return run_family(group);
+        return run_voltage(group);
     }
     return true;
 }

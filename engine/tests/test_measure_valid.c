@@ -62,7 +62,13 @@ static const char *const files[] = {"kicad-10/current/all-objects.kicad_pcb",
 /* The obligations of one board. */
 enum {
     SETS = 2,
-    ITEMS = SETS * CP_OBL_RULE_COUNT
+    ITEMS = SETS * CP_OBL_RULE_COUNT,
+    /* The voltage drop reads each net, or some of them if the program is slow. */
+#if defined(MT_SANITIZER)
+    NET_STEP = 4
+#else
+    NET_STEP = 1
+#endif
 };
 
 typedef struct {
@@ -230,7 +236,7 @@ static unsigned measure_nets(const char *name)
     const MaExample *example = ma_example(CP_OBL_CURRENT_VOLTAGE_DROP);
     const CpBoardIndex *index = mt_index();
     unsigned values = 0U;
-    for (uint32_t i = 0U; i < index->net_count; ++i) {
+    for (uint32_t i = 0U; i < index->net_count; i += (uint32_t)NET_STEP) {
         const CpOblLimit limit = ma_limit(example, MA_LIMIT_STRICT);
         CpOblObject net;
         char text[256];
@@ -260,7 +266,7 @@ void test_measure_valid_drop(const char *fixtures)
     static const Board everything = {"everything", {.layers = 4U, .features = MA_ALL_FEATURES}};
     open_made(&everything);
     unsigned values = measure_nets(everything.name);
-    CHECK(values > 10U, "most nets have a value");
+    CHECK(values > 10U / (unsigned)NET_STEP, "most nets have a value");
     for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
         open_file(fixtures, files[i]);
         values += measure_nets(files[i]);

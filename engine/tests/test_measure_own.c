@@ -8,18 +8,8 @@
 /* The own ground via of a capacitor and the width of its connections. The pads are 0.8 mm x
  * 0.9 mm, and their middle is 0.8 mm beside the middle of the part. */
 
-/* As in test_measure_speed.c: a sanitizer makes the program slower. */
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-#define SANITIZER 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) \
-    || __has_feature(memory_sanitizer) || __has_feature(undefined_behavior_sanitizer)
-#define SANITIZER 1
-#endif
-#endif
-
 enum {
-#ifdef SANITIZER
+#ifdef MT_SANITIZER
     FACTOR = 10,
 #else
     FACTOR = 1,

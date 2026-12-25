@@ -14,20 +14,10 @@
  * docs/layout-measurements.md. CP_OBL_CURRENT_VOLTAGE_DROP is in no list, because it needs a
  * constant time for each net. */
 
-/* GCC and MSVC define a name for a sanitizer. Clang has __has_feature. */
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-#define SANITIZER 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) \
-    || __has_feature(memory_sanitizer) || __has_feature(undefined_behavior_sanitizer)
-#define SANITIZER 1
-#endif
-#endif
-
 /* The limits are for a build with optimisation. Another build only runs the same steps. */
 enum {
     TRIES = 3,
-#if defined(SANITIZER) || !defined(NDEBUG)
+#if defined(MT_SANITIZER) || !defined(NDEBUG)
     SLOW_CELLS = 2,
     MOVES = 10,
     SLOW_MOVES = 1,

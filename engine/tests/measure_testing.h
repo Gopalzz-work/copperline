@@ -6,6 +6,17 @@
 #include <stdint.h>
 #include "../src/measure.h"
 
+/* A sanitizer makes the program slower by a factor of 10, so some tests use fewer boards then.
+ * GCC and MSVC define a name for a sanitizer. Clang has __has_feature. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define MT_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) \
+    || __has_feature(memory_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+#define MT_SANITIZER 1
+#endif
+#endif
+
 /* Shared parts of the tests of the measurements. A test writes a small board as text,
  * names the objects of an obligation in one line, and compares the result:
  *
@@ -194,7 +205,9 @@ void test_measure_ringless(void);
 void test_measure_current(void);
 void test_measure_current_random(void);
 void test_measure_voltage_drop(void);
+void test_measure_voltage_branch(void);
 void test_measure_voltage_pour(void);
+void test_measure_voltage_nets(void);
 void test_measure_voltage_none(void);
 void test_measure_heat(void);
 void test_measure_protection(void);

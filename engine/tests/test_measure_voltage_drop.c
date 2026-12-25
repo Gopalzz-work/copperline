@@ -59,6 +59,7 @@ static void two_pads(double y)
 static void test_track(void)
 {
     mt_board();
+    mt_measure_once();
     two_pads(10.0);
     ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(40.0, 10.0), 1.0);
     ct_write();
@@ -92,6 +93,7 @@ static void test_vias(void)
 {
     const double hole = 0.25 * 3.14159265 * 0.3 * 0.3;
     mt_board();
+    mt_measure_once();
     two_pads(10.0);
     ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(20.0, 10.0), 1.0);
     ct_track("T2", "B.Cu", ct_at(20.0, 10.0), ct_at(30.0, 10.0), 1.0);
@@ -111,6 +113,7 @@ static void test_vias(void)
 static void test_arc(void)
 {
     mt_board();
+    mt_measure_once();
     ct_plated("J1", ct_at(10.0, 40.0), 3.0, "VIN");
     ct_plated("J2", ct_at(30.0, 20.0), 3.0, "VIN");
     mt_add("(arc (start 10 40) (mid %.6f %.6f) (end 30 20) (width 1.5) (layer \"In2.Cu\")"
@@ -127,6 +130,7 @@ static void test_arc(void)
 static void test_long_holes(void)
 {
     mt_board();
+    mt_measure_once();
     two_pads(10.0);
     ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(20.0, 10.0), 1.0);
     ct_track("T2", "B.Cu", ct_at(20.0, 10.0), ct_at(30.0, 10.0), 1.0);
@@ -149,6 +153,7 @@ static void test_long_holes(void)
 static void test_third_pad(void)
 {
     mt_board();
+    mt_measure_once();
     for (int i = 0; i < 3; ++i) {
         mt_add("(footprint \"T:R\" (layer \"F.Cu\") (uuid J%d) (at %d %d)\n"
                "(property \"Reference\" \"J%d\" (at 0 0) (layer \"F.SilkS\"))\n"
@@ -182,6 +187,7 @@ static void pour(bool narrow)
 static void test_pour(void)
 {
     mt_board();
+    mt_measure_once();
     pour(false);
     CHECK(mt_open(), "open the board");
     const double wide = 20.0 * resistance(32.0, 20.0 * 0.035, 40.0);
@@ -201,6 +207,7 @@ static void test_pour(void)
 static void test_two_nets(void)
 {
     mt_board();
+    mt_measure_once();
     ct_clear();
     ct_part("J1", ct_at(10.0, 10.0), ct_at(2.0, 2.0), "VIN");
     mt_two_pads("F1", "3A", ct_at(30.0, 10.0), 0, "VIN", "VF");
@@ -223,6 +230,7 @@ static void test_two_nets(void)
 static void test_other_branch(void)
 {
     mt_board();
+    mt_measure_once();
     ct_clear();
     ct_part("J1", ct_at(10.0, 10.0), ct_at(2.0, 2.0), "VIN");
     ct_part("J2", ct_at(30.0, 30.0), ct_at(2.0, 2.0), "VIN");
@@ -266,6 +274,7 @@ static void test_no_chain(void)
     static const char *const objects[2] = {"S:=VIN S:=GND", "S:=VIN S:=GND S:=VF"};
     const double most = resistance(28.0, 0.7 * 0.035, 40.0);
     mt_board();
+    mt_measure_once();
     wide_part("P1", 10.0, "VF");
     wide_part("P2", 40.0, "OUT");
     ct_part("J3", ct_at(40.0, 40.0), ct_at(2.0, 2.0), "VF");
@@ -333,6 +342,10 @@ void test_measure_voltage_drop(void)
     test_vias();
     test_long_holes();
     test_arc();
+}
+
+void test_measure_voltage_branch(void)
+{
     test_other_branch();
 }
 
@@ -340,6 +353,10 @@ void test_measure_voltage_pour(void)
 {
     test_third_pad();
     test_pour();
+}
+
+void test_measure_voltage_nets(void)
+{
     test_two_nets();
     test_no_chain();
 }

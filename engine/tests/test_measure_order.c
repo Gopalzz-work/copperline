@@ -11,8 +11,16 @@
  * equal. */
 
 enum {
-    BOARDS = 60,  /* The number of random boards. */
-    ORDERS = 3,   /* The orders of the file for each of them. */
+    /* The number of random boards, and the orders of the file for each of them. */
+#if defined(MT_SANITIZER)
+    BOARDS = 6,
+    ORDERS = 1,
+    RULE_BOARDS_STEP = 2, /* Not the board with two layers. */
+#else
+    BOARDS = 60,
+    ORDERS = 3,
+    RULE_BOARDS_STEP = 1,
+#endif
     ITEMS_MAX = 80,
     HOLES_MAX = 24,
     STEP = 500000 /* The grid of the random boards. */
@@ -391,7 +399,8 @@ void test_measure_order(void)
 {
     static const MaBoard boards[] = {
         {.layers = 4U}, {.layers = 2U}, {.layers = 4U, .features = MA_ALL_FEATURES}};
-    for (unsigned i = 0U; i < (unsigned)(sizeof boards / sizeof boards[0]); ++i) {
+    for (unsigned i = 0U; i < (unsigned)(sizeof boards / sizeof boards[0]);
+         i += (unsigned)RULE_BOARDS_STEP) {
         test_each_rule(&boards[i], i);
     }
     for (unsigned i = 0U; i < (unsigned)BOARDS; ++i) {

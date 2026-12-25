@@ -311,6 +311,14 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "voltage_drop" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_voltage_branch
+    RUN copperline-measure-tests
+    ARGS "voltage_branch" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_voltage_nets
+    RUN copperline-measure-tests
+    ARGS "voltage_nets" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_voltage_pour
     RUN copperline-measure-tests
     ARGS "voltage_pour" "@WORK@/board.kicad_pcb"
