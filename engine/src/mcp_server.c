@@ -573,6 +573,7 @@ static void answer_time_limit(CpMcpServer *s)
 static void execute(CpMcpServer *s)
 {
     const CpMcpReport report = {s->report, s->config.report_limit};
+    cp_platform_operation_begin();
     cp_platform_set_interrupt(must_stop, s);
     if (s->current.extra.tool != NULL) {
         s->config.extension->execute(s);

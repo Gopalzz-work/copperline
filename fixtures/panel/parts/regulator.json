@@ -1,0 +1,130 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPR533",
+  "source": {
+    "title": "Synthetic adjustable regulator, not a data sheet",
+    "locator": "fixtures/panel/README.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000002705"
+  },
+  "package": {
+    "name": "SOT-23-5",
+    "terminal_count": 5,
+    "pitch_mm": 0.95,
+    "body_mm": [2.9, 1.6],
+    "numbering": "counterclockwise",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Package_TO_SOT_SMD:SOT-23-5",
+  "model": {"applicable": false, "reason": "Synthetic part"},
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "OUT",
+      "type": "power_out",
+      "unit": 1,
+      "polarity": "positive",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "FB",
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    },
+    {
+      "number": "3",
+      "function": "GND",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "negative",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["3"]
+    },
+    {
+      "number": "4",
+      "function": "IN",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "positive",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["4"]
+    },
+    {
+      "number": "5",
+      "function": "NC",
+      "type": "no_connect",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": true,
+      "pads": ["5"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "input voltage",
+        "conditions": "full load",
+        "min": 4,
+        "max": 10,
+        "unit": "V",
+        "evidence": "Page 3, table 2"
+      },
+      {
+        "parameter": "output current",
+        "conditions": "full load",
+        "max": 300,
+        "unit": "mA",
+        "evidence": "Page 3, table 2"
+      },
+      {
+        "parameter": "junction temperature",
+        "conditions": "full load",
+        "min": -40,
+        "max": 125,
+        "unit": "degC",
+        "evidence": "Page 3, table 2"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "input voltage",
+        "conditions": "any",
+        "min": -0.3,
+        "max": 12,
+        "unit": "V",
+        "evidence": "Page 2, table 1"
+      },
+      {
+        "parameter": "feedback voltage",
+        "conditions": "any",
+        "min": -0.3,
+        "max": 6,
+        "unit": "V",
+        "evidence": "Page 2, table 1"
+      }
+    ]
+  },
+  "reviewed_rejection": {
+    "reviewer": "Synthetic reviewer",
+    "date": "2026-12-23",
+    "reason": "The synthetic regulator has the output on pin 1 and the input on pin 4. No open symbol has this pin table.",
+    "symbol_count": 4256,
+    "digest": "fnv1a64:eff3007824eb6d84",
+    "named_symbols": []
+  }
+}

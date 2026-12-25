@@ -5,6 +5,7 @@ copperline_part(view
     engine/src/view_board.c
     engine/src/view_canvas.c
     engine/src/view_cli.c
+    engine/src/view_cover.c
     engine/src/view_draw.c
     engine/src/view_facts.c
     engine/src/view_frame.c

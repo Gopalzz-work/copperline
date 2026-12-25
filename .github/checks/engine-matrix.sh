@@ -49,7 +49,10 @@ run_logged cmake --build "$build"
 
 junit="$repo_root/evidence/matrix/junit-${mode}.xml"
 rm -f -- "$junit"
-run_logged ctest --test-dir "$build" --no-tests=error --output-on-failure \
+# One test for each processor: 4 on Linux and 3 on macOS. One after the other, the
+# tests needed up to 1194 seconds (macOS Debug, run 51660951512).
+run_logged ctest --test-dir "$build" --parallel "$(getconf _NPROCESSORS_ONLN)" \
+  --no-tests=error --output-on-failure \
   --output-junit "$junit"
 run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
   "-DRESULT=$repo_root/evidence/matrix/check-${mode}.json" \

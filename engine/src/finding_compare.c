@@ -34,6 +34,18 @@ static int compare_position(const CpSnapItem *left, const CpSnapItem *right)
     return order != 0 ? order : by_coordinate(left->y, right->y);
 }
 
+/* The full texts, because cp_string_compare stops at the length of a path. */
+static int compare_text(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (i < (size_t)CP_SNAP_TEXT_BYTES && left[i] != '\0'
+           && left[i] == right[i]) {
+        i++;
+    }
+    return by_coordinate((int64_t)(unsigned char)left[i],
+                         (int64_t)(unsigned char)right[i]);
+}
+
 /* Items */
 
 typedef struct {
@@ -49,10 +61,13 @@ static int order_item(const void *context, size_t left, size_t right) // NOLINT(
     int order = by_coordinate((int64_t)o->owner[left],
                               (int64_t)o->owner[right]);
     if (order == 0) {
-        order = cp_string_compare(cp_snap_text(o->s, a->uuid),
-                                  cp_snap_text(o->s, b->uuid));
+        order = compare_text(cp_snap_text(o->s, a->uuid),
+                             cp_snap_text(o->s, b->uuid));
     }
     order = order != 0 ? order : compare_position(a, b);
+    order = order != 0 ? order
+        : compare_text(cp_snap_text(o->s, a->text),
+                       cp_snap_text(o->s, b->text));
     return order != 0 ? order : by_coordinate((int64_t)left, (int64_t)right);
 }
 
@@ -81,8 +96,7 @@ static void settle_items(CpSnapshot *s, CpCompareWork *w)
 static int compare_store(const Side *left, CpSnapText a, const Side *right, // NOLINT(bugprone-easily-swappable-parameters)
                          CpSnapText b)
 {
-    return cp_string_compare(cp_snap_text(left->s, a),
-                             cp_snap_text(right->s, b));
+    return compare_text(cp_snap_text(left->s, a), cp_snap_text(right->s, b));
 }
 
 static const CpSnapItem *item_at(const Side *side, size_t index)
@@ -129,13 +143,58 @@ static int compare_full(const Side *left, const Side *right)
     return order != 0 ? order : compare_places(left, right);
 }
 
+/* What is written for a finding and is not a part of its identity. */
+static int compare_rest(const Side *left, const Side *right)
+{
+    int order = compare_store(left, left->finding->text, right,
+                              right->finding->text);
+    if (order == 0) {
+        order = by_coordinate((int64_t)left->finding->excluded,
+                              (int64_t)right->finding->excluded);
+    }
+    for (size_t i = 0U; order == 0 && i < left->finding->items.count; ++i) {
+        order = compare_store(left, item_at(left, i)->text, right,
+                              item_at(right, i)->text);
+    }
+    return order;
+}
+
+/* Two findings that differ in a written member have a fixed order. KiCad gives
+ * equal findings at random, so the index must decide only between copies. */
 static int order_finding(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSnapshot *s = context;
     const Side a = {s, &s->findings[left]};
     const Side b = {s, &s->findings[right]};
-    const int order = compare_full(&a, &b);
+    int order = compare_full(&a, &b);
+    order = order != 0 ? order : compare_rest(&a, &b);
     return order != 0 ? order : by_coordinate((int64_t)left, (int64_t)right);
+}
+
+void cp_order_findings(CpSnapshot *snapshot, CpCompareWork *work)
+{
+    if (snapshot == NULL || work == NULL) {
+        return;
+    }
+    settle_items(snapshot, work);
+    cp_index_order(work->left_list, snapshot->finding_count, order_finding,
+                   snapshot);
+    size_t used = 0U;
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+        CpSnapFinding *finding = &work->findings[i];
+        *finding = snapshot->findings[work->left_list[i]];
+        for (size_t k = 0U; k < finding->items.count; ++k) {
+            work->items[used + k] = snapshot->items[finding->items.start + k];
+        }
+        finding->items.start = used;
+        used += finding->items.count;
+    }
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+        snapshot->findings[i] = work->findings[i];
+    }
+    for (size_t i = 0U; i < used; ++i) {
+        snapshot->items[i] = work->items[i];
+    }
 }
 
 /* An item without a UUID is known by its position only. */

@@ -89,7 +89,7 @@ function(compare_command name)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "KICAD_CLI=${REAL_KICAD_CLI}"
       "KICAD_SHARE=${REAL_KICAD_SHARE}" "TMPDIR=${base}/temporary"
       "TMP=${base}/temporary" "TEMP=${base}/temporary"
-      "${CLI}" check board ${arguments}
+      "${CLI}" check board ${arguments} --report full
     WORKING_DIRECTORY "${base}/${name}/command"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
   set(expected 3)
@@ -118,7 +118,7 @@ function(run_command name)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "KICAD_CLI=${REAL_KICAD_CLI}"
       "KICAD_SHARE=${REAL_KICAD_SHARE}" "TMPDIR=${base}/temporary"
       "TMP=${base}/temporary" "TEMP=${base}/temporary"
-      "${CLI}" check board "${base}/${name}/${stem}.kicad_pcb"
+      "${CLI}" check board "${base}/${name}/${stem}.kicad_pcb" --report full
     WORKING_DIRECTORY "${base}" OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
   string(JSON verdict GET "${json}" verdict)
   set(json "${json}" PARENT_SCOPE)
@@ -392,6 +392,14 @@ elseif(PART STREQUAL "texts")
       expect("${kind} dimension" pass)
     endif()
   endforeach()
+  # The directory for plots is not a text of the board.
+  make_project(plots)
+  file(READ "${base}/plots/proof.kicad_pcb" board)
+  string(REPLACE "(setup " "(setup (pcbplotparams (outputdirectory \"\${TEMP}/\${VCSHASH}\")) " board "${board}")
+  file(WRITE "${base}/plots/proof.kicad_pcb" "${board}")
+  run_command(plots)
+  expect("directory for plots" pass)
+elseif(PART STREQUAL "text-variables")
   # KiCad finds that the project does not define this variable, but not if the
   # environment has it. Copperline sets these variables for KiCad.
   # The first word of a wrong text is sufficient.
@@ -440,17 +448,11 @@ elseif(PART STREQUAL "texts")
     run_command(again)
     expect("${shown} with the value ${value}" not_checked "environment_variable|TEMP|1||")
   endforeach()
-  # The name has no end. The directory for plots is not a text of the board.
+  # The name has no end.
   string(REPLACE "\${TEMP-1}" "\${TEMP" text "${text}")
   make_project(variable BOARD "${text}")
   run_command(variable)
   expect("variable without an end" not_checked "environment_variable|TEMP|1||")
-  make_project(plots)
-  file(READ "${base}/plots/proof.kicad_pcb" board)
-  string(REPLACE "(setup " "(setup (pcbplotparams (outputdirectory \"\${TEMP}/\${VCSHASH}\")) " board "${board}")
-  file(WRITE "${base}/plots/proof.kicad_pcb" "${board}")
-  run_command(plots)
-  expect("directory for plots" pass)
 elseif(PART STREQUAL "variants")
   # KiCad examines the default design variant only. A variant that changes no
   # field, a field on a layer for documents and a hidden field have no effect.

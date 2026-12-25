@@ -20,7 +20,8 @@ enum {
     CP_OBL_FINDING_CAP = 16384
 };
 
-/* Give the measurement of one obligation, or NULL if no checker measured it.
+/* Give the measurement of one obligation, or NULL if this version has no checker
+ * for it. A checker that did not run for another reason must not give NULL.
  * The result must stay valid until the next call. */
 typedef const CpOblMeasurement *(*CpOblMeasure)(void *context, const CpOblSet *set,
                                                 const CpObligation *item);
@@ -35,6 +36,7 @@ typedef struct {
     uint8_t states[CP_OBL_MAX_OBLIGATIONS];
     size_t counts[CP_OBL_WAIVED + 1];
     size_t removed;
+    size_t unmeasured; /* Not checked, and no checker gave a measurement. */
     size_t blocking; /* Mandatory obligations without a pass or a waiver. */
     bool has_profile;
     char path[CP_PATH_CAP];

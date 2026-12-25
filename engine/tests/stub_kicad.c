@@ -85,6 +85,22 @@ static int record_flood(const char *path)
     return ok ? 0 : 1;
 }
 
+/* Do not end for this time. Each step of 10 ms writes a line to the file of
+ * COPPERLINE_TEST_HANG_LOG. The number of lines shows how long this program lived.
+ * A slow computer makes this number smaller, never larger. */
+static void hang(unsigned milliseconds)
+{
+    char log_path[CP_PATH_CAP] = {0};
+    const bool log_enabled = (bool)(cp_platform_env_get(
+        "COPPERLINE_TEST_HANG_LOG", log_path, sizeof log_path) == CP_ENV_OK);
+    for (unsigned i = 0U; i < milliseconds / 10U; ++i) {
+        cp_platform_sleep_ms(10U);
+        if (log_enabled && record_flood(log_path) != 0) {
+            return;
+        }
+    }
+}
+
 static int print_flood(void)
 {
     static const char chunk[] =
@@ -203,7 +219,7 @@ static int run_hang_descendant(const char *argv0)
     if (!thread_ok || status != 0 || !process_ok) {
         return 1;
     }
-    cp_platform_sleep_ms(30000U);
+    hang(30000U);
     return 2;
 }
 #else
@@ -223,7 +239,7 @@ static int run_hang_descendant_posix(const char *pid_path)
         }
         return 1;
     }
-    cp_platform_sleep_ms(30000U);
+    hang(30000U);
     return 2;
 }
 
@@ -293,7 +309,7 @@ static bool run_control_modes(const char *directory, const char *argv0,
 static bool run_simple_modes(const char *directory, int *status)
 {
     if (marker_present(directory, "stub-hang")) {
-        cp_platform_sleep_ms(10000U);
+        hang(30000U);
         *status = 2;
         return true;
     }
@@ -1158,6 +1174,19 @@ static int answer_drawings(const char *directory, const char *output) // NOLINT(
     return fclose(in) == 0 ? status : 2;
 }
 
+/* The sheet that this command gets, for one test. */
+static bool record_input(const char *directory, const char *command, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *sheet)
+{
+    char name[CP_NAME_CAP] = "input-";
+    char path[CP_PATH_CAP];
+    return (bool)(!marker_present(directory, "stub-input")
+                  || (cp_append(name, sizeof name, command)
+                      && cp_append(name, sizeof name, ".kicad_sch")
+                      && cp_path_join(path, directory, name)
+                      && copy_answer(sheet, path, "@SOURCE@")));
+}
+
 /* The settings that KiCad gets, for one test. */
 static bool record_settings(const char *directory)
 {
@@ -1181,6 +1210,31 @@ static bool record_settings(const char *directory)
     return (bool)(fclose(out) == 0 && good);
 }
 
+/* pcb drc OPTIONS -o FILE BOARD OPTIONS, with a report that KiCad wrote before. */
+static bool run_board_command(const char *directory, int argc, char **argv,
+                              int *status)
+{
+    char answer[CP_PATH_CAP];
+    if (argc < 6 || !cp_text_is(argv[1], "pcb") || !cp_text_is(argv[2], "drc")
+        || !marker_present(directory, "stub-answers")) {
+        return false;
+    }
+    if (!answer_failure(directory, "drc", status)) {
+        int at = 3;
+        while (at + 2 < argc && !cp_text_is(argv[at], "-o")) {
+            at++;
+        }
+        *status = at + 2 < argc
+            && answer_path(directory, argv[at + 1], "board.json", answer)
+            && copy_answer(answer, argv[at + 1], argv[at + 2]) ? 0 : 2;
+        /* A board that KiCad did not save completely. */
+        if (*status == 0 && marker_present(directory, "stub-drc-damage")) {
+            *status = write_stub_text(argv[at + 2], "(kicad_pcb\n");
+        }
+    }
+    return true;
+}
+
 /* sch export netlist FORMAT -o FILE SHEET, sch erc SEVERITY FORMAT -o FILE
  * SHEET, sch export svg -o DIRECTORY SHEET, and sch upgrade --force SHEET. */
 static bool run_check_command(const char *directory, int argc, char **argv,
@@ -1194,6 +1248,10 @@ static bool run_check_command(const char *directory, int argc, char **argv,
     const bool export_file = cp_text_is(argv[2], "export");
     const char *command = export_file ? argv[3] : argv[2];
     const char *file = argv[argc - 1];
+    if (!record_input(directory, command, file)) {
+        *status = 2;
+        return true;
+    }
     if (answer_failure(directory, command, status)) {
         return true;
     }
@@ -1239,7 +1297,8 @@ static int run_stub(const char *directory, int argc, char **argv)
     if (run_simple_modes(directory, &status)) {
         return status;
     }
-    if (run_check_command(directory, argc, argv, &status)) {
+    if (run_check_command(directory, argc, argv, &status)
+        || run_board_command(directory, argc, argv, &status)) {
         return status;
     }
     if (marker_present(directory, "stub-upgrade") && argc >= 2

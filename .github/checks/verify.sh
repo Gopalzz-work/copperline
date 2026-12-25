@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
+# Check the production engine. Usage: verify.sh [all|local|production]
+#   local       Run the local verifier on this project and on the pinned prototype.
+#   production  Build and install the program, run all tests, and make the evidence.
+#   all         Do both. This is the default.
+# In the workflow, the job "engineering (verify)" does "local" and the job
+# "production" does "production". Together they do each check one time.
 set -euo pipefail
+scope="${1:-all}"
+case "$scope" in
+  all|local|production) ;;
+  *)
+    echo "Usage: verify.sh [all|local|production]" >&2
+    exit 2
+    ;;
+esac
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Only the three runs of the local verifier use a part of the tests.
 unset COPPERLINE_TEST_PART
@@ -154,7 +168,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c check_files.c check_verdict.c check_report.c check_cli.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
@@ -169,9 +183,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
   stress_report.c stress_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
-  review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+  review.c review_input.c review_check.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+  output_stage.c table_write.c bom.c bom_cli.c handoff.c handoff_check.c handoff_collect.c handoff_list.c handoff_names.c handoff_page.c handoff_report.c handoff_cli.c \
   authority_ssh.c \
   drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
   drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
@@ -265,6 +280,11 @@ work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; }
 trap cleanup EXIT
 
+parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
+
+# The property test reads required_cases from the start of a line, so the lines in
+# this condition and in the next one have no indentation.
+if [[ "$scope" != production ]]; then
 # 1. Build the bundled verifier and prove .c-cpp.json uses the production host.
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
@@ -276,7 +296,6 @@ rm -f -- evidence/local.err evidence/local-diagnostics.log \
 # The checker stops CTest after 300 seconds. So it runs three times, each time
 # with one part of the tests, and four tests run at the same time: a hosted Linux
 # runner has four processors. Each test has its own work directory.
-parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
 run_local_part() {
   local part="$1" local_start=$SECONDS local_status
   set +e
@@ -334,7 +353,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c check_files.c check_verdict.c check_report.c check_cli.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
@@ -349,9 +368,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
   stress_report.c stress_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
-  review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+  review.c review_input.c review_check.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+  output_stage.c table_write.c bom.c bom_cli.c handoff.c handoff_check.c handoff_collect.c handoff_list.c handoff_names.c handoff_page.c handoff_report.c handoff_cli.c \
   authority_ssh.c \
   drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
   drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
@@ -407,7 +427,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic_check \
   unit_sim_result unit_system_sim unit_system_omc unit_system_report \
   installed_system_simulation \
-  unit_snapshot_compare \
+  unit_snapshot_compare unit_sheet_rules \
   unit_expectation \
   unit_kicad_readers \
   unit_pcb installed_constraints \
@@ -430,9 +450,11 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_decision unit_decision_faults \
   unit_review installed_review \
   unit_authority unit_authority_faults \
-  installed_eval_real_kicad installed_upgrade_real_kicad \
+  installed_eval_real_kicad installed_findings_real_kicad \
+  installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad \
-  installed_schematic_real_drawings unit_drawings installed_drawings)
+  installed_schematic_real_drawings unit_drawings installed_drawings \
+  unit_handoff installed_handoff)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -446,6 +468,9 @@ for case in "${required_cases[@]}"; do
 done
 
 bash .github/checks/parts.sh not-run "$normal_log" "${test_logs[@]}"
+fi
+
+if [[ "$scope" != local ]]; then
 
 # 2. Build the production target from clean output directories, then install it
 #    outside the build and source trees and test the installed executable.
@@ -479,7 +504,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c check_files.c check_verdict.c check_report.c check_cli.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
@@ -494,9 +519,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
   stress_report.c stress_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
-  review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+  review.c review_input.c review_check.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+  output_stage.c table_write.c bom.c bom_cli.c handoff.c handoff_check.c handoff_collect.c handoff_list.c handoff_names.c handoff_page.c handoff_report.c handoff_cli.c \
   authority_ssh.c \
   drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
   drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
@@ -612,11 +638,6 @@ jq -e '.schema == "copperline.circuit-json.v1" and .ok and
 ) > "$work/circuit.sha256.after"
 cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 
-# The local verifier does not build or test engine/parts. The build above has all
-# parts. Run their tests alone, in parallel. The complete run below then runs them
-# again for the evidence.
-bash .github/checks/parts.sh run build/verify
-
 # 3. Run the named production CTest cases and require the exact mandatory set.
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
 binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
@@ -624,6 +645,9 @@ rm -f -- "$binding_src"
 CTEST_PARALLEL_LEVEL="$parallel_level" \
   ctest --test-dir build/verify --no-tests=error --output-on-failure \
   --output-junit "$junit"
+# The local verifier does not build or test engine/parts. The complete run has
+# their tests. Require each part source in the build and each case in the report.
+bash .github/checks/parts.sh check build/verify "$junit"
 if [[ ! -f "$binding_src" ]]; then
   echo "CTest did not record the tested executable binding: $binding_src" >&2
   exit 1
@@ -692,10 +716,11 @@ jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.name == "executable_report_mismatch" and .reason == "executable_report_mismatch")] | length) == 1 and
   ([.cases[] | select(.name == "stale_gate_result" and .passed == true)] | length) == 1' \
   evidence/production/failure-proofs.json
+fi
 
 # Keep the prototype analyzer regression gate when its pinned fixture is present.
 # It is additional evidence, never a substitute for the production gate above.
-if [[ -d .ci-fixture/prototype ]]; then
+if [[ "$scope" != production && -d .ci-fixture/prototype ]]; then
   cp .clang-tidy .ci-fixture/prototype/.clang-tidy
   status=0
   ./build/checker/c-cpp verify --project .ci-fixture/prototype --json > evidence/verification.json || status=$?

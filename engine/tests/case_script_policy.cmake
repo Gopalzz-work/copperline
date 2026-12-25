@@ -72,6 +72,58 @@ if(checked LESS 30)
   message(FATAL_ERROR "Too few script-mode CMake files were checked: ${checked}")
 endif()
 
+# Windows and macOS give two names that differ only in capital letters one file.
+file(GLOB_RECURSE names LIST_DIRECTORIES false RELATIVE "${SOURCE_DIR}"
+  "${SOURCE_DIR}/docs/*" "${SOURCE_DIR}/engine/*" "${SOURCE_DIR}/fixtures/*"
+  "${SOURCE_DIR}/.github/*" "${SOURCE_DIR}/.agents/*")
+file(GLOB root_names LIST_DIRECTORIES false RELATIVE "${SOURCE_DIR}"
+  "${SOURCE_DIR}/*")
+list(APPEND names ${root_names})
+list(TRANSFORM names TOLOWER)
+list(LENGTH names name_count)
+list(REMOVE_DUPLICATES names)
+list(LENGTH names different_count)
+if(NOT name_count EQUAL different_count OR name_count LESS 500)
+  message(FATAL_ERROR
+    "Some of ${name_count} files have names that differ only in capital letters: ${different_count} different names")
+endif()
+
+# Tests run at the same time. A test program with a fixed name in the common
+# directory for temporary files must be the only one with that name. CMake scripts
+# have their own directory (unit_test_parts).
+function(cp_temporary_names out_var)
+  set(places "")
+  foreach(source IN LISTS ARGN)
+    file(READ "${source}" text)
+    if(NOT text MATCHES "cp_platform_temp_directory[(]")
+      continue()
+    endif()
+    string(REGEX MATCHALL "\"copperline-[a-z-]+-(unit|faults)\"" found "${text}")
+    get_filename_component(name "${source}" NAME)
+    if(found STREQUAL "" AND NOT name STREQUAL "test_expectation.c")
+      list(APPEND places "none:${name}" "none:${name}")
+    endif()
+    list(APPEND places ${found})
+  endforeach()
+  set(${out_var} "${places}" PARENT_SCOPE)
+endfunction()
+file(GLOB programs "${SOURCE_DIR}/engine/tests/*.c")
+cp_temporary_names(places ${programs})
+list(LENGTH places place_count)
+list(REMOVE_DUPLICATES places)
+list(LENGTH places different_count)
+if(NOT place_count EQUAL different_count OR place_count LESS 9)
+  message(FATAL_ERROR "Two test programs have one temporary name: ${places}")
+endif()
+file(WRITE "${base}/other.c" "cp_platform_temp_directory(root); \"copperline-tx-unit\"\n")
+cp_temporary_names(places ${programs} "${base}/other.c")
+list(LENGTH places place_count)
+list(REMOVE_DUPLICATES places)
+list(LENGTH places different_count)
+if(place_count EQUAL different_count)
+  message(FATAL_ERROR "A repeated temporary name is not found.")
+endif()
+
 # Behavioral proof: variables named supported and ok collide with the quoted
 # literals on CMake 3.x when CMP0054 is not explicitly NEW.
 file(WRITE "${base}/probe.cmake" "cmake_policy(SET CMP0054 NEW)

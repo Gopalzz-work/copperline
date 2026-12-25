@@ -44,6 +44,48 @@ function(mcp_session install text)
   set(session_err "${session_err}" PARENT_SCOPE)
 endfunction()
 
+# The same, but the input stays open until the server gave count lines.
+function(mcp_held_session install count text)
+  mcp_environment(environment "${install}")
+  file(WRITE "${base}/input.jsonl" "${text}")
+  file(WRITE "${base}/output.jsonl" "")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DFIRST=${base}/input.jsonl"
+      "-DOUT=${base}/output.jsonl" "-DCOUNT=${count}"
+      -P "${SCRIPTS}/mcp_hold_client.cmake"
+    COMMAND ${environment} "${CLI}" mcp --root "${MCP_ROOT}" ${MCP_OPTIONS}
+    WORKING_DIRECTORY "${base}/cwd" RESULTS_VARIABLE session_result
+    OUTPUT_FILE "${base}/output.jsonl" ERROR_VARIABLE session_err TIMEOUT 120)
+  file(READ "${base}/output.jsonl" session_out)
+  set(session_result "${session_result}" PARENT_SCOPE)
+  set(session_out "${session_out}" PARENT_SCOPE)
+  set(session_err "${session_err}" PARENT_SCOPE)
+endfunction()
+
+# Send the messages of the text. The one with the ID 1 calls the tool. If the server
+# gives a run ID, because the call needs more than two seconds, ask for the result
+# as an agent does. Give the last answer in answer and all answers in session_out.
+function(mcp_agent install tool text)
+  mcp_environment(environment "${install}")
+  file(REMOVE "${base}/answer.json")
+  file(WRITE "${base}/input.jsonl" "${text}")
+  file(WRITE "${base}/output.jsonl" "")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DFIRST=${base}/input.jsonl"
+      "-DOUT=${base}/output.jsonl" "-DANSWER=${base}/answer.json" "-DTOOL=${tool}"
+      "-DMETA=${mcp_meta}" -P "${SCRIPTS}/mcp_client.cmake"
+    COMMAND ${environment} ${MCP_ENVIRONMENT} "${CLI}" mcp --root "${MCP_ROOT}"
+      ${MCP_OPTIONS}
+    WORKING_DIRECTORY "${base}/cwd" RESULTS_VARIABLE results
+    OUTPUT_FILE "${base}/output.jsonl" ERROR_VARIABLE session_err TIMEOUT 60)
+  file(READ "${base}/output.jsonl" session_out)
+  cp_assert_eq("${results}" "0;0" "${tool}: ${session_err} ${session_out}")
+  cp_assert_empty_stderr("${session_err}" "${tool}")
+  file(READ "${base}/answer.json" answer)
+  set(answer "${answer}" PARENT_SCOPE)
+  set(session_out "${session_out}" PARENT_SCOPE)
+endfunction()
+
 # Send one call. Give the only answer in answer and its result in envelope.
 function(mcp_one install label tool arguments)
   mcp_call(line 1 "${tool}" "${arguments}")
