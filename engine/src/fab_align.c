@@ -1,11 +1,14 @@
 #include "fab.h"
+#include <stdlib.h>
 
 /* KiCad writes the netlist relative to the drill origin that is saved in the
  * board, also when the other files are absolute. This file finds the origin that
  * agrees with the most holes and pads of the package. The netlist gives the
- * position of a pad, and the copper of the pad can have an offset from it. So
- * holes and pads with their copper in the middle show the origin exactly, and
- * the other pads show only that an origin is possible. */
+ * position of a pad, and the copper of the pad can have an offset from it. The holes
+ * show the origin exactly, and so do the pads when the board gives their offsets.
+ * Without them, all pads can have one common offset, so the pads show only that an
+ * origin is possible. Such an origin is used only when it puts each point in its pad:
+ * it can support a pass, but never a failure. */
 
 enum {
     ALIGN_SAMPLE = 64,
@@ -60,8 +63,13 @@ typedef struct {
     bool tried;
     /* An origin puts most points in their pads. */
     bool possible;
-    /* The fewest misses of a possible origin that nothing shows exactly. */
-    size_t rival;
+    /* Different pads have one name in the netlist. */
+    bool mixed;
+    /* An origin that agrees with all holes, and if there is another one. Few holes can
+     * agree with a wrong origin. */
+    CpGerberPoint all_holes;
+    bool agrees;
+    bool several;
     /* The search tried the names of the pads, and it used all its steps. */
     bool named;
     bool ended;
@@ -108,16 +116,19 @@ static void add_pads(CpFabWork *work, const CpFabLayer *layer)
 {
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
-        if (object->kind != CP_GERBER_FLASH || object->function == CP_GERBER_FUNCTION_VIA_PAD
-            || object->shapes == 0U || work->pad_name_count >= (size_t)CP_DRILL_MAX_HOLES
+        bool named = (bool)(object->part != 0U && object->pin != 0U);
+        bool image = (bool)(object->kind == CP_GERBER_FLASH || (object->kind == CP_GERBER_REGION && named));
+        if (!image || object->function == CP_GERBER_FUNCTION_VIA_PAD || object->shapes == 0U || work->pad_name_count >= (size_t)CP_DRILL_MAX_HOLES
             || work->pads.count >= (size_t)CP_DRILL_MAX_HOLES) {
             continue;
         }
-        if (object->part != 0U && object->pin != 0U) {
+        if (named) {
             CpFabPadName *pad = &work->pad_names[work->pad_name_count];
             pad->part = short_name(&work->store, object->part, (size_t)PART_BYTES);
             pad->pin = short_name(&work->store, object->pin, (size_t)PIN_BYTES);
             pad->object = (uint32_t)i;
+            pad->at = object->a;
+            pad->offset = CP_FAB_OFFSET_UNKNOWN;
             work->pad_name_count++;
         } else {
             CpDrillHole pad = {object->a, object->a, 0, (uint32_t)i, 0U, 0U, false, false};
@@ -148,6 +159,19 @@ static void sort_names(CpFabWork *work)
             sink_name(work, i, gap);
         }
     }
+}
+
+/* Two pads of the files have one name in the netlist, but they are not the same pin. */
+static bool names_mixed(const CpFabWork *work)
+{
+    bool mixed = false;
+    for (size_t i = 1U; i < work->pad_name_count && !mixed; ++i) {
+        const CpGerberObject *a = &work->store.objects[work->pad_names[i - 1U].object];
+        const CpGerberObject *b = &work->store.objects[work->pad_names[i].object];
+        mixed = (bool)(key_at(work, i - 1U) == key_at(work, i)
+                       && (a->part != b->part || a->pin != b->pin || a->net != b->net));
+    }
+    return mixed;
 }
 
 /* Without a place for all pads, use only the holes. */
@@ -194,6 +218,69 @@ static bool same_name(const CpFabWork *work, size_t index, const CpFabPoint *poi
 {
     return (bool)(index < work->pad_name_count
                   && key_at(work, index) == name_key(point->part, point->pin));
+}
+
+/* The short name of a pad of the board. */
+static CpFabPoint board_name(CpFabWork *work, uint32_t pad)
+{
+    const CpBoardPad *record = &work->board.pads[pad];
+    char text[CP_FAB_CELL_CAP];
+    char name[CP_FAB_OBJECT_CAP];
+    CpFabPoint point = {0};
+    size_t len = 0U;
+    if (record->footprint >= work->board.counts.footprints
+        || !cp_fab_board_text(work, record->number, text)) {
+        return point;
+    }
+    while (len < sizeof text && text[len] != '\0') {
+        len++;
+    }
+    uint32_t part = cp_fab_reference(work, &work->board.footprints[record->footprint], name);
+    point.part = short_name(&work->store, part, (size_t)PART_BYTES);
+    point.pin = short_name(&work->store, cp_gerber_name(&work->store, text, len), (size_t)PIN_BYTES);
+    return point;
+}
+
+/* The board gives the offset of the copper from the position of a pad. */
+static void give_offset(CpFabWork *work, uint32_t pad, const CpFabPoint *point, size_t side)
+{
+    const CpFabLayer *layer = &work->layers[side];
+    CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+    const CpBoardCopper *copper = cp_board_copper_at(&work->board, ref, (CpBoardLayer)side);
+    if (copper == NULL) {
+        return;
+    }
+    int32_t x = copper->center.x - work->board.pads[pad].position.x;
+    int32_t y = work->board.pads[pad].position.y - copper->center.y;
+    for (size_t i = first_name(work, point); same_name(work, i, point)
+         && cp_gerber_step(&work->grid, 1U); ++i) {
+        CpFabPadName *name = &work->pad_names[i];
+        const CpGerberObject *object = &work->store.objects[name->object];
+        if (name->object < layer->first || name->object >= layer->end
+            || object->kind != CP_GERBER_FLASH) {
+            continue;
+        }
+        CpGerberPoint at = {object->a.x - x, object->a.y - y};
+        bool other = (bool)(name->offset == CP_FAB_OFFSET_KNOWN
+                            && (name->at.x != at.x || name->at.y != at.y));
+        name->offset = other || name->offset == CP_FAB_OFFSET_MIXED ? CP_FAB_OFFSET_MIXED
+            : CP_FAB_OFFSET_KNOWN;
+        name->at = at;
+    }
+}
+
+static void give_offsets(CpFabWork *work)
+{
+    if (!work->has_board || work->layer_count == 0U || work->board.copper_count != work->layer_count) {
+        return;
+    }
+    for (uint32_t i = 0U; i < work->board.counts.pads; ++i) {
+        const CpFabPoint point = board_name(work, i);
+        give_offset(work, i, &point, 0U);
+        if (work->layer_count > 1U) {
+            give_offset(work, i, &point, work->layer_count - 1U);
+        }
+    }
 }
 
 static bool in_range(int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
@@ -252,27 +339,38 @@ static Range pad_range(const CpFabWork *work, uint32_t object)
     return range;
 }
 
-static Fit fit_of(const CpFabWork *work, uint32_t object, CpGerberPoint at)
+/* The gap between the copper of a pad and a circle around a point. The connections
+ * use the same true shape. */
+static double pad_gap(CpFabWork *work, uint32_t object, CpGerberPoint at, int32_t radius)
 {
-    if (same_middle(work->store.objects[object].a, at)) {
+    const CpGerberProbe probe = {at, at, radius};
+    return cp_gerber_probe_gap(&work->grid, &probe, object);
+}
+
+static Fit fit_of(CpFabWork *work, const CpFabPadName *pad, CpGerberPoint at)
+{
+    bool flash = (bool)(work->store.objects[pad->object].kind == CP_GERBER_FLASH);
+    if (flash && pad->offset != CP_FAB_OFFSET_MIXED && same_middle(pad->at, at)) {
         return FIT_MIDDLE;
     }
-    Range range = pad_range(work, object);
-    return at.x >= range.left && at.x <= range.right && at.y >= range.bottom && at.y <= range.top
+    Range range = pad_range(work, pad->object);
+    bool near = (bool)(at.x >= range.left && at.x <= range.right && at.y >= range.bottom
+                       && at.y <= range.top);
+    return near && pad_gap(work, pad->object, at, (int32_t)CP_FAB_POSITION_NM) <= 0.0
         ? FIT_INSIDE : FIT_NONE;
 }
 
 /* The pad of a point in the coordinates of the files. A pad with a name belongs
  * only to the points with this name. */
-static Fit pad_of(CpFabWork *work, const CpFabPoint *point, uint32_t *object)
+static Fit pad_of(CpFabWork *work, const CpFabPoint *point, CpGerberPoint *middle)
 {
     Fit best = FIT_NONE;
     size_t i = first_name(work, point);
     bool named = (bool)(i < work->pad_name_count);
     while (named && best != FIT_MIDDLE && same_name(work, i, point)
            && cp_gerber_step(&work->grid, 1U)) {
-        Fit fit = fit_of(work, work->pad_names[i].object, point->at);
-        *object = fit > best ? work->pad_names[i].object : *object;
+        Fit fit = fit_of(work, &work->pad_names[i], point->at);
+        *middle = fit > best ? work->pad_names[i].at : *middle;
         best = fit > best ? fit : best;
         i++;
     }
@@ -284,8 +382,9 @@ static Fit pad_of(CpFabWork *work, const CpFabPoint *point, uint32_t *object)
         if (pad->a.x > point->at.x + (int32_t)OFFSET_NM) {
             break;
         }
-        Fit fit = fit_of(work, pad->file, point->at);
-        *object = fit > best ? pad->file : *object;
+        const CpFabPadName nameless = {0U, 0U, pad->file, pad->a, CP_FAB_OFFSET_UNKNOWN};
+        Fit fit = fit_of(work, &nameless, point->at);
+        *middle = fit > best ? pad->a : *middle;
         best = fit > best ? fit : best;
         i++;
     }
@@ -310,7 +409,7 @@ static void add_point(Align *align, size_t index, bool hole, CpGerberPoint origi
     CpFabPoint moved = work->netlist.points[index];
     int64_t x = (int64_t)moved.at.x + origin.x;
     int64_t y = (int64_t)moved.at.y + origin.y;
-    uint32_t object = 0U;
+    CpGerberPoint middle = {0, 0};
     Fit fit = FIT_NONE;
     if (in_range(x, y) && cp_gerber_step(&work->grid, ORDER_STEPS)) {
         moved.at.x = (int32_t)x;
@@ -318,7 +417,7 @@ static void add_point(Align *align, size_t index, bool hole, CpGerberPoint origi
         if (hole) {
             fit = hole_of(work, &moved) < (size_t)CP_DRILL_MAX_HOLES ? FIT_MIDDLE : FIT_NONE;
         } else {
-            fit = pad_of(work, &moved, &object);
+            fit = pad_of(work, &moved, &middle);
         }
     }
     misses->holes += hole && fit == FIT_NONE ? 1U : 0U;
@@ -365,7 +464,8 @@ static bool sample_agrees(Align *align, bool hole, CpGerberPoint origin)
 }
 
 /* Compare all points. In a regular grid, an origin that is wrong by one row agrees
- * with most of them. Stop when there are more misses than for an accepted origin. */
+ * with most of them. Stop when there are more misses than for an accepted origin, but
+ * not before a hole speaks against the origin. */
 static bool count_misses(Align *align, CpGerberPoint origin, Misses *misses)
 {
     CpFabWork *work = align->work;
@@ -375,7 +475,8 @@ static bool count_misses(Align *align, CpGerberPoint origin, Misses *misses)
         if (!cp_gerber_step(&work->grid, ORDER_STEPS) || work->grid.steps >= (uint64_t)ALIGN_STEPS) {
             return false;
         }
-        if (total(misses) > least) {
+        bool holes = (bool)(align->holes.used == 0U || misses->holes > align->misses.holes);
+        if (total(misses) > least && holes) {
             return false;
         }
         const CpFabPoint *point = &work->netlist.points[i];
@@ -403,6 +504,11 @@ static bool better(const Align *align, const Misses *misses, bool given)
     if (prior && align->work->has_board && align->pads.used == 0U) {
         return false;
     }
+    /* A hole is always at its position, but the copper of a pad can have an offset. */
+    bool holes = most(misses->holes, align->holes.used);
+    if (holes != most(align->misses.holes, align->holes.used)) {
+        return holes;
+    }
     if (total(misses) == total(&align->misses)) {
         return (bool)(!prior && misses->aside < align->misses.aside);
     }
@@ -420,8 +526,11 @@ static void try_origin(Align *align, CpGerberPoint origin, bool given)
     }
     bool possible = most(misses.pads, align->pads.used);
     align->possible = (bool)(align->possible || possible);
-    if (possible && !accepted(align, &misses, given) && total(&misses) < align->rival) {
-        align->rival = total(&misses);
+    if (align->holes.used > 0U && misses.holes == 0U) {
+        align->several = (bool)(align->several
+                                || (align->agrees && !same_middle(align->all_holes, origin)));
+        align->all_holes = align->agrees ? align->all_holes : origin;
+        align->agrees = true;
     }
     if (better(align, &misses, given)) {
         align->origin = origin;
@@ -568,7 +677,7 @@ static void try_names(Align *align, const CpFabPoint *point)
 {
     const CpFabWork *work = align->work;
     for (size_t i = first_name(work, point); same_name(work, i, point) && can_try(align); ++i) {
-        CpGerberPoint at = work->store.objects[work->pad_names[i].object].a;
+        CpGerberPoint at = work->pad_names[i].at;
         int64_t x = (int64_t)at.x - point->at.x;
         int64_t y = (int64_t)at.y - point->at.y;
         if (in_range(x, y)) {
@@ -657,10 +766,7 @@ static bool place_of(const Align *align, const CpFabPoint *point, CpGerberPoint 
         }
         return (bool)(index < (size_t)CP_DRILL_MAX_HOLES);
     }
-    uint32_t object = 0U;
-    bool found = (bool)(pad_of(work, &moved, &object) == FIT_MIDDLE);
-    *place = work->store.objects[object].a;
-    return found;
+    return (bool)(pad_of(work, &moved, place) == FIT_MIDDLE);
 }
 
 /* Each position of the netlist is rounded, so use the mean of all pairs, if as many
@@ -720,37 +826,101 @@ static bool other_holes(const Align *align)
     return (bool)(align->holes.used > 0U && 2U * align->work->drills.count > align->holes.used);
 }
 
-/* Another origin leaves fewer points outside of their pads. When most pads have one
- * common offset, their middles show a wrong origin. A hole does not, and it is not
- * plausible that the middles agree with the origin of the board by chance. */
-static bool uncertain(const Align *align)
+/* The holes show the origin. The pads do it only when the board gives their offsets, or
+ * when they agree with an origin that KiCad can use for this board. */
+static bool exact(const Align *align)
 {
-    bool exact = (bool)(most(align->misses.holes, align->holes.used)
-                        || (align->given && certain(align, &align->misses)));
-    return (bool)(!exact && align->rival < total(&align->misses));
+    const CpFabWork *work = align->work;
+    size_t known = 0U;
+    for (size_t i = 0U; i < work->pad_name_count; ++i) {
+        known += work->pad_names[i].offset == CP_FAB_OFFSET_KNOWN ? 1U : 0U;
+    }
+    bool offsets = (bool)(align->given || 2U * known > work->pad_name_count);
+    return (bool)((!align->several && most(align->misses.holes, align->holes.used))
+                  || (work->has_board && offsets && certain(align, &align->misses)));
+}
+
+/* Each point of a correct netlist is near the pads with its name for one origin. Look
+ * if this is so for most points, with the origin of one of them. */
+static bool near_names(const Align *align, CpGerberPoint origin)
+{
+    CpFabWork *work = align->work;
+    const int64_t reach = 2 * (int64_t)OFFSET_NM;
+    size_t used = 0U;
+    size_t near = 0U;
+    for (size_t i = 0U; i < work->netlist.count; ++i) {
+        const CpFabPoint *point = &work->netlist.points[i];
+        size_t first = first_name(work, point);
+        bool found = false;
+        for (size_t j = first; same_name(work, j, point) && !found
+             && cp_gerber_step(&work->grid, 1U); ++j) {
+            CpGerberPoint at = work->pad_names[j].at;
+            found = (bool)(llabs((int64_t)at.x - point->at.x - origin.x) <= reach
+                           && llabs((int64_t)at.y - point->at.y - origin.y) <= reach);
+        }
+        used += first < work->pad_name_count ? 1U : 0U;
+        near += found ? 1U : 0U;
+    }
+    return (bool)(2U * near > used);
+}
+
+static bool can_be_near(const Align *align)
+{
+    const CpFabWork *work = align->work;
+    bool near = false;
+    for (size_t i = 0U; i < align->pads.count && i < (size_t)ALIGN_TRIES && !near; ++i) {
+        const CpFabPoint *point = &work->netlist.points[align->pads.points[i]];
+        size_t first = first_name(work, point);
+        if (first < work->pad_name_count) {
+            CpGerberPoint at = work->pad_names[first].at;
+            int64_t x = (int64_t)at.x - point->at.x;
+            int64_t y = (int64_t)at.y - point->at.y;
+            CpGerberPoint origin = {(int32_t)x, (int32_t)y};
+            near = (bool)(in_range(x, y) && near_names(align, origin));
+        }
+    }
+    return near;
+}
+
+/* The files cannot be correct with the best origin, or nothing speaks against it. */
+static bool usable(const Align *align, bool found)
+{
+    bool inside = (bool)(total(&align->misses) == 0U && !align->mixed);
+    bool wrong = (bool)(!align->ended && other_holes(align));
+    return (bool)(found && (exact(align) || inside || wrong));
+}
+
+static bool unknown_origin(const Align *align, bool found)
+{
+    if (found) {
+        return (bool)!usable(align, found);
+    }
+    return (bool)((align->ended && !align->named)
+                  || (!other_holes(align) && (align->possible || can_be_near(align))));
 }
 
 void cp_fab_align_netlist(CpFabWork *work)
 {
     static Align align;
-    align = (Align){.work = work, .rival = SIZE_MAX};
+    align = (Align){.work = work};
     work->netlist_origin = align.origin;
     if (!work->netlist_ready) {
         return;
     }
     find_pads(work);
+    give_offsets(work);
+    align.mixed = names_mixed(work);
     find_origin(&align);
     if (work->grid.incomplete || align.holes.used + align.pads.used == 0U) {
         return;
     }
     bool found = (bool)(align.tried && accepted(&align, &align.misses, align.given));
-    bool unknown = found ? (bool)uncertain(&align)
-        : (bool)((align.ended && !align.named) || (align.possible && !other_holes(&align)));
-    if (unknown) {
+    if (unknown_origin(&align, found)) {
         leave_netlist(work, (bool)(align.ended && !align.possible));
+        return;
     }
     /* A netlist of another board stays in its place and gives failures. */
-    if (unknown || !found) {
+    if (!found) {
         return;
     }
     CpGerberPoint origin = mean_origin(&align);
@@ -759,4 +929,30 @@ void cp_fab_align_netlist(CpFabWork *work)
         work->netlist_origin = origin;
         move_netlist(work, origin);
     }
+}
+
+CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFabLayer *layer,
+                            uint32_t *object)
+{
+    CpFabNamed best = CP_FAB_NAMED_NONE;
+    bool taken = true;
+    int32_t radius = point->drill > 0 ? point->drill / 2 : (int32_t)CP_FAB_POSITION_NM;
+    for (size_t i = first_name(work, point); same_name(work, i, point)
+         && cp_gerber_step(&work->grid, 1U); ++i) {
+        const CpFabPadName *pad = &work->pad_names[i];
+        if (pad->object < layer->first || pad->object >= layer->end) {
+            continue;
+        }
+        double gap = pad_gap(work, pad->object, point->at, radius);
+        bool known = (bool)(pad->offset == CP_FAB_OFFSET_KNOWN);
+        bool here = (bool)(gap <= 0.0 || (known && same_middle(pad->at, point->at)));
+        bool near = (bool)(!known && gap <= (double)OFFSET_NM);
+        CpFabNamed next = here ? CP_FAB_NAMED_HERE : (near ? CP_FAB_NAMED_NEAR : CP_FAB_NAMED_NONE);
+        if (next > best || (next == best && taken && !work->matched[pad->object])) {
+            best = next;
+            taken = work->matched[pad->object];
+            *object = next != CP_FAB_NAMED_NONE ? pad->object : *object;
+        }
+    }
+    return best;
 }

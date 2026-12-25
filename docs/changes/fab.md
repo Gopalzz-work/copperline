@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the place and the size of the openings of the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
+- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the shape of each pad and of its openings in the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
 - Added the profile `profiles/fab-jlcpcb.json` for JLCPCB FR-4 boards, and custom profiles for other fabricators. A limit without a value is NOT CHECKED. No value comes from another profile.
 - Added rotation records with a review by a person, and `copperline export placement`, which corrects only the parts with a reviewed record.
 - Added `copperline check same-package`, `check fab-profile` and `check rotations`.
@@ -30,6 +30,13 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 - **Rule:** no dynamic memory (Power of Ten rule 3).
 - **Decision:** `CpFabWork` is a member of the shared storage in `command_storage.h`. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.
 - **Risk:** a program with too much static memory cannot start on Windows. All commands share this storage, so the program does not become larger by this object. The system gives real memory only to the parts that a command uses.
+
+### One rule for each shape
+
+- **Reason:** separate rules for boxes, edges and corners gave false failures for correct packages with free, turned or moved pads.
+- **Decision:** `cp_fab_fit` compares each image with one rule and one tolerance. One function for each pad shape gives only its body. The origin of the netlist needs a hole or the board before it can support a failure.
+- **Evidence:** the real KiCad 10.0.9 exported 704 random packages with all pad shapes. The check with and without the board gave no false failure.
+- **Risk:** a difference of less than 0.006 mm is not found. A new KiCad version can draw other lines. `installed_fab_random_kicad` finds this.
 
 ### Other findings
 

@@ -30,7 +30,7 @@ foreach(change
     "U1 pin B1;(at -6 0);(at -6 0 90)"
     "U1 pin B3;(at 2 0 20);(at 2 0 25)"
     "U1 pin B4;(at 6 0 10);(at 6 0)"
-    "U1 pin C1;(size 1.4 1.4);(size 1.4 1.5)"
+    "U1 pin C1;(size 1.4 1.4);(size 1.5 1.5)"
     "U1 pin C3;(size 2.6 3.2);(size 2.6 3.3)"
     "U1 pin C4;(roundrect_rratio 0.1);(roundrect_rratio 0.2)")
   list(GET change 0 pad)
@@ -67,9 +67,8 @@ endforeach()
 cp_fab_pads()
 cp_fab_change("${gerber}" "4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*\n" "")
 cp_fab_check(3 "no body" "${p}" --board "${board}")
-foreach(pad "U1 pin C3" "U1 pin C4")
-  cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "" "no body")
-endforeach()
+# The round corners of C3 cover its middle, so its image is still complete.
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin C4" "" "no body")
 cp_fab_pads()
 cp_fab_change("${gerber}" "4,1,38," "4,1,42,")
 cp_fab_change("${gerber}" "0.294528,0.050000,1.400000,0.050000"

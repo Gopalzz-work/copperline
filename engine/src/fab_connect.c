@@ -92,6 +92,16 @@ void cp_fab_check_search(CpFabWork *work)
     }
 }
 
+/* KiCad can leave out the names of the nets. */
+static bool find_nets(const CpFabWork *work)
+{
+    bool found = false;
+    for (size_t i = 0U; i < work->store.object_count && !found; ++i) {
+        found = (bool)(work->store.objects[i].net != 0U);
+    }
+    return found;
+}
+
 void cp_fab_read_copper(CpFabWork *work)
 {
     work->copper_ready = (bool)(work->layer_count > 0U);
@@ -120,6 +130,7 @@ void cp_fab_read_copper(CpFabWork *work)
             block_copper(work, CP_FAB_CLEAR_IMAGE, work->files.files[layer->file].name);
         }
     }
+    work->has_nets = find_nets(work);
 }
 
 /* Two objects touch, so they are one piece of copper, but for a net tie. */
@@ -207,7 +218,7 @@ static void check_point_net(CpFabWork *work, const CpFabPoint *point, uint32_t o
     const CpGerberObject *pad = &work->store.objects[object];
     const char *net = &work->store.names[pad->net];
     bool none = (bool)(pad->net == 0U || cp_text_is(net, "N/C"));
-    if (pad->kind != CP_GERBER_FLASH || pad->pin == 0U
+    if (!work->has_nets || pad->kind != CP_GERBER_FLASH || pad->pin == 0U
         || (none ? point->net == 0U : cp_fab_short_net(&work->store.names[point->net_name], net))) {
         return;
     }
@@ -228,8 +239,37 @@ static bool other_side(const CpFabWork *work, const CpFabPoint *point, uint32_t 
             && !cp_fab_short_net(&work->store.names[point->net_name], &work->store.names[pad->net])));
 }
 
-/* Find the copper of each pad. Only a hole connects the layers of a pad, so
- * keep the first object only. Mark all of them for missing_points. */
+/* The board does not say where the copper of a point must be, so it is not known if the
+ * files are correct. */
+static void unknown_offset(CpFabWork *work)
+{
+    cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT, "--board");
+}
+
+/* The copper with the name of the point belongs to it, also when an offset puts it at
+ * another place. */
+static bool find_named(CpFabWork *work, size_t index, const CpFabLayer *layer)
+{
+    const CpFabPoint *point = &work->netlist.points[index];
+    uint32_t object = CP_GERBER_NO_OBJECT;
+    CpFabNamed named = cp_fab_named_pad(work, point, layer, &object);
+    if (named == CP_FAB_NAMED_NONE || object == CP_GERBER_NO_OBJECT) {
+        return false;
+    }
+    if (named == CP_FAB_NAMED_NEAR) {
+        unknown_offset(work);
+    }
+    uint32_t *first = &work->point_objects[index];
+    *first = *first == CP_GERBER_NO_OBJECT ? object : *first;
+    work->matched[object] = true;
+    if (cp_gerber_step(&work->grid, NAME_STEPS)) {
+        check_point_net(work, point, object);
+    }
+    return true;
+}
+
+/* Find the copper of a point without a name. Only a hole connects the layers of a pad,
+ * so keep the first object only. Mark all of them for missing_points. */
 static void find_point(CpFabWork *work, size_t index)
 {
     const CpFabPoint *point = &work->netlist.points[index];
@@ -254,7 +294,8 @@ static void find_point(CpFabWork *work, size_t index)
 static void find_points(CpFabWork *work, size_t layer)
 {
     for (size_t i = 0U; i < work->netlist.count; ++i) {
-        if (on_layer(work, &work->netlist.points[i], layer)) {
+        if (on_layer(work, &work->netlist.points[i], layer)
+            && !find_named(work, i, &work->layers[layer])) {
             find_point(work, i);
         }
     }
@@ -439,6 +480,11 @@ static void missing_copper(CpFabWork *work)
             unknown = true;
             continue;
         }
+        /* Without the names in the files, an offset can put a point outside of its pad. */
+        if (work->pad_name_count == 0U && !point->via) {
+            unknown_offset(work);
+            continue;
+        }
         CpFabFinding finding;
         cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_WITHOUT_COPPER);
         cp_fab_point_name(work, point, finding.object);
@@ -451,13 +497,42 @@ static void missing_copper(CpFabWork *work)
     }
 }
 
+/* The netlist has a row for each pad with this name on the layer. Then no row is
+ * missing, but it is not known which of them belongs to this pad. */
+static bool all_rows(CpFabWork *work, size_t layer, uint32_t object)
+{
+    CpFabPadName name = {0U, 0U, 0U, {0, 0}, CP_FAB_OFFSET_UNKNOWN};
+    size_t pads = 0U;
+    size_t rows = 0U;
+    if (!cp_gerber_step(&work->grid, 2U * work->pad_name_count + work->netlist.count)) {
+        return true;
+    }
+    for (size_t i = 0U; i < work->pad_name_count; ++i) {
+        name = work->pad_names[i].object == object ? work->pad_names[i] : name;
+    }
+    for (size_t i = 0U; i < work->pad_name_count; ++i) {
+        const CpFabPadName *pad = &work->pad_names[i];
+        pads += pad->part == name.part && pad->pin == name.pin
+            && pad->object >= work->layers[layer].first && pad->object < work->layers[layer].end ? 1U : 0U;
+    }
+    for (size_t i = 0U; i < work->netlist.count; ++i) {
+        const CpFabPoint *point = &work->netlist.points[i];
+        rows += point->part == name.part && point->pin == name.pin && on_layer(work, point, layer) ? 1U : 0U;
+    }
+    return (bool)(name.part != 0U && rows >= pads);
+}
+
 /* A pad of a part that the netlist does not have. The connection check looks
  * only at the pads of the netlist, so it would not see its faults. */
-static void missing_points(CpFabWork *work, const CpFabLayer *layer)
+static void missing_points(CpFabWork *work, size_t index)
 {
+    const CpFabLayer *layer = &work->layers[index];
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
-        if (object->kind == CP_GERBER_FLASH && object->pin != 0U && !work->matched[i]) {
+        bool missing = (bool)(object->kind == CP_GERBER_FLASH && object->pin != 0U && !work->matched[i]);
+        if (missing && all_rows(work, index, (uint32_t)i)) {
+            unknown_offset(work);
+        } else if (missing) {
             CpFabFinding finding;
             CpText text;
             cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_MISSING);
@@ -519,9 +594,9 @@ void cp_fab_connect(CpFabWork *work)
     }
     results->checks[CP_FAB_CONNECTIONS].run = true;
     missing_copper(work);
-    missing_points(work, &work->layers[0]);
+    missing_points(work, 0U);
     if (work->layer_count > 1U) {
-        missing_points(work, &work->layers[work->layer_count - 1U]);
+        missing_points(work, work->layer_count - 1U);
     }
     sort_points(work);
     find_shorts(work);

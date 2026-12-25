@@ -72,6 +72,8 @@ copperline_part(fab
     FILES engine/tests/test_fab.c
   PROGRAM copperline-fab-check-tests
     FILES engine/tests/test_fab_check.c
+  PROGRAM copperline-fab-random
+    FILES engine/tests/fab_random_board.c
 
   CASE unit_fab
     RUN copperline-fab-tests
@@ -126,6 +128,14 @@ copperline_part(fab
   CASE installed_fab_usage
     SCRIPT engine/tests/case_fab_usage.cmake
     TIMEOUT 60
+  CASE installed_fab_random
+    SCRIPT engine/tests/case_fab_random.cmake
+    TIMEOUT 60
+  CASE installed_fab_random_kicad
+    SCRIPT engine/tests/case_fab_random_kicad.cmake
+    DEFINES "FAB_RANDOM=$<TARGET_FILE:copperline-fab-random>"
+    REAL_KICAD
+    TIMEOUT 120
   CASE installed_fab_real_kicad
     SCRIPT engine/tests/case_fab_real_kicad.cmake
     REAL_KICAD

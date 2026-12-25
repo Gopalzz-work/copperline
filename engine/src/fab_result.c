@@ -106,6 +106,8 @@ static const Word words[CP_FAB_CODE_COUNT] = {
      "Export the Gerber files with a precision of 6."},
     {"copper_graphics", "The board has drawings on a copper layer. Copperline does not compare them.",
      "Examine the drawings in a Gerber viewer."},
+    {"copper_shape", "The pad has a curve, and its image is near this curve but not in the tolerance.",
+     "Compare the pad with its image in a Gerber viewer."},
     {"opening_graphics", "The board has drawings on a mask or paste layer, or a least width of the mask. Copperline does not compare them.",
      "Examine the openings in a Gerber viewer."},
     {"opening_size", "The opening does not have the size that the margins of the board give.",

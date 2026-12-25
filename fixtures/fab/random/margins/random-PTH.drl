@@ -1,0 +1,102 @@
+M48
+; DRILL file KiCad 10.0.9-10.0.9~ubuntu24.04.1 date 2026-12-25T18:41:07
+; FORMAT={-:-/ absolute / metric / decimal}
+; #@! TF.CreationDate,2026-12-25T18:41:07+07:00
+; #@! TF.GenerationSoftware,Kicad,Pcbnew,10.0.9-10.0.9~ubuntu24.04.1
+; #@! TF.FileFunction,Plated,1,4,PTH
+FMAT,2
+METRIC
+; #@! TA.AperFunction,Plated,PTH,ViaDrill
+T1C0.300
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T2C0.310
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T3C0.315
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T4C0.320
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T5C0.330
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T6C0.340
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T7C0.370
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T8C0.390
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T9C0.470
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T10C0.530
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T11C0.660
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T12C0.698
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T13C0.720
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T14C0.760
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T15C0.800
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T16C1.180
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T17C1.240
+%
+G90
+G05
+T1
+X105.0Y-105.0
+X105.0Y-115.0
+X105.0Y-125.0
+X105.0Y-135.0
+X115.0Y-105.0
+X115.0Y-115.0
+X115.0Y-125.0
+X115.0Y-135.0
+X125.0Y-105.0
+X125.0Y-115.0
+X125.0Y-125.0
+X125.0Y-135.0
+X135.0Y-105.0
+X135.0Y-125.0
+X135.0Y-135.0
+X145.0Y-105.0
+X145.0Y-125.0
+X145.0Y-135.0
+T2
+X133.522Y-107.412
+T4
+X133.0Y-137.0
+T5
+X147.785Y-125.491
+T6
+X137.0Y-133.0
+T7
+X116.911Y-122.915
+T8
+X103.0Y-107.0
+T9
+X144.509Y-127.785
+T10
+X124.402Y-117.765
+T12
+X123.629Y-132.526
+T13
+X143.263Y-107.232
+T14
+X147.232Y-106.737
+T15
+X103.0Y-127.0
+T16
+X143.22Y-137.198
+T17
+X123.0Y-103.0
+T2
+X138.025Y-115.899G85X137.628Y-114.308
+G05
+T3
+X123.082Y-122.89G85X122.918Y-123.11
+G05
+T11
+X132.421Y-114.817G85X131.926Y-114.976
+G05
+M30

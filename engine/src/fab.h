@@ -20,6 +20,9 @@ enum {
     CP_FAB_MAX_OUTLINE = 8192,
     /* The error of a measured distance. A drill file has steps of 0.001 mm. */
     CP_FAB_MEASURE_NM = 1000,
+    /* The tolerance of each shape. KiCad draws the round parts of a free shape as
+     * straight lines that are at most 0.005 mm away. */
+    CP_FAB_SHAPE_NM = 6000,
     /* The netlist rounds a position to 0.0001 inch. */
     CP_FAB_POSITION_NM = 3000
 };
@@ -81,12 +84,34 @@ typedef struct {
     uint32_t net;
 } CpFabTie;
 
+/* What the board says about the offset of a pad from its position. */
+typedef enum {
+    CP_FAB_OFFSET_UNKNOWN = 0,
+    CP_FAB_OFFSET_KNOWN,
+    /* Pads with the same name have different offsets. */
+    CP_FAB_OFFSET_MIXED
+} CpFabOffset;
+
 /* A pad of the Gerber files with the names that the netlist gives it. */
 typedef struct {
     uint32_t part;
     uint32_t pin;
     uint32_t object;
+    /* The position of the pad in the netlist, if the board gives it. The copper can
+     * have an offset from it. */
+    CpGerberPoint at;
+    CpFabOffset offset;
 } CpFabPadName;
+
+/* What the files say about the copper with the name of a point. */
+typedef enum {
+    /* No copper has this name near the point. */
+    CP_FAB_NAMED_NONE = 0,
+    /* It is near the point, but nothing says if its offset is correct. */
+    CP_FAB_NAMED_NEAR,
+    /* It is at the point. */
+    CP_FAB_NAMED_HERE
+} CpFabNamed;
 
 /* What the contact of two objects of one layer means. */
 typedef enum {
@@ -139,6 +164,8 @@ typedef struct {
     CpFabLayer layers[CP_FAB_MAX_LAYERS];
     size_t layer_count;
     bool copper_ready;
+    /* The copper files have the names of nets. */
+    bool has_nets;
     /* The connections: the parent of each object, and the first object that
      * touches each point of the netlist and each hole. */
     uint32_t parents[CP_GERBER_MAX_OBJECTS];
@@ -262,6 +289,10 @@ void cp_fab_read_copper(CpFabWork *work);
 /* KiCad gives the netlist relative to the drill origin of the board, also when
  * the other files are absolute. Find this origin and correct the netlist. */
 void cp_fab_align_netlist(CpFabWork *work);
+/* Find the copper with the name of a point on one layer. Copper that has no point yet
+ * has priority. */
+CpFabNamed cp_fab_named_pad(CpFabWork *work, const CpFabPoint *point, const CpFabLayer *layer,
+                            uint32_t *object);
 void cp_fab_check_holes(CpFabWork *work);
 /* Compare only the number of the holes, when their positions cannot be compared. */
 void cp_fab_count_holes(CpFabWork *work);
@@ -305,28 +336,17 @@ bool cp_fab_board_thickness(const CpFabWork *work);
 bool cp_fab_short_net(const char *netlist, const char *board);
 /* The net of an object in a Gerber file is this net of the board. */
 bool cp_fab_same_net(const CpFabWork *work, uint32_t object, CpBoardText net);
-/* Compare the outline of a pad with a flash of a Gerber file. */
-bool cp_fab_same_pad(CpFabWork *work, const CpBoardCopper *copper, double angle,
-                     uint32_t object);
-/* A position relative to the middle of a pad, before the rotation of the pad. */
+/* A position in the coordinates of the board. */
 typedef struct {
     double x;
     double y;
 } CpFabLocal;
-/* The gap between the edge of a pad and a point. It is negative inside. */
-double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at);
 /* The whole number of a length, not outside of the largest coordinate. */
 int32_t cp_fab_nm(double value);
-/* The box of a pad on the board. */
-CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle);
 /* The steps of one look at all shapes of a custom pad. */
 uint64_t cp_fab_custom_steps(const CpBoardIndex *board, const CpBoardCopper *copper);
-/* The box of a custom pad, or a smaller one. */
-CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *copper, double angle);
-/* The edge of the flash is on the edge of the shapes of a custom pad, and the
- * flash has no copper outside of them, also not in a hole. */
-bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
-                             uint32_t object);
+/* The distance of a point from one shape of a custom pad. It is negative inside. */
+double cp_fab_primitive_gap(const CpBoardIndex *board, const CpBoardShape *shape, CpFabLocal at);
 enum {
     /* The straight lines for an arc and for a curve. */
     CP_FAB_ROUND_PARTS = 64,
@@ -353,6 +373,27 @@ typedef struct {
     int32_t x;
     int32_t y;
 } CpFabMargin;
+/* The shape that the board gives for an object of a Gerber file. */
+typedef struct {
+    const CpBoardCopper *copper;
+    double angle;
+    CpFabMargin margin;
+} CpFabExpected;
+/* The objects of a Gerber file that together are one image. */
+typedef struct {
+    const uint32_t *objects;
+    size_t count;
+} CpFabImage;
+typedef enum {
+    CP_FAB_FIT_SAME = 0,
+    CP_FAB_FIT_OTHER,
+    /* The image is near the shape, but KiCad does not draw a curve exactly. Or the
+     * comparison took too many steps. */
+    CP_FAB_FIT_UNKNOWN
+} CpFabFit;
+/* Compare an image with a shape of the board. The image must contain the shape made
+ * smaller by CP_FAB_SHAPE_NM, and be inside the shape made larger by it. */
+CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabImage *image);
 /* Read the settings of the board. Do it before the next two functions. */
 void cp_fab_read_margins(CpFabWork *work);
 CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste);

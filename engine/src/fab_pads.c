@@ -1,33 +1,59 @@
 #include "fab.h"
 #include <math.h>
-#include <stdlib.h>
+
+/* The shapes of the pads and of their openings.
+ *
+ * There is one rule for each shape: the image in the file must contain the shape of
+ * the board made smaller by the tolerance, and it must be inside this shape made
+ * larger by the tolerance. Each point can be tested alone, because the rule needs
+ * only its distance from the two edges. The tested points are on both sides of the
+ * edge of the shape and of the edge of the image, so a missing corner, a notch, a
+ * hole and other copper all have a tested point.
+ *
+ * One function for each shape gives its body: a point, a line or a polygon with a
+ * radius around it. */
 
 enum {
-    /* A macro has rounded points. */
-    PAD_STEP_NM = 2000,
-    /* KiCad writes a custom pad and a pad with cut corners as one polygon. Its
-     * round parts are straight lines. */
-    POLYGON_STEP_NM = 6000,
-    /* The measured points of one line of the edge. */
-    EDGE_PARTS = 4,
-    /* The measured points of the corners of a pad. */
-    CORNER_POINTS = 12
+    /* The straight lines for a round corner next to a cut corner. */
+    CORNER_PARTS = 32,
+    BODY_POINTS = 4 * (CORNER_PARTS + 1),
+    /* A tested point is this much farther from the edge than the tolerance. */
+    LOOK_NM = 500,
+    /* The tested directions around a corner or a circle. */
+    DIRECTIONS = 16,
+    /* The tested places on a line. An edge with many lines needs fewer of them. */
+    LINE_PARTS = 8,
+    DENSE_PARTS = 2,
+    DENSE_LINES = 32,
+    /* A shape with more steps for one point has fewer tested points. */
+    FAST_STEPS = 4096
 };
 
 #define PI 3.14159265358979323846
 
-/* One pad of the board and one flash of a Gerber file. */
+typedef CpFabLocal Point;
+
+typedef struct {
+    Point points[BODY_POINTS];
+    size_t count;
+    double radius;
+} Body;
+
+/* A shape of the board and its image in a file. */
 typedef struct {
     CpFabWork *work;
     const CpBoardCopper *copper;
-    double angle;
-    uint32_t object;
-} Pair;
-
-static const CpFabLocal corner_signs[4] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
-static const uint32_t corner_cuts[4] = {CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
-                                        CP_BOARD_CHAMFER_BOTTOM_LEFT,
-                                        CP_BOARD_CHAMFER_BOTTOM_RIGHT};
+    CpFabImage image;
+    /* The pad, or the anchor of a custom pad, in the coordinates of the board. */
+    Body body;
+    /* How much the opening is larger than the body and the shapes. */
+    double grow;
+    /* The tolerance, and the distance of a tested point from an edge. */
+    double step;
+    double away;
+    uint64_t steps;
+    CpFabFit fit;
+} Compare;
 
 int32_t cp_fab_nm(double value)
 {
@@ -35,343 +61,410 @@ int32_t cp_fab_nm(double value)
     return (int32_t)lround(fmin(fmax(value, -most), most));
 }
 
-/* The gap between the copper of the flash and a point of the board. It is
- * negative inside the copper. */
-static double gap_at(const Pair *pair, CpBoardPoint point)
+static void add_point(Body *body, double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    CpGerberPoint at = cp_fab_to_gerber(pair->work->origin, point);
-    CpGerberProbe probe = {at, at, 0};
-    return cp_gerber_probe_gap(&pair->work->grid, &probe, pair->object);
-}
-
-/* A point of the pad before its rotation, relative to its middle. */
-static double local_gap(const Pair *pair, CpFabLocal local)
-{
-    CpBoardPoint point = {cp_fab_nm(local.x), cp_fab_nm(local.y)};
-    CpBoardPoint turned = cp_board_rotate(point, pair->angle);
-    int64_t x = (int64_t)turned.x + pair->copper->center.x;
-    int64_t y = (int64_t)turned.y + pair->copper->center.y;
-    int64_t most = CP_GERBER_MAX_NM;
-    if (x > most || x < -most || y > most || y < -most) {
-        return (double)CP_GERBER_MAX_NM;
+    Point point = {x, y};
+    if (body->count < (size_t)BODY_POINTS) {
+        body->points[body->count] = point;
+        body->count++;
     }
-    turned.x = (int32_t)x;
-    turned.y = (int32_t)y;
-    return gap_at(pair, turned);
 }
 
-/* A pad with a cut ratio is a polygon, also when no corner is cut. */
-static double pad_step(const CpBoardCopper *copper)
+static void add_corners(Body *body, double width, double height) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    bool polygon = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->chamfer != 0U
-                          || copper->chamfer_ratio > 0.0);
-    return polygon ? (double)POLYGON_STEP_NM : (double)PAD_STEP_NM;
+    add_point(body, -width, -height);
+    add_point(body, width, -height);
+    add_point(body, width, height);
+    add_point(body, -width, height);
 }
 
-static double round_radius(const CpBoardCopper *copper)
+static void circle_body(Body *body, Point size)
 {
-    double least = fmin((double)copper->size.x, (double)copper->size.y);
-    if (copper->outline == CP_BOARD_OUTLINE_CIRCLE || copper->outline == CP_BOARD_OUTLINE_OVAL) {
-        return least / 2.0;
-    }
-    return copper->outline == CP_BOARD_OUTLINE_ROUNDRECT ? least * copper->round_ratio : 0.0;
+    body->radius = size.x / 2.0;
+    add_point(body, 0.0, 0.0);
 }
 
-/* How far a pad with cut corners reaches from its middle in one direction before
- * its rotation. A corner without a cut is a quarter of a circle. It reaches
- * farther than its two ends only in the directions of its own quarter. */
-static double cut_reach(const CpBoardCopper *copper, CpFabLocal direction)
+static void oval_body(Body *body, Point size)
 {
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double radius = round_radius(copper);
-    double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
-    double reach = 0.0;
+    body->radius = fmin(size.x, size.y) / 2.0;
+    double width = size.x / 2.0 - body->radius;
+    double height = size.y / 2.0 - body->radius;
+    add_point(body, -width, -height);
+    add_point(body, width, height);
+}
+
+/* A rectangle, also with round corners. */
+static void rect_body(Body *body, Point size, double radius)
+{
+    body->radius = fmin(radius, fmin(size.x, size.y) / 2.0);
+    add_corners(body, size.x / 2.0 - body->radius, size.y / 2.0 - body->radius);
+}
+
+static void trapezoid_body(Body *body, Point size, CpBoardPoint delta)
+{
+    double width = size.x / 2.0;
+    double height = size.y / 2.0;
+    double x = (double)delta.x / 2.0;
+    double y = (double)delta.y / 2.0;
+    add_point(body, -width - y, height + x);
+    add_point(body, width + y, height - x);
+    add_point(body, width - y, -height + x);
+    add_point(body, -width + y, -height - x);
+}
+
+/* A rectangle with cut corners. The other corners can be round. */
+static void chamfer_body(Body *body, Point size, const CpBoardCopper *copper)
+{
+    static const uint32_t cuts[4] = {CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
+                                     CP_BOARD_CHAMFER_BOTTOM_RIGHT, CP_BOARD_CHAMFER_BOTTOM_LEFT};
+    static const Point signs[4] = {{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}};
+    double least = fmin(size.x, size.y);
+    double radius = least * copper->round_ratio;
+    double chamfer = least * copper->chamfer_ratio;
     for (size_t i = 0U; i < 4U; ++i) {
-        bool cut = (bool)((copper->chamfer & corner_cuts[i]) != 0U);
+        bool cut = (bool)((copper->chamfer & cuts[i]) != 0U);
         double back = cut ? chamfer : radius;
-        double x = direction.x * corner_signs[i].x;
-        double y = direction.y * corner_signs[i].y;
-        reach = fmax(reach, x * (width - back) + y * height);
-        reach = fmax(reach, x * width + y * (height - back));
-        if (!cut && x > 0.0 && y > 0.0) {
-            reach = fmax(reach, x * (width - radius) + y * (height - radius) + radius);
+        double x = signs[i].x * (size.x / 2.0 - back);
+        double y = signs[i].y * (size.y / 2.0 - back);
+        /* The first side of a corner is the left one or the right one in turn. */
+        double from = PI * (1.0 + (double)i / 2.0);
+        size_t parts = cut ? 1U : (size_t)CORNER_PARTS;
+        for (size_t k = 0U; k <= parts; ++k) {
+            double turn = from + PI / 2.0 * (double)k / (double)parts;
+            add_point(body, x + back * cos(turn), y + back * sin(turn));
         }
     }
-    return reach;
 }
 
-static CpBoardBox cut_box(const CpBoardCopper *copper, double angle)
-{
-    double turn = angle * PI / 180.0;
-    const CpFabLocal right = {cos(turn), sin(turn)};
-    const CpFabLocal left = {-right.x, -right.y};
-    const CpFabLocal down = {-right.y, right.x};
-    const CpFabLocal up = {right.y, -right.x};
-    double x = (double)copper->center.x;
-    double y = (double)copper->center.y;
-    CpBoardBox box = {{cp_fab_nm(x - cut_reach(copper, left)), cp_fab_nm(y - cut_reach(copper, up))},
-                      {cp_fab_nm(x + cut_reach(copper, right)), cp_fab_nm(y + cut_reach(copper, down))}};
-    return box;
-}
-
-/* The box of the pad on the board. The box in the index is larger for a turned
- * pad with round or cut corners. */
-CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle)
+/* How an opening differs from its pad. With equal margins KiCad moves the edge of
+ * the pad, so a corner of a larger opening is round. With other margins the pad gets
+ * another size and keeps its ratios. A free shape uses only the first margin, and a
+ * pad with cut corners always keeps its ratios when it becomes smaller. */
+static bool moves_edge(const CpBoardCopper *copper, CpFabMargin margin)
 {
     if (copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
-        return copper->box;
+        return true;
     }
-    if (copper->chamfer != 0U) {
-        return cut_box(copper, angle);
+    bool cut = (bool)(copper->outline == CP_BOARD_OUTLINE_ROUNDRECT && copper->chamfer != 0U);
+    return (bool)(margin.x == margin.y && (!cut || margin.x > 0));
+}
+
+static void make_body(Compare *compare, CpFabMargin margin)
+{
+    const CpBoardCopper *copper = compare->copper;
+    Body *body = &compare->body;
+    bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
+    bool moves = moves_edge(copper, margin);
+    CpBoardOutline outline = custom ? copper->anchor : copper->outline;
+    Point size = {(double)copper->size.x, (double)copper->size.y};
+    body->count = 0U;
+    body->radius = 0.0;
+    compare->grow = moves ? (double)margin.x : 0.0;
+    size.x += moves ? 0.0 : 2.0 * (double)margin.x;
+    size.y += moves ? 0.0 : 2.0 * (double)margin.y;
+    if (outline == CP_BOARD_OUTLINE_CIRCLE) {
+        circle_body(body, size);
+    } else if (outline == CP_BOARD_OUTLINE_OVAL) {
+        oval_body(body, size);
+    } else if (outline == CP_BOARD_OUTLINE_TRAPEZOID) {
+        trapezoid_body(body, size, copper->delta);
+    } else if (outline == CP_BOARD_OUTLINE_ROUNDRECT && copper->chamfer != 0U) {
+        chamfer_body(body, size, copper);
+    } else if (outline == CP_BOARD_OUTLINE_ROUNDRECT) {
+        rect_body(body, size, copper->round_ratio * fmin(size.x, size.y));
+    } else {
+        rect_body(body, size, moves ? 0.0 : fmax((double)margin.x, 0.0));
     }
-    int64_t most = CP_GERBER_MAX_NM;
-    if (llabs(copper->center.x) > most || llabs(copper->center.y) > most) {
-        return copper->box;
-    }
+}
+
+/* Turn the body and move it to its place on the board. */
+static void place_body(Body *body, CpBoardPoint middle, double angle)
+{
     double turn = angle * PI / 180.0;
-    double across = fabs(cos(turn));
-    double along = fabs(sin(turn));
-    double radius = round_radius(copper);
-    double width = (double)copper->size.x / 2.0 - radius;
-    double height = (double)copper->size.y / 2.0 - radius;
-    int64_t x = llround(width * across + height * along + radius);
-    int64_t y = llround(width * along + height * across + radius);
-    x = x < most ? x : most;
-    y = y < most ? y : most;
-    CpBoardBox box = {{copper->center.x - (int32_t)x, copper->center.y - (int32_t)y},
-                      {copper->center.x + (int32_t)x, copper->center.y + (int32_t)y}};
-    return box;
-}
-
-static void trapezoid_corners(const CpBoardCopper *copper, CpFabLocal corners[4])
-{
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double x = (double)copper->delta.x / 2.0;
-    double y = (double)copper->delta.y / 2.0;
-    const CpFabLocal points[4] = {{-width - y, height + x}, {width + y, height - x},
-                                  {width - y, -height + x}, {-width + y, -height - x}};
-    for (size_t i = 0U; i < 4U; ++i) {
-        corners[i] = points[i];
+    for (size_t i = 0U; i < body->count; ++i) {
+        Point at = body->points[i];
+        body->points[i].x = (double)middle.x + at.x * cos(turn) + at.y * sin(turn);
+        body->points[i].y = (double)middle.y + at.y * cos(turn) - at.x * sin(turn);
     }
 }
 
-/* The gap between the edge of a pad and a point, relative to the middle of the
- * pad before its rotation. It is negative inside the pad. The sides are lines,
- * so the largest of the distances to them is the gap. */
-static double trapezoid_gap(const CpBoardCopper *copper, CpFabLocal at)
+static Point between(Point a, Point b, double part)
 {
-    CpFabLocal corners[4];
-    trapezoid_corners(copper, corners);
-    double gap = -(double)CP_GERBER_MAX_NM;
-    for (size_t i = 0U; i < 4U; ++i) {
-        const CpFabLocal *a = &corners[i];
-        const CpFabLocal *b = &corners[(i + 1U) % 4U];
-        double length = hypot(b->x - a->x, b->y - a->y);
-        double side = (b->x - a->x) * (at.y - a->y) - (b->y - a->y) * (at.x - a->x);
-        gap = length > 0.0 ? fmax(gap, side / length) : gap;
-    }
-    return gap;
+    Point point = {a.x + part * (b.x - a.x), a.y + part * (b.y - a.y)};
+    return point;
 }
 
-double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at)
+static double least(double left, double right) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double radius = round_radius(copper);
-    uint32_t left = at.y < 0.0 ? CP_BOARD_CHAMFER_TOP_LEFT : CP_BOARD_CHAMFER_BOTTOM_LEFT;
-    uint32_t right = at.y < 0.0 ? CP_BOARD_CHAMFER_TOP_RIGHT : CP_BOARD_CHAMFER_BOTTOM_RIGHT;
-    bool cut = (bool)((copper->chamfer & (at.x < 0.0 ? left : right)) != 0U);
-    double x = fabs(at.x) - width;
-    double y = fabs(at.y) - height;
-    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
-        return trapezoid_gap(copper, at);
-    }
-    if (cut) {
-        double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
-        return fmax(fmax(x, y), (x + y + chamfer) / sqrt(2.0));
-    }
-    if (x > -radius && y > -radius) {
-        return hypot(x + radius, y + radius) - radius;
-    }
-    return fmax(x, y);
+    return left < right ? left : right;
 }
 
-/* A point of the file, relative to the middle of the pad before its rotation. */
-static CpFabLocal to_local(const Pair *pair, CpFabLocal at)
+static double line_gap(Point at, Point a, Point b)
 {
-    double turn = pair->angle * PI / 180.0;
-    double x = at.x + (double)pair->work->origin.x - (double)pair->copper->center.x;
-    double y = (double)pair->work->origin.y - at.y - (double)pair->copper->center.y;
-    CpFabLocal local = {x * cos(turn) - y * sin(turn), x * sin(turn) + y * cos(turn)};
-    return local;
+    double x = b.x - a.x;
+    double y = b.y - a.y;
+    double square = x * x + y * y;
+    double part = square > 0.0 ? ((at.x - a.x) * x + (at.y - a.y) * y) / square : 0.0;
+    Point near = between(a, b, part > 0.0 ? least(part, 1.0) : 0.0);
+    double away_x = at.x - near.x;
+    double away_y = at.y - near.y;
+    return sqrt(away_x * away_x + away_y * away_y);
 }
 
-/* The gap at the middle of the pad: the largest one of its four quarters. */
-static double middle_gap(const CpBoardCopper *copper)
+/* The distance of a point from the edge of a body. It is negative inside. */
+static double body_gap(const Body *body, Point at)
 {
-    static const CpFabLocal quarters[4] = {{-0.001, -0.001}, {0.001, -0.001}, {-0.001, 0.001},
-                                           {0.001, 0.001}};
-    double gap = cp_fab_pad_gap(copper, quarters[0]);
-    for (size_t i = 1U; i < 4U; ++i) {
-        gap = fmax(gap, cp_fab_pad_gap(copper, quarters[i]));
+    double gap = (double)CP_GERBER_MAX_NM * 4.0;
+    bool inside = false;
+    for (size_t i = 0U; i < body->count; ++i) {
+        Point a = body->points[i];
+        Point b = body->points[(i + 1U) % body->count];
+        gap = least(gap, line_gap(at, a, b));
+        if ((a.y > at.y) != (b.y > at.y)
+            && at.x < a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x)) {
+            inside = (bool)!inside;
+        }
+    }
+    return (inside ? -gap : gap) - body->radius;
+}
+
+/* The distance from the copper of the pad. Inside a custom pad it can be too near to 0,
+ * because a point can be on the edge of one shape and inside another. */
+static double pad_gap(const Compare *compare, Point at)
+{
+    const CpBoardCopper *copper = compare->copper;
+    const CpBoardIndex *board = &compare->work->board;
+    double gap = body_gap(&compare->body, at);
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        gap = fmin(gap, cp_fab_primitive_gap(board, &board->shapes[copper->first_primitive + i], at));
     }
     return gap;
 }
 
-/* The points where the edge of a pad changes its direction, and the middle of
- * each round corner. */
-typedef struct {
-    size_t count;
-    CpFabLocal points[CORNER_POINTS];
-} Corners;
-
-static void add_corner(Corners *corners, const CpFabLocal *signs, CpFabLocal at)
+static double image_gap(const Compare *compare, Point at)
 {
-    CpFabLocal point = {signs->x * at.x, signs->y * at.y};
-    corners->points[corners->count] = point;
-    corners->count++;
+    CpBoardPoint point = {cp_fab_nm(at.x), cp_fab_nm(at.y)};
+    CpGerberPoint place = cp_fab_to_gerber(compare->work->origin, point);
+    CpGerberProbe probe = {place, place, 0};
+    double gap = (double)CP_GERBER_MAX_NM * 4.0;
+    for (size_t i = 0U; i < compare->image.count; ++i) {
+        gap = fmin(gap, cp_gerber_probe_gap(&compare->work->grid, &probe, compare->image.objects[i]));
+    }
+    return gap;
 }
 
-static void pad_corners(const CpBoardCopper *copper, Corners *corners)
+static Point moved(Point at, Point way, double distance)
 {
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double radius = round_radius(copper);
-    double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
-    corners->count = 0U;
-    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
-        trapezoid_corners(copper, corners->points);
-        corners->count = 4U;
+    Point point = {at.x + way.x * distance, at.y + way.y * distance};
+    return point;
+}
+
+static Point direction(int index)
+{
+    double turn = 2.0 * PI * (double)index / (double)DIRECTIONS;
+    Point way = {cos(turn), sin(turn)};
+    return way;
+}
+
+/* A point belongs to a smaller opening when the pad has copper in a circle around it
+ * with the size of the margin. This is also correct where the shapes of a custom pad
+ * touch. */
+static bool deep_inside(Compare *compare, Point at)
+{
+    double radius = -compare->grow - compare->step;
+    bool inside = (bool)(compare->copper->primitive_count > 0U && compare->grow < 0.0
+        && cp_gerber_step(&compare->work->grid, (uint64_t)DIRECTIONS * compare->steps));
+    for (int i = 0; i < (int)DIRECTIONS && inside; ++i) {
+        inside = (bool)(pad_gap(compare, moved(at, direction(i), fmax(radius, 0.0))) <= 0.0);
+    }
+    return inside;
+}
+
+/* Apply the rule to one point. */
+static void look(Compare *compare, Point at)
+{
+    if (compare->fit != CP_FAB_FIT_SAME) {
         return;
     }
-    for (size_t i = 0U; i < 4U; ++i) {
-        bool cut = (bool)((copper->chamfer & corner_cuts[i]) != 0U);
-        double back = cut ? chamfer : radius;
-        double middle = cut ? chamfer / 2.0 : radius * (1.0 - sqrt(0.5));
-        const CpFabLocal points[3] = {{width - back, height}, {width, height - back},
-                                      {width - middle, height - middle}};
-        for (size_t k = 0U; k < 3U; ++k) {
-            add_corner(corners, &corner_signs[i], points[k]);
+    if (!cp_gerber_step(&compare->work->grid, compare->steps)) {
+        compare->fit = CP_FAB_FIT_UNKNOWN;
+        return;
+    }
+    double step = compare->step;
+    double shape = pad_gap(compare, at) - compare->grow;
+    double image = image_gap(compare, at);
+    bool missing = (bool)((image > 0.0 && shape <= -step) || (image > step && shape <= 0.0));
+    /* KiCad flashes an aperture without a size when nothing of a pad is left. */
+    bool extra = (bool)(image < 0.0 && shape > step && !deep_inside(compare, at));
+    if (missing || extra) {
+        compare->fit = CP_FAB_FIT_OTHER;
+    }
+}
+
+/* Look at both sides of the edge that is at this distance from a place. */
+static void look_both(Compare *compare, Point at, Point way, double distance)
+{
+    look(compare, moved(at, way, distance + compare->away));
+    /* Without a radius, the opposite direction has the other point. */
+    if (fabs(distance) > 0.0) {
+        look(compare, moved(at, way, distance - compare->away));
+    }
+}
+
+static void look_around(Compare *compare, Point at, double distance)
+{
+    for (int i = 0; i < (int)DIRECTIONS; ++i) {
+        look_both(compare, at, direction(i), distance);
+    }
+}
+
+/* Look along both sides of a line with this radius. */
+static void look_along(Compare *compare, Point a, Point b, double radius, int parts)
+{
+    double length = hypot(b.x - a.x, b.y - a.y);
+    for (int i = 0; i < parts && length > 0.0; ++i) {
+        Point at = between(a, b, ((double)i + 0.5) / (double)parts);
+        Point left = {(a.y - b.y) / length, (b.x - a.x) / length};
+        Point right = {-left.x, -left.y};
+        look_both(compare, at, left, radius);
+        look_both(compare, at, right, radius);
+    }
+}
+
+/* An edge with many lines has enough points without the corners and the finer parts. */
+static bool is_dense(const Compare *compare, size_t lines)
+{
+    return (bool)(lines > (size_t)DENSE_LINES || compare->steps > (uint64_t)FAST_STEPS);
+}
+
+static int parts_of(const Compare *compare, size_t lines)
+{
+    if (compare->steps > (uint64_t)FAST_STEPS) {
+        return 1;
+    }
+    return is_dense(compare, lines) ? (int)DENSE_PARTS : (int)LINE_PARTS;
+}
+
+static void look_body(Compare *compare)
+{
+    const Body *body = &compare->body;
+    double radius = body->radius + compare->grow;
+    for (size_t i = 0U; i < body->count; ++i) {
+        look_along(compare, body->points[i], body->points[(i + 1U) % body->count], radius,
+                   parts_of(compare, body->count));
+        if (body->count <= 4U) {
+            look_around(compare, body->points[i], radius);
         }
     }
 }
 
-/* Each part of the edge of the flash is on the edge of the pad, and the middle is
- * inside, so the flash has no copper outside of the pad, no notch and no hole. A
- * round shape can touch the edge at some places only. Then it has no copper at
- * the corners of the pad. */
-static bool same_edge(const Pair *pair)
+/* The edges of one shape of a custom pad. */
+static void look_primitive(Compare *compare, const CpBoardShape *shape)
 {
-    const CpGerberStore *store = &pair->work->store;
-    const CpGerberObject *flash = &store->objects[pair->object];
-    const CpGerberShape *shape = &store->shapes[flash->shape];
-    const CpGerberPoint *points = &store->points[shape->first];
-    double step = pad_step(pair->copper);
-    const CpFabLocal middle = {0.0, 0.0};
-    Corners corners;
-    bool same = (bool)(flash->shapes == 1U && shape->count > 0U
-        && fabs(local_gap(pair, middle) - middle_gap(pair->copper)) <= step);
-    pad_corners(pair->copper, &corners);
-    for (size_t i = 0U; same && i < corners.count; ++i) {
-        same = (bool)(local_gap(pair, corners.points[i]) <= step);
+    const CpBoardIndex *board = &compare->work->board;
+    double radius = (double)shape->width / 2.0 + compare->grow;
+    Point zero = {0.0, 0.0};
+    CpFabLines lines;
+    if (shape->point_count == 0U) {
+        return;
     }
-    for (uint32_t i = 0U; same && i < shape->count; ++i) {
-        const CpGerberPoint *a = &points[i];
-        const CpGerberPoint *b = &points[(i + 1U) % shape->count];
-        for (int k = 0; k < (int)EDGE_PARTS && same; ++k) {
-            double part = (double)k / (double)EDGE_PARTS;
-            CpFabLocal at = {(double)a->x + part * ((double)b->x - (double)a->x),
-                             (double)a->y + part * ((double)b->y - (double)a->y)};
-            double gap = cp_fab_pad_gap(pair->copper, to_local(pair, at));
-            same = (bool)(fabs(gap + (double)shape->radius) <= step);
+    if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+        CpBoardPoint middle = board->points[shape->first_point];
+        CpBoardPoint edge = board->points[shape->first_point + 1U % shape->point_count];
+        Point at = {(double)middle.x, (double)middle.y};
+        double reach = hypot((double)edge.x - at.x, (double)edge.y - at.y);
+        look_around(compare, at, reach + radius);
+        look_around(compare, at, reach - radius);
+        return;
+    }
+    lines.first = 0U;
+    lines.count = (uint32_t)CP_FAB_LINES_PART;
+    while (lines.count == (uint32_t)CP_FAB_LINES_PART && compare->fit == CP_FAB_FIT_SAME
+           && cp_gerber_step(&compare->work->grid, (uint64_t)shape->point_count)) {
+        (void)cp_fab_shape_lines(board, shape, zero, &lines);
+        for (uint32_t i = 0U; i < lines.count; ++i) {
+            look_along(compare, lines.from[i], lines.to[i], radius, parts_of(compare, lines.count));
+        }
+        lines.first += lines.count;
+    }
+}
+
+static Point board_point(const CpFabWork *work, CpGerberPoint point)
+{
+    Point result = {(double)point.x + (double)work->origin.x, (double)work->origin.y - (double)point.y};
+    return result;
+}
+
+/* The edges of one object of the image. */
+static void look_object(Compare *compare, uint32_t index)
+{
+    const CpFabWork *work = compare->work;
+    const CpGerberObject *object = &work->store.objects[index];
+    for (uint32_t s = 0U; s < object->shapes; ++s) {
+        const CpGerberShape *shape = &work->store.shapes[object->shape + s];
+        const CpGerberPoint *points = &work->store.points[shape->first];
+        double radius = (double)shape->radius;
+        for (uint32_t i = 0U; i < shape->count && compare->fit == CP_FAB_FIT_SAME; ++i) {
+            Point a = board_point(work, points[i]);
+            Point b = board_point(work, points[(i + 1U) % shape->count]);
+            if (shape->area || i + 1U < shape->count) {
+                look_along(compare, a, b, radius, parts_of(compare, shape->count));
+            }
+            if (!is_dense(compare, shape->count)) {
+                look_around(compare, a, radius);
+            }
         }
     }
-    return same;
 }
 
-/* The boxes of the pad and of the flash are equal. */
-static bool same_box(const Pair *pair)
+static bool has_curve(const CpBoardIndex *board, const CpBoardCopper *copper)
 {
-    const CpGerberStore *store = &pair->work->store;
-    const CpGerberObject *flash = &store->objects[pair->object];
-    const CpBoardBox box = cp_fab_pad_box(pair->copper, pair->angle);
-    const CpBoardBox least = pair->copper->outline == CP_BOARD_OUTLINE_CUSTOM
-        ? cp_fab_custom_box(&pair->work->board, pair->copper, pair->angle) : box;
-    CpBoardPoint origin = pair->work->origin;
-    int64_t left = INT64_MAX;
-    int64_t right = INT64_MIN;
-    int64_t bottom = INT64_MAX;
-    int64_t top = INT64_MIN;
-    for (uint32_t s = 0U; s < flash->shapes; ++s) {
-        const CpGerberShape *shape = &store->shapes[flash->shape + s];
-        int64_t radius = shape->radius;
-        left = shape->box.left - radius < left ? shape->box.left - radius : left;
-        right = shape->box.right + radius > right ? shape->box.right + radius : right;
-        bottom = shape->box.bottom - radius < bottom ? shape->box.bottom - radius : bottom;
-        top = shape->box.top + radius > top ? shape->box.top + radius : top;
+    bool curve = false;
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        curve = (bool)(curve || board->shapes[copper->first_primitive + i].kind == CP_BOARD_SHAPE_CURVE);
     }
-    if (left > right) {
-        return false;
-    }
-    const int64_t larger[4] = {box.min.x - (left + origin.x), right + origin.x - box.max.x,
-                               box.min.y - (origin.y - top), origin.y - bottom - box.max.y};
-    const int64_t smaller[4] = {left + origin.x - least.min.x, least.max.x - (right + origin.x),
-                                origin.y - top - least.min.y, least.max.y - (origin.y - bottom)};
-    bool same = true;
-    int64_t step = (int64_t)pad_step(pair->copper);
-    for (size_t i = 0U; i < 4U; ++i) {
-        same = (bool)(same && smaller[i] <= step && larger[i] <= step);
-    }
-    return same;
+    return curve;
 }
 
-/* A custom pad: the box is the same, each corner of the anchor and of the
- * primitives has copper, and the edge of the flash is on the edge of them. */
-static bool same_custom(const Pair *pair)
+static CpFabFit fit_with(Compare *compare, double step)
 {
-    const CpBoardCopper *copper = pair->copper;
-    const CpBoardIndex *board = &pair->work->board;
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    const CpFabLocal middles[4] = {{width, 0.0}, {-width, 0.0}, {0.0, height}, {0.0, -height}};
-    bool same = true;
-    for (size_t i = 0U; i < 4U && same; ++i) {
-        same = (bool)(local_gap(pair, middles[i]) <= (double)POLYGON_STEP_NM);
+    const CpFabWork *work = compare->work;
+    const CpBoardCopper *copper = compare->copper;
+    compare->step = step;
+    compare->away = step + (double)LOOK_NM;
+    compare->fit = CP_FAB_FIT_SAME;
+    /* The middle is a fast test for an image at another place. */
+    look(compare, board_point(work, cp_fab_to_gerber(work->origin, copper->center)));
+    look_body(compare);
+    for (uint32_t i = 0U; i < copper->primitive_count && compare->fit == CP_FAB_FIT_SAME; ++i) {
+        look_primitive(compare, &work->board.shapes[copper->first_primitive + i]);
     }
-    for (uint32_t i = 0U; i < copper->primitive_count && same; ++i) {
-        const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
-        /* The first point of a circle is its middle, and the inner points of a
-         * curve are not on the curve. */
-        uint32_t first = shape->kind == CP_BOARD_SHAPE_CIRCLE ? 1U : 0U;
-        uint32_t step = shape->kind == CP_BOARD_SHAPE_CURVE ? 3U : 1U;
-        /* The corners of a rectangle with round corners have no copper. */
-        uint32_t end = shape->corner_radius > 0 ? 0U : shape->point_count;
-        for (uint32_t k = first; k < end && same; k += step) {
-            same = (bool)(gap_at(pair, board->points[shape->first_point + k])
-                          <= (double)POLYGON_STEP_NM);
-        }
+    for (size_t i = 0U; i < compare->image.count && compare->fit == CP_FAB_FIT_SAME; ++i) {
+        look_object(compare, compare->image.objects[i]);
     }
-    return (bool)(same && cp_fab_same_custom_edge(pair->work, copper, pair->angle, pair->object));
+    return compare->fit;
 }
 
-bool cp_fab_same_pad(CpFabWork *work, const CpBoardCopper *copper, double angle,
-                     uint32_t object)
+CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabImage *image)
 {
-    Pair pair = {work, copper, angle, object};
-    const CpGerberObject *flash = &work->store.objects[object];
-    bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
-    uint64_t steps = custom ? cp_fab_custom_steps(&work->board, copper)
-        : ((uint64_t)EDGE_PARTS + (uint64_t)CORNER_POINTS) * (uint64_t)(flash->shapes > 0U ? work->store.shapes[flash->shape].count : 0U);
-    if (!cp_gerber_step(&work->grid, steps + (uint64_t)flash->shapes)) {
-        return false;
+    Compare compare;
+    const CpBoardCopper *copper = expected->copper;
+    const double step = (double)CP_FAB_SHAPE_NM;
+    compare.work = work;
+    compare.copper = copper;
+    compare.image = *image;
+    make_body(&compare, expected->margin);
+    place_body(&compare.body, copper->center, expected->angle);
+    compare.steps = (uint64_t)compare.body.count + cp_fab_custom_steps(&work->board, copper);
+    /* KiCad draws a curve with straight lines and each of them with round ends. It also
+     * moves the edge of a free shape after it made straight lines of its round parts.
+     * Such a shape has two errors. */
+    bool curve = has_curve(&work->board, copper);
+    bool moved_edge = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM && fabs(compare.grow) > 0.0);
+    CpFabFit fit = fit_with(&compare, curve || moved_edge ? 2.0 * step : step);
+    /* The lines for a very narrow curve can be farther from it. */
+    if (fit == CP_FAB_FIT_OTHER && curve && fit_with(&compare, 4.0 * step) == CP_FAB_FIT_SAME) {
+        return CP_FAB_FIT_UNKNOWN;
     }
-    if (flash->kind != CP_GERBER_FLASH || !same_box(&pair)) {
-        return false;
-    }
-    if (custom) {
-        return same_custom(&pair);
-    }
-    return same_edge(&pair);
+    return fit;
 }

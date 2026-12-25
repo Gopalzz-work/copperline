@@ -3,18 +3,9 @@
 
 /* The mask and paste files. KiCad flashes the opening of a pad at the middle of
  * its copper, so an opening of another board or with another origin is at
- * another place. The box of the opening is the box of the pad with its margin. */
+ * another place. The opening has the shape of the pad with its margin. */
 
-enum {
-    OPENING_STEP_NM = 1000,
-    /* KiCad draws the round parts of a free shape as straight lines. */
-    FREE_STEP_NM = 6000
-};
-
-/* The corner of a free shape has any angle. The other corners have a known one. */
-#define CUSTOM_PART 3.0
-/* The sine of an angle that turns a pad. */
-#define TURNED 1.0e-6
+enum { OPENING_STEP_NM = 1000, MAX_PIECES = 64 };
 
 typedef struct {
     CpFabWork *work;
@@ -24,16 +15,6 @@ typedef struct {
     bool paste;
     bool bottom;
 } Side;
-
-enum { LEFT = 0, RIGHT, UP, DOWN, SIDES };
-
-/* The place of an opening, and the smallest and the largest distance from it to
- * each side of its box. */
-typedef struct {
-    CpBoardPoint at;
-    double least[SIDES];
-    double most[SIDES];
-} Opening;
 
 typedef enum {
     OPENING_NONE = 0,
@@ -64,50 +45,41 @@ static bool same_place(CpGerberPoint left, CpGerberPoint right)
                   && y >= -OPENING_STEP_NM);
 }
 
-static bool same_size(const Side *side, const CpGerberObject *flash, const Opening *opening)
-{
-    const CpGerberStore *store = &side->work->store;
-    double far[SIDES] = {0.0, 0.0, 0.0, 0.0};
-    CpGerberPoint at = cp_fab_to_gerber(side->work->origin, opening->at);
-    bool same = true;
-    for (uint32_t s = 0U; s < flash->shapes; ++s) {
-        const CpGerberShape *shape = &store->shapes[flash->shape + s];
-        double radius = (double)shape->radius;
-        far[LEFT] = fmax(far[LEFT], (double)at.x - (double)shape->box.left + radius);
-        far[RIGHT] = fmax(far[RIGHT], (double)shape->box.right - (double)at.x + radius);
-        far[UP] = fmax(far[UP], (double)shape->box.top - (double)at.y + radius);
-        far[DOWN] = fmax(far[DOWN], (double)at.y - (double)shape->box.bottom + radius);
-    }
-    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
-        same = (bool)(same && far[i] >= opening->least[i] && far[i] <= opening->most[i]);
-    }
-    return same;
-}
-
-/* Mark the flashes at this place with this size. If there is none, mark those of
- * another size: they are one finding. When KiCad joined the openings of the
- * mask, an area around the place is also an opening. */
-static Found find_opening(const Side *side, const Opening *opening)
+/* An object at the place of an opening. An area counts only when it has the shape, or
+ * when KiCad joined the openings of the mask. */
+static Found look_at(const Side *side, const CpFabExpected *expected, uint32_t hit)
 {
     CpFabWork *work = side->work;
-    CpGerberPoint point = cp_fab_to_gerber(work->origin, opening->at);
+    const CpGerberObject *object = &work->store.objects[hit];
+    CpGerberPoint point = cp_fab_to_gerber(work->origin, expected->copper->center);
+    bool area = (bool)(object->kind == CP_GERBER_REGION);
+    if (!area && (object->kind != CP_GERBER_FLASH || !same_place(object->a, point))) {
+        return OPENING_NONE;
+    }
+    const CpFabImage image = {&hit, 1U};
+    CpFabFit fit = cp_fab_fit(work, expected, &image);
+    if (fit == CP_FAB_FIT_SAME || (area && fit == CP_FAB_FIT_UNKNOWN)) {
+        work->matched[hit] = true;
+        return fit == CP_FAB_FIT_SAME ? OPENING_FOUND : OPENING_OTHER_SIZE;
+    }
+    if (area) {
+        return !side->paste && work->margins.joined ? OPENING_FOUND : OPENING_NONE;
+    }
+    return OPENING_OTHER_SIZE;
+}
+
+/* Mark the objects at this place with this shape. If there is none, mark the flashes
+ * with another shape: they are one finding. */
+static Found find_opening(const Side *side, const CpFabExpected *expected)
+{
+    CpFabWork *work = side->work;
+    CpGerberPoint point = cp_fab_to_gerber(work->origin, expected->copper->center);
     CpGerberProbe probe = {point, point, 0};
     Found found = OPENING_NONE;
-    bool joined = (bool)(!side->paste && work->margins.joined);
     cp_gerber_find(&work->grid, &probe, (int32_t)CP_GERBER_TOUCH_NM, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
-        uint32_t hit = work->hits.objects[i];
-        const CpGerberObject *object = &work->store.objects[hit];
-        if (!cp_gerber_step(&work->grid, object->shapes)) {
-            break;
-        }
-        if (object->kind == CP_GERBER_REGION && joined) {
-            found = OPENING_FOUND;
-        } else if (object->kind == CP_GERBER_FLASH && same_place(object->a, point)) {
-            bool same = same_size(side, object, opening);
-            work->matched[hit] = (bool)(work->matched[hit] || same);
-            found = same ? OPENING_FOUND : (found == OPENING_NONE ? OPENING_OTHER_SIZE : found);
-        }
+        Found next = look_at(side, expected, work->hits.objects[i]);
+        found = next > found ? next : found;
     }
     for (size_t i = 0U; i < work->hits.count && found == OPENING_OTHER_SIZE; ++i) {
         uint32_t hit = work->hits.objects[i];
@@ -117,124 +89,68 @@ static Found find_opening(const Side *side, const Opening *opening)
     return found;
 }
 
-/* How much the radius of the corners of a pad can change with its margin. KiCad
- * adds the margin to the radius, or it keeps the ratio of the radius. */
-typedef struct {
-    double least;
-    double most;
-} Change;
-
-static Change radius_change(const CpBoardCopper *copper, CpFabMargin margin)
+/* An area is completely in the box of a pad. */
+static bool in_box(const CpFabWork *work, const CpGerberObject *object, const CpBoardCopper *copper)
 {
-    double before = fmin((double)copper->size.x, (double)copper->size.y);
-    double after = fmin((double)copper->size.x + 2.0 * (double)margin.x,
-                        (double)copper->size.y + 2.0 * (double)margin.y);
-    double ratio = copper->outline == CP_BOARD_OUTLINE_ROUNDRECT ? copper->round_ratio : 0.0;
-    bool round = (bool)(copper->outline == CP_BOARD_OUTLINE_CIRCLE
-                        || copper->outline == CP_BOARD_OUTLINE_OVAL);
-    double scaled = (round ? 0.5 : ratio) * (after - before);
-    double added = fmax((double)margin.x, -ratio * before);
-    Change change = {fmin(fmin(scaled, added), 0.0), fmax(fmax(scaled, added), 0.0)};
-    if (round) {
-        change.least = scaled;
-        change.most = scaled;
+    CpGerberPoint low = cp_fab_to_gerber(work->origin, copper->box.min);
+    CpGerberPoint high = cp_fab_to_gerber(work->origin, copper->box.max);
+    bool inside = (bool)(object->kind == CP_GERBER_REGION && object->shapes > 0U);
+    for (uint32_t i = 0U; i < object->shapes && inside; ++i) {
+        const CpGerberBox *box = &work->store.shapes[object->shape + i].box;
+        inside = (bool)(box->left >= low.x && box->right <= high.x && box->bottom >= high.y
+                        && box->top <= low.y);
     }
-    return change;
+    return inside;
 }
 
-/* A corner goes back more than the margin when the opening is smaller than the
- * pad. This is the most of it as a part of the margin. The corner of a trapezoid
- * goes back by the cotangent of half its angle. */
-static double acute_part(const CpBoardCopper *copper, bool turned)
+/* The pieces of an opening: KiCad flashes each of them at the middle of the pad, or it
+ * draws areas. */
+static void find_pieces(const Side *side, const CpBoardCopper *copper, uint32_t pieces[MAX_PIECES],
+                        CpFabImage *image)
 {
-    double width = (double)copper->size.x;
-    double height = (double)copper->size.y;
-    double x = fabs((double)copper->delta.x);
-    double y = fabs((double)copper->delta.y);
-    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
-        return CUSTOM_PART;
-    }
-    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID && width > 0.0 && height > 0.0) {
-        double part = fmax((hypot(width, x) + x) / width, (hypot(height, y) + y) / height);
-        return turned ? part : part - 1.0;
-    }
-    return 0.0;
-}
-
-/* The opening of a pad with cut corners. KiCad moves each side by the margin, or
- * it makes the pad larger and keeps the parts of the corners. */
-static void cut_opening(Opening *opening, const CpBoardCopper *copper, double angle,
-                        CpFabMargin margin)
-{
-    CpBoardCopper scaled = *copper;
-    double turn = angle * 3.14159265358979323846 / 180.0;
-    double corner = fabs(cos(turn)) + fabs(sin(turn));
-    double value = (double)margin.x;
-    bool moved = (bool)(margin.x == margin.y);
-    /* A corner of 90 degrees goes back by the diagonal of the margin. */
-    double least = value < 0.0 ? value * sqrt(2.0) : value;
-    double most = value < 0.0 ? value : value * corner;
-    scaled.size.x = cp_fab_nm(fmax((double)copper->size.x + 2.0 * value, 0.0));
-    scaled.size.y = cp_fab_nm(fmax((double)copper->size.y + 2.0 * (double)margin.y, 0.0));
-    const CpBoardBox boxes[2] = {cp_fab_pad_box(copper, angle), cp_fab_pad_box(&scaled, angle)};
-    CpBoardPoint at = copper->center;
-    double far[2][SIDES];
-    for (size_t i = 0U; i < 2U; ++i) {
-        far[i][LEFT] = (double)at.x - (double)boxes[i].min.x;
-        far[i][RIGHT] = (double)boxes[i].max.x - (double)at.x;
-        far[i][UP] = (double)at.y - (double)boxes[i].min.y;
-        far[i][DOWN] = (double)boxes[i].max.y - (double)at.y;
-    }
-    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
-        double small = moved ? fmin(far[0][i] + least, far[1][i]) : far[1][i];
-        double large = moved ? fmax(far[0][i] + most, far[1][i]) : far[1][i];
-        opening->least[i] = small - (double)FREE_STEP_NM;
-        opening->most[i] = large + (double)FREE_STEP_NM;
-    }
-    opening->at = at;
-}
-
-/* The box of the opening of a pad: the box of the pad with its margin. A round
- * corner makes the box of a turned pad smaller. */
-static void set_box(const CpFabWork *work, Opening *opening, const CpBoardCopper *copper,
-                    double angle, CpFabMargin margin)
-{
-    double turn = angle * 3.14159265358979323846 / 180.0;
-    double across = fabs(cos(turn));
-    double along = fabs(sin(turn));
-    double x = (double)margin.x * across + (double)margin.y * along;
-    double y = (double)margin.x * along + (double)margin.y * across;
-    if (copper->chamfer != 0U) {
-        cut_opening(opening, copper, angle, margin);
+    CpFabWork *work = side->work;
+    CpGerberPoint point = cp_fab_to_gerber(work->origin, copper->center);
+    image->objects = pieces;
+    image->count = 0U;
+    if (!cp_gerber_step(&work->grid, side->layer->end - side->layer->first)) {
         return;
     }
-    CpBoardBox box = cp_fab_pad_box(copper, angle);
-    CpBoardBox least = copper->outline == CP_BOARD_OUTLINE_CUSTOM
-        ? cp_fab_custom_box(&work->board, copper, angle) : box;
-    CpBoardPoint at = copper->center;
-    const double sides[SIDES] = {
-        (double)at.x - (double)box.min.x + x, (double)box.max.x - (double)at.x + x,
-        (double)at.y - (double)box.min.y + y, (double)box.max.y - (double)at.y + y};
-    const double inner[SIDES] = {
-        (double)at.x - (double)least.min.x + x, (double)least.max.x - (double)at.x + x,
-        (double)at.y - (double)least.min.y + y, (double)least.max.y - (double)at.y + y};
-    Change change = radius_change(copper, margin);
-    bool free = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->chamfer_ratio > 0.0
-                       || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
-    double step = free ? (double)FREE_STEP_NM : 2.0 * (double)OPENING_STEP_NM;
-    /* A free shape can also have round parts. Their radius changes by the margin. */
-    change.least = free ? fmin(change.least, (double)margin.x) : change.least;
-    double less = change.most * (across + along - 1.0);
-    if (free) {
-        /* An acute corner goes back more than the margin. */
-        less += acute_part(copper, fmin(across, along) > TURNED)
-            * fmax(-fmin((double)margin.x, (double)margin.y), 0.0);
+    for (size_t i = side->layer->first; i < side->layer->end; ++i) {
+        const CpGerberObject *object = &work->store.objects[i];
+        bool flash = (bool)(object->kind == CP_GERBER_FLASH && same_place(object->a, point));
+        if ((flash || in_box(work, object, copper)) && image->count < (size_t)MAX_PIECES) {
+            pieces[image->count] = (uint32_t)i;
+            image->count++;
+        }
     }
-    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
-        opening->least[i] = inner[i] - less - step;
-        opening->most[i] = sides[i] - change.least * (across + along - 1.0) + step;
+}
+
+/* Return true when all of them had a match before. */
+static bool match_image(CpFabWork *work, const CpFabImage *image)
+{
+    bool all = true;
+    for (size_t i = 0U; i < image->count; ++i) {
+        all = (bool)(all && work->matched[image->objects[i]]);
+        work->matched[image->objects[i]] = true;
     }
-    opening->at = at;
+    return all;
+}
+
+/* A smaller opening can be more than one piece, or nothing, and it can be beside the
+ * middle of the pad. So first compare all pieces as one image. */
+static Found find_smaller(const Side *side, const CpFabExpected *expected)
+{
+    CpFabWork *work = side->work;
+    uint32_t pieces[MAX_PIECES];
+    CpFabImage image;
+    find_pieces(side, expected->copper, pieces, &image);
+    if (cp_fab_fit(work, expected, &image) == CP_FAB_FIT_SAME) {
+        (void)match_image(work, &image);
+        return OPENING_FOUND;
+    }
+    /* Very thin pieces can be in the tolerance alone, but not as one image. */
+    Found found = find_opening(side, expected);
+    return match_image(work, &image) ? found : OPENING_OTHER_SIZE;
 }
 
 static void compare_pad(const Side *side, uint32_t pad)
@@ -245,18 +161,19 @@ static void compare_pad(const Side *side, uint32_t pad)
     const CpBoardCopper *copper = cp_board_copper_at(&work->board, ref, side->row);
     CpFabMargin margin = cp_fab_opening_margin(work, pad, side->paste);
     char name[CP_FAB_OBJECT_CAP];
-    Opening opening;
+    const CpFabExpected expected = {copper, record->angle, margin};
     if (copper == NULL) {
         return;
     }
-    set_box(work, &opening, copper, record->angle, margin);
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
-    Found found = find_opening(side, &opening);
+    bool free = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM
+                       || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
+    Found found = free && margin.x < 0 ? find_smaller(side, &expected) : find_opening(side, &expected);
     bool open = (bool)((int64_t)copper->size.x + 2 * (int64_t)margin.x > 0
                        && (int64_t)copper->size.y + 2 * (int64_t)margin.y > 0);
     cp_fab_pad_name(work, pad, name);
     if (open && found == OPENING_NONE) {
-        opening_finding(side, CP_FAB_OPENING_MISSING, opening.at, name);
+        opening_finding(side, CP_FAB_OPENING_MISSING, copper->center, name);
     }
     if (found == OPENING_OTHER_SIZE) {
         cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_OPENING_SIZE, name);
@@ -275,13 +192,12 @@ static void compare_via(const Side *side, uint32_t index)
     int32_t value = (int32_t)work->margins.board[0];
     CpFabMargin margin = {value, value};
     char net[CP_FAB_OBJECT_CAP];
-    Opening opening;
+    const CpFabExpected expected = {copper, 0.0, margin};
     if (copper == NULL || mask == CP_FAB_VIA_COVERED) {
         return;
     }
-    set_box(work, &opening, copper, 0.0, margin);
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
-    Found found = find_opening(side, &opening);
+    Found found = find_opening(side, &expected);
     cp_fab_board_name(work, via->net_name, net);
     const char *name = net[0] == '\0' ? "via" : net;
     if (found == OPENING_NONE && mask == CP_FAB_VIA_OPEN

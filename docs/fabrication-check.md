@@ -13,7 +13,7 @@ Copperline checks the files that go to a board fabricator before you order the b
 | What does a code mean, and what is the next step? | [Codes](#codes) |
 | What does the check not find? | [Limits of the check](#limits-of-the-check) |
 
-Copperline does not make the package yet. [Export the files with KiCad](#export-the-files). The command that exports a package and proves the board with KiCad is a later part of [issue #71](https://github.com/Gopalzz-work/copperline/issues/71). Until then, the check `kicad_proof` is always NOT CHECKED.
+Copperline does not make the package yet. [Export the files with KiCad](#export-the-files). The command that exports a package is a later part of [issue #71](https://github.com/Gopalzz-work/copperline/issues/71). Until then, the check `kicad_proof` is always NOT CHECKED. Use `check board` to prove the board with KiCad: see [Board proof](board-proof.md).
 
 ## Commands
 
@@ -56,7 +56,7 @@ kicad-cli pcb render --side top -o out/board-top.png board.kicad_pcb
 kicad-cli sch export bom --exclude-dnp --fields "Reference,Value,Footprint,QUANTITY,DNP,LCSC" --labels "Refs,Value,Footprint,Qty,DNP,LCSC" -o out/board-bom.csv board.kicad_sch
 ```
 
-To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`. When the board has a drill origin but no copper, nothing shows which origin the files have, and `outline`, `drill` and `placement` are NOT CHECKED.
+To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. Do not use the option `--no-netlist`: without the names of the nets, `copper` is NOT CHECKED. With `--disable-aperture-macros`, KiCad draws some pads as areas. The check compares them too, but `connections` can be NOT CHECKED when a pad has an offset. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`. When the board has a drill origin but no copper, nothing shows which origin the files have, and `outline`, `drill` and `placement` are NOT CHECKED.
 
 ## Files of a package
 
@@ -85,9 +85,9 @@ A missing file, a second file with the same function and an unknown file are fai
 | `export` | The attributes of all files name one project, revision and origin. A line of the legend is at its place. |
 | `drill` | The holes of the drill files, the netlist and the board are equal in both directions, also in their layers. When the drill files have no plated hole but the netlist has some, `connections` is NOT CHECKED. |
 | `connections` | The copper of the Gerber files and the holes connect the pads of each net, and no two nets. |
-| `copper` | Each track, via, pad and filled zone of the board is in the Gerber files, with the same net, and the files have no other copper. This finds a changed fill or teardrop. |
+| `copper` | Each track, via, pad and filled zone of the board is in the Gerber files, with the same shape and net, and the files have no other copper. This finds a changed fill or teardrop. See [Shapes](#shapes). |
 | `outline` | The board and the outline file have the same lines. |
-| `openings` | Each pad with mask or paste, and each via that the mask does not cover, has its opening in the mask and paste files. The box of the opening is the box of the pad with the margins of the pad, the footprint or the board. The files have no other opening. |
+| `openings` | Each pad with mask or paste, and each via that the mask does not cover, has its opening in the mask and paste files, with the shape of the pad and the margins of the pad, the footprint or the board. The files have no other opening. See [Shapes](#shapes). |
 | `placement` | Each part has the position, side, rotation, value and footprint of the board. A part that is not fitted is not in the file. |
 | `rotation` | Pin 1 of the part and of the model of the assembler are at the same place. |
 | `bom` | The BOM, the placement and the board have the same parts, values and footprints, and the necessary fields have a value. The quantity of a row is the number of its references. A part that is not fitted is not in the BOM. |
@@ -95,6 +95,19 @@ A missing file, a second file with the same function and an unknown file are fai
 | `kicad_proof` | Always NOT CHECKED until Copperline can export the package. |
 
 The other checks have the name of a [limit](#limits). A measured distance can be 0.001 mm too small, because a drill file has steps of 0.001 mm. So a value fails only when it is more than 0.001 mm out of the limit.
+
+### Shapes
+
+There is one rule for each pad, via and opening, also when it is turned or has an offset: **the image in the file must contain the shape of the board made smaller by the tolerance, and it must be inside the shape made larger by it.** The tolerance is 0.006 mm, because KiCad draws the round parts of a free shape as straight lines that are up to 0.005 mm away. A smaller difference is not found. The image can be a flash, an area, or more than one of them.
+
+| Shape | Tolerance |
+| --- | --- |
+| Circle, oval, rectangle, round or cut corners, trapezoid, and a custom pad without a curve | 0.006 mm |
+| Custom pad with a Bézier curve, and the opening of a custom pad with a margin | 0.012 mm, because KiCad makes straight lines two times |
+
+When a custom pad with a curve has an image that is between 0.012 mm and 0.024 mm away, the check cannot decide it. It gives NOT CHECKED with `copper_shape` or `opening_size` and the name of the pad.
+
+The position of a pad in the netlist can be outside of its copper. So a row of the netlist belongs to the copper with the same part and pin. The board gives the correct offset. Without `--board`, a position outside of the copper gives NOT CHECKED.
 
 ## Fabrication profiles
 
@@ -263,6 +276,7 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `clear_image` | A Gerber file removes material from its image. Copperline does not calculate such an image. | Examine the named file in a Gerber viewer. |
 | `rounded_coordinates` | The Gerber file has fewer than 6 decimals, so it cannot be equal to the board. | Export the Gerber files with a precision of 6. |
 | `copper_graphics` | The board has drawings on a copper layer. Copperline does not compare them. | Examine the drawings in a Gerber viewer. |
+| `copper_shape` | The pad has a curve, and its image is near this curve but not in the tolerance. | Compare the pad with its image in a Gerber viewer. |
 | `opening_graphics` | The board has drawings on a mask or paste layer, or a least width of the mask. Copperline does not compare them. | Examine the openings in a Gerber viewer. |
 | `opening_size` | The opening does not have the size that the margins of the board give. | Look for a design rule with another margin, and examine the opening in a Gerber viewer. |
 | `legend_position` | No line of the legend on the board is at its place in the file. | Compare the legend with the copper in a Gerber viewer. |
@@ -298,16 +312,15 @@ Many objects at one place need very many steps. The limit of the steps ends such
 
 The check does not find these faults:
 
-- **Shape of openings:** the check compares the place and the box of each mask and paste opening, not its complete shape. An opening of another size gives `opening_size`, because a design rule of KiCad can also change it, and Copperline does not read these rules.
+- **Size of openings:** an opening of another shape or size gives NOT CHECKED with `opening_size` and the name of the pad, and not a failure, because a design rule of KiCad can also change it. Copperline does not read these rules.
 - **Joined openings:** with a least width of the mask on the board, or with drawings on a mask or paste layer, KiCad writes areas that Copperline does not compare. The check gives `opening_graphics`.
 - **Contents of the 3D model, the assembly drawing and the picture:** the check looks only at the first bytes of the format.
 - **Contents of the legend:** only the place of the legend is compared. A wrong text is not found.
 - **Order numbers:** the number of the part at the supplier is only checked for an empty field.
-- **Custom pads with separate parts:** KiCad writes a pad whose shapes do not touch as two pads, and its DRC refuses such a pad. The check gives `pad_differs`.
 - **Unused layers:** when the board removes the copper of a via or pad from layers without a connection, the check does not know which layers have one. Missing copper on such a layer is found only when the connection is open.
 - **Without the board:** a wrong slot length, a missing hole that has only an opening of the mask, and a pad that is missing on only one layer, are found only with `--board`. When the files of two inner layers have exchanged content, only the check `copper` can find it, so the result has `ok` with the value `true` and `copper` is NOT CHECKED. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`. When a complete outer row of a regular grid of holes is missing in the drill files, the check finds this, but the report can name the row on the other side.
 - **Small turns:** a record and pin 1 agree when the directions differ by less than 20 degrees.
-- **Origin of the netlist:** KiCad writes the netlist relative to the drill origin of the board, also when the other files are absolute. Copperline finds this origin with the holes, with the pads, and with `--board`. The copper of a pad can have an offset from the position of the pad. When most pads have such an offset and no hole shows the origin, `drill` and `connections` are NOT CHECKED without `--board`, and also when the board has another drill origin now. Then `drill` compares only the number of the holes. This needs the names of the parts in the Gerber files. KiCad writes them, but not with the option `--no-netlist`. The netlist has only the first 6 characters of a reference. When such pads of parts with one short name are less than 2 mm from each other, the check can give false failures. Then use `--board` with the drill origin of the export. When the position of a pad is completely outside of its copper, the check can give `point_without_copper`.
+- **Origin of the netlist:** KiCad writes the netlist relative to the drill origin of the board, also when the other files are absolute. Copperline finds this origin with the holes, with the pads, and with `--board`. All pads can have one common offset, so without a hole and without `--board` the pads can support a pass, but never a failure. Then `drill` and `connections` are NOT CHECKED in these cases: a point is not in the copper with its name, for example after a pad moved, or two pads have the same first 6 characters of the reference and 4 of the pin. `drill` then compares only the number of the holes. The result is the same when the board has another drill origin now and does not have the pads of the package. Use `--board` with the drill origin of the export.
 - **Holes of 25.4 mm or more:** the netlist has one number for all of them, so only `--board` shows a wrong diameter.
 - **Long net names:** KiCad 10.0.9 writes only the last 58 characters of a net name to the netlist. For a longer name, the check compares only these characters of the netlist. The Gerber files have the complete name.
 - **Unusual references:** a reference with a space or a comma, or one like `A1-A4`, reads as another reference or as a group in the BOM. Such a part gives a failure.
@@ -327,7 +340,6 @@ The check does not find these faults:
 - **Arcs of tracks that are almost straight:** KiCad writes an arc with a radius of more than 1.07 m, or an angle of less than 0.1 degrees, as a straight line. The check accepts the line when it is at most 0.05 mm away from the arc of the board. A line that is farther away gives `track_missing`.
 - **Vias without a setting:** when the board does not say if the mask covers its vias, a via with an opening and a via without one are both correct.
 - **Other fields of the netlist and the job file:** the check does not compare the size, the rotation, the mask code and the name of a pad in the netlist. In the job file, it does not compare the board size, the design rules and the materials.
-- **Free pad shapes with a negative margin:** the opening can be smaller by up to three times the margin, because a corner with a small angle goes back more than the margin.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.
 
 Copperline refuses these Gerber files, because KiCad does not write them: polygon apertures (`P`), step and repeat, aperture blocks, image rotation and mirroring. A copper, mask, paste, legend or outline file with a clear image (`%LPC*%`), or with the wrong polarity in its attributes, is read, but its image stays NOT CHECKED with the code `clear_image`.

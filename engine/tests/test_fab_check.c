@@ -1,6 +1,7 @@
 /* Tests of the complete fabrication check that need its work data: the origin of
  * the netlist, and results after the last step of the searches.
  * Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory> */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,8 @@ static CpFabResults full;
 static uint32_t random_state = 71U;
 /* The pads of the next copper are round: one point with a radius. */
 static bool round_pads = false;
+/* The angle of the other pads in degrees. */
+static int pad_turn = 0;
 
 static void check(bool ok, const char *label, const char *detail)
 {
@@ -53,23 +56,25 @@ static int by_x(const void *left, const void *right)
 /* Add the flash of a pad to the copper layer 1 or 2. */
 static void add_flash(size_t layer, CpGerberPoint at)
 {
-    CpGerberObject *object = &work.store.objects[work.store.object_count];
-    *object = (CpGerberObject){0};
-    object->kind = CP_GERBER_FLASH;
-    object->function = CP_GERBER_FUNCTION_SMD_PAD;
-    object->a = at;
-    object->b = at;
-    CpGerberShape *shape = &work.store.shapes[work.store.shape_count];
-    *shape = (CpGerberShape){0};
-    shape->box = (CpGerberBox){at.x - 500000, at.y - 400000, at.x + 500000, at.y + 400000};
-    if (round_pads) {
-        shape->box = (CpGerberBox){at.x, at.y, at.x, at.y};
-        shape->radius = 500000;
+    static const int32_t corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    CpGerberObject object = {0};
+    object.kind = CP_GERBER_FLASH;
+    object.function = CP_GERBER_FUNCTION_SMD_PAD;
+    object.a = at;
+    object.b = at;
+    bool added = (bool)(cp_gerber_add_object(&work.store, &object)
+                        && cp_gerber_add_shape(&work.store, !round_pads, round_pads ? 500000 : 0));
+    double cosine = cos((double)pad_turn * 3.14159265358979323846 / 180.0);
+    double sine = sin((double)pad_turn * 3.14159265358979323846 / 180.0);
+    for (size_t i = 0U; i < (round_pads ? 1U : 4U); ++i) {
+        double x = round_pads ? 0.0 : 500000.0 * (double)corners[i][0];
+        double y = round_pads ? 0.0 : 400000.0 * (double)corners[i][1];
+        CpGerberPoint corner = {at.x + (int32_t)lround(x * cosine - y * sine),
+                                at.y + (int32_t)lround(x * sine + y * cosine)};
+        added = (bool)(added && cp_gerber_add_point(&work.store, corner));
     }
-    object->shape = (uint32_t)work.store.shape_count;
-    object->shapes = 1U;
-    work.store.shape_count++;
-    work.store.object_count++;
+    cp_gerber_end_object(&work.store);
+    check(added, "copper of the test", "too many pads");
     work.layers[0].end = layer == 1U ? work.store.object_count : work.layers[0].end;
     work.layers[1].first = work.layers[0].end;
     work.layers[1].end = work.store.object_count;
@@ -159,7 +164,10 @@ static void check_grid(const Grid *grid, const char *label)
 {
     char detail[160];
     make_grid(grid);
-    bool right = finds_origin(grid->origin);
+    cp_fab_results_init(&work.results);
+    /* Pads without a hole and without a name show the origin only if none is missing. */
+    bool unknown = (bool)(grid->surface > 0U && grid->skip > 0U);
+    bool right = (bool)(finds_origin(grid->origin) || (unknown && !work.netlist_ready));
     (void)snprintf(detail, sizeof detail, "%zu x %zu skip %zu phase %zu: %ld %ld, %llu steps",
         grid->columns, grid->rows, grid->skip, grid->phase, (long)work.netlist_origin.x,
         (long)work.netlist_origin.y, (unsigned long long)work.grid.steps);
@@ -492,16 +500,21 @@ static void move_pad(size_t index, CpGerberPoint by)
     shape->box.right += by.x;
     shape->box.bottom += by.y;
     shape->box.top += by.y;
+    for (uint32_t i = 0U; i < shape->count; ++i) {
+        work.store.points[shape->first + i].x += by.x;
+        work.store.points[shape->first + i].y += by.y;
+    }
 }
 
 /* The plated holes are missing, and the pads have an offset. A hole without plating
- * or the board shows the origin. Without both, the number of the holes is wrong. */
+ * shows the origin. The drill origin of the board does it only when each point is in
+ * its pad. Without an origin, the number of the holes is wrong. */
 static void test_removed_holes_offset(void)
 {
     static CpBoardOther other;
     for (size_t round = 0U; round < 24U; ++round) {
         size_t kind = round % 3U;
-        Parts parts = {.pads = 20U, .origin = far_origin, .offset = 450000, .drilled = true,
+        Parts parts = {.pads = 20U, .origin = far_origin, .offset = 350000, .drilled = true,
                        .direction = round % 4U, .turned = (bool)(kind == 2U)};
         round_pads = (bool)(round / 3U % 2U == 1U);
         make_parts(&parts);
@@ -512,12 +525,13 @@ static void test_removed_holes_offset(void)
         }
         give_board(&other, "(setup (aux_axis_origin 100 140))");
         work.has_board = (bool)(kind == 1U);
-        /* One pad is at another place, so no origin agrees with all points. */
+        /* When one pad is at another place, no origin agrees with all points. */
         const CpGerberPoint by = {kind == 1U && round >= 12U ? 20000000 : 0, 0};
         move_pad(0U, by);
-        check(finds_origin(parts.origin) == (kind != 2U), "origin", "pads with an offset, no holes");
-        check(work.netlist_ready == (kind != 2U), "netlist", "pads with an offset, no holes");
-        check((bool)(work.results.checks[CP_FAB_DRILL].failed == (kind == 2U ? 1U : 0U)),
+        bool known = (bool)(kind != 2U && by.x == 0);
+        check(finds_origin(parts.origin) == known, "origin", "pads with an offset, no holes");
+        check(work.netlist_ready == known, "netlist", "pads with an offset, no holes");
+        check((bool)(work.results.checks[CP_FAB_DRILL].failed == (known ? 0U : 1U)),
               "number of the holes", "pads with an offset, no holes");
         work.has_board = false;
         round_pads = false;
@@ -556,11 +570,8 @@ static size_t points_outside(const Parts *parts)
     size_t count = 0U;
     for (size_t i = 0U; i < parts->pads; ++i) {
         CpGerberPoint at = work.netlist.points[i].at;
-        const CpGerberShape *shape = &work.store.shapes[work.store.objects[i].shape];
-        int64_t reach = (int64_t)shape->radius + CP_FAB_POSITION_NM;
-        bool inside = (bool)(at.x >= shape->box.left - reach && at.x <= shape->box.right + reach
-                             && at.y >= shape->box.bottom - reach && at.y <= shape->box.top + reach);
-        count += inside ? 0U : 1U;
+        const CpGerberProbe probe = {at, at, (int32_t)CP_FAB_POSITION_NM};
+        count += cp_gerber_probe_gap(&work.grid, &probe, (uint32_t)i) > 0.0 ? 1U : 0U;
     }
     return count;
 }
@@ -569,7 +580,7 @@ static size_t points_outside(const Parts *parts)
 static void move_most(size_t pads, size_t round)
 {
     CpGerberPoint common = {(int32_t)random_to(900U) * 1000 - 450000,
-                            round_pads ? 0 : (int32_t)random_to(700U) * 1000 - 350000};
+                            (int32_t)random_to(700U) * 1000 - 350000};
     /* The other pads can be on the edge of their copper for a wrong origin. */
     common.x = round % 7U == 0U ? 250000 + (int32_t)random_to(30U) * 100 : common.x;
     size_t part = 1U + random_to(10U);
@@ -584,8 +595,9 @@ static void move_most(size_t pads, size_t round)
 }
 
 /* All files are correct, but most pads have one common offset, and the others have
- * none or another one. The netlist gets its origin or is not used, and it never has
- * a point outside of its pad. */
+ * none or another one. The pads can be round or turned. The netlist gets its origin or
+ * is not used. Without a hole, it never has a point outside of the true shape of its
+ * pad, and with a hole it always has the correct origin. */
 static void test_common_offset(void)
 {
     static CpBoardOther other;
@@ -594,6 +606,7 @@ static void test_common_offset(void)
         const Parts parts = {.pads = 3U + random_to(30U), .origin = far_origin,
                              .equal = (bool)(round % 5U == 0U)};
         round_pads = (bool)(round % 2U == 1U);
+        pad_turn = round % 4U == 2U ? (int)random_to(180U) : 0;
         make_parts(&parts);
         move_most(parts.pads, round);
         size_t vias = round % 6U == 0U ? 1U + random_to(5U) : 0U;
@@ -603,14 +616,16 @@ static void test_common_offset(void)
                                  : "(setup (aux_axis_origin 97 141))");
         work.has_board = (bool)(round % 3U < 2U);
         bool found = finds_origin(parts.origin);
-        check((bool)(!work.netlist_ready || points_outside(&parts) == 0U), "point outside of its pad",
-              "pads with a common offset");
-        check((bool)(found || (!saved && vias == 0U)), "origin", "pads with a common offset");
+        /* Only a hole can show that a point is outside of its pad. */
+        check((bool)(!work.netlist_ready || vias > 0U || points_outside(&parts) == 0U),
+              "point outside of its pad", "pads with a common offset");
+        check((bool)(found || vias == 0U), "origin", "pads with a common offset");
         known += work.netlist_ready ? 1U : 0U;
         work.has_board = false;
     }
     check((bool)(known > 250U && known < 590U), "number of known origins", "pads with a common offset");
     round_pads = false;
+    pad_turn = 0;
 }
 
 /* The number of the holes needs no origin. The netlist does not have each hole
@@ -647,19 +662,23 @@ static void test_changed_origin(void)
         make_parts(&parts);
         give_board(&other, "(setup (aux_axis_origin 102.54 140))");
         work.has_board = (bool)(round < 8U);
-        check((bool)(finds_origin(parts.origin) && work.netlist_ready), "origin",
+        /* Only holes say which of the pads with an equal name is the correct one. */
+        bool known = (bool)(!parts.equal || (parts.drilled && parts.kept));
+        bool found = finds_origin(parts.origin);
+        check((bool)(work.netlist_ready == known && found == known), "origin",
               "drill origin that changed by one pitch");
         work.has_board = false;
     }
 }
 
-/* Gerber files without names, and the outer pads are missing. */
+/* Gerber files without names, and the outer pads are missing. The other pads can have a
+ * common offset, so they do not show the origin. */
 static void test_nameless(void)
 {
     for (size_t round = 0U; round < 6U; ++round) {
         const Parts parts = {.pads = 60U + round, .origin = far_origin, .nameless = true};
         make_parts(&parts);
-        check((bool)(finds_origin(parts.origin) && work.netlist_ready), "origin", "pads without names");
+        check((bool)(!finds_origin(parts.origin) && !work.netlist_ready), "origin", "pads without names");
     }
 }
 

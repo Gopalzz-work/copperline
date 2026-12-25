@@ -4,7 +4,9 @@
 
 enum {
     ARC_STEP_NM = 1000,
-    STRAIGHT_NM = 50000
+    STRAIGHT_NM = 50000,
+    /* The parts of one pad. */
+    MAX_PARTS = 64
 };
 
 /* Eight times a radius of 1 m. The height of an arc is about its chord times its
@@ -154,6 +156,11 @@ static void check_net(const Compare *c, uint32_t object, CpBoardText net, CpBoar
 {
     uint64_t letters = net.len < (uint32_t)CP_GERBER_NAME_CAP ? net.len : (uint32_t)CP_GERBER_NAME_CAP;
     if (!cp_gerber_step(&c->work->grid, letters)) {
+        return;
+    }
+    if (!c->work->has_nets && net.len > 0U) {
+        cp_fab_block(&c->work->results, CP_FAB_COPPER, CP_FAB_MISSING_INPUT,
+                     "names of the nets in the copper files");
         return;
     }
     if (!cp_fab_same_net(c->work, object, net)) {
@@ -326,6 +333,53 @@ static bool drilled_away(const CpFabWork *work, CpBoardRef ref, const CpBoardCop
         && pad->drill.x >= copper->size.x && pad->drill.y >= copper->size.y);
 }
 
+/* KiCad can also draw a pad as an area. Its first point is not the middle of the
+ * pad, so look at all objects there. */
+static CpFabFit find_image(const Compare *c, const Pad *pad, const CpFabExpected *expected)
+{
+    CpFabWork *work = c->work;
+    CpGerberPoint at = to_gerber(c, expected->copper->center);
+    CpGerberProbe probe = {at, at, 0};
+    CpFabFit best = CP_FAB_FIT_OTHER;
+    cp_gerber_find(&work->grid, &probe, 0, &work->hits);
+    for (size_t i = 0U; i < work->hits.count && best == CP_FAB_FIT_OTHER; ++i) {
+        uint32_t object = work->hits.objects[i];
+        const CpFabImage image = {&object, 1U};
+        if (work->store.objects[object].kind != CP_GERBER_REGION || work->matched[object]) {
+            continue;
+        }
+        best = cp_fab_fit(work, expected, &image);
+        if (best != CP_FAB_FIT_OTHER) {
+            work->matched[object] = true;
+            check_net(c, object, pad->net, pad->position);
+        }
+    }
+    return best;
+}
+
+/* Shapes of a pad that do not touch are more than one flash at the same middle. */
+static CpFabFit find_parts(const Compare *c, const Pad *pad, const CpFabExpected *expected)
+{
+    CpFabWork *work = c->work;
+    uint32_t parts[MAX_PARTS];
+    CpFabImage image = {parts, 0U};
+    CpGerberPoint at = to_gerber(c, expected->copper->center);
+    Key key = {{at.x, at.y, 0, 0, -1}};
+    size_t slot = hash_key(&key);
+    uint32_t object = next_object(c, &key, &slot);
+    while (object != CP_GERBER_NO_OBJECT && image.count < (size_t)MAX_PARTS) {
+        parts[image.count] = object;
+        image.count++;
+        object = next_object(c, &key, &slot);
+    }
+    CpFabFit fit = image.count > 1U ? cp_fab_fit(work, expected, &image) : CP_FAB_FIT_OTHER;
+    for (size_t i = 0U; i < image.count && fit != CP_FAB_FIT_OTHER; ++i) {
+        work->matched[parts[i]] = true;
+        check_net(c, parts[i], pad->net, pad->position);
+    }
+    return fit;
+}
+
 static void compare_pad(const Compare *c, const Pad *pad)
 {
     CpFabWork *work = c->work;
@@ -334,21 +388,29 @@ static void compare_pad(const Compare *c, const Pad *pad)
     if (state == CP_BOARD_COPPER_NONE || copper == NULL || drilled_away(work, pad->ref, copper)) {
         return;
     }
+    const CpFabExpected expected = {copper, pad->angle, {0, 0}};
     CpGerberPoint at = to_gerber(c, copper->center);
     Key key = {{at.x, at.y, 0, 0, -1}};
     size_t slot = hash_key(&key);
     uint32_t object = next_object(c, &key, &slot);
-    bool found = false;
+    CpFabFit best = CP_FAB_FIT_OTHER;
     while (object != CP_GERBER_NO_OBJECT) {
-        if (cp_fab_same_pad(work, copper, pad->angle, object)) {
+        const CpFabImage image = {&object, 1U};
+        CpFabFit fit = cp_fab_fit(work, &expected, &image);
+        if (fit != CP_FAB_FIT_OTHER) {
             work->matched[object] = true;
-            found = true;
+            best = best == CP_FAB_FIT_SAME ? best : fit;
             check_net(c, object, pad->net, pad->position);
         }
         object = next_object(c, &key, &slot);
     }
+    best = best == CP_FAB_FIT_OTHER ? find_parts(c, pad, &expected) : best;
+    best = best == CP_FAB_FIT_OTHER ? find_image(c, pad, &expected) : best;
     cp_fab_count(work, CP_FAB_COPPER, 1U);
-    if (!found && state == CP_BOARD_COPPER_PRESENT) {
+    if (best == CP_FAB_FIT_UNKNOWN && !work->grid.incomplete) {
+        cp_fab_block(&work->results, CP_FAB_COPPER, CP_FAB_COPPER_SHAPE, pad->name);
+    }
+    if (best == CP_FAB_FIT_OTHER && state == CP_BOARD_COPPER_PRESENT) {
         differs(c, pad->ref.kind == CP_BOARD_KIND_VIA ? CP_FAB_VIA_DIFFERS : CP_FAB_PAD_DIFFERS,
                 pad->position, pad->name);
     }
@@ -562,7 +624,9 @@ static void compare_layers(CpFabWork *work)
         c.layer = &work->layers[i];
         c.row = (CpBoardLayer)i;
         c.drawings = has_drawings(work, c.row);
-        if (!fill_table(&c)) {
+        if (!cp_gerber_grid_build(&work->grid, &work->store, c.layer->first, c.layer->end,
+                                  (int32_t)CP_GERBER_TOUCH_NM) || !fill_table(&c)) {
+            work->grid.incomplete = true;
             return;
         }
         compare_tracks(&c);
