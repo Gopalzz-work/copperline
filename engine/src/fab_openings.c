@@ -79,7 +79,7 @@ static Found find_opening(const Side *side, const CpFabExpected *expected)
     cp_gerber_find(&work->grid, &probe, (int32_t)CP_GERBER_TOUCH_NM, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
         Found next = look_at(side, expected, work->hits.objects[i]);
-        found = next > found ? next : found;
+        found = found == OPENING_NONE || next == OPENING_FOUND ? next : found;
     }
     for (size_t i = 0U; i < work->hits.count && found == OPENING_OTHER_SIZE; ++i) {
         uint32_t hit = work->hits.objects[i];

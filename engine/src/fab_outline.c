@@ -94,7 +94,7 @@ static void block_outline(CpFabWork *work, CpFabCode reason, const char *object)
 void cp_fab_read_outline(CpFabWork *work)
 {
     CpFabLayer *outline = &work->outline;
-    CpGerberFile facts;
+    CpGerberFile facts = {0};
     outline->file = cp_fab_file_find(&work->files, CP_FAB_ROLE_PROFILE, 0U);
     outline->first = work->store.object_count;
     outline->end = outline->first;
@@ -144,7 +144,7 @@ void cp_fab_read_outline(CpFabWork *work)
  * have both. Only the image of a mask is negative: it has the openings. */
 static void read_side(CpFabWork *work, CpFabRole role, CpFabLayer *layer)
 {
-    CpGerberFile facts;
+    CpGerberFile facts = {0};
     bool mask = (bool)(role == CP_FAB_ROLE_MASK_TOP || role == CP_FAB_ROLE_MASK_BOTTOM);
     layer->file = cp_fab_file_find(&work->files, role, 0U);
     layer->first = work->store.object_count;

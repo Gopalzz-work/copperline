@@ -143,6 +143,20 @@ typedef struct {
     bool joined;
 } CpFabMargins;
 
+/* A position in the coordinates of the board. */
+typedef struct {
+    double x;
+    double y;
+} CpFabLocal;
+/* The lines of the free shapes of one custom pad, so that the comparison does not
+ * calculate them again for each point. */
+enum { CP_FAB_EDGES = 4096 };
+typedef struct {
+    CpFabLocal from[CP_FAB_EDGES];
+    CpFabLocal to[CP_FAB_EDGES];
+    size_t count;
+} CpFabEdges;
+
 typedef struct {
     CpFabFiles files;
     /* The first package of a comparison. */
@@ -206,6 +220,7 @@ typedef struct {
     CpFabLayer silks[2];
     CpFabLayer pastes[2];
     CpFabMargins margins;
+    CpFabEdges edges;
     CpFabTie ties[CP_FAB_MAX_TIES];
     size_t tie_count;
     /* The names of the net ties of the board, and the objects of these parts. */
@@ -336,11 +351,6 @@ bool cp_fab_board_thickness(const CpFabWork *work);
 bool cp_fab_short_net(const char *netlist, const char *board);
 /* The net of an object in a Gerber file is this net of the board. */
 bool cp_fab_same_net(const CpFabWork *work, uint32_t object, CpBoardText net);
-/* A position in the coordinates of the board. */
-typedef struct {
-    double x;
-    double y;
-} CpFabLocal;
 /* The whole number of a length, not outside of the largest coordinate. */
 int32_t cp_fab_nm(double value);
 /* The steps of one look at all shapes of a custom pad. */

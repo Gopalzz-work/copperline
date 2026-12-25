@@ -26,7 +26,9 @@ enum {
     DENSE_PARTS = 2,
     DENSE_LINES = 32,
     /* A shape with more steps for one point has fewer tested points. */
-    FAST_STEPS = 4096
+    FAST_STEPS = 4096,
+    /* The shapes of a custom pad with kept lines. */
+    KEPT_SHAPES = 32
 };
 
 #define PI 3.14159265358979323846
@@ -38,6 +40,15 @@ typedef struct {
     size_t count;
     double radius;
 } Body;
+
+/* The kept lines of one free shape, and the box around them. count is 0 for a circle and
+ * for a shape without a place for its lines. */
+typedef struct {
+    size_t first;
+    size_t count;
+    Point low;
+    Point high;
+} Kept;
 
 /* A shape of the board and its image in a file. */
 typedef struct {
@@ -53,6 +64,7 @@ typedef struct {
     double away;
     uint64_t steps;
     CpFabFit fit;
+    Kept kept[KEPT_SHAPES];
 } Compare;
 
 int32_t cp_fab_nm(double value)
@@ -228,6 +240,81 @@ static double body_gap(const Body *body, Point at)
     return (inside ? -gap : gap) - body->radius;
 }
 
+static void keep_shape(CpFabEdges *edges, const CpBoardIndex *board, const CpBoardShape *shape,
+                       Kept *kept)
+{
+    const double far = (double)CP_GERBER_MAX_NM * 4.0;
+    Point zero = {0.0, 0.0};
+    CpFabLines lines;
+    *kept = (Kept){edges->count, 0U, {far, far}, {-far, -far}};
+    if (shape->point_count == 0U || shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+        return;
+    }
+    lines.first = 0U;
+    lines.count = (uint32_t)CP_FAB_LINES_PART;
+    while (lines.count == (uint32_t)CP_FAB_LINES_PART) {
+        (void)cp_fab_shape_lines(board, shape, zero, &lines);
+        if (lines.count > (size_t)CP_FAB_EDGES - edges->count) {
+            edges->count = kept->first;
+            kept->count = 0U;
+            return;
+        }
+        for (uint32_t i = 0U; i < lines.count; ++i) {
+            const Point *a = &lines.from[i];
+            edges->from[edges->count] = *a;
+            edges->to[edges->count] = lines.to[i];
+            edges->count++;
+            kept->low.x = least(kept->low.x, least(a->x, lines.to[i].x));
+            kept->low.y = least(kept->low.y, least(a->y, lines.to[i].y));
+            kept->high.x = -least(-kept->high.x, least(-a->x, -lines.to[i].x));
+            kept->high.y = -least(-kept->high.y, least(-a->y, -lines.to[i].y));
+        }
+        lines.first += lines.count;
+        kept->count += lines.count;
+    }
+}
+
+static void keep_shapes(Compare *compare)
+{
+    const CpBoardCopper *copper = compare->copper;
+    const CpBoardIndex *board = &compare->work->board;
+    compare->work->edges.count = 0U;
+    for (uint32_t i = 0U; i < (uint32_t)KEPT_SHAPES; ++i) {
+        compare->kept[i] = (Kept){0U, 0U, {0.0, 0.0}, {0.0, 0.0}};
+        if (i < copper->primitive_count && cp_gerber_step(&compare->work->grid, compare->steps)) {
+            const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
+            keep_shape(&compare->work->edges, board, shape, &compare->kept[i]);
+        }
+    }
+}
+
+/* The distance to a shape with kept lines, or best if the shape is not nearer. */
+static double kept_gap(const CpFabEdges *edges, const Kept *kept, const CpBoardShape *shape,
+                       Point at, double best)
+{
+    double half = (double)shape->width / 2.0;
+    double left = kept->low.x - at.x;
+    double top = kept->low.y - at.y;
+    double beside = left > at.x - kept->high.x ? left : at.x - kept->high.x;
+    double above = top > at.y - kept->high.y ? top : at.y - kept->high.y;
+    double gap = (double)CP_GERBER_MAX_NM * 4.0;
+    bool inside = false;
+    if (beside - half > best || above - half > best) {
+        return best;
+    }
+    for (size_t i = kept->first; i < kept->first + kept->count; ++i) {
+        const Point a = edges->from[i];
+        const Point b = edges->to[i];
+        gap = least(gap, line_gap(at, a, b));
+        if ((a.y > at.y) != (b.y > at.y)
+            && at.x < a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x)) {
+            inside = (bool)!inside;
+        }
+    }
+    bool filled = (bool)(inside && shape->fill != CP_BOARD_FILL_NONE);
+    return least(best, (filled ? -gap : gap) - half);
+}
+
 /* The distance from the copper of the pad. Inside a custom pad it can be too near to 0,
  * because a point can be on the edge of one shape and inside another. */
 static double pad_gap(const Compare *compare, Point at)
@@ -236,7 +323,10 @@ static double pad_gap(const Compare *compare, Point at)
     const CpBoardIndex *board = &compare->work->board;
     double gap = body_gap(&compare->body, at);
     for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
-        gap = fmin(gap, cp_fab_primitive_gap(board, &board->shapes[copper->first_primitive + i], at));
+        const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
+        bool kept = (bool)(i < (uint32_t)KEPT_SHAPES && compare->kept[i].count > 0U);
+        gap = kept ? kept_gap(&compare->work->edges, &compare->kept[i], shape, at, gap)
+            : least(gap, cp_fab_primitive_gap(board, shape, at));
     }
     return gap;
 }
@@ -319,6 +409,7 @@ static void look_around(Compare *compare, Point at, double distance)
 }
 
 /* Look along both sides of a line with this radius. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void look_along(Compare *compare, Point a, Point b, double radius, int parts)
 {
     double length = hypot(b.x - a.x, b.y - a.y);
@@ -395,25 +486,30 @@ static Point board_point(const CpFabWork *work, CpGerberPoint point)
     return result;
 }
 
-/* The edges of one object of the image. */
-static void look_object(Compare *compare, uint32_t index)
+/* The edges of one shape of the image. */
+static void look_shape(Compare *compare, const CpGerberShape *shape)
 {
     const CpFabWork *work = compare->work;
-    const CpGerberObject *object = &work->store.objects[index];
-    for (uint32_t s = 0U; s < object->shapes; ++s) {
-        const CpGerberShape *shape = &work->store.shapes[object->shape + s];
-        const CpGerberPoint *points = &work->store.points[shape->first];
-        double radius = (double)shape->radius;
-        for (uint32_t i = 0U; i < shape->count && compare->fit == CP_FAB_FIT_SAME; ++i) {
-            Point a = board_point(work, points[i]);
-            Point b = board_point(work, points[(i + 1U) % shape->count]);
-            if (shape->area || i + 1U < shape->count) {
-                look_along(compare, a, b, radius, parts_of(compare, shape->count));
-            }
-            if (!is_dense(compare, shape->count)) {
-                look_around(compare, a, radius);
-            }
+    const CpGerberPoint *points = &work->store.points[shape->first];
+    double radius = (double)shape->radius;
+    for (uint32_t i = 0U; i < shape->count && compare->fit == CP_FAB_FIT_SAME; ++i) {
+        Point a = board_point(work, points[i]);
+        Point b = board_point(work, points[(i + 1U) % shape->count]);
+        if (shape->area || i + 1U < shape->count) {
+            look_along(compare, a, b, radius, parts_of(compare, shape->count));
         }
+        if (!is_dense(compare, shape->count)) {
+            look_around(compare, a, radius);
+        }
+    }
+}
+
+static void look_object(Compare *compare, uint32_t index)
+{
+    const CpGerberStore *store = &compare->work->store;
+    const CpGerberObject *object = &store->objects[index];
+    for (uint32_t s = 0U; s < object->shapes; ++s) {
+        look_shape(compare, &store->shapes[object->shape + s]);
     }
 }
 
@@ -456,6 +552,7 @@ CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabI
     make_body(&compare, expected->margin);
     place_body(&compare.body, copper->center, expected->angle);
     compare.steps = (uint64_t)compare.body.count + cp_fab_custom_steps(&work->board, copper);
+    keep_shapes(&compare);
     /* KiCad draws a curve with straight lines and each of them with round ends. It also
      * moves the edge of a free shape after it made straight lines of its round parts.
      * Such a shape has two errors. */

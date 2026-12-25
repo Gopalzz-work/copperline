@@ -95,8 +95,8 @@ static void test_apertures(void)
     check(gerber_body("%ADD12O,3X1*%\nD12*\nX0Y0D03*\n"), "obround");
     distance(2, 0, 0.5, "end of an obround");
     distance(1.4, 0.8, sqrt(0.16 + 0.64) - 0.5, "corner of an obround");
-    check(gerber_body("%ADD10C,2X1*%\nD10*\nX0Y0D03*\n") == (error.status == CP_GERBER_OK),
-          "a hole in an aperture is read or refused");
+    bool read = gerber_body("%ADD10C,2X1*%\nD10*\nX0Y0D03*\n");
+    check(read == (error.status == CP_GERBER_OK), "a hole in an aperture is read or refused");
 }
 
 static void test_macros(void)

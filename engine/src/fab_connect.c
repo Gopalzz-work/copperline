@@ -110,7 +110,7 @@ void cp_fab_read_copper(CpFabWork *work)
     }
     for (size_t i = 0U; i < work->layer_count; ++i) {
         CpFabLayer *layer = &work->layers[i];
-        CpGerberFile facts;
+        CpGerberFile facts = {0};
         layer->first = work->store.object_count;
         layer->end = layer->first;
         layer->complete = false;
@@ -499,6 +499,7 @@ static void missing_copper(CpFabWork *work)
 
 /* The netlist has a row for each pad with this name on the layer. Then no row is
  * missing, but it is not known which of them belongs to this pad. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool all_rows(CpFabWork *work, size_t layer, uint32_t object)
 {
     CpFabPadName name = {0U, 0U, 0U, {0, 0}, CP_FAB_OFFSET_UNKNOWN};
