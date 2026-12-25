@@ -11,7 +11,7 @@ copperline generate schematic <plan.json> --output <new-directory> --previous <p
   --local-symbols keep|replace --review <digest>
 ```
 
-The command uses the same toolchain discovery and trusted machine settings as [the inspection CLI](inspect-cli.md): `KICAD_CLI`, `KICAD_SHARE` and `COPPERLINE_KICAD_TIMEOUT_MS`. It is not available through [MCP](mcp-server.md), because that server is read-only.
+The command uses the same toolchain discovery and trusted machine settings as [the inspection CLI](inspect-cli.md): `KICAD_CLI`, `KICAD_SHARE` and `COPPERLINE_KICAD_TIMEOUT_MS`. It is not available through [MCP](mcp-server.md): no MCP tool makes a project from a Circuit JSON file. The tool `edit_board` writes a changed copy of a project to a new directory, as a [preview of board edits](board-edits.md).
 
 | Exit | Meaning |
 | ---: | --- |

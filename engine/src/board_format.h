@@ -10,6 +10,8 @@
 
 enum {
     CP_BOARD_MAX_COUNTS = 64,
+    /* The header is in the first lists of a board. */
+    CP_BOARD_HEADER_LISTS = 8,
     CP_BOARD_NOT_COUNTED = 65535
 };
 
@@ -65,6 +67,8 @@ typedef struct {
     size_t writer_count;
     const char *const *count_names;
     size_t count_total;
+    /* false if the board index does not know the positions of this format. */
+    bool indexed;
 } CpBoardFormat;
 
 size_t cp_board_format_count(void);

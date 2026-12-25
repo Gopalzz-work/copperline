@@ -51,12 +51,12 @@ copperline_part(geom
 - A header needs no registration. It has only declarations, types and macros. Put each function in a `.c` file, also a `static inline` function, because a header cannot have a coverage threshold.
 - A static object of more than 16 MiB must be a member of the union in `engine/src/command_storage.h`, so that all commands share the space. A ticket can add its member there. The build without parts compiles that header too, so include only headers. `installed_image_size` fails if the program needs 1,280 MiB.
 - A function can use at most 16,384 bytes of the stack, and a call path less than 32,768. `CpBoardInfo` alone has more than 19,000 bytes, so make it, `CpBoardResult` and `CpError` objects of a command `static`. Set such an object at the start of each call. `engine-static.sh` measures this with `stack-use.sh`, which you can also run alone.
-- A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
+- A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build. A script that a registered script reads with `include` counts as registered.
 - The tests of the first release are in `CMakeLists.txt`. A test file there can have a name from a variable. It then counts as registered if its case is in `engine/tests/required_cases.cmake`: `installed_x` or `unit_x` for `case_x.cmake`, and `unit_x` for `test_x.c`. This is not possible for a case that `CMakeLists.txt` registers with its complete name, or for a second file of one case. The check of the results fails if such a case does not run. Do not add a board case to that file.
 
 Add these files too:
 
-- `engine/coverage/geom.json` with a `line_percent` and a `branch_percent` for each source. Copy the form of `board.json`. Measure with `engine-coverage.sh`, and set each threshold 1 to 3 points below the result. Each source needs at least one branch, such as an `if`, in a program that the check measures. Without it, the check stops with `zero_measurement`.
+- `engine/coverage/geom.json` with a `line_percent` and a `branch_percent` for each source. Copy the form of `board.json`. Measure with `engine-coverage.sh`, and set each threshold 1 to 3 points below the result. Each source needs at least one branch, such as an `if`, in a program that the check measures. Without it, the check stops with `zero_measurement`. So put a table alone, such as the refusals of a command, into a file with functions: a file that has only data has no measurement, and no threshold can be correct for it.
 - `docs/changes/geom.md` with the changelog text, links to the documents and the manual C review.
 - `docs/agents/regression-properties/geom.md` with one row for each corrected defect.
 
@@ -69,7 +69,7 @@ The MCP server offers the tools of all parts after its own eleven tools, sorted 
 3. Describe the tool with `CpTool` from `engine/src/tool.h`: the parameters with their options, and each member of the report. The server makes the input and output schema from this. A parameter for a file must have the kind `CP_TOOL_PATH`, because the server then checks that the file is below its root.
 4. Give long lists in pages with `cp_board_json_page_open`, `_take` and `_close`. A reply without a limit from the caller has at most 3,000 bytes, and each reply has at most 16,000 bytes. A longer reply gives the reason `reply_too_large`.
 5. Call `cp_platform_interrupted` in each loop that can need more than a few milliseconds, and stop if it is true. This is how the server answers other messages, gives a run ID after two seconds, and stops a run. The function must set each static object again, because the server calls it many times.
-6. Set `slow` if the work always needs more than two seconds. Set `writes` if the command makes a file. A tool must not approve, waive or replace a file.
+6. Set `slow` if the work always needs more than two seconds. Set `writes` if the command makes a file, and name the tool in the instructions in `engine/src/tool_server.c`. `unit_tool` compares the two. A tool must not approve, waive or replace a file.
 7. Keep large objects off the stack. The path from the server into the command must stay below the limits in `docs/requirements.md`. Tools that check the stack do not follow the call through the pointer. The server needs about 9,700 bytes up to that call, so the command can use about 20,000 bytes.
 8. Add the tool to `docs/agent-guide.md`, and one call for it to `case_tool_session.cmake`. That case compares the command line with both protocol revisions and fails if the guide does not name a tool.
 
@@ -82,7 +82,7 @@ ctest --test-dir build/geom -L '^part-geom$' --no-tests=error --output-on-failur
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 
-`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 512 compile entries and stops the tests at 300 seconds. On 23 December 2026 the build has 547 entries with all parts and 376 without them. So the preset `local` sets `COPPERLINE_BOARD_PARTS=OFF`. It also does not run the `CONFIGURE` files. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh` and each hosted job with the production tests build and test all parts. Other jobs, such as `portable` and `engine-qualify.sh`, do not test them. To run all board tests, also those with KiCad 10.0.9, use a separate build:
+`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 512 compile entries and stops the tests at 300 seconds. On 23 December 2026 the build has 573 entries with all parts and 390 without them. So the preset `local` sets `COPPERLINE_BOARD_PARTS=OFF`. It also does not run the `CONFIGURE` files. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh production` and each hosted job with the production tests build and test all parts. Other jobs, such as `portable` and `engine-qualify.sh`, do not test them. To run all board tests, also those with KiCad 10.0.9, use a separate build:
 
 ```sh
 cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

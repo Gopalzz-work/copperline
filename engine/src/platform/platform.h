@@ -96,12 +96,21 @@ bool cp_platform_is_path_separator(char c);
 bool cp_platform_is_within(const char *root, const char *path);
 bool cp_platform_paths_equal(const char *left, const char *right);
 CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap);
+/* True also for a variable with an empty value. */
+bool cp_platform_env_exists(const char *key);
 /* Set a variable for the child processes of this process. NULL removes it. */
 bool cp_platform_env_set(const char *key, const char *value);
+/* The value of LC_ALL for a program that must read UTF-8 texts. The caller must
+ * prove that the program did so, because a system can have no such locale. */
+const char *cp_platform_utf8_locale(void);
 /* The canonical directory for temporary files. */
 bool cp_platform_temp_directory(char out[CP_PATH_CAP]);
 bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
+/* On Windows, another program can stop the open of a directory for a short time.
+ * The opens of one operation then wait, together at most about one second. A
+ * process starts with one operation, and a server calls this for each later one. */
+void cp_platform_operation_begin(void);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
                                   bool *limit_exceeded, bool *scan_error);
 
@@ -297,10 +306,17 @@ bool cp_platform_stdout_write(const char *data, size_t len);
  * address space and the size of each file, and Windows the memory of the job.
  * The size of the captured output and the time have a limit on each platform. */
 enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
+/* The most arguments of a child with its own name, and the longest time for
+ * one that captures its output. A check of a large board needs some minutes. */
+enum { CP_CHILD_MAX_ARGS = 12, CP_CHILD_MAX_TIMEOUT_MS = 1800000 };
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
- * bounds argv[0] to an existing executable and timeout_ms to 100..60000.
- * The NULL-terminated argv holds at most 8 arguments including argv[0].
+ * bounds argv[0] to an existing executable and timeout_ms to
+ * CP_MIN_TIMEOUT_MS..CP_CHILD_MAX_TIMEOUT_MS. The NULL-terminated argv holds at
+ * most CP_CHILD_MAX_ARGS arguments including argv[0].
+ * The child and all programs that it started end at the time limit, at a stop
+ * request of the caller and when a signal ends this process. The first two give
+ * CP_SPAWN_TIMEOUT: cp_platform_interrupted() is true after a stop request.
  * Capture files never go inside project_root or library_root. */
 CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
     const char *project_root, const char *library_root,

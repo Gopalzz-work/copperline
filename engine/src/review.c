@@ -14,6 +14,7 @@ static CpProjectFiles project_files; // NOLINT(cppcoreguidelines-avoid-non-const
 static char file_text[CP_REVIEW_MAX_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpContext sheets; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpJsonPull project_text; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char check_text[CP_REVIEW_MAX_CHECK_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool refuse(CpReview *review, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
                    const char *name)
@@ -238,6 +239,39 @@ static bool check_sheets(CpReview *review, const char *directory)
     return check_top_level(review);
 }
 
+/* Read a file again into check_text. False if it is too large or does not have
+ * this digest. */
+static bool read_again(const CpReview *review, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *hash, size_t *length)
+{
+    char found[CP_SHA256_CAP];
+    if (cp_project_read_bounded(review->root, path, check_text,
+                                (size_t)CP_REVIEW_MAX_CHECK_BYTES, length)
+        != CP_READ_OK) {
+        return false;
+    }
+    hash_text(check_text, *length, found);
+    return cp_text_is(found, hash);
+}
+
+/* An input can have files of another program. Each report of a simulation of
+ * Copperline must have a result, at each place in the directory. */
+static bool json_files_passed(const CpReview *review, const char *directory)
+{
+    char path[CP_PATH_CAP];
+    bool passed = true;
+    for (size_t i = 0U; passed && i < project_files.count; ++i) {
+        const char *name = project_files.names[i];
+        size_t length = 0U;
+        if (cp_review_is_json_name(name)) {
+            passed = (bool)(cp_path_join(path, directory, name)
+                && read_again(review, path, project_files.hashes[i], &length)
+                && cp_review_json_passed(check_text, length));
+        }
+    }
+    return passed;
+}
+
 /* The files of the design. The two records of the toolchain are not in it. */
 static bool hash_design(CpReview *review, const char *directory)
 {
@@ -262,6 +296,8 @@ static bool hash_design(CpReview *review, const char *directory)
             "The directory of the project has no KiCad project file.",
             review->inputs[CP_REVIEW_IN_DESIGN].path);
     }
+    review->inputs[CP_REVIEW_IN_DESIGN].failed =
+        (bool)!json_files_passed(review, directory);
     return check_sheets(review, directory);
 }
 
@@ -330,6 +366,81 @@ static bool read_requirements(CpReview *review)
     return true;
 }
 
+/* The digest and the result come from the same bytes. */
+static bool read_check(CpReview *review, const char *path, CpReviewInput *input)
+{
+    size_t length = 0U;
+    if (cp_project_read_bounded(review->root, path, check_text,
+                                (size_t)CP_REVIEW_MAX_CHECK_BYTES, &length)
+        != CP_READ_OK) {
+        return refuse(review, "unreadable_input",
+            "The report of a check is not a file that can be read, or it is larger than 16 MiB.",
+            input->path);
+    }
+    hash_text(check_text, length, input->hash);
+    input->failed = (bool)!cp_review_check_passed(input->kind, check_text,
+                                                  length);
+    return true;
+}
+
+/* The drawings need their report at the top of the directory. */
+static bool drawings_passed(const CpReview *review, const char *directory)
+{
+    char path[CP_PATH_CAP];
+    size_t length = 0U;
+    size_t i = 0U;
+    while (i < project_files.count
+           && !cp_text_is(project_files.names[i], "drawings.json")) {
+        i++;
+    }
+    return (bool)(i < project_files.count
+                  && cp_path_join(path, directory, project_files.names[i])
+                  && read_again(review, path, project_files.hashes[i], &length)
+                  && cp_review_drawings_passed(check_text, length));
+}
+
+/* The drawings are always a directory. */
+static bool file_passed(const CpReview *review, const char *path,
+                        const CpReviewInput *input)
+{
+    size_t length = 0U;
+    if (cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS)) {
+        return false;
+    }
+    return (bool)(!cp_review_is_json_name(input->path)
+                  || (read_again(review, path, input->hash, &length)
+                      && cp_review_json_passed(check_text, length)));
+}
+
+/* An input can be a directory, for example the drawings. Its digest has the hash
+ * and the name of each file. */
+static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
+{
+    if (cp_review_is_check_kind(input->kind)) {
+        return read_check(review, path, input);
+    }
+    if (cp_platform_path_kind(path) == CP_FS_DIR) {
+        if (!cp_project_files_read(path, &project_files, &review->error)) {
+            return false;
+        }
+        if (project_files.count == 0U) {
+            return refuse(review, "unreadable_input",
+                "The directory of an input has no files.", input->path);
+        }
+        input->failed = (bool)!(json_files_passed(review, path)
+            && (!cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS)
+                || drawings_passed(review, path)));
+        return cp_copy(input->hash, sizeof input->hash, project_files.digest);
+    }
+    if (!cp_project_file_hash(review->root, path, input->hash)) {
+        return refuse(review, "unreadable_input",
+            "An input is not a file that can be read, or it is larger than 16 MiB (128 MiB for a board).",
+            input->path);
+    }
+    input->failed = (bool)!file_passed(review, path, input);
+    return true;
+}
+
 static bool hash_inputs(CpReview *review)
 {
     char path[CP_PATH_CAP];
@@ -344,10 +455,8 @@ static bool hash_inputs(CpReview *review)
             return refuse(review, "missing_input",
                           "The file of an input does not exist.", input->path);
         }
-        if (!cp_project_file_hash(review->root, path, input->hash)) {
-            return refuse(review, "unreadable_input",
-                "An input is not a file that can be read, or it is larger than 16 MiB (128 MiB for a board).",
-                input->path);
+        if (!hash_input(review, path, input)) {
+            return false;
         }
     }
     return true;
@@ -369,6 +478,7 @@ static void reset(CpReview *review)
     review->log.problem[0] = '\0';
     review->today[0] = '\0';
     review->blocking = 0U;
+    review->blocking_inputs = 0U;
     review->approved = false;
     cp_error_clear(&review->error);
 }

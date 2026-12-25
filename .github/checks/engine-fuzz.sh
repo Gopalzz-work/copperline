@@ -139,6 +139,7 @@ modes=(
   decision-json
   drawings-sheet
   drawings-facts
+  handoff-json
 )
 # The modes of engine/parts have their own number in the result.
 parts_modes="$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake)"
@@ -206,7 +207,7 @@ fuzz_mode() {
 }
 
 # Three modes run at a time, because a hosted runner has four processors. One
-# after the other, 47 modes need more than 24 minutes.
+# after the other, 48 modes need more than 24 minutes.
 running=0
 failed=0
 for mode in "${modes[@]}"; do

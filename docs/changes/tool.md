@@ -11,10 +11,17 @@
 
 ## Changed
 
+- `check obligations` says in `unmeasured` how many obligations this version cannot measure, and what an agent can do. A test with two new agents showed that they could not know this.
+- `copperline inspect --part` marks a pad without copper with `"copper": false`.
+- The descriptions of `check_obligations` and `request_decision` explain `mandatory`, `advisory`, `match`, `object_unknown` and each action.
 - Each error of a board command names the check, the object, the measured value, the limit and the next step.
 - A page of text about a picture has at most 2,400 bytes. It had 4,096.
 - The lists `unknown_items` and `skipped_items` of a board report stop at the size of a normal reply. `truncated` is then `true`, and `total` still counts all items.
 - A board part registers its tools for agents with a `TOOL` record.
+
+## Corrected
+
+- On Windows, commands that run at the same time do not fail with `request_not_written` or `invalid_destination` when another program reads their directory for a short time. All opens of a command or of an MCP call together wait for at most about one second.
 
 ## Documents
 

@@ -174,7 +174,7 @@ static bool take_findings(CpCheck *c, const Arguments *a, CpContext *context)
         return true;
     }
     const CpCheckRequest request = {CP_CHECK_BASELINE, a->findings, NULL, NULL,
-                                    NULL};
+                                    NULL, false};
     if (cp_check_baseline(&request, context, c) != CP_STATUS_OK) {
         return false;
     }
@@ -257,7 +257,7 @@ static bool make_expectation(CpCheck *c, const Arguments *a,
     size_t length = 0U;
     if (a->project != NULL) {
         const CpCheckRequest request = {CP_CHECK_BASELINE, a->project, NULL,
-                                        NULL, NULL};
+                                        NULL, NULL, false};
         snapshot = &c->sides[0].snapshot;
         if (cp_check_baseline(&request, context, c) != CP_STATUS_OK) {
             return false;
@@ -378,6 +378,6 @@ int cp_check_cli_run(int argc, char **argv, CpContext *context, FILE *out)
     const bool upgrade = (bool)(a.command == COMMAND_UPGRADE);
     const CpCheckRequest request = {
         upgrade ? CP_CHECK_UPGRADE : CP_CHECK_DESIGN, a.input, a.target,
-        upgrade ? a.evidence : a.expect, NULL};
+        upgrade ? a.evidence : a.expect, NULL, false};
     return write_check(out, cp_check_run(&request, context, cli_check));
 }

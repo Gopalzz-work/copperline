@@ -24,7 +24,7 @@ enum {
     WIN_PATH_MAX = CP_PATH_CAP,
     WIN_SCAN_MAX = 64,
     /* Maximum NULL-terminated vector entries including argv[0]. */
-    WIN_MAX_ARGS = 8,
+    WIN_MAX_ARGS = CP_CHILD_MAX_ARGS,
     WIN_LINE_CAP = 8192,
     WIN_FINAL_CAP = 4096
 };
@@ -683,6 +683,16 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
         return CP_ENV_OVER_LIMIT;
     }
     return out[0] != '\0' ? CP_ENV_OK : CP_ENV_ABSENT;
+}
+
+bool cp_platform_env_exists(const char *key)
+{
+    return (bool)(key != NULL && GetEnvironmentVariableA(key, NULL, 0U) != 0U);
+}
+
+const char *cp_platform_utf8_locale(void)
+{
+    return "C.UTF-8";
 }
 
 bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
@@ -1661,6 +1671,32 @@ static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
 static const NTSTATUS WinStatusSharingViolation = (NTSTATUS)0xC0000043L;
 static const NTSTATUS WinStatusAccessDenied = (NTSTATUS)0xC0000022L;
 
+/* A program that only reads a directory can stop its use for a short time, for
+ * example a virus scanner or 'cmake'. All opens of one operation share these
+ * waits. So a program that keeps a directory cannot delay a command that opens
+ * it many times, such as the rollback of a transaction, for more than a second. */
+enum { WIN_OPEN_WAITS = 20, WIN_OPEN_WAIT_MS = 50 };
+
+/* One process runs one operation at a time, in one thread. */
+static unsigned win_open_waits;
+
+void cp_platform_operation_begin(void)
+{
+    win_open_waits = 0U;
+}
+
+/* Wait before the next try to open a directory. The result is false if the
+ * operation has no more waits, or if the caller stopped it. */
+static bool win_wait_to_open(void)
+{
+    if (win_open_waits >= (unsigned)WIN_OPEN_WAITS || cp_platform_interrupted()) {
+        return false;
+    }
+    win_open_waits++;
+    cp_platform_sleep_ms(WIN_OPEN_WAIT_MS);
+    return true;
+}
+
 static bool win_name_ok(const char *name)
 {
     if (name == NULL || name[0] == '\0' || !cp_printable(name)
@@ -1778,7 +1814,22 @@ bool cp_platform_dir_close(CpDirRef *dir)
     }
     HANDLE handle = dir->handle;
     dir->handle = NULL;
-    return (bool)(CloseHandle(handle) != 0);
+    const bool closed = (bool)(CloseHandle(handle) != 0);
+#ifdef COPPERLINE_TEST_FAULTS
+    return (bool)(closed && !cp_platform_env_exists("COPPERLINE_TEST_FAIL_DIR_CLOSE"));
+#else
+    return closed;
+#endif
+}
+
+static HANDLE win_open_directory_path(const char *win)
+{
+    return CreateFileA(win,
+        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        NULL);
 }
 
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)
@@ -1789,12 +1840,12 @@ bool cp_platform_dir_open(CpDirRef *dir, const char *path)
     cp_platform_dir_init(dir);
     char win[CP_PATH_CAP];
     to_win_path(win, path);
-    HANDLE handle = CreateFileA(win,
-        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        NULL);
+    HANDLE handle = win_open_directory_path(win);
+    while (handle == INVALID_HANDLE_VALUE
+           && GetLastError() == ERROR_SHARING_VIOLATION
+           && win_wait_to_open()) {
+        handle = win_open_directory_path(win);
+    }
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -1820,6 +1871,18 @@ static NTSTATUS win_open_directory(HANDLE parent, const wchar_t *name,
             | FILE_SYNCHRONOUS_IO_NONALERT, handle);
 }
 
+static NTSTATUS win_open_directory_or_current(HANDLE parent,
+                                              const wchar_t *name,
+                                              HANDLE *handle)
+{
+    NTSTATUS status = win_open_directory(parent, name, DELETE, handle);
+    if (status == WinStatusSharingViolation) {
+        /* The current directory of a process refuses only its removal. */
+        status = win_open_directory(parent, name, 0U, handle);
+    }
+    return status;
+}
+
 bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
                              CpDirRef *child)
 {
@@ -1830,10 +1893,9 @@ bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
     }
     cp_platform_dir_init(child);
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_open_directory(parent->handle, wname, DELETE, &handle);
-    if (status == WinStatusSharingViolation) {
-        /* The current directory of a process refuses only its removal. */
-        status = win_open_directory(parent->handle, wname, 0U, &handle);
+    NTSTATUS status = win_open_directory_or_current(parent->handle, wname, &handle);
+    while (status == WinStatusSharingViolation && win_wait_to_open()) {
+        status = win_open_directory_or_current(parent->handle, wname, &handle);
     }
     if (!NT_SUCCESS(status)) {
         return false;
@@ -2223,14 +2285,10 @@ static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
     }
     *out = INVALID_HANDLE_VALUE;
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_relative_open_ex(parent, name,
-        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
-            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
-            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    NTSTATUS status = win_open_directory(parent, name, DELETE, &handle);
+    while (status == WinStatusSharingViolation && win_wait_to_open()) {
+        status = win_open_directory(parent, name, DELETE, &handle);
+    }
     if (!NT_SUCCESS(status)) {
         return false;
     }
@@ -3122,7 +3180,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
 {
     const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
                                   exit_code};
-    if (!request_ok(&request, CP_MAX_TIMEOUT_MS)) {
+    if (!request_ok(&request, CP_CHILD_MAX_TIMEOUT_MS)) {
         return CP_SPAWN_FAILED;
     }
     ChildFiles files = {NULL, NULL, false};

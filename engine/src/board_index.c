@@ -1,4 +1,6 @@
+#include "board_format.h"
 #include "board_index_build.h"
+#include "text.h"
 
 enum {
     ALIGNMENT = 16,
@@ -114,6 +116,50 @@ static void start_board(CpBoardBuilder *builder, CpBoardIndex *index, bool count
     builder->broken = (bool)(cp_board_field_next(builder) != CP_BOARD_FIELD_LIST);
 }
 
+/* The index has its own names for the parts of an object. In a format with
+ * other names, a position would be missing or wrong. The header is at the
+ * start of each board that cp_board_read accepts. */
+static const CpBoardFormat *unknown_positions(CpBoardIndex *index)
+{
+    CpBoardBuilder builder;
+    uint32_t number = 0U;
+    start_board(&builder, index, true);
+    /* The reader of the board also uses the last number, and it also stops at
+     * the first list that is not part of the header. */
+    for (int i = 0; i < (int)CP_BOARD_HEADER_LISTS && cp_board_next_list(&builder); ++i) {
+        if (cp_board_token_is(&builder, "version")) {
+            cp_board_field_count(&builder, &number);
+        } else if (cp_board_token_is(&builder, "generator")
+                   || cp_board_token_is(&builder, "generator_version")
+                   || cp_board_token_is(&builder, "host")) {
+            cp_board_field_skip(&builder);
+        } else {
+            break;
+        }
+    }
+    const CpBoardFormat *format = cp_board_format_find(number);
+    return format != NULL && !format->indexed ? format : NULL;
+}
+
+static bool refuse_format(CpBoardIndex *index, CpError *error,
+                          const CpBoardFormat *format)
+{
+    static const CpBoardIndex empty = {0};
+    char message[CP_ERROR_CAP];
+    CpText text;
+    *index = empty;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "Copperline does not know the positions of the objects in the board format ");
+    cp_text_uint(&text, format->number);
+    cp_text_add(&text, " (KiCad ");
+    cp_text_add(&text, format->kicad);
+    cp_text_add(&text, ").");
+    cp_error_set(error, CP_STATUS_SCOPE, "unsupported_format", "board_format_not_indexed",
+        message, "'copperline inspect' without a question and 'copperline roundtrip' can "
+        "read and copy this board. Use a board of a supported format for all other work.");
+    return false;
+}
+
 bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace,
                           CpError *error)
 {
@@ -132,6 +178,10 @@ bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace
     index->len = workspace->len;
     index->memory = workspace->index;
     index->memory_size = workspace->index_size;
+    const CpBoardFormat *format = unknown_positions(index);
+    if (format != NULL) {
+        return refuse_format(index, error, format);
+    }
     start_board(&builder, index, true);
     cp_board_read_items(&builder, index->len);
     if (builder.broken) {

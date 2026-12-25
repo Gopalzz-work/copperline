@@ -26,7 +26,7 @@
 extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* POSIX subprocess and process-group settlement budgets. */
-enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
+enum { POSIX_MAX_ARGS = CP_CHILD_MAX_ARGS, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
        POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
@@ -500,6 +500,11 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
     return CP_ENV_OK;
 }
 
+bool cp_platform_env_exists(const char *key)
+{
+    return (bool)(key != NULL && getenv(key) != NULL); // NOLINT(concurrency-mt-unsafe)
+}
+
 bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (key == NULL || key[0] == '\0') {
@@ -507,6 +512,15 @@ bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-
     }
     return value == NULL ? unsetenv(key) == 0 // NOLINT(concurrency-mt-unsafe)
                          : setenv(key, value, 1) == 0; // NOLINT(concurrency-mt-unsafe)
+}
+
+const char *cp_platform_utf8_locale(void)
+{
+#ifdef __APPLE__
+    return "en_US.UTF-8";
+#else
+    return "C.UTF-8";
+#endif
 }
 
 bool cp_platform_temp_directory(char out[CP_PATH_CAP])
@@ -572,6 +586,11 @@ void cp_platform_sleep_ms(unsigned ms)
             return;
         }
     }
+}
+
+/* POSIX has no sharing violation, so no open waits. */
+void cp_platform_operation_begin(void)
+{
 }
 
 static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
@@ -1289,7 +1308,12 @@ bool cp_platform_dir_close(CpDirRef *dir)
     }
     int fd = dir->fd;
     dir->fd = -1;
-    return close(fd) == 0;
+    const bool closed = close(fd) == 0;
+#ifdef COPPERLINE_TEST_FAULTS
+    return (bool)(closed && !cp_platform_env_exists("COPPERLINE_TEST_FAIL_DIR_CLOSE"));
+#else
+    return closed;
+#endif
 }
 
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)
@@ -2886,7 +2910,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
 {
     const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
                                   exit_code};
-    if (!request_ok(&request, CP_MAX_TIMEOUT_MS)) {
+    if (!request_ok(&request, CP_CHILD_MAX_TIMEOUT_MS)) {
         return CP_SPAWN_FAILED;
     }
     int fd = create_capture_fd(project_root, library_root);

@@ -1142,7 +1142,7 @@ static int run_args_probe(int argc, char **argv)
     if (wrote != 0) {
         return wrote;
     }
-    if (argc > 8) {
+    if (argc > 12) {
         return 3;
     }
     for (int i = 3; i < argc; ++i) {
@@ -1180,10 +1180,10 @@ static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
                          const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *what)
 {
-    if (extra_count > 5U) {
+    if (extra_count > 9U) {
         return fail_text(label, "probe vector too long");
     }
-    const char *argv[9];
+    const char *argv[13];
     argv[0] = fx->self;
     argv[1] = "--args-probe";
     argv[2] = marker;
@@ -1208,8 +1208,8 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
                                const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
                                const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *argv[10] = {fx->self, "--args-probe", marker,
-                            "a", "b", "c", "d", "e", "f", NULL};
+    const char *argv[14] = {fx->self, "--args-probe", marker, "a", "b", "c",
+                            "d", "e", "f", "g", "h", "i", "j", NULL};
     char out[16] = "unchanged";
     size_t out_len = 1U;
     int exit_code = -1;
@@ -1217,7 +1217,7 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
         fx->root, out, sizeof out, &out_len, &exit_code);
     if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
         || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
-        return fail_text(label, "9 arguments was not rejected before launch");
+        return fail_text(label, "13 arguments was not rejected before launch");
     }
     return 0;
 }
@@ -1269,11 +1269,11 @@ static int run_spawn_args_test(void)
         return failure;
     }
     char marker7[CP_PATH_CAP];
-    char marker8[CP_PATH_CAP];
-    char marker9[CP_PATH_CAP];
+    char marker12[CP_PATH_CAP];
+    char marker13[CP_PATH_CAP];
     if (!cp_path_join(marker7, fx.temp, "args7.marker")
-        || !cp_path_join(marker8, fx.temp, "args8.marker")
-        || !cp_path_join(marker9, fx.temp, "args9.marker")) {
+        || !cp_path_join(marker12, fx.temp, "args12.marker")
+        || !cp_path_join(marker13, fx.temp, "args13.marker")) {
         bool removed = remove_if_present(fx.root, true);
         if (!remove_if_present(fx.temp, true) || !removed) {
             return fail_text(label, "fixture cleanup failed");
@@ -1284,21 +1284,21 @@ static int run_spawn_args_test(void)
     failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
                             "7 arguments did not run as expected");
     if (failure == 0) {
-        const char *five[5] = {"a", "b", "c", "d", "e"};
-        failure = spawn_ok_case(&fx, marker8, five, 5U, "a,b,c,d,e", label,
-                                "8 arguments did not run as expected");
+        const char *nine[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+        failure = spawn_ok_case(&fx, marker12, nine, 9U, "a,b,c,d,e,f,g,h,i",
+                                label, "12 arguments did not run as expected");
     }
     if (failure == 0) {
-        failure = spawn_too_many_case(&fx, marker9, label);
+        failure = spawn_too_many_case(&fx, marker13, label);
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
     }
     bool cleaned = remove_if_present(marker7, false);
-    if (!remove_if_present(marker8, false)) {
+    if (!remove_if_present(marker12, false)) {
         cleaned = false;
     }
-    if (!remove_if_present(marker9, false)) {
+    if (!remove_if_present(marker13, false)) {
         cleaned = false;
     }
     if (!remove_if_present(fx.root, true)) {
@@ -1759,6 +1759,124 @@ static int check_short_reader(const CpDirRef *left, const char *root)
     return failures;
 }
 
+/* Open a directory as a program that does not permit another program to write. */
+static HANDLE hold_directory(const char *path)
+{
+    return CreateFileA(path, FILE_LIST_DIRECTORY | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+typedef enum { OPEN_PATH, OPEN_AT, MATCH_OWNED, OPEN_WAYS } OpenWay;
+
+static bool open_way(OpenWay way, const CpDirRef *left, const char *path,
+                     const CpDirIdentity *owned)
+{
+    CpDirRef dir;
+    cp_platform_dir_init(&dir);
+    if (way == MATCH_OWNED) {
+        return cp_platform_dir_matches_at(left, "dir", owned);
+    }
+    const bool opened = way == OPEN_PATH
+        ? cp_platform_dir_open(&dir, path)
+        : cp_platform_dir_open_at(left, "dir", &dir);
+    return (bool)(cp_platform_dir_close(&dir) && opened);
+}
+
+/* Such a program stops the use of a directory only for a time. If it keeps the
+ * directory, the command ends with a refusal and does not wait without a limit. */
+static int check_held_directory(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows held directory";
+    char path[CP_PATH_CAP];
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    if (!cp_path_join(path, root, "left/dir")
+        || !cp_platform_dir_identity(path, &owned)) {
+        return fail_text(label, "setup");
+    }
+    for (int way = 0; way < (int)OPEN_WAYS; ++way) {
+        cp_platform_operation_begin();
+        HANDLE holder = hold_directory(path);
+        if (holder == INVALID_HANDLE_VALUE) {
+            return fail_text(label, "holder");
+        }
+        HANDLE thread = CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+        if (!open_way((OpenWay)way, left, path, &owned)) {
+            failures += fail_text(label, "a short holder");
+        }
+        if (thread == NULL || WaitForSingleObject(thread, 5000U) != WAIT_OBJECT_0
+            || CloseHandle(thread) == 0) {
+            return failures + fail_text(label, "thread");
+        }
+        holder = hold_directory(path);
+        const ULONGLONG start = GetTickCount64();
+        if (holder == INVALID_HANDLE_VALUE
+            || open_way((OpenWay)way, left, path, &owned)
+            || GetTickCount64() - start > 6000ULL || CloseHandle(holder) == 0) {
+            failures += fail_text(label, "a holder that stays");
+        }
+    }
+    return failures;
+}
+
+/* Open a directory that another program keeps for 200 ms. */
+static bool open_after_wait(const char *path)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_directory(path);
+    HANDLE thread = holder == INVALID_HANDLE_VALUE ? NULL
+        : CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+    const bool opened = cp_platform_dir_open(&dir, path);
+    return (bool)(cp_platform_dir_close(&dir) && thread != NULL
+                  && WaitForSingleObject(thread, 5000U) == WAIT_OBJECT_0
+                  && CloseHandle(thread) != 0 && opened);
+}
+
+/* A rollback opens a directory many times. All opens of an operation together
+ * wait about one second. A stop request ends the waits and uses none of them. */
+static int check_wait_budget(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows wait budget";
+    char path[CP_PATH_CAP];
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    if (!cp_path_join(path, root, "left/dir")
+        || !cp_platform_dir_identity(path, &owned)) {
+        return fail_text(label, "setup");
+    }
+    cp_platform_operation_begin();
+    HANDLE holder = hold_directory(path);
+    cp_platform_set_interrupt(interrupt_now, NULL);
+    const bool stopped = !open_way(OPEN_PATH, left, path, &owned);
+    cp_platform_set_interrupt(NULL, NULL);
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0 || !stopped
+        || !open_after_wait(path)) {
+        failures += fail_text(label, "a stopped wait");
+    }
+    cp_platform_operation_begin();
+    holder = hold_directory(path);
+    const ULONGLONG start = GetTickCount64();
+    for (int i = 0; i < 200; ++i) {
+        if (open_way((OpenWay)(i % (int)OPEN_WAYS), left, path, &owned)) {
+            failures += fail_text(label, "a held directory");
+        }
+    }
+    const ULONGLONG used = GetTickCount64() - start;
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0
+        || used < 900ULL || used > 10000ULL) {
+        failures += fail_text(label, "the time of 200 opens");
+    }
+    if (open_after_wait(path)) {
+        failures += fail_text(label, "an open without a wait");
+    }
+    cp_platform_operation_begin();
+    if (!open_after_wait(path)) {
+        failures += fail_text(label, "the next operation");
+    }
+    return failures;
+}
+
 /* The current directory of a process can be the project, as in a terminal. */
 static int check_current_directory(const CpDirRef *left, const char *root)
 {
@@ -1814,6 +1932,8 @@ static int run_transaction_files_test(void)
         failures = check_list_and_lock(&left);
         failures += check_current_directory(&left, root);
         failures += check_short_reader(&left, root);
+        failures += check_held_directory(&left, root);
+        failures += check_wait_budget(&left, root);
         failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {

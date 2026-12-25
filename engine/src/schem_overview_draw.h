@@ -29,12 +29,12 @@ typedef enum {
     CP_PLACE_UP = 0,
     CP_PLACE_MIDDLE = 1,
     CP_PLACE_LOW = 2
-} CpPinPlace;
+} CpWirePlace;
 
 /* slot counts from the first pin of its section. bend is the place of the
  * vertical wire, and end is the height of the lane. */
 typedef struct {
-    CpPinPlace place;
+    CpWirePlace place;
     bool right;
     bool stub;
     size_t slot;
