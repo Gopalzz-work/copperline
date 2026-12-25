@@ -18,7 +18,7 @@
 
 A part that fits in only one direction needs no mark.
 
-**Nodes and targets.** Without a subject, each net with two or more pads is a node. A subject can be a net, a pin or a part with all its nets. The note gives the nodes that only one side reaches, and the size of the smallest target. The pad of a part is beneath this part, so it is no target. Only two kinds of parts have no body, and their pads are targets: a test point, with a reference such as TP1, and an edge connector, with only contact pads on the board edge. Each other part has a body, also if it is not in the list of parts, such as a shield. A named pin without a net is not compared, and the check is then incomplete. The solder mask on a via comes from the via, or else from the settings of the board. If both say nothing, the via has solder mask.
+**Nodes and targets.** Without a subject, each net with two or more pads is a node. A subject can be a net, a pin or a part with all its nets. The note gives the nodes that only one side reaches, and the size of the smallest target. The pad of a part is beneath this part, so it is no target. Only two kinds of parts have no body, and their pads are targets: a test point, with a reference such as TP1, and an edge connector, which has only pads of the KiCad type "Edge connector". Each other part has a body, also if it is not in the list of parts, such as a shield. A named pin without a net is not compared, and the check is then incomplete. The solder mask on a via comes from the via, or else from the settings of the board. If both say nothing, the via has solder mask.
 
 **Known limits**
 

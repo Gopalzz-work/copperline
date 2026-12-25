@@ -106,7 +106,8 @@ static bool is_allowed(CpOblRuleId rule, char role, char kind)
         if (rule >= uses[i].first && rule <= uses[i].last) {
             const char *const all[4] = {uses[i].subject, uses[i].serves, uses[i].reference,
                                         uses[i].away};
-            kinds = all[strchr("SVRA", role) - "SVRA"];
+            const size_t place = role == 'S' ? 0U : role == 'V' ? 1U : role == 'R' ? 2U : 3U;
+            kinds = all[place];
         }
     }
     CHECK(kinds != NULL, "the table has each rule");
