@@ -1,6 +1,7 @@
 # Shared steps of the tests with random boards. KiCad made the files of a package, so
 # KiCad says what is correct: a correct package has no failure of a comparison, and
 # each planted fault gives one.
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/fab_helpers.cmake")
 set(fab_comparisons files layers export drill connections copper outline openings placement)
 
@@ -58,6 +59,15 @@ function(cp_fab_random_correct label package board)
   if(drills AND NOT "${state}" MATCHES "^(pass|not_applicable)$")
     message(FATAL_ERROR "${label} with its board: the holes were not compared")
   endif()
+  cp_fab_check(3 "${label} alone" "${package}")
+  cp_fab_expect_no_difference("${report}" "${label} alone")
+endfunction()
+
+# A correct package where some positions have no result. The copper is compared.
+function(cp_fab_random_agrees label package board)
+  cp_fab_check(3 "${label} with its board" "${package}" --board "${board}")
+  cp_fab_expect_no_difference("${report}" "${label} with its board")
+  cp_fab_expect_state("${report}" "copper" "pass" "${label} with its board")
   cp_fab_check(3 "${label} alone" "${package}")
   cp_fab_expect_no_difference("${report}" "${label} alone")
 endfunction()
@@ -156,7 +166,11 @@ function(cp_fab_random_faults label package board)
   file(COPY_FILE "${path}" "${base}/fault/old-F_Cu.gtl")
   cp_fab_fault("${label}: old file" "${package}" "${board}" files)
 
-  # The board shows a missing row of the netlist also when the files have no names.
+  cp_fab_random_rows("${label}" "${package}" "${board}")
+endfunction()
+
+# The board shows a missing row of the netlist also when the files have no names.
+function(cp_fab_random_rows label package board)
   cp_fab_fresh("${package}")
   cp_fab_one("*.d356" path)
   cp_fab_change_first("${path}" "\n327[^\n]*" "")

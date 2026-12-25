@@ -9,7 +9,7 @@ These files are test data. The boards, the fabricator, the assembler and the rev
 | `fab-pads.kicad_pcb`, `pads/` | A board with all shapes of pads, a teardrop and the part R2 that is not fitted. There is no drawing, 3D model or picture. |
 | `fab-margins.kicad_pcb`, `margins/` | A board with six copper layers, blind and buried vias, margins of the mask and the paste, holes without copper, free pad shapes with arcs, curves and rings, and a net tie with pads that overlap. There is no drawing, 3D model or picture. |
 | `fab-arcs.kicad_pcb`, `arcs/` | A board with pads that have cut and round corners, filled drawings with arcs, and arcs that are almost straight. There is no drawing, 3D model or picture. |
-| `random/` | Two random boards with all shapes of pads and their packages, without a drawing, 3D model or picture: `margins` with seed 1301 and style `mi`, and `no-holes` with seed 1303 and style `hoc` of the program `copperline-fab-random` |
+| `random/` | Four random boards with all shapes of pads and their packages, without a drawing, 3D model or picture. The program `copperline-fab-random` makes them: `margins` with seed 1301 and style `mi`, `no-holes` with seed 1303 and style `hoc`, `areas` with seed 1304 and style `dm`, and `doubles` with seed 1306 and style `dco`. The files of `areas` have the option `--disable-aperture-macros`. |
 | `profile-strict.json` | A profile with each limit a little above the board `fab-mini` |
 | `profile-no-tolerance.json` | The same without the tolerance of plated holes, and with limits that the board meets |
 | `rotations.json`, `access.json` | Rotation records and a test plan for `fab-mini` |

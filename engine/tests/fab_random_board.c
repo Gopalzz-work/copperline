@@ -37,6 +37,8 @@ typedef struct {
     bool margins;
     /* i: the board has two inner layers. */
     bool inner;
+    /* d: the first two pads of a part have one number, and the last pad has no net. */
+    bool doubles;
 } Style;
 
 typedef struct {
@@ -421,10 +423,12 @@ static void write_part(Board *board, int32_t number, FILE *bom)
         pads[i].angle = board->style.common ? angle : pads[i].angle;
         Point middle = turned(pads[i].offset, pads[i].angle);
         middles[i] = add(add(at, turned(places[i], angle)), middle);
-        (void)snprintf(name, sizeof name, "%" PRId32, i + 1);
+        (void)snprintf(name, sizeof name, "%" PRId32, i == 1 && board->style.doubles ? 1 : i + 1);
         (void)snprintf(nets[i], sizeof nets[i], "N%" PRId32 "_%" PRId32, number + 1, i == 1 ? 1 : i + 1);
         if (!pads[i].plated || pads[i].paste_only) {
             name[0] = '\0';
+        }
+        if (name[0] == '\0' || (i == PADS - 1 && board->style.doubles)) {
             nets[i][0] = '\0';
         }
         write_pad(board, &pads[i], places[i], name, nets[i], bottom);
@@ -497,7 +501,7 @@ int main(int argc, char **argv)
     board.random = ((uint32_t)strtoul(argv[1], NULL, 10) * 2654435761U) | 1U;
     board.style = (Style){(bool)(strchr(style, 'h') != NULL), (bool)(strchr(style, 'o') != NULL),
                           (bool)(strchr(style, 'c') != NULL), (bool)(strchr(style, 'm') != NULL),
-                          (bool)(strchr(style, 'i') != NULL)};
+                          (bool)(strchr(style, 'i') != NULL), (bool)(strchr(style, 'd') != NULL)};
     board.out = fopen(argv[3], "wb");
     FILE *bom = fopen(argv[4], "wb");
     bool ok = (bool)(board.out != NULL && bom != NULL);

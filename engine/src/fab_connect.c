@@ -243,7 +243,10 @@ static bool other_side(const CpFabWork *work, const CpFabPoint *point, uint32_t 
  * files are correct. */
 static void unknown_offset(CpFabWork *work)
 {
-    cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT, "--board");
+    const char *names = work->pad_name_count == 0U ? "names of the pads in the copper files"
+                                                   : "one offset for the pads with one number";
+    cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT,
+                 work->has_board ? names : "--board");
 }
 
 /* The copper with the name of the point belongs to it, also when an offset puts it at

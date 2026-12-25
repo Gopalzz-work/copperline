@@ -1,4 +1,5 @@
 # Shared steps of the tests with the board fab-margins and its package.
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/fab_helpers.cmake")
 macro(cp_fab_begin_margins name)
   cp_fab_begin("${name}")

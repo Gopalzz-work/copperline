@@ -35,7 +35,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 - **Reason:** separate rules for boxes, edges and corners gave false failures for correct packages with free, turned or moved pads.
 - **Decision:** `cp_fab_fit` compares each image with one rule and one tolerance. One function for each pad shape gives only its body. The origin of the netlist needs a hole or the board before it can support a failure.
-- **Evidence:** the real KiCad 10.0.9 exported 704 random packages with all pad shapes. The check with and without the board gave no false failure.
+- **Evidence:** the real KiCad 10.0.9 exported 1,224 random packages with all pad shapes, 520 of them with equal pad numbers. The check with and without the board gave no false failure.
 - **Risk:** a difference of less than 0.006 mm is not found. A new KiCad version can draw other lines. `installed_fab_random_kicad` finds this.
 
 ### Other findings

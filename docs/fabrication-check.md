@@ -107,7 +107,7 @@ There is one rule for each pad, via and opening, also when it is turned or has a
 
 When a custom pad with a curve has an image that is between 0.012 mm and 0.024 mm away, the check cannot decide it. It gives NOT CHECKED with `copper_shape` or `opening_size` and the name of the pad.
 
-The position of a pad in the netlist can be outside of its copper. So a row of the netlist belongs to the copper with the same part and pin. The board gives the correct offset. Without `--board`, a position outside of the copper gives NOT CHECKED.
+The position of a pad in the netlist can be outside of its copper. So a row of the netlist belongs to the copper with the same part and pin. The board gives the correct offset. Without `--board`, a position outside of the copper gives NOT CHECKED. It also gives NOT CHECKED when pads of one part have the same number and different offsets.
 
 ## Fabrication profiles
 
