@@ -60,7 +60,13 @@ for tool in clang llvm-profdata llvm-cov; do
     fail "required coverage tool is missing: ${tool}"
   fi
 done
-tools="$(clang --version 2>&1 | head -n 1), $(llvm-profdata --version 2>&1 | head -n 1 | sed 's/^ *//')"
+# "sed" reads all lines. "head" can end before the tool, and pipefail then stops
+# this script without a message.
+clang_version="$(clang --version 2>&1 | sed -n '1s/^ *//p')" ||
+  fail "clang does not give its version"
+profdata_version="$(llvm-profdata --version 2>&1 | sed -n '1s/^ *//p')" ||
+  fail "llvm-profdata does not give its version"
+tools="${clang_version}, ${profdata_version}"
 {
   echo "revision=${revision}"
   echo "tree=${tree}"

@@ -7,13 +7,15 @@
 #         -DTREE=<tree> -DTOOLS=<versions> -DTESTS=<list of ctest --show-only>
 #         [-DRESULT=<json>] -P .github/checks/coverage-parts.cmake
 # The parts are those of sanitizer-parts.cmake. A part has coverage.profdata,
-# junit.xml, all-tests.txt and part.json. The check requires part 1 and part 2 one
-# time each, from this revision, tree and compiler. Each test in TESTS must be in
-# the report of one part, one time.
+# junit.xml, all-tests.txt, profile-files.txt and part.json. The check requires part
+# 1 and part 2 one time each, from this revision, tree and compiler. Each test in
+# TESTS must be in the report of one part, one time. The check prints the number of
+# tests and of profiles of both parts in the form of a complete run, so that its log
+# can be the reference log of coverage-gate.cmake.
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 include("${CMAKE_CURRENT_LIST_DIR}/sanitizer-parts.cmake")
-set(files coverage.profdata junit.xml all-tests.txt)
+set(files coverage.profdata junit.xml all-tests.txt profile-files.txt)
 
 function(cp_parts_result ok reason message)
   if(NOT "${RESULT}" STREQUAL "")
@@ -66,12 +68,14 @@ if("${TESTS}" STREQUAL "" OR NOT EXISTS "${TESTS}")
   cp_parts_fail(absent_evidence "The list of all tests is missing: ${TESTS}")
 endif()
 cp_part_names(all_tests "${TESTS}")
+list(LENGTH all_tests all_count)
 if(NOT all_tests)
   cp_parts_fail(absent_evidence "The list of all tests is empty: ${TESTS}")
 endif()
 file(GLOB directories LIST_DIRECTORIES true "${DIRECTORY}/*")
 set(found "")
 set(ran "")
+set(profile_count 0)
 foreach(directory IN LISTS directories)
   if(NOT EXISTS "${directory}/part.json")
     cp_parts_fail(absent_evidence "No complete part is in ${directory}")
@@ -106,6 +110,13 @@ foreach(directory IN LISTS directories)
       cp_parts_fail(changed_evidence "${name} of part ${part} changed after its run")
     endif()
   endforeach()
+  file(READ "${directory}/profile-files.txt" text)
+  string(REGEX MATCHALL "\n" text "${text}")
+  list(LENGTH text count)
+  if(count EQUAL 0)
+    cp_parts_fail(absent_evidence "Part ${part} has no profile")
+  endif()
+  math(EXPR profile_count "${profile_count} + ${count}")
   cp_part_names(names "${directory}/all-tests.txt")
   if(NOT names STREQUAL all_tests)
     cp_parts_fail(other_tests "The build of part ${part} has other tests")
@@ -141,4 +152,7 @@ if(NOT once STREQUAL all_tests)
 endif()
 list(LENGTH once count)
 cp_parts_result(true "" "Each of ${count} tests ran one time, in one part.")
+message(STATUS "PASS JUnit check: ${DIRECTORY} (${all_count} tests)")
+# coverage-gate.cmake reads this at the start of a line.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "profile files: ${profile_count}")
 message(STATUS "PASS coverage parts: each of ${count} tests ran one time, in one part")
