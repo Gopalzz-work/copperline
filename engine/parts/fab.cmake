@@ -88,6 +88,10 @@ copperline_part(fab
     RUN copperline-fab-check-tests
     ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "limits"
     TIMEOUT 120
+  CASE unit_fab_check_seams
+    RUN copperline-fab-check-tests
+    ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "seams"
+    TIMEOUT 120
   CASE installed_fab_package
     SCRIPT engine/tests/case_fab_package.cmake
     TIMEOUT 120
@@ -144,6 +148,9 @@ copperline_part(fab
     TIMEOUT 60
   CASE installed_fab_random
     SCRIPT engine/tests/case_fab_random.cmake
+    TIMEOUT 60
+  CASE installed_fab_random_parts
+    SCRIPT engine/tests/case_fab_random_parts.cmake
     TIMEOUT 60
   CASE installed_fab_random_kicad
     SCRIPT engine/tests/case_fab_random_kicad.cmake

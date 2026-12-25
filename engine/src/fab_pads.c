@@ -35,7 +35,8 @@ enum {
     /* The place directly behind an edge, and the looks for another shape there. */
     SEAM_NM = 20,
     SEAM_LOOKS = 4,
-    /* The coordinates of two shapes of a turned pad are rounded. */
+    /* The coordinates of two shapes of a turned pad are rounded, so shapes that touch can
+     * have a slit of this size. */
     ROUND_NM = 3,
     /* The tolerances at a sharp turn of a curve. KiCad 10.0.9 cut off 0.027 mm there. */
     SHARP_STEPS = 8,
@@ -429,7 +430,7 @@ static Point edge_way(Compare *compare, Point at, double gap)
  * place that is outside. */
 static Depth behind_edge(Compare *compare, Point *at, double gap)
 {
-    for (int i = 0; i < (int)SEAM_LOOKS && gap <= 0.0; ++i) {
+    for (int i = 0; i < (int)SEAM_LOOKS && gap <= (double)ROUND_NM; ++i) {
         *at = moved(*at, edge_way(compare, *at, gap), (double)SEAM_NM - gap);
         gap = counted_gap(compare, *at);
         if (gap <= 0.01 - (double)SEAM_NM) {
@@ -439,7 +440,7 @@ static Depth behind_edge(Compare *compare, Point *at, double gap)
             return DEPTH_UNKNOWN;
         }
     }
-    return gap > 0.0 ? DEPTH_NO : DEPTH_UNKNOWN;
+    return gap > (double)ROUND_NM ? DEPTH_NO : DEPTH_UNKNOWN;
 }
 
 /* What the part of the circle in one cell says. YES means that the cell needs no parts. */
@@ -453,7 +454,7 @@ static Depth look_cell(Compare *compare, const Cell *cell, Point at, double radi
     }
     double gap = counted_gap(compare, cell->middle);
     bool in_circle = (bool)(hypot(cell->middle.x - at.x, cell->middle.y - at.y) < radius);
-    if (gap <= -cell->half * sqrt(2.0) || (gap > 0.0 && in_circle)) {
+    if (gap <= -cell->half * sqrt(2.0) || (gap > (double)ROUND_NM && in_circle)) {
         return gap > 0.0 ? DEPTH_NO : DEPTH_YES;
     }
     if (cell->half > (double)CELL_NM) {
@@ -461,7 +462,7 @@ static Depth look_cell(Compare *compare, const Cell *cell, Point at, double radi
         return DEPTH_YES;
     }
     Point place = cell->middle;
-    Depth depth = gap > 0.0 ? DEPTH_YES : behind_edge(compare, &place, gap);
+    Depth depth = gap > (double)ROUND_NM ? DEPTH_YES : behind_edge(compare, &place, gap);
     return hypot(place.x - at.x, place.y - at.y) < radius ? depth : DEPTH_YES;
 }
 
@@ -472,11 +473,11 @@ static Depth depth_of(Compare *compare, Point at, double radius)
     Cell cells[CELLS];
     size_t count = 1U;
     double gap = counted_gap(compare, at);
-    if (gap > 0.0) {
+    if (gap > (double)ROUND_NM) {
         return DEPTH_NO;
     }
     /* Most circles without the depth end behind the nearest edge. */
-    if (counted_gap(compare, moved(at, edge_way(compare, at, gap), radius * 0.999)) > 0.0) {
+    if (counted_gap(compare, moved(at, edge_way(compare, at, gap), radius * 0.999)) > (double)ROUND_NM) {
         return DEPTH_NO;
     }
     Depth result = DEPTH_YES;
@@ -512,7 +513,7 @@ static Depth in_shape(Compare *compare, Point at, double gap, double depth) // N
     if (gap <= -radius) {
         return DEPTH_YES;
     }
-    return compare->copper->primitive_count > 0U && radius > 0.0 && gap <= 0.0
+    return compare->copper->primitive_count > 0U && radius > 0.0 && gap <= (double)ROUND_NM
         ? depth_of(compare, at, radius) : DEPTH_NO;
 }
 

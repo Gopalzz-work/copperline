@@ -1143,15 +1143,20 @@ static int finish(void)
 
 int main(int argc, char **argv)
 {
-    if (argc != 4 || (strcmp(argv[3], "origins") != 0 && strcmp(argv[3], "limits") != 0)) {
+    if (argc != 4 || (strcmp(argv[3], "origins") != 0 && strcmp(argv[3], "limits") != 0
+                      && strcmp(argv[3], "seams") != 0)) {
         printf("Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory> "
-               "origins|limits\n");
+               "origins|limits|seams\n");
         return 2;
     }
     /* The checks with a limit of the steps need as much time as all other tests. */
     if (strcmp(argv[3], "limits") == 0) {
         test_step_limit(argv[1], argv[2]);
         test_tie_limit(argv[1], argv[2]);
+        return finish();
+    }
+    if (strcmp(argv[3], "seams") == 0) {
+        test_seams();
         return finish();
     }
     test_grid_origin();
@@ -1174,6 +1179,5 @@ int main(int argc, char **argv)
     test_many_points();
     test_grid_without_sides();
     test_board_origin();
-    test_seams();
     return finish();
 }
