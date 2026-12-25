@@ -18,6 +18,9 @@ static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variable
 static CpRvMap map; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpNetMembers members; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpNetPlaces places; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMarks marks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* NULL, or the UUIDs that the file of the user has. */
+static const CpMarks *known_ids; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpFindingStates states; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSnapshot left; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSnapshot right; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -171,7 +174,7 @@ static void read_step(CpSnapshot *s, const Use *uses, size_t count,
                                     uses[i].body, uses[i].more);
         check((bool)(length > 0 && (size_t)length < sizeof sheet), "sheet",
               uses[i].file);
-        const CpNetSheet own = {s, &map, NULL, &places, 0U};
+        const CpNetSheet own = {s, &map, known_ids, &places, 0U};
         if (!second) {
             cp_findings_text(&states, uses[i].file, sheet, strlen(sheet));
         }
@@ -969,6 +972,33 @@ static void test_states(void)
     expect_classes("an earlier expectation", 1U, 1U, 0U);
 }
 
+/* Another file gives the known UUIDs: the source of an upgrade, or the project of
+ * the person for a preview. KiCad can name a new object of the net or an old one,
+ * and the other sheet has an object at the same place. */
+static void test_new_ids(void)
+{
+    static const char old_file[] = "(kicad_sch (version 20260306) "
+        WIRE("w1", "0 0", "9 0") ")";
+    static const Report names[] = {{"wire_dangling", "KiCad", "w1", "", 0, 0},
+                                   {"wire_dangling", "KiCad", "w2", "", 0, 0}};
+    const Use uses[FILES] = {{"a", "/r", SHEET_FILE(LABEL("l1", "X", "0 0")), ""},
+        {"b", "/r/s", WIRE("w1", "0 0", "9 0") WIRE("w2", "0 0", "0 9"), ""}};
+    check((bool)(cp_marks_read(&marks, old_file, sizeof old_file - 1U)
+                 == CP_KLIB_OK), "new UUIDs", "marks");
+    known_ids = &marks;
+    add_sheets(&left, uses, (size_t)FILES);
+    add_finding(&left, "/r", &names[0]);
+    settle(&left, uses, (size_t)FILES);
+    add_sheets(&right, uses, (size_t)FILES);
+    add_finding(&right, "/r", &names[1]);
+    settle(&right, uses, (size_t)FILES);
+    known_ids = NULL;
+    check((bool)(!is_lost(&left, 0U)
+                 && cp_text_is(cp_snap_text(&left, left.findings[0].state),
+                               cp_snap_text(&right, right.findings[0].state))),
+          "new UUIDs", "another object of the net");
+}
+
 /* The largest number of findings, each with the longest list. */
 static void test_item_limit(void)
 {
@@ -1091,6 +1121,7 @@ int main(void)
     test_two_uses();
     test_states();
     test_lines();
+    test_new_ids();
     test_item_limit();
     test_lost();
     test_kept();

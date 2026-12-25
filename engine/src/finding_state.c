@@ -66,7 +66,7 @@ static const Rule rules[] = {
 /* How sure it is that an object of a sheet is the item of KiCad. */
 enum {
     LEVEL_NONE = 0,
-    /* Another object at the place, because the item has no UUID in the file. */
+    /* Any object at the place, because the item has no UUID in the file. */
     LEVEL_PLACE = 1,
     LEVEL_OBJECT = 2,
     /* The object is on the sheet of the finding. */
@@ -366,18 +366,22 @@ static bool note_object(const Sheet *x, const CpFindingAnchor *like,
 }
 
 /* Find one item of KiCad on this use of the sheet file. home is true on the
- * sheet of the finding. */
+ * sheet of the finding. On another sheet, the place alone says nothing, because
+ * each sheet can have an object there. The UUID of the file is good also if only
+ * the save of an upgrade added it, because KiCad read the same file. */
 static void find_item(const Sheet *x, size_t finding, size_t item, bool home) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpFindingStates *w = x->w;
     const CpSnapItem *own = &x->n.s->items[item];
+    const bool place = (bool)(home || x->n.s->sheet_count == 1U);
     const char *uuid = cp_snap_text(x->n.s, own->uuid);
     for (size_t at = cp_net_near(x->n.places, own, 0U);
          at < x->n.places->count;
          at = cp_net_near(x->n.places, own, at + 1U)) {
         const size_t node = x->n.places->spots[x->n.places->order[at]].node;
         const bool same = (bool)(!cp_net_is_pin(node) && uuid[0] != '\0'
-                                 && cp_text_is(uuid, cp_net_uuid(&x->n, node)));
+            && cp_text_is(uuid, cp_rv_word(x->n.map,
+                                           cp_net_item(&x->n, node)->uuid)));
         const bool sure = (bool)(same || is_named(&x->n,
             cp_snap_text(x->n.s, own->text), node));
         const uint32_t level = !sure ? (uint32_t)LEVEL_PLACE
@@ -385,7 +389,7 @@ static void find_item(const Sheet *x, size_t finding, size_t item, bool home) //
         const CpFindingAnchor like = {(uint32_t)finding, 0U, (uint32_t)item,
                                       level};
         if (level < w->levels[item] || !cp_net_is_used(&x->n, node)
-            || (!sure && !connects(&x->n, node))
+            || (!sure && (!place || !connects(&x->n, node)))
             || !note_object(x, &like, node)) {
             continue;
         }
