@@ -128,6 +128,8 @@ static const CpRefusalRule rules[] = {
     {"path_too_long", NULL, "temporary_directory", CP_REFUSAL_FILE, "a path that is too long",
      "1023 bytes"},
     {"write_failed", NULL, "write", CP_REFUSAL_FILE, "not all bytes written", "all bytes"},
+    {"cleanup_failed", "directory is removed", "write", CP_REFUSAL_FILE,
+     "a directory that did not close", "a directory that closes without an error"},
     {"cleanup_failed", NULL, "write", CP_REFUSAL_FILE, "a private directory that stays",
      "no private directory"}
 };

@@ -276,6 +276,27 @@ newer("only a malformed footprint" 2 malformed_library "" amp)
 not_named("only a malformed footprint")
 file(REMOVE "${amp}/parts/a.kicad_mod" "${amp}/unused.kicad_sch")
 
+# Another program removes the first file of the preview, so Copperline cannot remove
+# the preview. The explanation replaces the error of the copy, and it still names
+# this directory.
+set(left "${newer_base}/left")
+file(COPY "${newer_base}/libraries/" DESTINATION "${left}")
+file(REMOVE "${left}/unused.kicad_sch")
+file(COPY_FILE "${good}/copperline-toolchain.json" "${left}/copperline-toolchain.json")
+set(paths "${base}/new/bin${CP_PATH_SEP}${base}/old/bin")
+string(REPLACE ";" "\\;" path_env "PATH=${paths}")
+set(ENV{COPPERLINE_TEST_UPGRADE_LOSE} "${left}.copperline-upgrade/README.txt")
+step("a preview that stays" 4 out left)
+unset(ENV{COPPERLINE_TEST_UPGRADE_LOSE})
+cp_json_assert_eq("${out}" "saved_by_newer_kicad" "a preview that stays" error reason)
+if(NOT IS_DIRECTORY "${left}.copperline-upgrade")
+  cp_fail("a preview that stays: it does not stay")
+endif()
+cp_json_assert_match("${out}"
+  "Also remove the directory '[^']*[/\\]left.copperline-upgrade' after you check who owns it[.]$"
+  "a preview that stays" error recovery)
+file(REMOVE_RECURSE "${left}" "${left}.copperline-upgrade")
+
 # KiCad 11 puts each footprint of a library in a new list, and KiCad keeps the
 # comments at the start. The copy of an upgrade calls this file malformed.
 function(newer_footprint label text version)

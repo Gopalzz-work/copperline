@@ -1,0 +1,9 @@
+(kicad_sch (version 20260306) (generator "eeschema") (generator_version "10.0") (uuid "a0000000-0000-4000-8000-000000000006") (paper "A3")
+(lib_symbols (symbol "ST"  (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27)))) (property "Value" "ST" (at 0 0 0) (effects (font (size 1.27 1.27)))) (symbol "ST_1_1"
+(pin passive line (at 0 0 0) (length 0)  (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+(pin passive line (at 0 0 0) (length 0)  (name "A" (effects (font (size 1.27 1.27)))) (number "99" (effects (font (size 1.27 1.27)))))
+(pin passive line (at 0 0 0) (length 0)  (name "A" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27))))))))
+(symbol (lib_name "ST") (lib_id "X:ST") (at 25.4 25.4 0) (unit 1) (uuid "c1000001-0000-4000-8000-000000000006") (property "Reference" "U1" (at 25.4 20.4 0) (effects (font (size 1.27 1.27)))) (property "Value" "ST" (at 25.4 22.4 0) (effects (font (size 1.27 1.27)))) (pin "1" (uuid "f1000002-0000-4000-8000-000000000006"))
+(pin "99" (uuid "f1000003-0000-4000-8000-000000000006"))
+(pin "2" (uuid "f1000004-0000-4000-8000-000000000006")) (instances (project "net-members" (path "/a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000005" (reference "U1") (unit 1)))))
+)

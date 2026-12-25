@@ -305,9 +305,13 @@ endif()
 cp_run_cli(--version)
 cp_assert_eq("${res}" "0" "--version exit (${err})")
 cp_assert_clean_stderr("${err}" "--version")
-if(NOT "${out}" MATCHES "^copperline ")
-  message(FATAL_ERROR "--version output changed: ${out}")
+# VERSION is that of project() in CMakeLists.txt. The program has its own one in
+# copperline.h. A person decides about a package by the version, so both agree.
+if(NOT VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+  message(FATAL_ERROR "The project has no version of three numbers: ${VERSION}")
 endif()
+cp_assert_eq("${out}" "copperline ${VERSION}\n"
+  "--version against the version in CMakeLists.txt")
 
 cp_run_circuit("${base_fixture}")
 cp_assert_clean_stderr("${err}" "base fixture")

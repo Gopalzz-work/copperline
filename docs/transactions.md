@@ -111,6 +111,7 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 - A change has at most 256 files and 16 new directories. Two names that differ only in the case of letters are refused.
 - The lock check finds a KiCad editor that has the project open at the start. It does not prevent a later start of KiCad. The hash checks before and after each move find a change of a file, but a program can still write to an open file after its move.
 - A recovery needs a project that Copperline can read. For example, remove a link that was added to the project.
+- On Windows, a program that reads a file stops its move for a short time. Copperline then [tries again](roundtrip-cli.md#files-in-use-on-windows), and the order of the moves stays the same. If the file stays in use, the change stops, and the recovery brings back each file that is not in use.
 - Windows has no flush for the names in a directory. After a power failure, the last moves can be missing. The places show this, and the recovery uses them.
 - An empty directory of a deleted file stays in the project.
 - The history of a project, `.history` of KiCad and `.git`, is not read or changed. A sheet there is refused.

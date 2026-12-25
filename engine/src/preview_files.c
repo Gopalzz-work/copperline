@@ -165,10 +165,13 @@ static bool remove_earlier(const char *path, bool by_default, CpError *error)
             "The earlier preview was changed or is damaged, or KiCad has it open.",
             "Close KiCad and save the changes elsewhere. Then remove the directory of the preview, or name another one with --preview.");
     }
-    return (bool)(cp_platform_remove_owned_tree(path, &identity)
-        || refuse(error, CP_STATUS_INTERNAL, "cleanup_failed",
-            "The earlier preview cannot be removed.",
-            "Remove the directory of the preview, and run the command again."));
+    if (!cp_platform_remove_owned_tree(path, &identity)) {
+        cp_error_cleanup(error, "io_error",
+            "The earlier preview cannot be removed.", path,
+            " Then run the command again.");
+        return false;
+    }
+    return true;
 }
 
 bool cp_preview_create(const CpPreviewPlace *place, char path[CP_PATH_CAP],
@@ -196,9 +199,12 @@ bool cp_preview_discard(const char *path, CpError *error)
     const bool good = (bool)(cp_platform_dir_identity(path, &identity)
         && has_marker(path, false)
         && cp_platform_remove_owned_tree(path, &identity));
-    return (bool)(good || refuse(error, CP_STATUS_INTERNAL, "cleanup_failed",
-        "The incomplete preview cannot be removed.",
-        "Remove the directory of the preview, and run the command again."));
+    if (!good) {
+        cp_error_cleanup(error, "io_error",
+            "The incomplete preview cannot be removed.", path,
+            " Then run the command again.");
+    }
+    return good;
 }
 
 /* Files */

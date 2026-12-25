@@ -22,7 +22,8 @@ typedef enum {
     PLACE_PIN = 2,
     PLACE_LABEL = 3,
     PLACE_DOT = 4,
-    PLACE_KINDS = 5
+    PLACE_MARK = 5,
+    PLACE_KINDS = 6
 } PlaceKind;
 
 /* A node is an item of the map, or a pin after all items. */
@@ -173,6 +174,8 @@ static void collect_item(size_t node)
         add_name(SCOPE_SHEET, node, item->name);
     } else if (item->kind == CP_RV_DIRECTIVE) {
         add_place(PLACE_LABEL, node, item->x, item->y);
+    } else if (item->kind == CP_RV_NO_CONNECT) {
+        add_place(PLACE_MARK, node, item->x, item->y);
     }
 }
 
@@ -219,17 +222,20 @@ static void collect(const CpRvMap *map)
     cp_index_order(joins.order, joins.place_count, order_places, NULL);
 }
 
-/* The buses and what names them. A bus follows the rules of a wire, so the list
- * of the lines has only the buses here. */
-static void collect_buses(const CpRvMap *map)
+/* The buses and what names them, or the wires too. A bus follows the rules of a
+ * wire, so it is in the list of the wires here. */
+static void collect_buses(const CpRvMap *map, bool wires)
 {
     start(map);
-    joins.wire_count = joins.bus_count;
+    joins.wire_count = wires ? joins.wire_count : 0U;
     for (size_t i = 0U; i < joins.bus_count; ++i) {
-        const CpRvItem *bus = &map->items[joins.buses[i]];
-        joins.wires[i] = joins.buses[i];
-        add_place(PLACE_END, joins.buses[i], bus->x, bus->y);
-        add_place(PLACE_END, joins.buses[i], bus->x2, bus->y2);
+        joins.wires[joins.wire_count] = joins.buses[i];
+        joins.wire_count++;
+    }
+    for (size_t i = 0U; i < joins.wire_count; ++i) {
+        const CpRvItem *line = &map->items[joins.wires[i]];
+        add_place(PLACE_END, joins.wires[i], line->x, line->y);
+        add_place(PLACE_END, joins.wires[i], line->x2, line->y2);
     }
     for (size_t i = 0U; i < map->item_count; ++i) {
         const CpRvKind kind = map->items[i].kind;
@@ -385,11 +391,11 @@ size_t cp_drawings_joined(size_t pin)
 
 /* The names of a pin of a child sheet are last in the order. KiCad joins the
  * other names of one sheet with one text. */
-size_t cp_rv_follow(const CpRvMap *map, CpRvKind line)
+size_t cp_rv_follow(const CpRvMap *map, CpRvLines lines)
 {
     size_t count = 0U;
-    if (line == CP_RV_BUS) {
-        collect_buses(map);
+    if (lines != CP_RV_WIRES) {
+        collect_buses(map, lines == CP_RV_ALL_LINES);
     } else {
         collect(map);
     }
@@ -405,6 +411,11 @@ size_t cp_rv_follow(const CpRvMap *map, CpRvKind line)
         count++;
     }
     return count;
+}
+
+size_t cp_rv_group(size_t node)
+{
+    return top_of(node);
 }
 
 CpRvDriver cp_rv_driver(size_t index)

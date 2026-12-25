@@ -184,6 +184,18 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/check_rules.c
   engine/src/sheet_pins.c
   engine/src/net_names.c
+  engine/src/finding_state.c
+  engine/src/net_graph.c
+  engine/src/net_sheet.c
+  engine/src/net_state.c
+  engine/src/net_bus.c
+  engine/src/label_pairs.c
+  engine/src/object_inputs.c
+  engine/src/project_inputs.c
+  engine/src/symbol_inputs.c
+  engine/src/rule_inputs.c
+  engine/src/net_members.c
+  engine/src/symbol_pins.c
   engine/src/kicad_run.c
   engine/src/schem_expect.c
   engine/src/expectation.c
