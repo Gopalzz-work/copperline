@@ -58,7 +58,7 @@ The historical counts, assertion inventory and analyzer exceptions below describ
 
 These `NOLINT` annotations are in OS adapters or owned policy scopes and are recorded for reviewer acceptance in the ticket #3 scope. The ticket #6 annotations are listed under Current inventory and ticket #6 evidence:
 
-- `platform/posix.c`: `getenv`, `readdir`, `environ` and test fault counters. `getenv`/`readdir` are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. The engine creates no threads.
+- `platform/posix.c`: `getenv`, `setenv`, `unsetenv`, `readdir` (`concurrency-mt-unsafe`), `environ` and test fault counters. These functions are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. `setenv` and `unsetenv` change the variables of this process before it starts another program. The engine creates no threads. Risk: with a second thread, one thread could read a value while another one changes it. See [all annotations](#all-analyzer-annotations-of-version-100).
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
 - `sexpr.c`: `bugprone-easily-swappable-parameters` on `move_tail`, which has two offsets and a count. Shorter, equal and longer edits in `installed_roundtrip_line_endings` cover their order.
 - `roundtrip.c`: `cppcoreguidelines-avoid-non-const-global-variables` on `rt_planned_sheet`, the copy (at most 16 MiB) of the edit sheet at planning time. It is static because it is too large for the stack. One run of the command uses it, and the engine has one thread. `installed_roundtrip_integrity` covers each comparison with it.
@@ -571,6 +571,35 @@ This section records the additions of ticket #162. It does not claim approval.
 - **POSIX:** `unlinkat` and `renameat` do not depend on open files, so `posix.c` has only an empty `cp_platform_operation_begin`. An open file in a directory on NFS keeps a name there, and the cleanup then fails with the name of the directory. This was not tested.
 - **Accepted risks:** a file that stays open for more than two seconds keeps the private directory, and the error names it. A private file that another program moves out during the cleanup stays at its new place without a report: a removed file that another program had open looks the same, and a virus scanner can move a file to its quarantine. A FAT drive can give a new file the identity of the first one.
 - Human review is pending.
+
+## All analyzer annotations of version 1.0.0
+
+This section completes the entries above. It does not claim approval. A script compared each `NOLINT` in `engine/src` and `engine/include` at 1be43991 with this document. An entry counted if it named the rule and the file, or the rule and the new sources of its ticket. The tests, the fuzz harness and the benchmark are not in the numbers.
+
+| Rule | Marks | Files | Reason | Risk |
+| --- | ---: | ---: | --- | --- |
+| `bugprone-easily-swappable-parameters` | 1,036 | 269 | A function has parameters of one type next to each other, for example two indexes. The order is that of the related functions. | A caller can exchange two values, and the compiler does not report it. Only the tests find it. |
+| `cppcoreguidelines-avoid-non-const-global-variables` | 158 | 78 | Large objects are static, because the stack is limited and there is no dynamic allocation. The other ones are the `environ` of the system, records of signals, and hooks and counters of test builds. | The objects are not safe for more than one thread, and a function can find data of an earlier call. One process runs one command, and the MCP server runs one operation at a time. |
+| `concurrency-mt-unsafe` | 7 | 2 | `getenv`, `setenv`, `unsetenv` and three calls of `readdir` in `platform/posix.c`, and `gmtime` in `decision_record.c` for the date of a decision. ISO C11 without its optional Annex K has no other function for `gmtime`. | With a second thread, the result can be wrong. The engine has one thread, and it uses the result of `gmtime` at once. |
+| `readability-avoid-nested-conditional-operator` | 1 | 1 | `order_net_pin` in `expectation.c` gives -1, 0 or 1 in one line. | Style only: the line is more difficult to read. |
+| `readability-non-const-parameter` | 1 | 1 | `cp_expect_write` in `expectation.c` writes the digest to its parameter `e` through another function. A tool that does not see this can ask for `const`, and that would be wrong. | Style only. |
+
+The policy in `.clang-tidy` does not select the last two rules. So these two marks have no effect now, and a later change can remove them.
+
+The comparison found these marks without an entry. The table above is their entry:
+
+- **`bugprone-easily-swappable-parameters`:** 181 marks in 52 files: `check_rules.c` (5), `circuit.h`, `circuit_inspect.c` (2), `decision_log.c` (2), `decision_record.c` (3), `finding_state.c` (9), `inspect.c`, `json_write.h`, `kicad_adapter.c` (3), `label_pairs.c` (2), `net_bus.c` (3), `net_graph.c` (3), `net_members.c` (13), `net_names.c` (7), `net_sheet.c` (5), `net_state.c` (5), `object_inputs.c` (2), `project_inputs.c` (4), `requirements_operation.c`, `review_affected.c` (3), `review_decide.c` (3), `review_find.c` (7), `review_input.c` (7), `review_items.c`, `review_report.c`, `review_rows.c`, `review_show.c`, `simulate.c` (3), `simulate_run.c` (18), `spice_bench.c` (6), `spice_bench_check.c` (2), `spice_bind.c` (15), `spice_deck.c`, `spice_deck.h`, `spice_element.c`, `spice_expression.c`, `spice_measure.c`, `spice_model.c` (4), `spice_model.h`, `spice_names.c` (2), `spice_notes.c` (5), `spice_raw.c`, `spice_scope.c` (3), `spice_syntax.c` (4), `symbol_pins.c`, `vary_check.c` (2), `vary_math.c` (2), `vary_notes.c` (2), `vary_run.c`, `vary_samples.c` (2), `vary_stats.c` (3), `vary_study.c` (3).
+- **`cppcoreguidelines-avoid-non-const-global-variables`:** 27 marks in 11 files: `decision_log.c` (4), `decision_record.c`, `platform/stop_posix.c` (2), `platform/stop_win32.c` (2), `review_affected.c` (3), `review_cli.c` (4), `review_find.c` (6), `review_input.c`, `review_sign.c` (2), `simulate_cli.c`, `vary_cli.c`.
+- **`concurrency-mt-unsafe`:** `gmtime` in `decision_record.c`, and `setenv` and `unsetenv` in `platform/posix.c`.
+- **Both `readability` rules:** the two marks in `expectation.c`.
+
+A number in parentheses is the number of marks in the file. This command gives the numbers of the table:
+
+```sh
+git grep -h -o -E 'NOLINT(NEXTLINE)?\([^)]*\)' -- engine/src engine/include | sed 's/.*(//' | sort | uniq -c
+```
+
+[The list for the maintainer](release-exceptions-1.0.0.md) explains the exceptions without the terms of C. Nobody has accepted them yet. Human review is pending.
 
 ## Human review record
 

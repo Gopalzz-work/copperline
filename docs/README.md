@@ -37,6 +37,7 @@ Copperline is a Python-free KiCad engine for AI agents. The first deliverable is
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade a project](upgrade.md), [upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What does version 1.0.0 do, and how do I install it? | [Release notes](release-notes-1.0.0.md) |
+| Which exceptions must the maintainer accept or question for version 1.0.0? | [Exceptions](release-exceptions-1.0.0.md) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | How does `/implement-spec` select agents? | [Implementation and independent review](specs/2026-12-17-copperline.md#implementation-and-independent-review) and [ticket workflow](../.agents/skills/copperline-spec/SKILL.md) |
 | What must Copperline deliver? | [Product specification and acceptance tests](specs/2026-12-17-copperline.md) |
