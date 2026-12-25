@@ -85,9 +85,15 @@ set(CP_MANDATORY_CASES_COMMON
   installed_upgrade_check
   installed_schematic_check
   installed_eval
+  installed_eval_merge
+  installed_eval_parts
+  installed_eval_apply
   unit_eval
   unit_snapshot_compare
   unit_sheet_rules
+  unit_net_members
+  unit_net_property
+  unit_rule_inputs
   unit_expectation
   unit_preview
   unit_project_tx
@@ -144,6 +150,8 @@ set(CP_MANDATORY_CASES_POSIX
   installed_variation_real
   installed_eval_real_kicad
   installed_findings_real_kicad
+  installed_states_real_kicad
+  installed_files_real_kicad
   installed_upgrade_real_kicad
   installed_native_real_kicad
   installed_schematic_real_drawings
@@ -166,7 +174,7 @@ list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_constraints_real_kicad
   installed_simulate_real
   installed_variation_real
-  installed_eval_real_kicad installed_findings_real_kicad
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad
   installed_upgrade_real_kicad
   installed_native_real_kicad
   installed_schematic_real_drawings)
@@ -180,7 +188,7 @@ list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_constraints_real_kicad
   installed_simulate_real
   installed_variation_real
-  installed_eval_real_kicad installed_findings_real_kicad
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad
   installed_upgrade_real_kicad
   installed_native_real_kicad
   installed_schematic_real_drawings)

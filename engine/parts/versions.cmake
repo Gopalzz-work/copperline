@@ -17,11 +17,20 @@ copperline_part(versions
   CASE unit_versions_names
     SCRIPT engine/tests/case_versions_names.cmake
     TIMEOUT 60
+  CASE unit_versions_records
+    SCRIPT engine/tests/case_versions_records.cmake
+    TIMEOUT 60
   CASE unit_versions_workflow
     SCRIPT engine/tests/case_versions_workflow.cmake
     TIMEOUT 60
   CASE installed_versions_upgrade
     SCRIPT engine/tests/case_versions_upgrade.cmake
+    TIMEOUT 240
+  CASE installed_versions_upgrade_gaps
+    SCRIPT engine/tests/case_versions_upgrade_gaps.cmake
+    TIMEOUT 240
+  CASE installed_versions_upgrade_checks
+    SCRIPT engine/tests/case_versions_upgrade_checks.cmake
     TIMEOUT 240
   CASE installed_versions_upgrade_real
     SCRIPT engine/tests/case_versions_upgrade_real.cmake

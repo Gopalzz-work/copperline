@@ -1,9 +1,11 @@
 /* Tests of the router process (R2).
  * Usage: copperline-router-tests <router> <router-fixtures> <work-directory>
- *        [real|environment]
+ *        [real|environment|uncertain]
  * With "real" the router is Freerouting itself, and only the complete routes of
  * the test board and of a board with two net classes are tested. With "environment" one of the variables that change
- * the network settings of the router must be set, and no router can start. */
+ * the network settings of the router must be set, and no router can start. With
+ * "uncertain" the program has the test faults: the identity of the private directory
+ * is not known, and no directory handle closes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -214,6 +216,32 @@ static void test_existing_stage(void)
     check((bool)(only(3U) && cp_platform_rmdir(path)), "that directory is unchanged");
 }
 
+/* Another program moves the directory during the route. The error names it. */
+static void test_moved_stage(void)
+{
+    CpDsnJob job = test_job();
+    CpDirIdentity owned = {0U, 0U};
+    char moved[CP_PATH_CAP];
+    save("router-mode.txt", "move");
+    if (!path_of(moved, work_dir, "moved")) {
+        check(false, "the path of the moved directory");
+        return;
+    }
+    check((bool)!route(&job), "a moved directory");
+    const bool left = (bool)(cp_platform_entry_kind(moved) == CP_ENTRY_DIR);
+#ifdef __linux__
+    check(left, "Linux moves the directory");
+#endif
+    check(cp_text_is(error.reason, left ? "cleanup_failed" : "router_error"),
+          "the reason for a moved directory");
+    check((bool)(!left || strstr(error.recovery, "/copperline-route.stage' after") != NULL),
+          "the name of a moved directory");
+    check((bool)(!left || (cp_platform_dir_identity(moved, &owned)
+                           && cp_platform_remove_owned_tree(moved, &owned))),
+          "remove the moved directory");
+    check(only(2U), "no file stays after the move");
+}
+
 static void test_settings(void)
 {
     static char small[64];
@@ -408,6 +436,20 @@ static void test_environment(void)
     check(only(0U), "no file stays after the refusal");
 }
 
+/* The directory stays, so the error of a handle that does not close names it. */
+static void test_uncertain_stage(void)
+{
+    CpDsnJob job = test_job();
+    char stage[CP_PATH_CAP];
+    check((bool)(!route(&job) && cp_text_is(error.reason, "cleanup_failed")),
+          "an unknown identity and an open handle");
+    check((bool)(path_of(stage, work_dir, "copperline-route.stage")
+                 && cp_platform_entry_kind(stage) == CP_ENTRY_DIR),
+          "the directory stays");
+    check(strstr(error.recovery, "/copperline-route.stage' after") != NULL,
+          "the name of the directory that stays");
+}
+
 int main(int argc, char **argv)
 {
     static char program[CP_PATH_CAP];
@@ -423,6 +465,8 @@ int main(int argc, char **argv)
         test_real();
         test_real_classes(MM(0.2));
         test_real_classes(MM(0.7));
+    } else if (argc == 5 && strcmp(argv[4], "uncertain") == 0) {
+        test_uncertain_stage();
     } else if (argc == 5) {
         test_environment();
     } else {
@@ -431,6 +475,7 @@ int main(int argc, char **argv)
         test_failures();
         test_timeout();
         test_existing_stage();
+        test_moved_stage();
         test_settings();
         test_requests();
         test_result_file();

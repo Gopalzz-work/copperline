@@ -61,7 +61,7 @@ typedef struct {
     char history[CP_SHA256_CAP];
     /* The digest that confirms the preview. */
     char digest[CP_SHA256_CAP];
-    /* A failed cleanup does not replace the first error. */
+    /* A failed cleanup does not replace the first error, which names the directory. */
     CpError ignored;
 } CpBoardSave;
 

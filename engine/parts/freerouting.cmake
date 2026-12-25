@@ -24,6 +24,8 @@ copperline_part(freerouting
     FILES engine/tests/test_freerouting_stub.c
   PROGRAM copperline-router-tests
     FILES engine/tests/test_freerouting.c
+  PROGRAM copperline-router-fault-tests
+    FILES engine/tests/test_freerouting.c
 
   CASE unit_ses
     RUN copperline-ses-tests
@@ -38,5 +40,6 @@ copperline_part(freerouting
     DEFINES
       "ROUTER_TESTS=$<TARGET_FILE:copperline-router-tests>"
       "ROUTER_STUB=$<TARGET_FILE:copperline-router-stub>"
+      "ROUTER_FAULTS=$<TARGET_FILE:copperline-router-fault-tests>"
     TIMEOUT 120
 )
