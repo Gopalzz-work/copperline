@@ -5,17 +5,17 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
   "measured_utc": "2026-12-23",
   "provenance": {
-   "measured_revision": "74e8cb4def064338109ac5fb5a54408b13861068",
-   "measured_tree": "9a80ddfdcd3bc6730235b5f9a46b6694d43a6aac",
+   "measured_revision": "abac4a743eb7a8994daebc2dbc66b0483d0ae28a",
+   "measured_tree": "77170984f3ef4fba7110a536dffa72e5c097bc55",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "c22873a2d5c2aeb598cd1567e9ab4730a878e767c5f9cc9f400673c091b47ac6",
-   "profile_files": 17664,
-   "test_count": 130,
+   "export_sha256": "73bea37a615c8ccc575f1e700a2638d29d6eef5c283d9e498c457313b31a49a4",
+   "profile_files": 17665,
+   "test_count": 131,
    "source_sha256": {
     "engine/src/main.c": "454ac9d54d6a71661d4c0c45dcd07fa3ba92ad832a76e8c33587c96fe30d5473",
     "engine/src/inspect.c": "b0820bedd544189469f8289d68ed2da264db4e16388fe2d0f0c075476c845779",
@@ -356,12 +356,12 @@
    }
   },
   "total": {
-   "lines_count": 123146,
-   "lines_covered": 115330,
-   "lines_percent": 93.65,
-   "branches_count": 74628,
-   "branches_covered": 62400,
-   "branches_percent": 83.61
+   "lines_count": 123316,
+   "lines_covered": 115504,
+   "lines_percent": 93.67,
+   "branches_count": 74680,
+   "branches_covered": 62453,
+   "branches_percent": 83.63
   },
   "files": {
    "engine/src/main.c": {
@@ -477,9 +477,9 @@
     "branches_percent": 83.71
    },
    "engine/src/text.c": {
-    "lines_count": 672,
-    "lines_covered": 618,
-    "lines_percent": 91.96,
+    "lines_count": 678,
+    "lines_covered": 624,
+    "lines_percent": 92.04,
     "branches_count": 570,
     "branches_covered": 448,
     "branches_percent": 78.6
@@ -1742,11 +1742,11 @@
    },
    "engine/src/sexpr_walk.c": {
     "lines_count": 128,
-    "lines_covered": 118,
-    "lines_percent": 92.19,
+    "lines_covered": 120,
+    "lines_percent": 93.75,
     "branches_count": 82,
-    "branches_covered": 67,
-    "branches_percent": 81.71
+    "branches_covered": 68,
+    "branches_percent": 82.93
    },
    "engine/src/check_cli.c": {
     "lines_count": 286,
@@ -1790,19 +1790,19 @@
    },
    "engine/src/check_side.c": {
     "lines_count": 244,
-    "lines_covered": 214,
-    "lines_percent": 87.7,
+    "lines_covered": 215,
+    "lines_percent": 88.11,
     "branches_count": 122,
-    "branches_covered": 85,
-    "branches_percent": 69.67
+    "branches_covered": 86,
+    "branches_percent": 70.49
    },
    "engine/src/check_rules.c": {
-    "lines_count": 259,
-    "lines_covered": 223,
-    "lines_percent": 86.1,
-    "branches_count": 156,
-    "branches_covered": 103,
-    "branches_percent": 66.03
+    "lines_count": 307,
+    "lines_covered": 268,
+    "lines_percent": 87.3,
+    "branches_count": 170,
+    "branches_covered": 114,
+    "branches_percent": 67.06
    },
    "engine/src/sheet_pins.c": {
     "lines_count": 592,
@@ -1837,9 +1837,9 @@
     "branches_percent": 91.46
    },
    "engine/src/object_inputs.c": {
-    "lines_count": 365,
+    "lines_count": 367,
     "lines_covered": 356,
-    "lines_percent": 97.53,
+    "lines_percent": 97.0,
     "branches_count": 240,
     "branches_covered": 217,
     "branches_percent": 90.42
@@ -1869,20 +1869,20 @@
     "branches_percent": 93.4
    },
    "engine/src/finding_state.c": {
-    "lines_count": 442,
-    "lines_covered": 421,
-    "lines_percent": 95.25,
-    "branches_count": 302,
-    "branches_covered": 264,
+    "lines_count": 528,
+    "lines_covered": 517,
+    "lines_percent": 97.92,
+    "branches_count": 318,
+    "branches_covered": 278,
     "branches_percent": 87.42
    },
    "engine/src/net_graph.c": {
-    "lines_count": 160,
-    "lines_covered": 151,
-    "lines_percent": 94.38,
-    "branches_count": 84,
-    "branches_covered": 67,
-    "branches_percent": 79.76
+    "lines_count": 170,
+    "lines_covered": 161,
+    "lines_percent": 94.71,
+    "branches_count": 94,
+    "branches_covered": 81,
+    "branches_percent": 86.17
    },
    "engine/src/net_sheet.c": {
     "lines_count": 265,
@@ -1893,20 +1893,20 @@
     "branches_percent": 96.47
    },
    "engine/src/net_state.c": {
-    "lines_count": 274,
-    "lines_covered": 272,
-    "lines_percent": 99.27,
-    "branches_count": 132,
-    "branches_covered": 124,
-    "branches_percent": 93.94
+    "lines_count": 267,
+    "lines_covered": 265,
+    "lines_percent": 99.25,
+    "branches_count": 136,
+    "branches_covered": 128,
+    "branches_percent": 94.12
    },
    "engine/src/net_members.c": {
     "lines_count": 646,
     "lines_covered": 628,
     "lines_percent": 97.21,
     "branches_count": 404,
-    "branches_covered": 368,
-    "branches_percent": 91.09
+    "branches_covered": 367,
+    "branches_percent": 90.84
    },
    "engine/src/symbol_pins.c": {
     "lines_count": 177,
@@ -1965,12 +1965,12 @@
     "branches_percent": 91.37
    },
    "engine/src/erc_report.c": {
-    "lines_count": 631,
-    "lines_covered": 571,
-    "lines_percent": 90.49,
-    "branches_count": 512,
-    "branches_covered": 402,
-    "branches_percent": 78.52
+    "lines_count": 661,
+    "lines_covered": 597,
+    "lines_percent": 90.32,
+    "branches_count": 532,
+    "branches_covered": 418,
+    "branches_percent": 78.57
    },
    "engine/src/json_pull.c": {
     "lines_count": 122,
@@ -2085,12 +2085,12 @@
     "branches_percent": 77.5
    },
    "engine/src/eval_finding.c": {
-    "lines_count": 77,
-    "lines_covered": 77,
+    "lines_count": 69,
+    "lines_covered": 69,
     "lines_percent": 100.0,
-    "branches_count": 66,
-    "branches_covered": 54,
-    "branches_percent": 81.82
+    "branches_count": 54,
+    "branches_covered": 46,
+    "branches_percent": 85.19
    },
    "engine/src/eval_homes.c": {
     "lines_count": 94,
@@ -2165,9 +2165,9 @@
     "branches_percent": 78.52
    },
    "engine/src/snapshot.c": {
-    "lines_count": 334,
-    "lines_covered": 281,
-    "lines_percent": 84.13,
+    "lines_count": 335,
+    "lines_covered": 282,
+    "lines_percent": 84.18,
     "branches_count": 112,
     "branches_covered": 84,
     "branches_percent": 75.0
@@ -2893,9 +2893,9 @@
     "branches_percent": 91.23
    },
    "engine/src/drawings_map.c": {
-    "lines_count": 1093,
-    "lines_covered": 1029,
-    "lines_percent": 94.14,
+    "lines_count": 1095,
+    "lines_covered": 1031,
+    "lines_percent": 94.16,
     "branches_count": 720,
     "branches_covered": 591,
     "branches_percent": 82.08
@@ -3025,8 +3025,8 @@
     "lines_covered": 1745,
     "lines_percent": 86.77,
     "branches_count": 1440,
-    "branches_covered": 1077,
-    "branches_percent": 74.79
+    "branches_covered": 1078,
+    "branches_percent": 74.86
    },
    "engine/src/platform/stop_posix.c": {
     "lines_count": 28,
