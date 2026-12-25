@@ -208,6 +208,7 @@ A newer sheet that the design does not use has no effect. An upgrade copies all 
 - A project with an older file format gets an inspection only. Copperline cannot make evidence with KiCad 9.
 - A project without `copperline-toolchain.json` is compared with the target only, because nobody knows which KiCad wrote it. The verdict is `inspection_only` and the state is `needs_review`. The copy records the target, so the next upgrade has a complete comparison.
 - The board check compares the findings of KiCad. It does not compare the picture of the board or the fabrication files. A build of Copperline without the board commands does not check the board, and `not_checked` then has the code `board`.
+- The [budgets of the round trip](roundtrip-cli.md#budgets) apply: 16 MiB for each file and 64 MiB for all files, with the boards. A project with a larger board is refused with `limit_exceeded`. The error names the file and its size, and the earlier preview stays.
 - `--reviewed` and the digest do not prove who confirmed. They only bind the decision to exact bytes.
 
 ## A new KiCad version

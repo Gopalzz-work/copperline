@@ -37,6 +37,9 @@ enum {
     CP_MAX_TREE_DEPTH = 8,
     CP_MAX_TREE_FILE_BYTES = 16777216,
     CP_MAX_TREE_TOTAL_BYTES = 67108864,
+    /* All .kicad_pcb files of a project together. They are not in the total above. No
+     * buffer has this size: a command reads a board in blocks, or allocates its size. */
+    CP_MAX_TREE_BOARD_BYTES = 134217728,
     CP_MAX_SEXPR_DEPTH = 32,
     CP_MAX_TOKENS = 262144,
     CP_MAX_SHEET_TOKENS = 4194304,

@@ -67,7 +67,7 @@ static bool check_batch(const Work *w)
     if (batch->base_len > (size_t)CP_BOARD_SAVE_MAX_BYTES
         || batch->result_len > (size_t)CP_BOARD_SAVE_MAX_BYTES) {
         return refuse(w->error, "board_too_large",
-            "Copperline cannot save a board file of more than 16777216 bytes (16 MiB).",
+            "Copperline cannot save a board file of more than 134217728 bytes (128 MiB).",
             "Nothing was written. Change this board in KiCad.");
     }
     return true;

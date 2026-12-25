@@ -76,6 +76,8 @@ A finished change removes each preparation that an interruption left. If all nin
 
 Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change, a recovery and an undo need a free number: they are refused after `0999` (`limit_exceeded`). Only the undo of `0999` itself is possible, because it keeps its number.
 
+The boards of the project can have 128 MiB together. Each other file can have 16 MiB, and all other files 64 MiB. If the project has more, a change, a recovery and an undo are refused with `limit_exceeded`, and no file changes. Make the file smaller or move it out of the project, and run the command again.
+
 ## Steps of a change
 
 1. Check the files. The project must have the hashes of the plan, no KiCad editor can have it open, and each old file must be writable. Take the lock, and compare all files of the project with the preview again, also those that the change does not contain.

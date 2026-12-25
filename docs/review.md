@@ -62,7 +62,7 @@ All paths are relative to the directory of the review file and stay in it. Links
 - A number is a text, for example `"5.01"`, with 6 digits or less after the point. A measured result needs `tool`.
 - Each result and each item needs 1 to 16 inputs. Without an input, a change cannot make it obsolete.
 - `title` and `risk` cannot be empty. A result that no requirement, case and method has is an error (`unknown_result`).
-- The file of an input must exist (`missing_input`). The limits are 125 inputs, 768 results, 63 items, 256 KiB for the review file and 16 MiB for each other file.
+- The file of an input must exist (`missing_input`). The limits are 125 inputs, 768 results, 63 items, 256 KiB for the review file, 128 MiB for a board and 16 MiB for each other file.
 
 ### Files that `design` does not have
 

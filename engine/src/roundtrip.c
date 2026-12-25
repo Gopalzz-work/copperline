@@ -421,6 +421,47 @@ static size_t rt_rel_depth(const char *rel)
     return depth;
 }
 
+bool cp_project_copy_permits(const char *name, unsigned long long size, // NOLINT(bugprone-easily-swappable-parameters)
+                             unsigned long long total, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    const bool one = (bool)(size > (unsigned long long)CP_MAX_TREE_FILE_BYTES);
+    if (!one && total <= (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
+        return true;
+    }
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, one ? "The file '"
+        : "The files of the project have more than 67108864 bytes (64 MiB) together, and this command permits no more. The first file above this limit is '");
+    cp_text_add(&text, name);
+    cp_text_add(&text, one ? "' has " : "' with ");
+    cp_text_uint(&text, size);
+    cp_text_add(&text, one
+        ? " bytes. This command permits 16777216 bytes (16 MiB) for each file, also for a board."
+        : " bytes.");
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded", message,
+        "Make the file smaller or move it out of the project, and run the command again.");
+    return false;
+}
+
+bool cp_project_files_copy_permits(const char *directory,
+                                   const CpProjectFiles *files, CpError *error)
+{
+    char path[CP_PATH_CAP];
+    for (size_t i = 0U; i < files->count; ++i) {
+        unsigned long long size = 0ULL;
+        if (!cp_path_join(path, directory, files->names[i])
+            || !cp_platform_file_size(path, &size)) {
+            return rt_set_input(error, "unreadable_project",
+                "A project file is not a readable regular file.");
+        }
+        if (!cp_project_copy_permits(files->names[i], size, 0ULL, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static size_t rt_tree_find(const ProjectTree *tree, const char *rel)
 {
     for (size_t i = 0U; i < tree->file_count; ++i) {
@@ -482,10 +523,8 @@ static bool rt_tree_add_entry(ProjectTree *tree, const char *root,
         return rt_set_input(error, "unreadable_project",
             "A project file is not a readable regular file.");
     }
-    if (size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
-        || tree->total_bytes + size > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
-        return rt_set_limit(error,
-            "The project tree exceeds the documented file size or total byte budget.");
+    if (!cp_project_copy_permits(rel, size, tree->total_bytes + size, error)) {
+        return false;
     }
     tree->total_bytes += size;
     if (!cp_copy(tree->files[tree->file_count], CP_SHEET_FILE_CAP, rel)) {
@@ -772,6 +811,8 @@ static bool rt_stream_copy(CpPlatformFile *src, CpPlatformFile *dst,
                            unsigned long long total_limit, uint64_t *hash,
                            CpError *error)
 {
+    /* The sizes were good before the copy. */
+    static const char grown[] = "A file of the project became larger during the copy. The limits are 16777216 bytes (16 MiB) for each file and 67108864 bytes (64 MiB) for all files.";
     /* Too large for the stack. The engine has one thread. */
     static char chunk[16384];
     unsigned long long file_bytes = 0ULL;
@@ -788,16 +829,14 @@ static bool rt_stream_copy(CpPlatformFile *src, CpPlatformFile *dst,
         *total_bytes += (unsigned long long)got;
         if (file_bytes > (unsigned long long)CP_MAX_TREE_FILE_BYTES
             || *total_bytes > total_limit) {
-            return rt_set_limit(error,
-                "The project tree exceeds the documented file size or total byte budget.");
+            return rt_set_limit(error, grown);
         }
         cp_hash_fnv1a_update(hash, (const unsigned char *)chunk, got);
         if (cp_platform_file_write(dst, chunk, got) != CP_FILE_OK) {
             return rt_set_io(error, "write_failed", "Cannot write a staged project file.");
         }
     }
-    return rt_set_limit(error,
-        "The project tree exceeds the documented file size or total byte budget.");
+    return rt_set_limit(error, grown);
 }
 
 static bool rt_close_pair(CpPlatformFile *src, CpPlatformFile *dst)
@@ -898,7 +937,7 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
     if (state->total_bytes + (unsigned long long)new_len
         > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
         return rt_set_limit(error,
-            "The project tree exceeds the documented total byte budget.");
+            "With the edited sheet, the files of the project have more than 67108864 bytes (64 MiB) together.");
     }
     state->total_bytes += (unsigned long long)new_len;
     if (!rt_write_new_file(state->stage_dir, rel, state->context->sheet_buffer,
@@ -1934,7 +1973,7 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
     if (state->total_bytes + (unsigned long long)profile_len
         > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
         return rt_set_limit(error,
-            "The project tree exceeds the documented total byte budget.");
+            "With the recorded toolchain profile, the files of the project have more than 67108864 bytes (64 MiB) together.");
     }
     state->total_bytes += (unsigned long long)profile_len;
     if (!rt_write_new_file(state->stage_dir, profile_rel, profile,
@@ -3062,6 +3101,13 @@ static bool rt_run_copy_stage(CpContext *context,
             "Cannot close staging directory handles after publication.");
     }
     return true;
+}
+
+bool cp_roundtrip_permits(const char *directory, CpError *error)
+{
+    static ProjectTree tree;
+    return (bool)(directory != NULL && error != NULL
+                  && scan_project_tree(directory, &tree, error));
 }
 
 bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
