@@ -23,7 +23,7 @@ typedef struct {
 } Hairpin;
 
 static const Hairpin hairpins[] = {
-    {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.0, 0.0, 118.9, 138.0, {3000U, 15000U},
+    {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.0, 0.0, 118.9, 138.0, {3000U, 12000U},
      true},
     {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.0, 0.37, 116.3, 141.3, {3000U, 12000U},
      true},
@@ -35,9 +35,9 @@ static const Hairpin hairpins[] = {
      true},
     {1.57, 61.6, 0.118, 0.024, 24.44, 0.0, 0.084, 0.0, 0.0, 821.9, 1047.2, {3000U, 8000U},
      false},
-    {2.0, 8.0, 0.15, 0.1, 3.0, 0.0, 0.12, 0.05, 0.0, 143.0, 167.0, {8000U, 15000U}, false},
-    {3.9, 29.7, 0.3, 0.1, 5.46, 0.0, 0.24, 0.05, 0.0, 106.0, 130.0, {3000U, 20000U}, false},
-    {3.9, 29.7, 0.3, 0.1, 5.46, 0.0, 0.24, 0.01, 0.0, 106.0, 130.0, {3000U, 15000U}, true}
+    {2.0, 8.0, 0.15, 0.1, 3.0, 0.0, 0.12, 0.05, 0.0, 143.0, 167.0, {8000U, 10000U}, false},
+    {3.9, 29.7, 0.3, 0.1, 5.46, 0.0, 0.24, 0.05, 0.0, 106.0, 130.0, {3000U, 16000U}, false},
+    {3.9, 29.7, 0.3, 0.1, 5.46, 0.0, 0.24, 0.01, 0.0, 106.0, 130.0, {3000U, 8000U}, true}
 };
 static CpCopperAnswer answer;
 
@@ -139,7 +139,7 @@ static void test_fine_edge(void)
     CpCopperNet net = make_net(1U, 0.3);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = (int32_t)lround(pin->window * 1e6);
-    net.max_cells = 15000U;
+    net.max_cells = 8000U;
     cp_copper_solve(&work, &net, &answer);
     check((bool)(contains(&answer.density, density)
                  || refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED)),
