@@ -18,7 +18,7 @@ set(base "${WORK}/workflow-policy")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 file(READ "${workflow}" original)
-set(expected_jobs "portable,engine,windows,engineering,measurement,coverage,production,authoring")
+set(expected_jobs "portable,engine,macos,msvc,windows,engineering,measurement,coverage,production,authoring")
 
 set(proof_cases "")
 set(proof_ok TRUE)
@@ -115,12 +115,12 @@ string(REPLACE "persist-credentials: false" "" mutated "${original}")
 cp_check_policy("missing_credential_isolation" "${mutated}" FALSE "credentials")
 
 # Aggregate gate missing a required job dependency.
-set(needs_all "needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]")
+set(needs_all "needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, production, authoring]")
 string(FIND "${original}" "${needs_all}" needs_found)
 if(needs_found EQUAL -1)
   message(FATAL_ERROR "Cannot locate the aggregate needs list for mutation")
 endif()
-foreach(job IN ITEMS engine measurement coverage authoring)
+foreach(job IN ITEMS engine macos msvc measurement coverage authoring)
   string(REGEX REPLACE ", ${job}([],])" "\\1" needs_fewer "${needs_all}")
   string(REPLACE "${needs_all}" "${needs_fewer}" mutated "${original}")
   cp_check_policy("missing_required_${job}" "${mutated}" FALSE "required")
@@ -280,11 +280,15 @@ endfunction()
 set(workflow_checks
   "portable~matrix.mode == 'Release'~cmake --build checker"
   "portable~matrix.mode == 'Release'~CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json <continue>"
-  "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.mode }}"
+  "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
+  "macos~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
+  "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }}/4"
+  "macos~matrix.run == 'Debug 1/3'~ctest --test-dir native --no-tests=error --output-on-failure <continue>"
+  "macos~matrix.run == 'Debug 1/3'~bun --no-install .github/checks/ctest.mjs native/functional.xml"
+  "windows~matrix.mode == 'ASan'~./.github/checks/ccache-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-wrapper-test.ps1"
   "windows~~./.github/checks/msvc.ps1 -Mode \${{ matrix.mode }} -Build native"
-  "windows~matrix.mode != 'ASan'~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }}"
   "windows~matrix.mode == 'Release'~./.github/checks/kicad.ps1"
   "engineering~matrix.check == 'verify'~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify-diagnostics-test.sh"
@@ -364,14 +368,11 @@ function(cp_missing_checks text out_var)
     endif()
   endforeach()
   # Each value of a matrix makes a job.
-  set(linux_and_mac "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>ORDER<close>\n        mode: <open>MODES<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\nMORE    runs-on:")
-  string(REPLACE "ORDER" "clang, gcc" matrix_portable "${linux_and_mac}")
-  string(REPLACE "MODES" "Debug, Release" matrix_portable "${matrix_portable}")
-  string(REPLACE "MORE" "" matrix_portable "${matrix_portable}")
-  # Linux has two Debug parts, and macOS has one Debug job with all tests.
-  string(REPLACE "ORDER" "gcc, clang" matrix_engine "${linux_and_mac}")
-  string(REPLACE "MODES" "Debug, Debug-1, Debug-2, Release" matrix_engine "${matrix_engine}")
-  string(REPLACE "MORE" "          - os: macos-15\n            mode: Debug-1\n          - os: macos-15\n            mode: Debug-2\n          - os: ubuntu-24.04\n            mode: Debug\n" matrix_engine "${matrix_engine}")
+  set(matrix_portable "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>clang, gcc<close>\n        mode: <open>Debug, Release<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n          - os: macos-15\n            mode: Debug\n    runs-on:")
+  set(matrix_engine "        os: <open>ubuntu-24.04<close>\n        compiler: <open>gcc, clang<close>\n        run: <open>Debug 1/2, Debug 2/2, Release 1/1<close>\n    runs-on:")
+  # Each part of test-parts.cmake has a job, and the check gives their number.
+  set(matrix_macos "        run: <open>Debug 1/3, Debug 2/3, Debug 3/3, Release 1/1<close>\n    env:\n")
+  set(matrix_msvc "        mode: <open>Debug, Release<close>\n        part: <open>1, 2, 3, 4<close>\n    env:\n")
   set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
   set(matrix_engineering "        check:\n")
@@ -386,7 +387,7 @@ function(cp_missing_checks text out_var)
       OR NOT body_coverage MATCHES "\n          pattern: engine-coverage-part-[*]\n          path: evidence/coverage-parts\n")
     list(APPEND missing "parts:coverage")
   endif()
-  foreach(job IN ITEMS portable engine windows engineering measurement)
+  foreach(job IN ITEMS portable engine macos msvc windows engineering measurement)
     string(FIND "${header_${job}}" "      matrix:\n${matrix_${job}}" at)
     if(at EQUAL -1)
       list(APPEND missing "matrix:${job}")
@@ -480,6 +481,19 @@ foreach(run IN ITEMS "sanitize.sh" "tsan.sh --force")
   cp_policy_proof("no part 2: ${name}" "          - engine-${name}-2\n" "" "matrix:engineering")
   cp_policy_proof("part 1 two times: ${name}" "engine-${run} --part 2" "engine-${run} --part 1" "engine-${run} --part 2")
 endforeach()
+cp_policy_proof("no part 4: msvc" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:msvc")
+cp_policy_proof("part 1 two times: msvc" "part: [1, 2, 3, 4]" "part: [1, 1, 3, 4]" "matrix:msvc")
+cp_policy_proof("more parts: msvc" "matrix.part }}/4" "matrix.part }}/5" "msvc:.*-Part ")
+cp_policy_proof("one part in each msvc job" "-Part \${{ matrix.part }}/4" "-Part 1/4" "msvc:.*-Part ")
+cp_policy_proof("no msvc Debug" "        mode: [Debug, Release]\n        part:" "        mode: [Release]\n        part:" "matrix:msvc")
+cp_policy_proof("no part 2: macos" "Debug 1/3, Debug 2/3" "Debug 1/3" "matrix:macos")
+cp_policy_proof("no macos Release" ", Release 1/1]" "]" "matrix:macos")
+cp_policy_proof("no macos contracts" "if: matrix.run == 'Debug 1/3'\n        run: |" "if: matrix.run == 'Debug 1/2'\n        run: |" "macos:.*native")
+cp_policy_proof("no portable macos Release" "            mode: Debug\n    runs-on" "            mode: Release\n    runs-on" "matrix:portable")
+foreach(name IN ITEMS MACOS MSVC)
+  string(TOLOWER "${name}" job)
+  cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
+endforeach()
 cp_policy_proof("no part 2: coverage" "part: [1, 2]" "part: [1]" "matrix:measurement")
 cp_policy_proof("part 1 two times: coverage" "part: [1, 2]" "part: [1, 1]" "matrix:measurement")
 cp_policy_proof("one part in each coverage job" "--part \${{ matrix.part }}" "--part 1" "measurement:.*--part")
@@ -493,12 +507,12 @@ endforeach()
 cp_policy_proof("no matrix value" "          - engine-static\n" "" "matrix:engineering")
 cp_policy_proof("comment" "run: bash .github/checks/verify.sh production" "run: \"\" # bash .github/checks/verify.sh production" "production:.*verify.sh production")
 cp_policy_proof("other scope" "verify.sh local" "verify.sh production" "engineering:.*verify.sh local")
-# Each part of the Debug tests has its job on Linux, and macOS has all Debug tests.
-set(engine_modes "mode: [Debug, Debug-1, Debug-2, Release]")
-cp_policy_proof("no Debug part 2" "${engine_modes}" "mode: [Debug, Debug-1, Release]" "matrix:engine")
-cp_policy_proof("Debug part 1 two times" "${engine_modes}" "mode: [Debug, Debug-1, Debug-1, Release]" "matrix:engine")
-cp_policy_proof("no Debug on macOS" "          - os: ubuntu-24.04\n            mode: Debug\n" "          - os: macos-15\n            mode: Debug\n" "matrix:engine")
-cp_policy_proof("one Debug part in each engine job" "engine-matrix.sh \${{ matrix.mode }}" "engine-matrix.sh Debug-1" "engine:.*engine-matrix.sh")
+# Each part of the Debug tests has its job on Linux.
+set(engine_runs "run: [Debug 1/2, Debug 2/2, Release 1/1]")
+cp_policy_proof("no Debug part 2" "${engine_runs}" "run: [Debug 1/2, Release 1/1]" "matrix:engine")
+cp_policy_proof("Debug part 1 two times" "${engine_runs}" "run: [Debug 1/2, Debug 1/2, Release 1/1]" "matrix:engine")
+cp_policy_proof("one part of a third" "${engine_runs}" "run: [Debug 1/3, Debug 2/3, Release 1/1]" "matrix:engine")
+cp_policy_proof("one part in each engine job" "engine-matrix.sh \${{ matrix.run }}" "engine-matrix.sh Debug 1/2" "engine:.*engine-matrix.sh")
 cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = success\n" "" "required:windows")
 cp_policy_proof("result is changed" "WINDOWS: \${{ needs.windows.result }}" "WINDOWS: success" "required:windows")
 foreach(more IN ITEMS "exclude:\n          - mode: ASan" "include:\n          - mode: Other")

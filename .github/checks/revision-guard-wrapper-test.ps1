@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
-$tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ("copperline-r3-wrapper-" + [Guid]::NewGuid().ToString("N"))
+$tmpRoot = Join-Path ($env:RUNNER_TEMP ?? [IO.Path]::GetTempPath()) ("copperline-r3-wrapper-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
 
 function Fail([string]$Message) {

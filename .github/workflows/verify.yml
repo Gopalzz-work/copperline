@@ -16,9 +16,12 @@ jobs:
         os: [ubuntu-24.04, macos-15]
         compiler: [clang, gcc]
         mode: [Debug, Release]
+        # The job "macos" has the Debug contracts for macOS, which need 21 seconds.
         exclude:
           - os: macos-15
             compiler: gcc
+          - os: macos-15
+            mode: Debug
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -290,22 +293,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
         compiler: [gcc, clang]
-        # On Linux, two jobs run one part of the Debug tests each: engine-matrix.sh.
-        mode: [Debug, Debug-1, Debug-2, Release]
-        exclude:
-          - os: macos-15
-            compiler: gcc
-          - os: macos-15
-            mode: Debug-1
-          - os: macos-15
-            mode: Debug-2
-          - os: ubuntu-24.04
-            mode: Debug
+        # Each part runs other tests: test-parts.cmake.
+        run: [Debug 1/2, Debug 2/2, Release 1/1]
     runs-on: ${{ matrix.os }}
-    # A limit of 20 minutes stopped macOS Debug after 159 of 162 tests with those of
-    # engine/parts. The time of a complete run is not measured.
     timeout-minutes: 30
     env:
       CC: ${{ matrix.compiler }}
@@ -317,28 +309,120 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install Ninja and the compile cache
-        run: |
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            bash .github/checks/packages.sh ninja-build ccache openssh-client
-          elif [[ "${{ matrix.mode }}" == Release ]]; then
-            brew install ninja ccache
-          else
-            # ccache needs 13 seconds there, and the Debug tests save less with it.
-            brew install ninja
-          fi
+        run: bash .github/checks/packages.sh ninja-build ccache openssh-client
       - name: Build and test the owned engine
-        run: bash .github/checks/engine-matrix.sh ${{ matrix.mode }}
+        run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: >-
-            engine-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.mode }}
+          # The name of an artifact cannot have the "/" of a part.
+          name: engine-${{ matrix.compiler }}-${{ strategy.job-index }}
+          path: evidence/matrix/
+          if-no-files-found: error
+
+  # The engine on macOS. One Debug job needed 723 seconds for the tests, and one Release
+  # job 402 (run 51890938850). Only five computers with macOS run at a time, so this job
+  # has four, and the job "portable" has one.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [Debug 1/3, Debug 2/3, Debug 3/3, Release 1/1]
+    env:
+      CC: clang
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # ccache needs 13 seconds there, and the Debug tests save less with it.
+      - name: Install Ninja, and the compile cache for Release
+        run: brew install ninja ${{ startsWith(matrix.run, 'Release') && 'ccache' || '' }}
+      - name: Build the owned engine and run the tests of one part
+        run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: matrix.run == 'Debug 1/3'
+        with:
+          bun-version: 1.4.5
+      - name: Check out the pinned prototype as a separate test fixture
+        if: matrix.run == 'Debug 1/3'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943
+          path: .ci-fixture
+          sparse-checkout: prototype
+          persist-credentials: false
+      - name: Debug contracts of the prototype
+        if: matrix.run == 'Debug 1/3'
+        run: |
+          brew install jq
+          cmake -S .ci-fixture/prototype -B native -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$(brew --prefix jq)"
+          cmake --build native
+          ctest --test-dir native --no-tests=error --output-on-failure \
+            --output-junit functional.xml
+          bun --no-install .github/checks/ctest.mjs native/functional.xml
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          # The name of an artifact cannot have the "/" of a part.
+          name: macos-${{ strategy.job-index }}
+          path: |
+            evidence/matrix/
+            native/functional.xml
+          if-no-files-found: error
+
+  # The engine with MSVC. Each part runs other tests, see .github/checks/test-parts.cmake.
+  # One job for all tests of one mode needed 16 minutes (run 51890938850).
+  msvc:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Debug, Release]
+        part: [1, 2, 3, 4]
+    env:
+      COPPERLINE_CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # The key of each object is in ccache.ps1. This key only finds the newest file.
+      # The main branch compiles all files, so an error in the cache cannot stay.
+      - name: Get the compiler cache
+        id: cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: build/ccache
+          key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+          restore-keys: msvc-${{ matrix.mode }}-
+      - name: Build the owned engine and run the tests of one part
+        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }} -Part ${{ matrix.part }}/4
+      - name: Keep the compiler cache
+        if: matrix.part == 1 && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: build/ccache
+          key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: msvc-${{ matrix.mode }}-${{ matrix.part }}
           path: evidence/matrix/
           if-no-files-found: error
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       CANDIDATE_REVISION: >-
         ${{ github.event.pull_request.head.sha || github.sha }}
@@ -362,6 +446,9 @@ jobs:
       - name: Test PowerShell Actions wrapper exit propagation
         if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-wrapper-test.ps1
+      - name: Test the compiler cache of the engine jobs
+        if: matrix.mode == 'ASan'
+        run: ./.github/checks/ccache-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         # Run 51660951512 needed 22 seconds.
         timeout-minutes: 8
@@ -376,16 +463,6 @@ jobs:
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
       - name: MSVC build and contracts
         run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
-      - name: Build and test the owned engine
-        if: matrix.mode != 'ASan'
-        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }}
-      - name: Upload Windows engine test report
-        if: always() && matrix.mode != 'ASan'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-engine-${{ matrix.mode }}
-          path: evidence/matrix/
-          if-no-files-found: error
       - name: Install qualified KiCad and run the three-sheet fixture
         if: matrix.mode == 'Release'
         run: |
@@ -710,7 +787,7 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]
+    needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -719,6 +796,8 @@ jobs:
         env:
           PORTABLE: ${{ needs.portable.result }}
           ENGINE: ${{ needs.engine.result }}
+          MACOS: ${{ needs.macos.result }}
+          MSVC: ${{ needs.msvc.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           MEASUREMENT: ${{ needs.measurement.result }}
@@ -728,6 +807,8 @@ jobs:
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
+          test "$MACOS" = success
+          test "$MSVC" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$MEASUREMENT" = success

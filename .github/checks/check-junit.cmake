@@ -3,9 +3,13 @@
 # Usage:
 #   cmake -DJUNIT=<file> -DPLATFORM=posix|windows [-DSYNTHETIC_ONLY=ON]
 #         [-DPART=1|2 -DTESTS=<file>] [-DRESULT=<json>]
+#         [-DTEST_PART=<k>/<n> -DKIND=<column of test-seconds.txt> -DTESTS=<file>]
 #         -P .github/checks/check-junit.cmake
 # PART: the report has the tests of one part of sanitizer-parts.cmake, and no other
 # test. TESTS is the list of all tests of the build (ctest --show-only).
+# TEST_PART: the parts are those of test-parts.cmake. The parts run on different
+# computers, so the tests of the build must be the mandatory tests, a fixed list.
+# Then all computers divide the same tests, and each test is in one part.
 
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
@@ -103,7 +107,55 @@ if(NOT "${reported_tests}" STREQUAL "${case_count}")
   cp_fail("invalid_evidence"
     "Test report tests attribute (${reported_tests}) does not match testcase count (${case_count}).")
 endif()
-if(DEFINED PART)
+if(DEFINED TEST_PART)
+  include("${CMAKE_CURRENT_LIST_DIR}/test-parts.cmake")
+  if("${TESTS}" STREQUAL "" OR NOT EXISTS "${TESTS}")
+    cp_fail("absent_evidence" "The list of all tests is missing: ${TESTS}")
+  endif()
+  cp_test_part_error(error "${TEST_PART}" "${KIND}")
+  if(error)
+    cp_fail("invalid_evidence" "${error}")
+  endif()
+  cp_test_names(all_tests "${TESTS}")
+  set(mandatory ${required_cases})
+  list(REMOVE_DUPLICATES mandatory)
+  list(SORT mandatory)
+  list(SORT all_tests)
+  if(NOT mandatory STREQUAL all_tests)
+    set(more ${all_tests})
+    list(REMOVE_ITEM more ${mandatory})
+    list(REMOVE_ITEM mandatory ${all_tests})
+    cp_fail("other_tests"
+      "The tests of the build are not the mandatory tests. Missing: ${mandatory}. Not mandatory: ${more}.")
+  endif()
+  # Each test is in one part. This does not use the order or the work of the parts.
+  set(divided "")
+  string(REGEX REPLACE "^.*/" "" parts "${TEST_PART}")
+  foreach(number RANGE 1 ${parts})
+    cp_test_part(names "${number}/${parts}" "${KIND}" ${all_tests})
+    list(APPEND divided ${names})
+    if(TEST_PART STREQUAL "${number}/${parts}")
+      set(required_cases ${names} ${CP_TEST_BOTH})
+    endif()
+  endforeach()
+  list(SORT divided)
+  list(REMOVE_ITEM all_tests ${CP_TEST_BOTH})
+  if(NOT divided STREQUAL all_tests)
+    cp_fail("wrong_division" "The ${parts} parts do not have each test one time.")
+  endif()
+  set(reported ${case_tags})
+  list(TRANSFORM reported REPLACE "^.* name=\"([^\"]*)\".*$" "\\1")
+  set(expected_tests ${required_cases})
+  list(SORT expected_tests)
+  list(SORT reported)
+  if(NOT expected_tests STREQUAL reported)
+    set(more ${reported})
+    list(REMOVE_ITEM more ${expected_tests})
+    list(REMOVE_ITEM expected_tests ${reported})
+    cp_fail("wrong_part"
+      "Part ${TEST_PART} does not have each of its tests one time. Missing: ${expected_tests}. Not expected: ${more}.")
+  endif()
+elseif(DEFINED PART)
   if(NOT PART MATCHES "^[12]$")
     cp_fail("invalid_evidence" "PART must be 1 or 2")
   endif()
