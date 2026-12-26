@@ -21,16 +21,17 @@ Reviewed files: `measure*.c` and their headers. No human review is recorded.
 
 | Subject | Review result |
 | --- | --- |
-| Memory (rule 3) | No function allocates. The caller gives one `CpMeasure` of about 580 MiB in static storage. All stores in it have a fixed size. If one is full, the measurement is incomplete, or the store starts again. |
+| Memory (rule 3) | No function allocates. The caller gives one `CpMeasure` of about 580 MiB in static storage. All stores in it have a fixed size. If one is full, the measurement has no value, or the store starts again. |
 | Stack | The largest frame has 8,432 bytes. The deepest path from `cp_measure_judge` needs 20,912 bytes, so a caller has less than 11,856 bytes for its own path. Each path of the program is below 32,768 bytes (GCC, `-O3`, `stack-use.sh`). |
 | Recursion and loops (rules 1 and 2) | No function calls itself. Each loop has a limit from a count of the board or a constant. |
 | Function pointers (rule 9) | None. A switch selects the checker of a rule. |
 | Function size (rule 4) | No function has more than 60 lines, and no more than three nested levels. |
 | Integer safety | Coordinates are checked by the geometry before use. Products of lengths use `int64_t` or `double`. A `double` is checked for its range before it becomes an integer. |
 | Floating point | Values with `double` have an error that includes their rounding. |
+| Proven values | `measure_proof.c` has one table with the condition for each of the 72 rules. A rule without a row, a step without a result and copper without a known shape give no result. |
 | Old results | Each measurement has a list of what it read. The hash of each object finds a change. The tests compare each result after an edit with a new complete measurement. |
 | Shared work space | One measurement runs at a time. A function that uses a shared array fills it first. |
 | Untrusted data | Names of the board go into a correction only as checked UTF-8 with JSON escapes. A name that does not fit is left out completely with its correction. |
 | Similar parameters | Structures join parameters of one type. No line has a suppression for a tool. |
 | Assertions (rule 5) | The files have no `assert`. The desktop exception applies: a wrong argument or a full array gives an incomplete result. |
-| Evidence | The `unit_measure_*` cases, also with the address and undefined behaviour sanitizers, the paired runs with KiCad 10.0.9, clang-tidy, Cppcheck and the stack check. |
+| Evidence | The `unit_measure_*` cases, also with the address, undefined behaviour and thread sanitizers, seven groups for properties of all rules (one compares random boards with an independent calculation), the paired runs with KiCad 10.0.9, clang-tidy, Cppcheck and the stack check. |
