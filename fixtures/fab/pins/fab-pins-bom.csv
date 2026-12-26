@@ -1,0 +1,4 @@
+"Refs","Value","Footprint","Qty","DNP","LCSC"
+"J1","Pads_1x04","fab:Pads_1x04","1","","C1"
+"U1","Thermal_Vias","fab:Thermal_Vias","1","","C2"
+"U2","Pad_Parts","fab:Pad_Parts","1","","C3"

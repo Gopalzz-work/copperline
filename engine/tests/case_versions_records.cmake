@@ -41,6 +41,9 @@ set(outside
   .cir .raw .log .csv .txt .html /index.html index.html drawings.json bom.csv
   test-points.csv samples.csv variation.json handoff.json HANDOFF.html
   requirements-matrix.csv DRAFT-NOT-APPROVED.txt
+  # In the directory of a fabrication package. The engine only reads it. When a command
+  # writes it in a project, it must become a record.
+  copperline-package.json
   # In an installation, or of the person.
   .exe .pub .git symbols/Device.kicad_sym)
 # Not a name of a file.

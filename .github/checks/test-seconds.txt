@@ -8,6 +8,8 @@
 # divided by the build time of its own job, because each part has the same build. For
 # msvc-Release, the square root of this number is used. linux-Debug and linux-Release are
 # the middle of GCC and Clang. The tests with "fab" have older times, from run 51890938850.
+# installed_fab_limits, installed_fab_limits_kicad, installed_fab_mutations_cuts and
+# installed_fab_mutations_moves have estimated times, from a local run and the tests near them.
 # "production" is the time multiplied by the processors that ctest reserves.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
 circuit_builder_contract 2 3 1 1 1 4 1 1 1 1
@@ -64,8 +66,12 @@ installed_fab_board - 2 17 27 6 1 3 2 8 9
 installed_fab_documents - 1 5 7 2 1 1 1 4 4
 installed_fab_faults - 2 37 35 14 2 5 2 8 6
 installed_fab_forms - 1 3 4 1 1 1 1 3 4
+installed_fab_limits - 1 14 18 3 1 2 1 5 4
+installed_fab_limits_kicad - - - - - 65 - - - -
 installed_fab_margins - 3 53 58 20 3 6 4 16 13
 installed_fab_mutations - 4 46 86 17 5 14 5 22 14
+installed_fab_mutations_cuts - 2 22 45 7 2 6 2 14 8
+installed_fab_mutations_moves - 3 21 48 8 3 7 3 14 9
 installed_fab_mutations_shapes - 2 18 51 7 2 7 3 13 10
 installed_fab_near - 2 26 45 10 2 8 2 11 4
 installed_fab_package - 3 33 49 12 3 5 4 17 19

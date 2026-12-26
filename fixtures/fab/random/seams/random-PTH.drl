@@ -1,0 +1,125 @@
+M48
+; DRILL file KiCad 10.0.9-10.0.9~ubuntu24.04.1 date 2026-12-26T01:42:20
+; FORMAT={-:-/ absolute / metric / decimal}
+; #@! TF.CreationDate,2026-12-26T01:42:20+07:00
+; #@! TF.GenerationSoftware,Kicad,Pcbnew,10.0.9-10.0.9~ubuntu24.04.1
+; #@! TF.FileFunction,Plated,1,2,PTH
+FMAT,2
+METRIC
+; #@! TA.AperFunction,Plated,PTH,ViaDrill
+T1C0.300
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T2C0.310
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T3C0.340
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T4C0.360
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T5C0.380
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T6C0.410
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T7C0.420
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T8C0.430
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T9C0.510
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T10C0.530
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T11C0.540
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T12C0.550
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T13C0.570
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T14C0.590
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T15C0.590
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T16C0.620
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T17C0.670
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T18C0.880
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T19C0.930
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T20C1.050
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T21C1.110
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T22C1.400
+%
+G90
+G05
+T1
+X105.0Y-105.0
+X105.0Y-115.0
+X105.0Y-125.0
+X115.0Y-105.0
+X115.0Y-115.0
+X115.0Y-125.0
+X115.0Y-135.0
+X125.0Y-115.0
+X125.0Y-125.0
+X125.0Y-135.0
+X135.0Y-105.0
+X135.0Y-115.0
+X135.0Y-135.0
+X145.0Y-105.0
+X145.0Y-115.0
+X145.0Y-125.0
+X145.0Y-135.0
+T2
+X102.26Y-115.703
+T3
+X107.0Y-127.0
+T5
+X107.579Y-114.422
+T6
+X117.0Y-133.0
+T7
+X133.0Y-137.0
+T10
+X146.709Y-102.797
+T12
+X102.573Y-103.708
+T14
+X127.0Y-123.0
+T16
+X104.297Y-112.26
+T17
+X135.285Y-117.725
+T18
+X112.381Y-113.931
+T19
+X137.69Y-125.036
+T4
+X136.83Y-133.272G85X136.71Y-132.808
+G05
+T8
+X117.009Y-106.931G85X116.99Y-107.069
+G05
+T9
+X113.0Y-122.995G85X113.0Y-123.005
+G05
+T11
+X117.245Y-137.135G85X116.755Y-136.865
+G05
+T13
+X117.188Y-126.812G85X116.812Y-127.188
+G05
+T15
+X136.933Y-103.067G85X137.067Y-102.933
+G05
+T20
+X132.94Y-103.0G85X133.06Y-103.0
+G05
+T21
+X127.838Y-115.282G85X128.045Y-115.312
+G05
+T22
+X114.083Y-117.569G85X113.779Y-117.668
+G05
+M30

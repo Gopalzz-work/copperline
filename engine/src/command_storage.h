@@ -9,6 +9,7 @@
 #include "circuit_inspect.h"
 #include "drawings.h"
 #include "eval.h"
+#include "fab.h"
 #include "handoff.h"
 #include "inspect.h"
 #include "native.h"
@@ -149,6 +150,9 @@ typedef union {
      * and review of a board only mcp.operation.obligation, eval of a board only
      * mcp.operation.board_batch, and check board only mcp.operation.proof. */
     CpMcpServerStorage mcp;
+    /* check package, check same-package, check fab-profile, check rotations and
+     * export placement. */
+    CpFabWork fab;
 } CpCommandStorage;
 
 /* Defined in check_cli.c. */
