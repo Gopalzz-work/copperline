@@ -117,6 +117,10 @@ static bool run_property(const char *group)
         test_measure_same();
     } else if (strcmp(group, "unknown") == 0) {
         test_measure_unknown();
+    } else if (strcmp(group, "known") == 0) {
+        test_measure_known();
+    } else if (strcmp(group, "shapes") == 0) {
+        test_measure_shapes();
     } else {
         return run_long_group(group);
     }

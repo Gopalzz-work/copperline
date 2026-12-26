@@ -157,6 +157,7 @@ copperline_part(measure
       engine/tests/test_measure_isolation.c
       engine/tests/test_measure_isolation_creepage.c
       engine/tests/test_measure_layers.c
+      engine/tests/test_measure_known.c
       engine/tests/test_measure_less.c
       engine/tests/test_measure_loop.c
       engine/tests/test_measure_loop_area.c
@@ -184,6 +185,7 @@ copperline_part(measure
       engine/tests/test_measure_same.c
       engine/tests/test_measure_samples.c
       engine/tests/test_measure_sense.c
+      engine/tests/test_measure_shapes.c
       engine/tests/test_measure_speed.c
       engine/tests/test_measure_stackup.c
       engine/tests/test_measure_switching.c
@@ -335,6 +337,14 @@ copperline_part(measure
   CASE unit_measure_unknown
     RUN copperline-measure-tests
     ARGS "unknown" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_known
+    RUN copperline-measure-tests
+    ARGS "known" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_shapes
+    RUN copperline-measure-tests
+    ARGS "shapes" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_doubles
     RUN copperline-measure-tests

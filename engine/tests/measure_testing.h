@@ -200,6 +200,8 @@ void test_measure_samples(void);
 void test_measure_less(void);
 void test_measure_same(void);
 void test_measure_unknown(void);
+void test_measure_known(void);
+void test_measure_shapes(void);
 void test_measure_doubles(void);
 void test_measure_missing_two_layers(void);
 void test_measure_room(void);
