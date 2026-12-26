@@ -192,35 +192,42 @@ static void test_many_branches(void)
 
 /* ---- Equal areas ------------------------------------------------------------------------------ */
 
-/* Two areas of the ground plane are equally large. C1 has its ground via in the right one. */
+/* Two areas of the ground plane are equally large. C1 has its ground via in one of them. The areas are
+ * beside each other or one above the other, with other places and sizes, and C1 is in each of them. */
 static void test_equal_areas(void)
 {
-    const CpBoardBox left = {at(5, 5), at(49, 75)};
-    const CpBoardBox right = {at(51, 5), at(95, 75)};
-    CpOblResult results[2][2];
+    static const double places[][4] = {{5, 5, 44, 70}, {51, 5, 44, 70}, {5, 5, 90, 33},
+                                       {5, 41, 90, 33}, {5, 30, 36, 36}, {60, 7, 36, 36},
+                                       {10, 10, 26, 40}, {40, 25, 40, 26}};
     mt_board();
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 32; ++i) {
+        const double *first = places[i / 4 % 4 * 2];
+        const double *second = places[i / 4 % 4 * 2 + 1];
+        const CpBoardBox boxes[2] = {{at(first[0], first[1]),
+                                      at(first[0] + first[2], first[1] + first[3])},
+                                     {at(second[0], second[1]),
+                                      at(second[0] + second[2], second[1] + second[3])}};
+        const double *own = i % 4 < 2 ? first : second;
+        const double x = own[0] + own[2] * (i < 16 ? 0.5 : 0.2);
+        const double y = own[1] + own[3] * (i < 16 ? 0.5 : 0.8);
         mt_again();
-        mt_plane("GND", "In1.Cu", i == 0 ? left : right, NULL, 0U);
-        mt_plane("GND", "In1.Cu", i == 0 ? right : left, NULL, 0U);
-        mt_two_pads("C1", "100n", at(78, 40), 0, "VDD", "GND");
-        mt_via("V1", at(80, 40), "GND");
-        mt_track("F.Cu", at(78.8, 40), at(80, 40), 200 * UM, "GND");
+        mt_plane("GND", "In1.Cu", boxes[i % 2], NULL, 0U);
+        mt_plane("GND", "In1.Cu", boxes[1 - i % 2], NULL, 0U);
+        mt_two_pads("C1", "100n", at(x - 2, y), 0, "VDD", "GND");
+        mt_via("V1", at(x, y), "GND");
+        mt_track("F.Cu", at(x - 1.2, y), at(x, y), 200 * UM, "GND");
         CHECK(mt_open(), "two equal areas");
-        const uint32_t own = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1 R:=GND", -1, 2 * MM);
-        const uint32_t near = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:C1.2 R:=GND",
-                                            -1, 2 * MM);
-        results[i][0] = *mt_judge_only(own);
-        results[i][1] = *mt_judge_only(near);
-        if (results[i][0].state != CP_OBL_PASS || results[i][1].state != CP_OBL_PASS) {
-            CHECK(false, "the via is on a ground plane");
-            ma_print(own, "own via");
-            ma_print(near, "distance");
+        const uint32_t items[2] = {
+            mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1 R:=GND", -1, 2 * MM),
+            mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:C1.2 R:=GND", -1, 2 * MM)};
+        for (int k = 0; k < 2; ++k) {
+            if (mt_judge_only(items[k])->state != CP_OBL_PASS
+                || llabs(mt_judge_only(items[k])->measured.low - 500 * UM) > 2 * UM) {
+                CHECK(false, "the via is on a ground plane");
+                printf("     areas %d\n", i);
+                ma_print(items[k], k == 0 ? "own via" : "distance");
+            }
         }
-    }
-    for (int k = 0; k < 2; ++k) {
-        CHECK(results[0][k].state == results[1][k].state
-              && results[0][k].measured.low == results[1][k].measured.low, "the order of two areas");
     }
 }
 

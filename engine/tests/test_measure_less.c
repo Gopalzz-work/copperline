@@ -42,8 +42,8 @@ static bool is_better(CpOblRuleId rule, const CpOblResult *before)
     const MaExample *example = ma_example(rule);
     const CpOblMeasurement *value = &before->measured;
     const CpOblResult *wide = mt_judge_only(ma_add(example, example->objects, MA_LIMIT_WIDE));
-    if (before->state != CP_OBL_PASS && before->state != CP_OBL_FAIL
-        && wide->state == CP_OBL_PASS) {
+    /* Also a failure without a value, such as a missing via, does not become a pass. */
+    if (before->state != CP_OBL_PASS && wide->state == CP_OBL_PASS) {
         return true;
     }
     if (!value->has_value

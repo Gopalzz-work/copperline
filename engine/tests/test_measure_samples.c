@@ -18,6 +18,7 @@ enum {
     PLACES = 64,
     STEP = 1,
 #endif
+    GROUP = 3,
     SLOT = 400, /* The width of a slot in micrometres. */
     PITCH = 171 /* From one place to the next one. */
 };
@@ -58,15 +59,21 @@ static bool open_slot(const Sweep *sweep, int32_t place, MaBoard *board)
     return true;
 }
 
-/* A rule does not pass at one place if it does not pass beside it on both sides. */
+/* A rule does not pass at up to GROUP places if it does not pass beside them on both sides. */
 static void compare_places(CpOblRuleId rule, const bool *free)
 {
-    for (int i = 1; i + 1 < (int)PLACES; ++i) {
-        const CpOblState *own = &states[rule][i];
-        if (free[i - 1] && free[i] && free[i + 1] && own[0] == CP_OBL_PASS
-            && own[-1] != CP_OBL_PASS && own[1] != CP_OBL_PASS) {
-            CHECK(false, cp_obl_rule(rule)->name);
-            printf("     only the slot at place %d passes\n", i);
+    int last = -1; /* The last place that does not pass, with only free places since. */
+    for (int i = 0; i < (int)PLACES; ++i) {
+        if (!free[i]) {
+            last = -1;
+        } else if (states[rule][i] != CP_OBL_PASS) {
+            if (last >= 0 && i - last > 1 && i - last <= (int)GROUP + 1) {
+                CHECK(false, cp_obl_rule(rule)->name);
+                printf("     the slots at the places %d to %d pass\n", last + 1, i - 1);
+            }
+            last = i;
+        } else {
+            /* A place that passes. */
         }
     }
 }
