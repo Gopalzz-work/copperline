@@ -334,7 +334,8 @@ static bool drilled_away(const CpFabWork *work, CpBoardRef ref, const CpBoardCop
 
 /* KiCad can also draw a pad as an area. Its first point is not the middle of the
  * pad, so look at all objects there. */
-static CpFabFit find_image(const Compare *c, const Pad *pad, const CpFabExpected *expected)
+static CpFabFit find_image(const Compare *c, const Pad *pad, const CpFabExpected *expected,
+                           uint32_t *found)
 {
     CpFabWork *work = c->work;
     CpGerberPoint at = to_gerber(c, expected->copper->center);
@@ -350,14 +351,29 @@ static CpFabFit find_image(const Compare *c, const Pad *pad, const CpFabExpected
         best = cp_fab_fit(work, expected, &image);
         if (best != CP_FAB_FIT_OTHER) {
             work->matched[object] = true;
+            *found = object;
             check_net(c, object, pad->net, pad->position);
         }
     }
     return best;
 }
 
-/* Shapes of a pad that do not touch are more than one flash at the same middle. */
-static CpFabFit find_parts(const Compare *c, const Pad *pad, const CpFabExpected *expected)
+/* The result of the parts together is better than no result of one part alone. */
+static CpFabFit better(CpFabFit alone, CpFabFit together)
+{
+    return alone == CP_FAB_FIT_OTHER || together == CP_FAB_FIT_SAME ? together : alone;
+}
+
+/* The object can be a part of the pad. */
+static bool own_net(const CpFabWork *work, uint32_t object, CpBoardText net)
+{
+    return (bool)(!work->has_nets || cp_fab_same_net(work, object, net));
+}
+
+/* Shapes of a pad that do not touch are more than one flash at the same middle. When one of
+ * them alone has no result, a flash of another net is not a part of this pad. */
+static CpFabFit find_parts(const Compare *c, const Pad *pad, const CpFabExpected *expected,
+                           CpFabFit alone)
 {
     CpFabWork *work = c->work;
     uint32_t parts[MAX_PARTS];
@@ -367,8 +383,10 @@ static CpFabFit find_parts(const Compare *c, const Pad *pad, const CpFabExpected
     size_t slot = hash_key(&key);
     uint32_t object = next_object(c, &key, &slot);
     while (object != CP_GERBER_NO_OBJECT && image.count < (size_t)MAX_PARTS) {
-        parts[image.count] = object;
-        image.count++;
+        if (alone == CP_FAB_FIT_OTHER || own_net(work, object, pad->net)) {
+            parts[image.count] = object;
+            image.count++;
+        }
         object = next_object(c, &key, &slot);
     }
     CpFabFit fit = image.count > 1U ? cp_fab_fit(work, expected, &image) : CP_FAB_FIT_OTHER;
@@ -379,8 +397,10 @@ static CpFabFit find_parts(const Compare *c, const Pad *pad, const CpFabExpected
     return fit;
 }
 
-/* These shapes can also be areas in the box of the pad. */
-static CpFabFit find_areas(const Compare *c, const Pad *pad, const CpFabExpected *expected)
+/* These shapes can also be areas in the box of the pad. The first of them can have no result
+ * alone. */
+static CpFabFit find_areas(const Compare *c, const Pad *pad, const CpFabExpected *expected,
+                           uint32_t first)
 {
     CpFabWork *work = c->work;
     const CpBoardBox *box = &expected->copper->box;
@@ -395,8 +415,8 @@ static CpFabFit find_areas(const Compare *c, const Pad *pad, const CpFabExpected
     cp_gerber_find(&work->grid, &probe, 0, &work->hits);
     for (size_t i = 0U; i < work->hits.count && image.count < (size_t)MAX_PARTS; ++i) {
         uint32_t object = work->hits.objects[i];
-        if (!work->matched[object] && cp_fab_in_box(work, &work->store.objects[object], expected)
-            && (!work->has_nets || cp_fab_same_net(work, object, pad->net))) {
+        if ((!work->matched[object] || object == first) && own_net(work, object, pad->net)
+            && cp_fab_in_box(work, &work->store.objects[object], expected)) {
             parts[image.count] = object;
             image.count++;
         }
@@ -433,9 +453,13 @@ static void compare_pad(const Compare *c, const Pad *pad)
         }
         object = next_object(c, &key, &slot);
     }
-    best = best == CP_FAB_FIT_OTHER ? find_parts(c, pad, &expected) : best;
-    best = best == CP_FAB_FIT_OTHER ? find_image(c, pad, &expected) : best;
-    best = best == CP_FAB_FIT_OTHER ? find_areas(c, pad, &expected) : best;
+    /* One part of the pad alone can be so near to the full shape that it gives no result.
+     * So look at all parts together before the others are extra copper. */
+    best = best == CP_FAB_FIT_SAME ? best : better(best, find_parts(c, pad, &expected, best));
+    if (best == CP_FAB_FIT_OTHER) {
+        best = find_image(c, pad, &expected, &object);
+        best = best == CP_FAB_FIT_SAME ? best : better(best, find_areas(c, pad, &expected, object));
+    }
     cp_fab_count(work, CP_FAB_COPPER, 1U);
     if (best == CP_FAB_FIT_UNKNOWN && !work->grid.incomplete) {
         cp_fab_block(&work->results, CP_FAB_COPPER, CP_FAB_COPPER_SHAPE, pad->name);

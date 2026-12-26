@@ -174,6 +174,9 @@ copperline_part(fab
   CASE installed_fab_limits
     SCRIPT engine/tests/case_fab_limits.cmake
     TIMEOUT 60
+  CASE installed_fab_pieces
+    SCRIPT engine/tests/case_fab_pieces.cmake
+    TIMEOUT 60
   CASE installed_fab_mutations
     SCRIPT engine/tests/case_fab_mutations.cmake
     DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=draws"
