@@ -1271,6 +1271,74 @@ static void test_hole_distance(void)
     }
 }
 
+/* Lock the vias of a row again with this number of steps. Return the steps that are left. */
+static bool lock_row(uint64_t steps, uint64_t *left)
+{
+    enum { ROW = 4, POINTS = 64 };
+    CpDsnVia vias[ROW];
+    CpDsnKeepout areas[ROW];
+    CpBoardPoint points[POINTS];
+    uint32_t numbers[ROW] = {0U, 1U, 2U, 3U};
+    bool kept[ROW] = {false};
+    CpDsnJob job = board.job;
+    CpDsnBuild build = {0};
+    if (job.via_count != (uint32_t)ROW || job.keepout_count != (uint32_t)ROW
+        || job.wire_count != 0U || job.point_count > (uint32_t)POINTS) {
+        check(false, "the job of the row");
+        return false;
+    }
+    memcpy(vias, job.vias, sizeof vias);
+    memcpy(areas, job.keepouts, sizeof areas);
+    memcpy(points, job.points, job.point_count * sizeof points[0]);
+    for (uint32_t i = 0U; i < (uint32_t)ROW; ++i) {
+        vias[i].locked = false;
+    }
+    /* The last three areas are those of the holes, with one point each. */
+    job.vias = vias;
+    job.keepouts = areas;
+    job.points = points;
+    job.keepout_count = 1U;
+    job.point_count -= 3U;
+    build.index = &board_index;
+    build.error = &error;
+    build.steps = steps;
+    build.job_vias = numbers;
+    build.kept_vias = kept;
+    build.lists[CP_DSN_LIST_VIAS] = (CpDsnList){vias, ROW, ROW};
+    build.lists[CP_DSN_LIST_KEEPOUTS] = (CpDsnList){areas, ROW, 1U};
+    build.lists[CP_DSN_LIST_POINTS] = (CpDsnList){points, POINTS, job.point_count};
+    build.minimums.hole_to_hole = MM(1);
+    build.via_space = MM(0.35);
+    const bool ok = cp_dsn_keep_fixed(&build, &job);
+    *left = build.steps;
+    check((bool)(!ok || (kept[0] && kept[1] && kept[2] && !kept[3] && vias[2].locked
+                         && !vias[3].locked && job.keepout_count == (uint32_t)ROW)),
+          "the vias of the row stay");
+    return ok;
+}
+
+/* The search for vias near a via that stays uses the work that is left. */
+static void test_near_work(void)
+{
+    const uint64_t enough = 100000U;
+    uint64_t left = 0U;
+    check(stays(OUTLINE PAIR NO_VIAS VIA("20 15", "") VIA("21.2 15", "") VIA("22.4 15", "")
+                VIA("23.7 15", ""), &(CpDsnBoardRequest){NULL, {{0U, 0U}}, false}, "1110"),
+          "the row of vias");
+    check(lock_row(enough, &left), "sufficient work for the row");
+    const uint64_t used = enough - left;
+    /* Four vias are compared with each of the three new areas. */
+    check((bool)(used > 3U * 4U && used < enough), "the work for the row");
+    for (uint64_t steps = 1U; steps <= used; ++steps) {
+        error = (CpError){0};
+        if (lock_row(steps, &left) || left != 0U || !cp_text_is(error.reason, "limit_exceeded")) {
+            check(false, "too much work for the row");
+            return;
+        }
+    }
+    check((bool)(lock_row(used + 1U, &left) && left == 1U), "the work for the row is known");
+}
+
 /* A via that stays in an area closes the place of its neighbour, and so on. The last via
  * is far enough away. */
 static void test_near_vias(void)
@@ -1286,6 +1354,7 @@ static void test_near_vias(void)
                 VIA("20 15", ""), &request, "0111"), "the row in the reverse order");
     check(stays(OUTLINE PAIR VIA("21.2 15", "") VIA("22.4 15", ""), &request, "00"),
           "the vias without the area");
+    test_near_work();
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "a new project");
 }
 
@@ -1660,6 +1729,28 @@ static void test_limits(void)
                  && build.steps > 0U), "the work for a track");
     check((bool)(!cp_dsn_in_locked_group(&build, uuid) && build.steps == 0U),
           "too much work for a track");
+    /* The vias use the work too, and they stop at the first one without work. */
+    CpDsnNetUse uses[2] = {CP_DSN_NET_ROUTED, CP_DSN_NET_ROUTED};
+    bool kept[2] = {false, false};
+    CpDsnBuild vias = {0};
+    check(open_board(OUTLINE VIA("9 9", "") VIA("12 9", "")), "a board with two vias");
+    vias.index = &board_index;
+    vias.error = &error;
+    vias.uses = uses;
+    vias.kept_vias = kept;
+    vias.via_types = types;
+    vias.drills = drills;
+    vias.steps = 1000U;
+    check((bool)(cp_dsn_tracks(&vias) && vias.lists[CP_DSN_LIST_VIAS].count == 2U
+                 && vias.steps > 0U && vias.steps < 1000U), "sufficient work for the vias");
+    const uint64_t for_vias = 1000U - vias.steps;
+    for (uint64_t steps = 1U; steps <= for_vias; ++steps) {
+        error = (CpError){0};
+        vias.via_type_count = 0U;
+        vias.steps = steps;
+        check((bool)(!cp_dsn_tracks(&vias) && cp_text_is(error.reason, "limit_exceeded")),
+              "too much work for the vias");
+    }
     test_nested_groups(63U, true);
     test_nested_groups(70U, false);
 }
