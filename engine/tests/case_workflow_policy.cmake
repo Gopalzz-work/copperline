@@ -191,7 +191,7 @@ endif()
 if(NOT verify_script MATCHES "\nbash [.]github/checks/parts[.]sh check build/verify \"[$]junit\"\n")
   message(FATAL_ERROR "verify.sh does not require the tests of engine/parts")
 endif()
-# Each check runs in a job that the last job requires. verify.sh has three parts,
+# Each check runs in a job that the last job requires. verify.sh has two parts,
 # and each part must have its own job. A package comes only through packages.sh,
 # which ends early if a mirror is slow.
 # The steps of the workflow: step_<n>_job, step_<n>_if, and step_<n>_run with its
@@ -286,12 +286,11 @@ set(workflow_checks
   "windows~~./.github/checks/msvc.ps1 -Mode \${{ matrix.mode }} -Build native"
   "windows~matrix.mode != 'ASan'~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }}"
   "windows~matrix.mode == 'Release'~./.github/checks/kicad.ps1"
-  "engineering~matrix.check == 'verify' || matrix.check == 'verify-real'~bash .github/checks/kicad-linux.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify-diagnostics-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/revision-guard-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/packages-test.sh"
-  "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local-synthetic"
-  "engineering~matrix.check == 'verify-real'~bash .github/checks/verify.sh local-real"
+  "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local"
   "engineering~matrix.check == 'verify'~bun --no-install .agents/skills/copperline-spec/eligibility-test.mjs"
   "engineering~matrix.check == 'verify'~clang-tidy .github/checks/native-time.c --config-file=.clang-tidy <continue>"
   "engineering~matrix.check == 'verify'~cppcheck --std=c11 --enable=warning,performance,portability <continue>"
@@ -365,15 +364,18 @@ function(cp_missing_checks text out_var)
     endif()
   endforeach()
   # Each value of a matrix makes a job.
-  set(linux_and_mac "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>ORDER<close>\n        mode: <open>MODES<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n    runs-on:")
+  set(linux_and_mac "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>ORDER<close>\n        mode: <open>MODES<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\nMORE    runs-on:")
   string(REPLACE "ORDER" "clang, gcc" matrix_portable "${linux_and_mac}")
   string(REPLACE "MODES" "Debug, Release" matrix_portable "${matrix_portable}")
+  string(REPLACE "MORE" "" matrix_portable "${matrix_portable}")
+  # Linux has two Debug parts, and macOS has one Debug job with all tests.
   string(REPLACE "ORDER" "gcc, clang" matrix_engine "${linux_and_mac}")
-  string(REPLACE "MODES" "Debug-1, Debug-2, Release" matrix_engine "${matrix_engine}")
+  string(REPLACE "MODES" "Debug, Debug-1, Debug-2, Release" matrix_engine "${matrix_engine}")
+  string(REPLACE "MORE" "          - os: macos-15\n            mode: Debug-1\n          - os: macos-15\n            mode: Debug-2\n          - os: ubuntu-24.04\n            mode: Debug\n" matrix_engine "${matrix_engine}")
   set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
   set(matrix_engineering "        check:\n")
-  foreach(check IN ITEMS verify verify-real engine-static engine-sanitize-1 engine-sanitize-2
+  foreach(check IN ITEMS verify engine-static engine-sanitize-1 engine-sanitize-2
       engine-tsan-1 engine-tsan-2 engine-fuzz engine-qualify coverage fuzz performance simulate
       engine-handoff)
     string(APPEND matrix_engineering "          - ${check}\n")
@@ -490,12 +492,12 @@ foreach(name IN ITEMS MEASUREMENT COVERAGE)
 endforeach()
 cp_policy_proof("no matrix value" "          - engine-static\n" "" "matrix:engineering")
 cp_policy_proof("comment" "run: bash .github/checks/verify.sh production" "run: \"\" # bash .github/checks/verify.sh production" "production:.*verify.sh production")
-cp_policy_proof("other scope" "verify.sh local-synthetic" "verify.sh production" "engineering:.*verify.sh local-synthetic")
-# Each half of the local verifier and each part of the Debug tests has its job.
-cp_policy_proof("one half two times" "verify.sh local-real" "verify.sh local-synthetic" "engineering:.*verify.sh local-real")
-cp_policy_proof("no job with the real KiCad" "          - verify-real\n" "" "matrix:engineering")
-cp_policy_proof("no Debug part 2" "mode: [Debug-1, Debug-2, Release]" "mode: [Debug-1, Release]" "matrix:engine")
-cp_policy_proof("Debug part 1 two times" "mode: [Debug-1, Debug-2, Release]" "mode: [Debug-1, Debug-1, Release]" "matrix:engine")
+cp_policy_proof("other scope" "verify.sh local" "verify.sh production" "engineering:.*verify.sh local")
+# Each part of the Debug tests has its job on Linux, and macOS has all Debug tests.
+set(engine_modes "mode: [Debug, Debug-1, Debug-2, Release]")
+cp_policy_proof("no Debug part 2" "${engine_modes}" "mode: [Debug, Debug-1, Release]" "matrix:engine")
+cp_policy_proof("Debug part 1 two times" "${engine_modes}" "mode: [Debug, Debug-1, Debug-1, Release]" "matrix:engine")
+cp_policy_proof("no Debug on macOS" "          - os: ubuntu-24.04\n            mode: Debug\n" "          - os: macos-15\n            mode: Debug\n" "matrix:engine")
 cp_policy_proof("one Debug part in each engine job" "engine-matrix.sh \${{ matrix.mode }}" "engine-matrix.sh Debug-1" "engine:.*engine-matrix.sh")
 cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = success\n" "" "required:windows")
 cp_policy_proof("result is changed" "WINDOWS: \${{ needs.windows.result }}" "WINDOWS: success" "required:windows")

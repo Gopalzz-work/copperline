@@ -2,7 +2,8 @@
 # Build and test the owned engine on a hosted Linux or macOS runner.
 # Usage: engine-matrix.sh <Debug|Release|Debug-1|Debug-2>
 #   Debug-1 and Debug-2 run the tests of one part each (sanitizer-parts.cmake). The
-#   Debug tests need two times the time of the Release tests, so two jobs run them.
+#   Debug tests need two times the time of the Release tests, so two Linux jobs run them.
+# Without ccache, for example in the Debug jobs on macOS, each build compiles all.
 set -euo pipefail
 
 name="${1:-}"
@@ -55,8 +56,12 @@ if [[ "$mode" == Release && -n "${CCACHE_DIR:-}" ]]; then
   # In a subshell, because the test changes the variables of the cache.
   run_logged bash .github/checks/compile-cache-test.sh
 fi
+# No test builds with the flags and the directory of a Debug build. So this build does
+# not use the cache, which costs time and gives nothing there.
+launcher=()
+[[ "$mode" == Release ]] || launcher=(-DCMAKE_C_COMPILER_LAUNCHER=)
 run_logged cmake -S . -B "$build" -G Ninja \
-  "-DCMAKE_BUILD_TYPE=${mode}" \
+  "-DCMAKE_BUILD_TYPE=${mode}" ${launcher[@]+"${launcher[@]}"} \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

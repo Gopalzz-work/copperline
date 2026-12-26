@@ -292,11 +292,17 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
         compiler: [gcc, clang]
-        # Two jobs run one part of the Debug tests each: engine-matrix.sh.
-        mode: [Debug-1, Debug-2, Release]
+        # On Linux, two jobs run one part of the Debug tests each: engine-matrix.sh.
+        mode: [Debug, Debug-1, Debug-2, Release]
         exclude:
           - os: macos-15
             compiler: gcc
+          - os: macos-15
+            mode: Debug-1
+          - os: macos-15
+            mode: Debug-2
+          - os: ubuntu-24.04
+            mode: Debug
     runs-on: ${{ matrix.os }}
     # A limit of 20 minutes stopped macOS Debug after 159 of 162 tests with those of
     # engine/parts. The time of a complete run is not measured.
@@ -314,8 +320,11 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             bash .github/checks/packages.sh ninja-build ccache openssh-client
-          else
+          elif [[ "${{ matrix.mode }}" == Release ]]; then
             brew install ninja ccache
+          else
+            # ccache needs 13 seconds there, and the Debug tests save less with it.
+            brew install ninja
           fi
       - name: Build and test the owned engine
         run: bash .github/checks/engine-matrix.sh ${{ matrix.mode }}
@@ -403,7 +412,6 @@ jobs:
       matrix:
         check:
           - verify
-          - verify-real
           - engine-static
           # Each part has other tests: .github/checks/sanitizer-parts.cmake.
           - engine-sanitize-1
@@ -438,7 +446,7 @@ jobs:
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.9 for production verification
-        if: matrix.check == 'verify' || matrix.check == 'verify-real'
+        if: matrix.check == 'verify'
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
         if: matrix.check == 'verify'
@@ -462,12 +470,7 @@ jobs:
           cppcheck --std=c11 --enable=warning,performance,portability \
             --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
             .github/checks/native-time.c
-          bash .github/checks/verify.sh local-synthetic
-      - name: Local verifier with the real KiCad
-        if: matrix.check == 'verify-real'
-        run: |
-          bash .github/checks/packages.sh ngspice ccache
-          bash .github/checks/verify.sh local-real
+          bash .github/checks/verify.sh local
       - if: matrix.check == 'coverage'
         run: |
           bash .github/checks/packages.sh llvm

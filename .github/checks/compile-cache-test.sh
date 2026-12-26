@@ -5,7 +5,12 @@
 set -euo pipefail
 root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 work="$(mktemp -d)"
-trap 'rm -r -- "$work"' EXIT
+cleanup() {
+  rm -r -- "$work"
+  if [[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ]]; then compile_cache_end > /dev/null || true; fi
+}
+unset CMAKE_C_COMPILER_LAUNCHER
+trap cleanup EXIT
 fail() {
   echo "compile cache test failure: $*" >&2
   exit 1
@@ -72,8 +77,23 @@ expect "another compiler" "0 2"
 compile_cache_check "$work/compiler" || fail "the check refuses a correct cache"
 
 # A damaged entry is not used, and the program is correct.
-entries() { find "$CCACHE_DIR" -type f -name '*R'; }
-[[ -n "$(entries)" ]] || fail "the cache has no results"
+# An entry with an object starts with the magic number ccac, version 1 and type 0. The
+# names say this only in old versions: ccache 4.9 ends them with "R", 4.14 does not.
+entries() {
+  find "$CCACHE_DIR" -type f ! -name stats | LC_ALL=C sort | while IFS= read -r entry; do
+    [[ "$(od -An -tx1 -N4 "$entry" | tr -d ' \n')" != ccac0100 ]] || printf '%s\n' "$entry"
+  done
+}
+# fill <build>: an empty cache gets the two objects of this build, and no other entry. A
+# configuration of CMake also compiles a file, so this does not configure.
+fill() {
+  ccache --clear > /dev/null
+  cmake --build "$work/$1" --target clean > /dev/null
+  cmake --build "$work/$1" > /dev/null
+  [[ "$(entries | grep -c .)" == 2 ]] ||
+    fail "$(entries | grep -c .) entries with an object, expected 2: $(find "$CCACHE_DIR" -type f | sed -n 1,20p)"
+}
+fill compiler
 while IFS= read -r entry; do
   chmod u+w "$entry"
   size="$(wc -c < "$entry")"
@@ -85,10 +105,7 @@ expect "damaged entries are not used" "0 2"
 # A wrong object with a correct checksum: the check of the job must find it.
 build wrong "32 50"
 expect "the repaired cache" "2 0"
-ccache --clear > /dev/null
-cmake --build "$work/wrong" --target clean > /dev/null
-printf 'int other(void) { return 50; }\n' > "$work/src/other.c"
-cmake --build "$work/wrong" > /dev/null
+fill wrong
 main_entry="$(entries | sed -n 1p)"
 other_entry="$(entries | sed -n 2p)"
 cp "$main_entry" "$work/entry"

@@ -78,13 +78,15 @@ tools="${clang_version}, ${profdata_version}"
   echo "llvm-cov=$(llvm-cov --version 2>&1 | head -n 1)"
 } | tee -a "$log"
 
-# Four tests build the engine without the coverage flags. They share their objects.
+# Four tests build the engine without the coverage flags. They share their objects. This
+# build has other flags than all of them, so it does not use the cache.
 if [[ -z "$parts" ]]; then
   compile_cache_start > "$out/cache.txt"
   run_logged cat "$out/cache.txt"
 fi
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_COMPILER_LAUNCHER= \
   -DCMAKE_C_COMPILER=clang \
   "-DCMAKE_C_FLAGS=-fprofile-instr-generate -fcoverage-mapping" \
   "-DCMAKE_EXE_LINKER_FLAGS=-fprofile-instr-generate" \

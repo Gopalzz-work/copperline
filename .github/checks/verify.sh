@@ -1,24 +1,16 @@
 #!/usr/bin/env bash
-# Check the production engine.
-# Usage: verify.sh [all|local|local-synthetic|local-real|production]
+# Check the production engine. Usage: verify.sh [all|local|production]
 #   local       Run the local verifier on this project and on the pinned prototype.
-#   local-synthetic, local-real
-#               "local" in two halves. "local-real" has the tests with the real
-#               KiCad, and "local-synthetic" has all other tests and the prototype.
 #   production  Build and install the program, run all tests, and make the evidence.
 #   all         Do both. This is the default.
-# In the workflow, the job "engineering (verify)" does "local-synthetic", the job
-# "engineering (verify-real)" does "local-real", and the job "production" does
-# "production". Together they do each check one time.
+# In the workflow, the job "engineering (verify)" does "local" and the job
+# "production" does "production". Together they do each check one time.
 set -euo pipefail
 scope="${1:-all}"
-local_parts=(other real-kicad real-schematic)
 case "$scope" in
   all|local|production) ;;
-  local-synthetic) scope=local local_parts=(other) ;;
-  local-real) scope=local local_parts=(real-kicad real-schematic) ;;
   *)
-    echo "Usage: verify.sh [all|local|local-synthetic|local-real|production]" >&2
+    echo "Usage: verify.sh [all|local|production]" >&2
     exit 2
     ;;
 esac
@@ -336,26 +328,16 @@ run_local_part() {
   echo "tests '${part}': $(grep -m 1 '^Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
-# Each run builds the same sources with the same flags, so the second run and the
-# third one get their objects from this cache.
+# Each run builds the same sources with the same flags, and two tests build them again.
+# The production build does not use this cache.
 source .github/checks/compile-cache.sh
 compile_cache_start
 test_logs=()
-for test_part in "${local_parts[@]}"; do
+for test_part in other real-kicad real-schematic; do
   run_local_part "$test_part"
   test_logs+=("$test_log")
 done
 compile_cache_end
-# The part of a mandatory case. A case with a wrong part here is not in the logs of
-# its part, so it stops this script. No case is without a part.
-case_part() {
-  case "$1" in
-    production_install|production_cleanup) echo "${local_parts[0]}" ;;
-    installed_schematic_real_*) echo real-schematic ;;
-    *_real_*|*_real) echo real-kicad ;;
-    *) echo other ;;
-  esac
-}
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
@@ -485,7 +467,6 @@ case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
 for case in "${required_cases[@]}"; do
-  [[ " ${local_parts[*]} " == *" $(case_part "$case") "* ]] || continue
   pattern="Test[[:space:]]+#[0-9]+:"
   pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
   if ! grep -Eq "$pattern" "${test_logs[@]}"; then
@@ -747,7 +728,7 @@ fi
 
 # Keep the prototype analyzer regression gate when its pinned fixture is present.
 # It is additional evidence, never a substitute for the production gate above.
-if [[ "$scope" != production && "${local_parts[0]}" == other && -d .ci-fixture/prototype ]]; then
+if [[ "$scope" != production && -d .ci-fixture/prototype ]]; then
   cp .clang-tidy .ci-fixture/prototype/.clang-tidy
   status=0
   ./build/checker/c-cpp verify --project .ci-fixture/prototype --json > evidence/verification.json || status=$?
