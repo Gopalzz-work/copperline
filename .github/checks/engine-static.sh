@@ -2,7 +2,24 @@
 # Run the Safety-critical clang-tidy policy and Cppcheck on owned production C11
 # sources on a supported host. Diagnostic logs are retained under evidence/static.
 # Then measure the stack of each function and call path (stack-use.sh).
+# Usage: engine-static.sh [--part <k>/<n>]
+# Without a part, all checks run. With parts, each source gets clang-tidy in one
+# part. Part 1 also has the build and Cppcheck for all sources, because Cppcheck
+# compares the sources with each other. The last part also has the stack check. The
+# hosted jobs run one part each.
 set -euo pipefail
+
+part=1
+parts_total=1
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 2 || "$1" != "--part" || ! "$2" =~ ^([1-9])/([1-9])$ ]] ||
+     [[ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]]; then
+    echo "usage: engine-static.sh [--part <k>/<n>]" >&2
+    exit 2
+  fi
+  part="${BASH_REMATCH[1]}"
+  parts_total="${BASH_REMATCH[2]}"
+fi
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
@@ -39,8 +56,6 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_C_COMPILER=clang
-run_logged cmake --build "$build"
-
 # A program can include each header, so all headers together must compile. Two
 # types with one name fail here.
 for header in engine/src/*.h; do
@@ -420,6 +435,61 @@ log_of() {
   local name="${1//[^A-Za-z0-9_.-]/_}"
   printf '%s/clang-tidy-%s.log' "$out" "$name"
 }
+# Print the sources of one part, or of all parts. The largest source that is left
+# goes to the part with the least work. Part 1 starts with the work of the build and
+# of Cppcheck, and the last part with that of the stack check: 21 % and 8 % of the
+# time of clang-tidy for all sources (run 51890938850).
+sources_of() {
+  wc -c "${sources[@]}" | awk '$2 != "total" || NF != 2 { print $1, $2 }' |
+    LC_ALL=C sort -k1,1nr -k2,2 | awk -v wanted="$1" -v parts="$parts_total" '
+      { size[NR] = $1; name[NR] = $2; total += $1 }
+      END {
+        if (parts > 1) { work[1] = total * 0.21; work[parts] += total * 0.08 }
+        for (i = 1; i <= NR; i++) {
+          least = 1
+          for (p = 2; p <= parts; p++) if (work[p] < work[least]) least = p
+          work[least] += size[i]
+          if (wanted == "all" || wanted == least) print name[i]
+        }
+      }'
+}
+all_count="${#sources[@]}"
+if [[ "$parts_total" -gt 1 ]]; then
+  for ((k = 1; k <= parts_total; k++)); do sources_of "$k"; done | LC_ALL=C sort > "$out/parts.txt"
+  if ! printf '%s\n' "${sources[@]}" | LC_ALL=C sort | cmp - "$out/parts.txt"; then
+    echo "the parts do not have each source one time" | tee -a "$log" >&2
+    exit 1
+  fi
+fi
+mapfile -t tidy_sources < <(sources_of "$part")
+if [[ "${#tidy_sources[@]}" -eq 0 ]]; then
+  echo "part ${part}/${parts_total} has no source" | tee -a "$log" >&2
+  exit 1
+fi
+echo "part ${part}/${parts_total}: clang-tidy for ${#tidy_sources[@]} of ${all_count} sources" | tee -a "$log"
+
+# Cppcheck uses one processor. It runs beside the build and clang-tidy, and its result
+# is read below. A missing result is a failure.
+cpp_log="$out/cppcheck.log"
+cpp_exit="$out/cppcheck.exit"
+if [[ "$part" -eq 1 ]]; then
+  {
+    echo "revision=${revision}"
+    echo "cppcheck=${cppcheck_version}"
+  } > "$cpp_log"
+  {
+    rc=0
+    cppcheck --std=c11 --enable=warning,performance,portability \
+      --error-exitcode=1 --inline-suppr \
+      -I engine/include -I engine/src -I "$build/generated" \
+      "${sources[@]}" >> "$cpp_log" 2>&1 || rc=$?
+    echo "$rc" > "$cpp_exit"
+  } &
+fi
+
+# The configuration made the generated headers, so the other parts need no build.
+if [[ "$part" -eq 1 ]]; then run_logged cmake --build "$build"; fi
+
 # One clang-tidy for each processor. One after the other, the job needed 981
 # seconds (run 51660951512). The exit status is in a file, and a source without
 # this file fails below.
@@ -437,9 +507,9 @@ tidy_one() {
 }
 export out revision build
 export -f log_of tidy_one
-printf '%s\0' "${sources[@]}" |
+printf '%s\0' "${tidy_sources[@]}" |
   xargs -0 -n 1 -P "$(getconf _NPROCESSORS_ONLN)" bash -c 'tidy_one "$1"' tidy
-for src in "${sources[@]}"; do
+for src in "${tidy_sources[@]}"; do
   file_log="$(log_of "$src")"
   if ! read -r rc < "${file_log%.log}.exit"; then
     echo "clang-tidy did not end for ${src}" | tee -a "$log" >&2
@@ -459,32 +529,32 @@ for src in "${sources[@]}"; do
   fi
 done
 
-cpp_log="$out/cppcheck.log"
-{
-  echo "revision=${revision}"
-  echo "cppcheck=${cppcheck_version}"
-} > "$cpp_log"
-set +e
-cppcheck --std=c11 --enable=warning,performance,portability \
-  --error-exitcode=1 --inline-suppr \
-  -I engine/include -I engine/src -I "$build/generated" \
-  "${sources[@]}" >> "$cpp_log" 2>&1
-cpp_rc=$?
-set -e
-cpp_findings="$(grep -cE '(\[(warning|error|portability|performance)\])|(^|: )(warning|error):' "$cpp_log" || true)"
-printf 'cppcheck: exit=%s findings=%s log=%s\n' "$cpp_rc" "$cpp_findings" "$cpp_log" | tee -a "$log"
-if [[ "$cpp_rc" -ne 0 || "$cpp_findings" -ne 0 ]]; then
-  status=1
+cpp_rc=null
+cpp_findings=null
+if [[ "$part" -eq 1 ]]; then
+  wait
+  if ! read -r cpp_rc < "$cpp_exit"; then
+    echo "Cppcheck did not end" | tee -a "$log" >&2
+    exit 1
+  fi
+  cpp_findings="$(grep -cE '(\[(warning|error|portability|performance)\])|(^|: )(warning|error):' "$cpp_log" || true)"
+  printf 'cppcheck: exit=%s findings=%s log=%s\n' "$cpp_rc" "$cpp_findings" "$cpp_log" | tee -a "$log"
+  if [[ "$cpp_rc" -ne 0 || "$cpp_findings" -ne 0 ]]; then
+    status=1
+  fi
 fi
 
-stack_rc=0
-bash "$repo_root/.github/checks/stack-use.sh" 2>&1 | tee "$out/stack-use.log" || stack_rc=$?
-if [[ "$stack_rc" -ne 0 ]]; then status=1; fi
+stack_rc=null
+if [[ "$part" -eq "$parts_total" ]]; then
+  stack_rc=0
+  bash "$repo_root/.github/checks/stack-use.sh" 2>&1 | tee "$out/stack-use.log" || stack_rc=$?
+  if [[ "$stack_rc" -ne 0 ]]; then status=1; fi
+fi
 
 ok="false"
 if [[ "$status" -eq 0 ]]; then ok="true"; fi
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","tree":"${tree}","worktree":"clean","clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"stack_exit":${stack_rc},"logs":"${out}","files":[${entries}]}
+{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","tree":"${tree}","worktree":"clean","part":"${part}/${parts_total}","sources_total":${all_count},"clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"stack_exit":${stack_rc},"logs":"${out}","files":[${entries}]}
 EOF
 if [[ "$status" -ne 0 ]]; then
   echo "static analysis failed; see ${out}" >&2

@@ -310,17 +310,27 @@ set(workflow_checks
   "engineering~matrix.check == 'simulate'~bash .github/checks/simulate.sh"
   "engineering~matrix.check == 'simulate'~bash .github/checks/engine-simulate-system-test.sh"
   "engineering~matrix.check == 'simulate'~bash .github/checks/engine-simulate-system.sh --require-offline"
-  "engineering~matrix.check == 'engine-static'~bash .github/checks/engine-static.sh"
-  "engineering~matrix.check == 'engine-sanitize-1'~bash .github/checks/engine-sanitize.sh --part 1"
-  "engineering~matrix.check == 'engine-sanitize-2'~bash .github/checks/engine-sanitize.sh --part 2"
+  "engineering~matrix.check == 'engine-static-1'~bash .github/checks/engine-static.sh --part 1/3"
+  "engineering~matrix.check == 'engine-static-2'~bash .github/checks/engine-static.sh --part 2/3"
+  "engineering~matrix.check == 'engine-static-3'~bash .github/checks/engine-static.sh --part 3/3"
+  "engineering~matrix.check == 'engine-sanitize-1'~bash .github/checks/engine-sanitize.sh --part 1/4"
+  "engineering~matrix.check == 'engine-sanitize-2'~bash .github/checks/engine-sanitize.sh --part 2/4"
+  "engineering~matrix.check == 'engine-sanitize-3'~bash .github/checks/engine-sanitize.sh --part 3/4"
+  "engineering~matrix.check == 'engine-sanitize-4'~bash .github/checks/engine-sanitize.sh --part 4/4"
   "engineering~matrix.check == 'engine-tsan-1'~bash .github/checks/engine-tsan-test.sh"
   "engineering~matrix.check == 'engine-tsan-1'~bash .github/checks/engine-tsan.sh"
-  "engineering~matrix.check == 'engine-tsan-1'~bash .github/checks/engine-tsan.sh --force --part 1"
-  "engineering~matrix.check == 'engine-tsan-2'~bash .github/checks/engine-tsan.sh --force --part 2"
+  "engineering~matrix.check == 'engine-tsan-1'~bash .github/checks/engine-tsan.sh --force --part 1/5"
+  "engineering~matrix.check == 'engine-tsan-2'~bash .github/checks/engine-tsan.sh --force --part 2/5"
+  "engineering~matrix.check == 'engine-tsan-3'~bash .github/checks/engine-tsan.sh --force --part 3/5"
+  "engineering~matrix.check == 'engine-tsan-4'~bash .github/checks/engine-tsan.sh --force --part 4/5"
+  "engineering~matrix.check == 'engine-tsan-5'~bash .github/checks/engine-tsan.sh --force --part 5/5"
   "measurement~~bash .github/checks/engine-coverage.sh --part \${{ matrix.part }}"
   "coverage~~bash .github/checks/engine-coverage.sh --merge evidence/coverage-parts"
-  "engineering~matrix.check == 'engine-fuzz'~bash .github/checks/engine-fuzz-test.sh"
-  "engineering~matrix.check == 'engine-fuzz'~bash .github/checks/engine-fuzz.sh"
+  "engineering~matrix.check == 'engine-static-3'~bash .github/checks/engine-fuzz-test.sh"
+  "engineering~matrix.check == 'engine-fuzz-1'~bash .github/checks/engine-fuzz.sh --part 1/4"
+  "engineering~matrix.check == 'engine-fuzz-2'~bash .github/checks/engine-fuzz.sh --part 2/4"
+  "engineering~matrix.check == 'engine-fuzz-3'~bash .github/checks/engine-fuzz.sh --part 3/4"
+  "engineering~matrix.check == 'engine-fuzz-4'~bash .github/checks/engine-fuzz.sh --part 4/4"
   "engineering~matrix.check == 'engine-qualify'~bash .github/checks/engine-qualify.sh"
   "production~~bash .github/checks/kicad-linux.sh"
   "production~~bash .github/checks/verify.sh production"
@@ -376,8 +386,10 @@ function(cp_missing_checks text out_var)
   set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
   set(matrix_engineering "        check:\n")
-  foreach(check IN ITEMS verify engine-static engine-sanitize-1 engine-sanitize-2
-      engine-tsan-1 engine-tsan-2 engine-fuzz engine-qualify coverage fuzz performance simulate
+  foreach(check IN ITEMS verify engine-static-1 engine-static-2 engine-static-3
+      engine-sanitize-1 engine-sanitize-2 engine-sanitize-3 engine-sanitize-4
+      engine-tsan-1 engine-tsan-2 engine-tsan-3 engine-tsan-4 engine-tsan-5
+      engine-fuzz-1 engine-fuzz-2 engine-fuzz-3 engine-fuzz-4 engine-qualify coverage fuzz performance simulate
       engine-handoff)
     string(APPEND matrix_engineering "          - ${check}\n")
   endforeach()
@@ -445,9 +457,9 @@ if(missing)
   message(FATAL_ERROR "The workflow does not run: ${missing}")
 endif()
 # A changed text and a part of the expected answer.
-set(fuzz_line "          bash .github/checks/engine-fuzz.sh\n")
+set(fuzz_line "          bash .github/checks/engine-fuzz.sh --part 1/4\n")
 set(guard_step "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'ASan'\n")
-set(sanitize_step "      - if: matrix.check == 'engine-sanitize-1'\n        run: bash .github/checks/engine-sanitize.sh --part 1\n")
+set(sanitize_step "      - if: matrix.check == 'engine-sanitize-1'\n        run: bash .github/checks/engine-sanitize.sh --part 1/4\n")
 function(cp_policy_proof label from to expected)
   string(REPLACE "${from}" "${to}" mutated "${original}")
   if(mutated STREQUAL original)
@@ -464,9 +476,9 @@ cp_policy_proof("no Debug" "mode: [Debug, Release, ASan]" "mode: [Release, ASan]
 cp_policy_proof("guard in no mode" "${guard_step}" "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'Asan2'\n" "windows:.*revision-guard-test.ps1")
 cp_policy_proof("guard without a condition" "${guard_step}" "      - name: Test revision guard failure proofs\n" "windows:.*revision-guard-test.ps1")
 foreach(change IN ITEMS " || true" " || :" " | cat" " &" " && true" " --detect-only x")
-  cp_policy_proof("line${change}" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh${change}\n" "engineering:.*engine-fuzz.sh")
+  cp_policy_proof("line${change}" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh --part 1/4${change}\n" "engineering:.*engine-fuzz.sh")
 endforeach()
-cp_policy_proof("semicolon" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh; true\n" "engineering:.*engine-fuzz.sh")
+cp_policy_proof("semicolon" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh --part 1/4; true\n" "engineering:.*engine-fuzz.sh")
 foreach(line IN ITEMS "set +e" "exit 0" "trap 'exit 0' EXIT" "if false" "bash() { true" "false || true")
   cp_policy_proof("before: ${line}" "${fuzz_line}" "          ${line}\n${fuzz_line}" "status:.*engine-fuzz")
 endforeach()
@@ -476,10 +488,16 @@ cp_policy_proof("defaults" "\njobs:\n" "\ndefaults:\n  run:\n    shell: bash {0}
 cp_policy_proof("job condition" "\n  production:\n" "\n  production:\n    if: false\n" "condition:production")
 cp_policy_proof("other matrix value" "matrix.check == 'engine-sanitize-1'" "matrix.check == 'coverage'" "engineering:.*engine-sanitize.sh")
 # Without one part, or with one part two times, some tests do not run.
-foreach(run IN ITEMS "sanitize.sh" "tsan.sh --force")
+foreach(run IN ITEMS "static.sh 3" "sanitize.sh 4" "tsan.sh --force 5" "fuzz.sh 4")
   string(REGEX REPLACE "[.].*" "" name "${run}")
-  cp_policy_proof("no part 2: ${name}" "          - engine-${name}-2\n" "" "matrix:engineering")
-  cp_policy_proof("part 1 two times: ${name}" "engine-${run} --part 2" "engine-${run} --part 1" "engine-${run} --part 2")
+  string(REGEX REPLACE "^(.*) ([0-9]+)$" "\\1;\\2" run "${run}")
+  list(GET run 1 count)
+  list(GET run 0 run)
+  foreach(k RANGE 2 ${count})
+    cp_policy_proof("no part ${k}: ${name}" "          - engine-${name}-${k}\n" "" "matrix:engineering")
+    cp_policy_proof("part 1 two times, not ${k}: ${name}" "engine-${run} --part ${k}/${count}" "engine-${run} --part 1/${count}" "engine-${run} --part ${k}/${count}")
+  endforeach()
+  cp_policy_proof("other number of parts: ${name}" "engine-${run} --part 1/${count}" "engine-${run} --part 1/9" "engine-${run} --part 1/${count}")
 endforeach()
 cp_policy_proof("no part 4: msvc" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:msvc")
 cp_policy_proof("part 1 two times: msvc" "part: [1, 2, 3, 4]" "part: [1, 1, 3, 4]" "matrix:msvc")
@@ -504,7 +522,7 @@ foreach(name IN ITEMS MEASUREMENT COVERAGE)
   string(TOLOWER "${name}" job)
   cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
 endforeach()
-cp_policy_proof("no matrix value" "          - engine-static\n" "" "matrix:engineering")
+cp_policy_proof("no matrix value" "          - engine-qualify\n" "" "matrix:engineering")
 cp_policy_proof("comment" "run: bash .github/checks/verify.sh production" "run: \"\" # bash .github/checks/verify.sh production" "production:.*verify.sh production")
 cp_policy_proof("other scope" "verify.sh local" "verify.sh production" "engineering:.*verify.sh local")
 # Each part of the Debug tests has its job on Linux.

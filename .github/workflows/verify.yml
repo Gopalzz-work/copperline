@@ -481,21 +481,32 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    # engine-fuzz runs 48 modes and 7 modes of engine/parts (23 December 2026). Each
-    # needs 30 seconds, and three run at a time.
+    # The four parts of engine-fuzz have 48 modes and 7 modes of engine/parts. Each
+    # needs 30 seconds, and three run at a time in each part.
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         check:
           - verify
-          - engine-static
-          # Each part has other tests: .github/checks/sanitizer-parts.cmake.
+          # Each part has other sources, tests or fuzz modes. The scripts select them,
+          # and unit_workflow_policy requires each part.
+          - engine-static-1
+          - engine-static-2
+          - engine-static-3
           - engine-sanitize-1
           - engine-sanitize-2
+          - engine-sanitize-3
+          - engine-sanitize-4
           - engine-tsan-1
           - engine-tsan-2
-          - engine-fuzz
+          - engine-tsan-3
+          - engine-tsan-4
+          - engine-tsan-5
+          - engine-fuzz-1
+          - engine-fuzz-2
+          - engine-fuzz-3
+          - engine-fuzz-4
           - engine-qualify
           - coverage
           - fuzz
@@ -621,26 +632,59 @@ jobs:
           bash .github/checks/simulate.sh
           bash .github/checks/engine-simulate-system-test.sh
           bash .github/checks/engine-simulate-system.sh --require-offline
-      - if: matrix.check == 'engine-static'
+      - if: matrix.check == 'engine-static-1'
         run: |
           bash .github/checks/packages.sh clang-tidy cppcheck
-          bash .github/checks/engine-static.sh
+          bash .github/checks/engine-static.sh --part 1/3
+      - if: matrix.check == 'engine-static-2'
+        run: |
+          bash .github/checks/packages.sh clang-tidy cppcheck
+          bash .github/checks/engine-static.sh --part 2/3
+      - if: matrix.check == 'engine-static-3'
+        run: |
+          bash .github/checks/packages.sh clang-tidy cppcheck
+          bash .github/checks/engine-static.sh --part 3/3
       - if: matrix.check == 'engine-sanitize-1'
-        run: bash .github/checks/engine-sanitize.sh --part 1
+        run: bash .github/checks/engine-sanitize.sh --part 1/4
       - if: matrix.check == 'engine-sanitize-2'
-        run: bash .github/checks/engine-sanitize.sh --part 2
+        run: bash .github/checks/engine-sanitize.sh --part 2/4
+      - if: matrix.check == 'engine-sanitize-3'
+        run: bash .github/checks/engine-sanitize.sh --part 3/4
+      - if: matrix.check == 'engine-sanitize-4'
+        run: bash .github/checks/engine-sanitize.sh --part 4/4
       - if: matrix.check == 'engine-tsan-1'
         run: |
           bash .github/checks/engine-tsan-test.sh
           bash .github/checks/engine-tsan.sh
-          bash .github/checks/engine-tsan.sh --force --part 1
+          bash .github/checks/engine-tsan.sh --force --part 1/5
       - if: matrix.check == 'engine-tsan-2'
-        run: bash .github/checks/engine-tsan.sh --force --part 2
-      - if: matrix.check == 'engine-fuzz'
+        run: bash .github/checks/engine-tsan.sh --force --part 2/5
+      - if: matrix.check == 'engine-tsan-3'
+        run: bash .github/checks/engine-tsan.sh --force --part 3/5
+      - if: matrix.check == 'engine-tsan-4'
+        run: bash .github/checks/engine-tsan.sh --force --part 4/5
+      - if: matrix.check == 'engine-tsan-5'
+        run: bash .github/checks/engine-tsan.sh --force --part 5/5
+      # This test uses copies of the AFL++ programs, so it can run in each job. Part 3
+      # of the static checks has the least work.
+      - if: matrix.check == 'engine-static-3'
+        run: bash .github/checks/engine-fuzz-test.sh
+      - if: matrix.check == 'engine-fuzz-1'
         run: |
           bash .github/checks/packages.sh afl++
-          bash .github/checks/engine-fuzz-test.sh
-          bash .github/checks/engine-fuzz.sh
+          bash .github/checks/engine-fuzz.sh --part 1/4
+      - if: matrix.check == 'engine-fuzz-2'
+        run: |
+          bash .github/checks/packages.sh afl++
+          bash .github/checks/engine-fuzz.sh --part 2/4
+      - if: matrix.check == 'engine-fuzz-3'
+        run: |
+          bash .github/checks/packages.sh afl++
+          bash .github/checks/engine-fuzz.sh --part 3/4
+      - if: matrix.check == 'engine-fuzz-4'
+        run: |
+          bash .github/checks/packages.sh afl++
+          bash .github/checks/engine-fuzz.sh --part 4/4
       - if: matrix.check == 'engine-qualify'
         run: bash .github/checks/engine-qualify.sh
       - if: always()
