@@ -288,6 +288,7 @@ set(workflow_checks
   "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
   "macos~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
   "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }}"
+  "macos~matrix.run == 'Debug 1/2'~-DCMAKE_BUILD_TYPE=Debug \"-DCMAKE_PREFIX_PATH=\$(brew --prefix jq)\""
   "macos~matrix.run == 'Debug 1/2'~ctest --test-dir native --no-tests=error --output-on-failure <continue>"
   "macos~matrix.run == 'Debug 1/2'~bun --no-install .github/checks/ctest.mjs native/functional.xml"
   "windows~~./.github/checks/ccache-test.ps1"
@@ -414,6 +415,19 @@ function(cp_missing_checks text out_var)
   if(NOT header_production MATCHES "(^|\n)    needs: <open>acceptance<close>\n"
       OR NOT body_production MATCHES "\n          pattern: production-part-[*]\n          path: evidence\n          merge-multiple: true\n")
     list(APPEND missing "parts:production")
+  endif()
+  # Two steps of this job have a Release build, so the mode needs its own check.
+  if(NOT body_portable MATCHES "\n          cmake -S [.]ci-fixture/prototype -B native -G Ninja <continue>\n            -DCMAKE_BUILD_TYPE=Release\n")
+    list(APPEND missing "mode:portable")
+  endif()
+  # The compiler cache of MSVC stays between runs. The main branch must not use it, so no
+  # object of an earlier run gets into a build of main. No other step gets a cache.
+  string(REGEX MATCHALL "uses: actions/cache" caches "${text}")
+  list(LENGTH caches cache_count)
+  if(NOT cache_count EQUAL 2 OR NOT body_msvc MATCHES
+      "\n      - name: Get the compiler cache\n        id: cache\n        if: github[.]ref != 'refs/heads/main'\n        uses: actions/cache/restore@[0-9a-f]+\n"
+      OR NOT body_msvc MATCHES "\n        uses: actions/cache/save@[0-9a-f]+\n")
+    list(APPEND missing "cache:msvc")
   endif()
   # Without a matrix, a job runs one time.
   if(header_windows MATCHES "matrix:")
@@ -576,6 +590,10 @@ cp_policy_proof("no ASan" "-Mode ASan -Build native-asan" "-Mode Release -Build 
 cp_policy_proof("no Release" "-Mode Release -Build native\n" "-Mode Debug -Build native\n" "windows:.*-Mode Release")
 cp_policy_proof("no Debug" "-Mode Debug -Build native-debug" "-Mode Release -Build native-debug" "windows:.*-Mode Debug")
 cp_policy_proof("Debug with a condition" "contracts for Debug\n" "contracts for Debug\n        if: runner.os == 'Linux'\n" "windows:.*-Mode Debug")
+cp_policy_proof("the cache on main" "        if: github.ref != 'refs/heads/main'\n" "        if: always()\n" "cache:msvc")
+cp_policy_proof("the cache without a condition" "        if: github.ref != 'refs/heads/main'\n" "" "cache:msvc")
+cp_policy_proof("the macos contracts are Release" "-DCMAKE_BUILD_TYPE=Debug \"-DCMAKE_PREFIX_PATH" "-DCMAKE_BUILD_TYPE=Release \"-DCMAKE_PREFIX_PATH" "macos:-DCMAKE_BUILD_TYPE=Debug")
+cp_policy_proof("the portable Release is Debug" "-B native -G Ninja \\\n            -DCMAKE_BUILD_TYPE=Release" "-B native -G Ninja \\\n            -DCMAKE_BUILD_TYPE=Debug" "mode:portable")
 cp_policy_proof("no portable Debug" "if: runner.os == 'Linux'\n        run: |\n          cmake" "if: runner.os == 'Windows'\n        run: |\n          cmake" "portable:.*native-debug")
 cp_policy_proof("portable Debug is Release" "-DCMAKE_BUILD_TYPE=Debug\n          cmake --build native-debug" "-DCMAKE_BUILD_TYPE=Release\n          cmake --build native-debug" "portable:-DCMAKE_BUILD_TYPE=Debug")
 cp_policy_proof("guard with a condition" "${guard_step}" "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'Asan2'\n        run: ./" "windows:.*revision-guard-test.ps1")

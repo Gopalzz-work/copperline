@@ -73,10 +73,11 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 - **Place:** `text.c`, `memset` in `cp_zero_bytes` and `memcpy` in `cp_copy_bytes`. Each call has a `NOLINTNEXTLINE` comment for this check only. No other file of the engine calls these functions.
 - **Reason:** a run clears and copies work areas of many megabytes. In a build without optimization, the loop over the bytes needed a large part of the time of the tests: it ran 180 thousand million times in one coverage run. An optimized build makes the same call from the loop. Annex K is optional. glibc does not have it, and the library of MSVC has no `memset_s`.
 - **Bounds:** each caller gives the size. The check for `NULL` stays before the call, because `memset` and `memcpy` with a null pointer are undefined, also with the size 0. A size of 0 changes nothing.
-- **No overlap:** `memcpy` needs two separate areas. `cp_copy_bytes` had `restrict` before, so this requirement is not new. All 16 calls in 6 files were examined, and no call can overlap:
+- **No overlap:** `memcpy` needs two separate areas. `cp_copy_bytes` had `restrict` before, so this requirement is not new. All 17 calls in 7 files were examined, and no call can overlap:
   - `board_request.c` (3): a local array and one row, or two different rows of `names`.
   - `native_preview.c` (2): the text of the preview, and a text of the session or a number on the stack.
   - `session.c` (7): the two models of a session, which are never the same one, or the text of a project and the edited text or the list of texts.
+  - `sha256.c` (1): the block of 64 bytes in the state of the digest, and the data of the caller. No caller gives the state as its data. `add_part` copies only the bytes that have space in the block.
   - `sheet_pins.c` (1): the work area of the pins and the text of the sheet.
   - `sheet_reuse.c` (1, for 8 kinds of records): the new and the earlier project. They are in the two models of a session.
   - `tool_server.c` (2): the store of the runs, and the report of the current call or the picture of the view command.
