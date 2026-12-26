@@ -300,6 +300,7 @@ typedef struct {
     double cut;
     double cut_pads;
     Shape holes[WAY];
+    double sizes[WAY]; /* Of a clearance hole with a pin, from corner to corner, or 0. */
     size_t hole_count;
     Point end;
     int end_layer;
@@ -411,17 +412,41 @@ static void draw_tie(void)
     mt_add(")\n");
 }
 
-/* The ground plane with openings, and with pins of the ground that have a thermal relief. */
+/* A pin of another net in the middle of a square opening of the plane. */
+static void draw_pin(size_t number, const double box[4])
+{
+    const Point middle = {(box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0};
+    const double half = (box[2] - box[0]) / 2.0 - 0.5;
+    const double pad[4] = {middle.x - half, middle.y - half, middle.x + half, middle.y + half};
+    mt_add("(footprint \"T:Pin\" (layer \"F.Cu\") (uuid H%zu) (at %.6f %.6f)\n"
+           "(property \"Reference\" \"H%zu\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(pad \"1\" thru_hole rect (at 0 0) (size %.6f %.6f) (drill 0.2) (layers \"*.Cu\")"
+           " (net \"N6\") (uuid H%zu_1)))\n", number, middle.x, middle.y, number, 2.0 * half,
+           2.0 * half, number);
+    set_box(add_shape(CORNERED, 6, (1U << (int)LAYERS) - 1U), pad);
+    facts.sizes[facts.hole_count - 1U] = sqrt(2.0) * (box[2] - box[0]);
+}
+
+/* The ground plane with openings, with clearance holes of other pins, and with pins of the ground that
+ * have a thermal relief. */
 static void draw_plane(void)
 {
     CpBoardBox holes[WAY];
     const size_t count = (size_t)any(0, 7);
     const size_t pins = (size_t)any(0, 4);
     for (size_t i = 0U; i < count + pins; ++i) {
-        const Point at = point(any(10, 88), any(8, 70));
+        Point at = point(any(10, 88), any(8, 70));
         const bool pin = (bool)(i >= count);
-        const double box[4] = {at.x, at.y, at.x + (pin ? 2.4 : any(0.3, 9)),
-                               at.y + (pin ? 2.4 : any(0.3, 9))};
+        const bool other = (bool)(!pin && i % 2U == 1U);
+        const double size = any(1.4, 4.4);
+        if (other) {
+            /* Beneath a trace of SIG. */
+            const Shape *trace = &shapes[(size_t)any(1, 5)];
+            const Point middle = step_of(trace, (size_t)any(0.0, (double)steps_of(trace)));
+            at = point(middle.x - size / 2.0 + any(-1, 1), middle.y - size / 2.0 + any(-1, 1));
+        }
+        const double box[4] = {at.x, at.y, at.x + (pin ? 2.4 : other ? size : any(0.3, 9)),
+                               at.y + (pin ? 2.4 : other ? size : any(0.3, 9))};
         holes[i].min = board_point((Point){box[0], box[1]});
         holes[i].max = board_point((Point){box[2], box[3]});
         if (!pin) {
@@ -429,6 +454,9 @@ static void draw_plane(void)
             facts.hole_count++;
             hole->kind = CORNERED;
             set_box(hole, box);
+            if (other) {
+                draw_pin(i, box);
+            }
             continue;
         }
         const Point middle = {at.x + 1.2, at.y + 1.2};
@@ -619,16 +647,42 @@ static Truth area(void)
     return truth;
 }
 
+/* No other opening, via or pin is at this opening. own is the net of the pin in it. */
+static bool is_alone(size_t number)
+{
+    const Shape *hole = &facts.holes[number];
+    const Point middle = {(hole->points[0].x + hole->points[2].x) / 2.0,
+                          (hole->points[0].y + hole->points[2].y) / 2.0};
+    bool alone = true;
+    for (size_t i = 0U; i < facts.hole_count; ++i) {
+        alone = (bool)(alone && (i == number || between(&facts.holes[i], hole) > 0.1));
+    }
+    for (size_t i = 0U; i < shape_count; ++i) {
+        const Shape *shape = &shapes[i];
+        const bool own = (bool)(facts.sizes[number] > 0.0 && shape->kind == CORNERED
+            && fabs(shape->points[0].x + shape->points[2].x - 2.0 * middle.x) < 1e-6
+            && fabs(shape->points[0].y + shape->points[2].y - 2.0 * middle.y) < 1e-6);
+        /* A pin of the ground has an opening of 0.5 mm. */
+        alone = (bool)(alone && ((shape->layers & 2U) == 0U || own || between(shape, hole) > 0.6));
+    }
+    return alone;
+}
+
 /* The places where a trace of SIG has an opening beneath it. Two openings can be one place, and the trace
  * can cross an opening more than one time. So only 0 is clear. The same is true for an opening that the
- * trace only touches. */
+ * trace only touches. The clearance hole of one pin counts only if it is larger than 4 mm. */
 static Truth openings(void)
 {
     Truth truth = {0.0, 0.0};
     for (size_t i = 0U; i < facts.hole_count; ++i) {
         const Shape *hole = &facts.holes[i];
+        const double size = facts.sizes[i];
+        const bool alone = is_alone(i);
         double deepest = 0.0;
         double nearest = HUGE_VAL;
+        if (alone && size > 0.0 && size < 3.99) {
+            continue;
+        }
         for (size_t k = 0U; k < shape_count; ++k) {
             const Shape *shape = &shapes[k];
             const bool trace = (bool)(shape->net == (int)SIGNAL && shape->kind != CORNERED
@@ -641,7 +695,7 @@ static Truth openings(void)
                 nearest = fmin(nearest, to_shape(at, hole) - shape->radius);
             }
         }
-        truth.low = deepest > 0.1 ? 1.0 : truth.low;
+        truth.low = deepest > 0.1 && (size > 4.01 || (alone && size == 0.0)) ? 1.0 : truth.low;
         truth.high += nearest < 0.1 ? 100.0 : 0.0;
     }
     return truth;
