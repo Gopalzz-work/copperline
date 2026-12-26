@@ -335,7 +335,7 @@ printf 'PASS engine fuzz starts again after one slow saved input\n'
 # 6. The parts together start each mode one time. A part that does not exist, or
 # that has no mode, is refused.
 all="$(wc -l < "$tmp_root/all-modes" | tr -d '[:space:]')"
-for total in 2 5; do
+for total in 2 4; do
   : > "$tmp_root/part-modes"
   for ((k = 1; k <= total; k++)); do
     fuzz_arguments=(--part "$k/$total")

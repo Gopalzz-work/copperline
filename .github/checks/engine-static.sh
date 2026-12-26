@@ -56,9 +56,6 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_C_COMPILER=clang
-# The configuration makes the generated headers, so the other parts need no build.
-if [[ "$part" -eq 1 ]]; then run_logged cmake --build "$build"; fi
-
 # A program can include each header, so all headers together must compile. Two
 # types with one name fail here.
 for header in engine/src/*.h; do
@@ -471,8 +468,8 @@ if [[ "${#tidy_sources[@]}" -eq 0 ]]; then
 fi
 echo "part ${part}/${parts_total}: clang-tidy for ${#tidy_sources[@]} of ${all_count} sources" | tee -a "$log"
 
-# Cppcheck uses one processor. It runs beside clang-tidy, and its result is read
-# below. A missing result is a failure.
+# Cppcheck uses one processor. It runs beside the build and clang-tidy, and its result
+# is read below. A missing result is a failure.
 cpp_log="$out/cppcheck.log"
 cpp_exit="$out/cppcheck.exit"
 if [[ "$part" -eq 1 ]]; then
@@ -489,6 +486,9 @@ if [[ "$part" -eq 1 ]]; then
     echo "$rc" > "$cpp_exit"
   } &
 fi
+
+# The configuration made the generated headers, so the other parts need no build.
+if [[ "$part" -eq 1 ]]; then run_logged cmake --build "$build"; fi
 
 # One clang-tidy for each processor. One after the other, the job needed 981
 # seconds (run 51660951512). The exit status is in a file, and a source without
