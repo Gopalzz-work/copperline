@@ -35,6 +35,8 @@ void tr_start(void);
 /* Open the board of the text, and read the answer of each rule. Two rules need much time, so only some
  * numbers of a case have their answer. Without it, the answer has no limit that passes or fails. */
 bool tr_open(TrAnswers *answers, uint32_t number);
+/* The answer of another obligation of this rule on the open board. */
+TrAnswer tr_answer(CpOblRuleId rule, uint32_t number);
 /* The number of the obligation of a rule. */
 uint32_t tr_item(CpOblRuleId rule);
 /* A limit exists for which the one answer passes and the other one fails. */

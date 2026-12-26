@@ -529,6 +529,8 @@ typedef struct {
  * Without it, their copper on the complete board has an effect. */
 typedef struct {
     bool set;
+    bool nets;  /* The rule follows the complete net of each subject, and not only the named copper. */
+    bool parts; /* The rule uses all pads of the part of a pin. */
     int64_t near;
     CpBoardBox box;
 } CpMeasureReach;

@@ -56,6 +56,11 @@ static TrAnswer answer_of(CpOblRuleId id, const CpOblResult *result)
     return answer;
 }
 
+TrAnswer tr_answer(CpOblRuleId rule, uint32_t number)
+{
+    return answer_of(rule, mt_judge_only(number));
+}
+
 /* These calculations need most of the time, so not each board has them. The numbers have no common factor with
  * the number of the groups, so each group has the same part of them. */
 static bool is_used(CpOblRuleId rule, uint32_t number)

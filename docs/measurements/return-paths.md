@@ -29,7 +29,7 @@ The reference is always copper of another net. A plane of the net of the trace i
 | Copper without a connection | Each zone of the net has a fill. A text on copper is not compared, because the definition does not count it. |
 | Ground splits | The board has an edge, and each zone of the ground net has a fill. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. An exception is `return.plane_crossings`: there it counts up to ten times the thickness of the board from the rectangle around the trace.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. An exception is `return.plane_crossings`: there it counts up to ten times the thickness of the board from the rectangle around all copper of the net of the trace. This is the same if the obligation names a pin, a via or a track of the trace.
 
 **Known limits**
 

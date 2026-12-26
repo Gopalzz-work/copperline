@@ -162,6 +162,7 @@ copperline_part(measure
       engine/tests/test_measure_isolation.c
       engine/tests/test_measure_isolation_creepage.c
       engine/tests/test_measure_layers.c
+      engine/tests/test_measure_kinds.c
       engine/tests/test_measure_known.c
       engine/tests/test_measure_less.c
       engine/tests/test_measure_boards.c
@@ -422,6 +423,10 @@ copperline_part(measure
   CASE unit_measure_boards
     RUN copperline-measure-tests
     ARGS "boards" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_kinds
+    RUN copperline-measure-tests
+    ARGS "kinds" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_library
     RUN copperline-measure-tests

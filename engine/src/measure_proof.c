@@ -452,15 +452,26 @@ static bool has_steps(const CpMeasure *m, const Condition *condition)
     return (bool)((condition->steps & ~(m->shown & ~m->missed)) == 0U);
 }
 
+/* A net, a pin, a via or a piece of copper is only the name of the trace for these rules. The other rules with a
+ * distance measure from the named copper itself. */
+static bool follows_nets(CpOblRuleId rule)
+{
+    return (bool)(cp_obl_rule(rule)->family == CP_OBL_FAMILY_IMPEDANCE || rule == CP_OBL_CRITICAL_SPACING
+                  || rule == CP_OBL_PAIR_SPACING || rule == CP_OBL_RETURN_PLANE_CROSSINGS
+                  || rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE);
+}
+
 void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule)
 {
     const int32_t near = condition_of(rule).near;
     const uint32_t count = m->stack.copper_count;
-    int64_t distance = near >= 0 ? (int64_t)near * CP_OBL_SCALE : -1;
+    CpMeasureReach reach = {.nets = follows_nets(rule),
+                            .parts = cp_obl_rule(rule)->family == CP_OBL_FAMILY_OSCILLATOR,
+                            .near = near >= 0 ? (int64_t)near * CP_OBL_SCALE : -1};
     if (near == (int32_t)FIELD && count > 1U) {
-        distance = (int64_t)HEIGHTS * cp_measure_stack_between(&m->stack, 0U, count - 1U);
+        reach.near = (int64_t)HEIGHTS * cp_measure_stack_between(&m->stack, 0U, count - 1U);
     }
-    cp_measure_reach_start(m, distance);
+    cp_measure_reach_start(m, &reach);
 }
 
 /* A value in millimetres shows how far away copper can have an effect. Without a value, this is not known. */
@@ -468,7 +479,8 @@ static void check_area(CpMeasure *m, const Condition *condition)
 {
     const CpOblMeasurement *value = &m->answer->value;
     const bool length = (bool)(cp_obl_rule(condition->rule)->quantity == CP_OBL_LENGTH);
-    if (value->absent || (condition->near > 0 && !value->has_value)) {
+    /* If a rule found nothing, it looked only between its objects, and all these places are in the area. */
+    if (value->absent || (condition->near > 0 && !value->has_value && !value->none_found)) {
         m->reach.set = false;
     } else if (condition->near > 0 && length) {
         cp_measure_reach_to(m, value->high + value->error);

@@ -35,27 +35,39 @@ static void add_net(CpMeasure *m, uint32_t net)
     }
 }
 
-void cp_measure_reach_start(CpMeasure *m, int64_t near)
+/* A pin of a trace is the complete trace: the same copper gives the same area for each kind of a subject. */
+static void add_named(CpMeasure *m, const CpMeasureObject *object)
 {
-    const CpMeasureReach none = {.set = false, .near = near};
-    m->reach = none;
-    for (uint32_t i = 0U; near >= 0 && i < m->object_count; ++i) {
-        const CpMeasureObject *object = &m->objects[i];
-        if (!object->found || object->object->role == CP_OBL_ROLE_REFERENCE) {
-            continue; /* The ground net is the copper that this file limits. */
-        }
-        if (object->object->kind == CP_OBL_OBJECT_NET) {
-            add_net(m, object->net);
-        } else {
-            add_object(m, object->ref);
-        }
+    const CpOblRole role = object->object->role;
+    const bool measured = (bool)(role == CP_OBL_ROLE_SUBJECT || role == CP_OBL_ROLE_AWAY_FROM);
+    if (object->object->kind == CP_OBL_OBJECT_NET
+        || (m->reach.nets && measured && object->net != CP_BOARD_NONE)) {
+        add_net(m, object->net);
+        return;
     }
-    if (m->reach.set) {
-        m->reach.box = cp_measure_larger_box(m->reach.box, near);
+    add_object(m, object->ref);
+    if (m->reach.parts && object->part != CP_BOARD_NONE) {
+        add_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, object->part});
     }
 }
 
-/* The complete net belongs to the obligation, and it is not its ground net. */
+void cp_measure_reach_start(CpMeasure *m, const CpMeasureReach *start)
+{
+    m->reach = *start;
+    m->reach.set = false;
+    for (uint32_t i = 0U; start->near >= 0 && i < m->object_count; ++i) {
+        const CpMeasureObject *object = &m->objects[i];
+        /* The ground net is the copper that this file limits. */
+        if (object->found && object->object->role != CP_OBL_ROLE_REFERENCE) {
+            add_named(m, object);
+        }
+    }
+    if (m->reach.set) {
+        m->reach.box = cp_measure_larger_box(m->reach.box, start->near);
+    }
+}
+
+/* The rule measures all copper of this net, and it is not the ground net of the obligation. */
 static bool is_own(const CpMeasure *m, uint32_t net)
 {
     bool own = false;
@@ -64,8 +76,9 @@ static bool is_own(const CpMeasure *m, uint32_t net)
         const CpMeasureObject *object = &m->objects[i];
         const bool same = (bool)(object->found && net != CP_BOARD_NONE && object->net == net);
         const bool reference = (bool)(object->object->role == CP_OBL_ROLE_REFERENCE);
-        /* A pin is only an end of a way. */
-        own = (bool)(own || (same && !reference && object->object->kind == CP_OBL_OBJECT_NET));
+        /* For the other rules, a pin is only an end of a way. */
+        own = (bool)(own || (same && !reference
+                             && (m->reach.nets || object->object->kind == CP_OBL_OBJECT_NET)));
         ground = (bool)(ground || (same && reference));
     }
     return (bool)(own && !ground);

@@ -274,6 +274,47 @@ static void test_track_in_slot(void)
            "a ground track in a slot", 0);
 }
 
+/* ---- The subject is a pin ------------------------------------------------------------------------------ */
+
+/* A trace on In2.Cu with a ground plane on In1.Cu. A counterbore cuts the plane in the middle of the trace, far
+ * from its pins. The answer is the same for the net, a pin and a via. */
+static void test_far_counterbore(void)
+{
+    static const char *const names[] = {"S:=SIG R:=GND", "S:R1.2 R:=GND", "S:@V1 R:=GND"};
+    static const struct {
+        CpOblRuleId rule;
+        int64_t limit;
+    } rules[] = {{CP_OBL_RETURN_PLANE_CROSSINGS, 0}, {CP_OBL_IMPEDANCE_SINGLE, 90 * (int64_t)CP_OBL_SCALE},
+                 {CP_OBL_IMPEDANCE_TRACE_WIDTH, 250 * UM}};
+    mt_board();
+    for (int bored = 0; bored < 2; ++bored) {
+        mt_again();
+        mt_two_pads("R1", "1k", at(9.2, 40), 0, "A", "SIG");
+        mt_two_pads("R2", "1k", at(88.8, 40), 0, "SIG", "B");
+        mt_via("V1", at(11, 40), "SIG");
+        mt_track("F.Cu", at(10, 40), at(11, 40), 200 * UM, "SIG");
+        mt_track("In2.Cu", at(11, 40), at(87, 40), 200 * UM, "SIG");
+        mt_via("V2", at(87, 40), "SIG");
+        mt_track("F.Cu", at(87, 40), at(88, 40), 200 * UM, "SIG");
+        mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid H1) (at 50 42.4)\n"
+               "(property \"Reference\" \"H1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 4 4) (drill 2) (layers \"*.Cu\" \"*.Mask\") %s"
+               " (net \"GND\") (uuid H1_1)))\n",
+               bored == 1 ? "(front_post_machining counterbore (size 6) (depth 0.6))" : "");
+        mt_plane("GND", "In1.Cu", FULL, NULL, 0U);
+        CHECK(mt_open(), "a counterbore beside a trace");
+        for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+            const bool lines = (bool)(rules[i].rule == CP_OBL_IMPEDANCE_SINGLE);
+            const uint32_t first = mt_obligation(rules[i].rule, names[0], lines ? 0 : -1, rules[i].limit);
+            const CpOblState state = mt_judge(first)->state;
+            for (size_t k = 0U; k < sizeof names / sizeof names[0]; ++k) {
+                expect(mt_obligation(rules[i].rule, names[k], lines ? 0 : -1, rules[i].limit),
+                       bored == 1 ? CP_OBL_NOT_CHECKED : state, names[k], 0);
+            }
+        }
+    }
+}
+
 /* ---- The tests ----------------------------------------------------------------------------------------- */
 
 void test_measure_boards(void)
@@ -286,4 +327,5 @@ void test_measure_boards(void)
     test_island_crossing();
     test_island_crystal();
     test_track_in_slot();
+    test_far_counterbore();
 }

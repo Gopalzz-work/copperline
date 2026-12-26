@@ -55,9 +55,11 @@ bool cp_measure_open_near(const CpMeasure *m, uint32_t layer, CpBoardBox box);
 void cp_measure_prove(CpMeasure *m, CpOblRuleId rule);
 /* Before the rule starts: the area in which other copper can change its value. */
 void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule);
-/* Set the area to the objects of the obligation and this distance around them (measure_reach.c). A number
- * below 0 is the complete board. */
-void cp_measure_reach_start(CpMeasure *m, int64_t near);
+/* Set the area to the copper that the rule measures and the distance near around it (measure_reach.c). It is the
+ * copper of the named objects, with nets that of the complete nets of the subjects, and with parts that of the
+ * complete parts of the pins. A distance below 0 is the
+ * complete board. */
+void cp_measure_reach_start(CpMeasure *m, const CpMeasureReach *start);
 /* A rule found a way or a distance of this length. If it is longer than the distance around the objects,
  * the complete board has an effect. */
 void cp_measure_reach_to(CpMeasure *m, int64_t distance);

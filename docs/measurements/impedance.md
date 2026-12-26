@@ -35,7 +35,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 | Differential impedance | The same, and each part of one line that is near the other line has a measured distance: that of the cross-section for parallel parts, and for all other parts a distance that is the same with an error of 2 %. |
 | Trace width | All copper of the net is tracks, arcs, vias and pads. A zone or a drawn shape is not compared, so there is no `pass` with one. |
 
-**Copper far away.** For the impedance, unknown copper counts up to ten times the thickness of the board from the rectangle around the trace.
+**Copper far away.** For the impedance, unknown copper counts up to ten times the thickness of the board from the rectangle around all copper of the net of the trace. This is the same if the obligation names a pin, a via or a track of the trace.
 
 **Known limits**
 
