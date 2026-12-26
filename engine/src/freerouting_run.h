@@ -23,14 +23,16 @@ typedef enum {
      * connections. copper.by_zones of them are true only if the zones
      * connect. */
     CP_ROUTER_COMPLETE = 2,
-    /* Copperline accepted the session. Some connections are still missing. */
+    /* Copperline accepted the session. Some connections are still missing, or
+     * some copper of the session was not used (copper.outside). */
     CP_ROUTER_PARTIAL = 3
 } CpRouterOutcome;
 
 /* program is the absolute path of the Freerouting command line program.
  * directory is an existing directory for temporary files, outside the project.
- * timeout_ms is for the complete run of the router, from 100 to 60000. The
- * router gets a shorter limit, so that it can save a part of the result. */
+ * timeout_ms is for the complete run of the router, from 100 to
+ * CP_CHILD_MAX_TIMEOUT_MS (30 minutes). The router gets a shorter limit, so that it can
+ * save a part of the result. */
 typedef struct {
     const char *program;
     const char *directory;
@@ -65,13 +67,16 @@ typedef struct {
  * own process, and check its session. The settings send each network request of
  * the router to a closed port of this computer. docs/freerouting.md has the
  * limits of that. Copperline changes nothing outside request->directory, and it
- * removes its temporary directory. A router that is stopped can leave a copy of
- * the design file, with generated names only, in the temporary directory of the
- * computer.
+ * removes its temporary directory. The router has its own temporary files there too.
+ *
+ * The caller can stop the route with cp_platform_set_interrupt. Then the router and its
+ * child processes end, the directory is removed, and the error is router_stopped. While
+ * the router runs, no other part can use cp_platform_set_cleanup.
  *
  * Return true for every outcome except CP_ROUTER_FAILED. Then the tracks and
- * vias in storage->session with added = true replace all unlocked tracks and
- * vias of the board, except after CP_ROUTER_NOTHING. storage->work.open has the
+ * vias in storage->session with added = true replace all tracks and vias that are
+ * not locked in the job, except after CP_ROUTER_NOTHING. For a KiCad board,
+ * CpDsnBoard.kept_tracks and kept_vias name the others. storage->work.open has the
  * missing connections of each net. report->copper.skipped_nets were not
  * examined. A job without a net for the router is an error. */
 bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,

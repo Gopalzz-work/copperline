@@ -10,6 +10,8 @@
 # the middle of GCC and Clang. The tests with "fab" have older times, from run 51890938850.
 # installed_fab_limits, installed_fab_limits_kicad, installed_fab_mutations_cuts and
 # installed_fab_mutations_moves have estimated times, from a local run and the tests near them.
+# The times of unit_dsn_board, unit_dsn_changes, unit_dsn_rules, unit_freerouting and unit_ses
+# are estimates from local runs with GCC, ASan and MSVC.
 # "production" is the time multiplied by the processors that ctest reserves.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
 circuit_builder_contract 2 3 1 1 1 4 1 1 1 1
@@ -221,6 +223,9 @@ unit_coverage_gate 4 11 9 9 9 35 7 22 47 15
 unit_decision 1 1 2 3 1 1 1 1 2 1
 unit_decision_faults 1 1 3 2 1 1 1 1 2 1
 unit_drawings 3 2 27 32 4 2 4 2 9 2
+unit_dsn_board 1 1 4 4 1 1 1 1 1 1
+unit_dsn_changes 8 2 45 45 12 3 10 3 15 4
+unit_dsn_rules 1 1 2 2 1 1 1 1 1 1
 unit_eval 1 1 1 1 1 1 1 1 1 1
 unit_expectation 1 1 8 8 1 1 1 1 3 1
 unit_fab - 3 42 39 15 4 9 1 11 3
@@ -229,7 +234,7 @@ unit_fab_check_grid - 4 38 35 14 4 8 2 14 4
 unit_fab_check_limits - 2 63 72 23 2 21 1 15 5
 unit_fab_check_seams - 1 14 12 5 1 4 1 4 1
 unit_fab_sweep - 1 3 3 1 1 1 1 1 1
-unit_freerouting 2 2 3 3 3 3 3 3 3 3
+unit_freerouting 5 5 8 8 6 5 6 6 8 8
 unit_geom 5 1 52 34 5 2 4 2 16 3
 unit_geom_board 2 1 16 17 3 1 3 1 10 1
 unit_geom_faults 4 2 51 36 6 2 5 2 21 2
@@ -275,7 +280,7 @@ unit_schematic_path 10 3 188 60 17 7 9 4 34 4
 unit_schematic_random 25 7 77 91 20 7 45 8 40 6
 unit_schematic_read 1 1 3 4 1 1 1 1 1 1
 unit_script_policy 4 4 6 5 4 4 6 5 6 6
-unit_ses 1 1 1 1 1 1 1 1 1 1
+unit_ses 1 1 9 9 2 1 2 1 2 1
 unit_ses_changes 1 1 5 6 1 1 1 1 1 1
 unit_sheet_merge 2 1 12 10 3 1 2 1 4 1
 unit_sheet_rules 1 1 4 4 1 1 1 1 1 1

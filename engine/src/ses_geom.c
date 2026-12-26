@@ -6,10 +6,39 @@ typedef struct {
     CpBoardPoint b;
 } Edge;
 
-/* The cross product of (b - a) and (c - a). It fits: each difference is at
- * most 2e9. */
+/* The square of a distance that is smaller than one nanometre. */
+static const double TOUCHING = 0.25;
+
+/* Each point that a job can have is so near that the differences fit. The points of
+ * a board that is refused later can be farther away. */
+static bool fits(int64_t difference)
+{
+    const int64_t limit = 2 * (int64_t)CP_DSN_MAX_NM;
+    return (bool)(difference <= limit && difference >= -limit);
+}
+
+static bool all_fit(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
+{
+    return (bool)(fits((int64_t)b.x - a.x) && fits((int64_t)b.y - a.y)
+                  && fits((int64_t)c.x - a.x) && fits((int64_t)c.y - a.y));
+}
+
+/* The cross product of (b - a) and (c - a) for points that can be far away. It is
+ * rounded. */
+static double far_cross(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
+{
+    const double first = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
+    const double second = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
+    return first - second;
+}
+
+/* The same as an exact number, or 1 or -1 for points that are too far away for a
+ * product. */
 static int64_t cross(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
 {
+    if (!all_fit(a, b, c)) {
+        return far_cross(a, b, c) < 0.0 ? -1 : 1;
+    }
     int64_t left = ((int64_t)b.x - a.x) * ((int64_t)c.y - a.y);
     int64_t right = ((int64_t)b.y - a.y) * ((int64_t)c.x - a.x);
     return left - right;
@@ -61,7 +90,8 @@ static double point_edge(CpBoardPoint c, const Edge *edge)
         double qy = (double)c.y - (double)edge->b.y;
         return qx * qx + qy * qy;
     }
-    double area = (double)cross(edge->a, edge->b, c);
+    double area = all_fit(edge->a, edge->b, c)
+        ? (double)cross(edge->a, edge->b, c) : far_cross(edge->a, edge->b, c);
     return area * area / length;
 }
 
@@ -131,22 +161,110 @@ static bool edge_closer(const Edge *edge, const CpSesShape *shape, double square
     return false;
 }
 
+/* The box around the points of a shape. */
+static CpBoardBox box_of(const CpSesShape *shape)
+{
+    CpBoardBox box = {shape->points[0], shape->points[0]};
+    for (uint32_t i = 1U; i < shape->count; ++i) {
+        const CpBoardPoint point = shape->points[i];
+        box.min.x = point.x < box.min.x ? point.x : box.min.x;
+        box.min.y = point.y < box.min.y ? point.y : box.min.y;
+        box.max.x = point.x > box.max.x ? point.x : box.max.x;
+        box.max.y = point.y > box.max.y ? point.y : box.max.y;
+    }
+    return box;
+}
+
+/* Is the space between the boxes of the points larger than reach? This is much faster
+ * than a look at the edges, and most shapes are far away. */
+static bool boxes_apart(const CpSesShape *left, const CpSesShape *right, double reach)
+{
+    const CpBoardBox a = box_of(left);
+    const CpBoardBox b = box_of(right);
+    const double limit = reach > 0.0 ? reach + 1.0 : 1.0;
+    return (bool)((double)a.min.x - (double)b.max.x > limit
+                  || (double)b.min.x - (double)a.max.x > limit
+                  || (double)a.min.y - (double)b.max.y > limit
+                  || (double)b.min.y - (double)a.max.y > limit);
+}
+
 bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap)
 {
     double reach = left->radius + right->radius + gap;
-    if (left->count == 0U || right->count == 0U) {
+    if (left->count == 0U || right->count == 0U || boxes_apart(left, right, reach)) {
         return false;
     }
     if (contains(left, right) || contains(right, left)) {
         return true;
     }
-    if (reach <= 0.0) {
+    if (reach < 0.0) {
         return false;
     }
+    /* Without a width, two edges that cross have no space between them. */
+    double square = reach > 0.0 ? reach * reach : TOUCHING;
     uint32_t edges = edge_count(left);
     for (uint32_t i = 0U; i < edges; ++i) {
         Edge edge = edge_at(left, i);
-        if (edge_closer(&edge, right, reach * reach)) {
+        if (edge_closer(&edge, right, square)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape)
+{
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        const CpDsnContour *contour = &job->contours[i];
+        const CpBoardPoint *points = &job->points[contour->first_point];
+        CpSesShape edge = {points, contour->point_count, 0.0, true, false};
+        if (cp_ses_inside(points, contour->point_count, shape->points[0])
+            == contour->hole
+            || cp_ses_closer(&edge, shape, -(double)CP_DSN_TOLERANCE_NM)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool cp_ses_contains(const CpSesShape *other, const CpSesShape *shape)
+{
+    if (other->solid) {
+        const CpDsnContour line = {0U, other->count, false};
+        CpDsnJob board = {0};
+        board.points = other->points;
+        board.contours = &line;
+        board.contour_count = 1U;
+        return cp_ses_on_board(&board, shape);
+    }
+    /* A disc or a line has no inner corner, so look only at the points. */
+    CpSesShape core = *other;
+    core.radius -= shape->radius;
+    bool inside = (bool)(core.radius >= 0.0);
+    for (uint32_t i = 0U; inside && i < shape->count; ++i) {
+        const CpSesShape point = {&shape->points[i], 1U, 0.0, false, false};
+        inside = cp_ses_closer(&core, &point, 0.0);
+    }
+    return inside;
+}
+
+static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
+{
+    CpSesShape result = {&job->points[shape->first_point], shape->point_count,
+                         (double)shape->width / 2.0, shape->filled, shape->filled};
+    return result;
+}
+
+bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
+                    const CpBoardLayerSet *layers, CpSesAreaUse use)
+{
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        CpSesShape other = shape_of(job, &area->shape);
+        bool wanted = use == CP_SES_FOR_VIAS ? area->vias : area->tracks;
+        if (wanted && (use != CP_SES_FOR_RULES || area->clearance == 0)
+            && cp_dsn_layers_overlap(&area->layers, layers)
+            && cp_ses_closer(&other, shape, -(double)CP_DSN_TOLERANCE_NM)) {
             return true;
         }
     }

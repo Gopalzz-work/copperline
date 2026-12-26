@@ -1,6 +1,8 @@
-/* Change the saved session and result file many times, and give each one to its
- * fuzz function. The changes are the same in each run.
- * Usage: copperline-ses-changes <corpus directory> <changes> */
+/* Change each saved input of the router many times, and give each one to its fuzz
+ * function. The changes are the same in each run.
+ * Usage: copperline-ses-changes <corpus directory> <changes> <router|board>
+ * "router" has the session and the result file, and "board" has the board and the project.
+ * Two tests run at the same time, because a board needs more time. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -14,6 +16,8 @@ enum {
 
 CpPartsFuzz cp_fuzz_router_session;
 CpPartsFuzz cp_fuzz_router_result;
+CpPartsFuzz cp_fuzz_router_board;
+CpPartsFuzz cp_fuzz_router_project;
 
 static char seed[INPUT_CAP + 1];
 static char input[INPUT_CAP + 1];
@@ -93,14 +97,29 @@ static bool run_changes(CpPartsFuzz *parser, size_t len, unsigned long count)
 
 int main(int argc, char **argv)
 {
-    unsigned long count = argc == 3 ? strtoul(argv[2], NULL, 10) : 0UL;
-    if (count == 0UL) {
+    static const struct {
+        const char *part;
+        CpPartsFuzz *parser;
+        const char *file;
+    } inputs[] = {
+        {"router", cp_fuzz_router_session, "router-session/freerouting.ses"},
+        {"router", cp_fuzz_router_result, "router-result/complete.json"},
+        {"board", cp_fuzz_router_board, "router-board/objects.kicad_pcb"},
+        {"board", cp_fuzz_router_project, "router-project/classes.kicad_pro"}
+    };
+    unsigned long count = argc == 4 ? strtoul(argv[2], NULL, 10) : 0UL;
+    unsigned used = 0U;
+    bool good = true;
+    for (size_t i = 0U; count > 0UL && i < sizeof inputs / sizeof inputs[0]; ++i) {
+        if (strcmp(inputs[i].part, argv[3]) == 0) {
+            good = (bool)(run_changes(inputs[i].parser, load(argv[1], inputs[i].file), count)
+                          && good);
+            used++;
+        }
+    }
+    if (used != 2U) {
         return 2;
     }
-    bool good = run_changes(cp_fuzz_router_session,
-                            load(argv[1], "router-session/freerouting.ses"), count);
-    good = (bool)(run_changes(cp_fuzz_router_result,
-                              load(argv[1], "router-result/complete.json"), count) && good);
     printf("%s\n", good ? "PASS" : "FAIL");
     return good ? 0 : 1;
 }

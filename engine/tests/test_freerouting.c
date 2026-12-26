@@ -6,6 +6,11 @@
  * the network settings of the router must be set, and no router can start. With
  * "uncertain" the program has the test faults: the identity of the private directory
  * is not known, and no directory handle closes. */
+#ifndef COPPERLINE_TEST_WINDOWS
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +85,7 @@ static bool route(const CpDsnJob *job)
 {
     const CpRouterStorage fresh = {
         text, sizeof text, log_text, sizeof log_text, {links, ITEM_CAP},
-        {items, order, ITEM_CAP, open_nets, SES_CAP},
+        {items, order, ITEM_CAP, open_nets, SES_CAP, 0U},
         {wires, SES_CAP, 0U, vias, SES_CAP, 0U, components, SES_CAP, 0U, 0U}
     };
     storage = fresh;
@@ -125,6 +130,11 @@ static void test_success(void)
                  && report.copper.connections == 3U && report.copper.wires == 9U
                  && report.copper.vias == 4U), "the report of a complete route");
     check(only(2U), "no file stays after a route");
+    /* The variables for the router do not stay in this process. */
+    char value[64];
+    check((bool)(cp_platform_env_get("JAVA_TOOL_OPTIONS", value, sizeof value) == CP_ENV_ABSENT
+                 && cp_platform_env_get("MALLOC_ARENA_MAX", value, sizeof value)
+                        == CP_ENV_ABSENT), "the variables after a route");
     save("router-mode.txt", "stopped");
     check((bool)(route(&job) && report.stopped), "the router reached its own time limit");
 }
@@ -147,6 +157,29 @@ static void test_partial(void)
     check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.stopped
                  && report.copper.unrouted == 1U && storage.work.open[1] == 1U),
           "the report of a partial route");
+}
+
+/* A result with copper over the edge is refused, or it is never complete, also
+ * when all connections are there. */
+static void test_outside(void)
+{
+    static const char net[] = "(net n0";
+    CpDsnJob job = test_job();
+    const char *at = strstr(session_text, net);
+    if (at == NULL) {
+        check(false, "the session has the expected net");
+        return;
+    }
+    int written = snprintf(changed, sizeof changed, "%.*s%s (via v0 300000 -100000)%s",
+                           (int)(at - session_text), session_text, net, at + strlen(net));
+    check(written > 0, "make a session with a via at the edge");
+    save("session.ses", changed);
+    expect_failure("complete", CP_STATUS_TOOL, "session_outline");
+    job.drop_outside = true;
+    check(route(&job), "a route with a via at the edge");
+    check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.copper.outside == 1U
+                 && report.copper.unrouted == 0U && report.copper.connections == 3U
+                 && report.copper.vias == 4U), "the report without the via");
 }
 
 static void test_failures(void)
@@ -200,6 +233,118 @@ static void test_timeout(void)
     request.timeout_ms = 20000U;
 }
 
+/* The number of looks before a stop request. */
+typedef struct {
+    unsigned looks;
+    unsigned stop;
+} Stop;
+
+static bool stop_after(void *context)
+{
+    Stop *stop = context;
+    stop->looks++;
+    return (bool)(stop->looks >= stop->stop);
+}
+
+/* Stop when the child process of the router is alive. */
+static bool stop_alive(void *context)
+{
+    (void)context;
+    return (bool)(alive_size() > 0U);
+}
+
+/* Stop when the router wrote its result file. */
+static bool stop_result(void *context)
+{
+    char path[CP_PATH_CAP];
+    (void)context;
+    return (bool)(path_of(path, work_dir, "copperline-route.stage/result.json")
+                  && cp_platform_entry_kind(path) == CP_ENTRY_FILE);
+}
+
+static void expect_stopped(bool routed, const char *label)
+{
+    check((bool)(!routed && error.status == CP_STATUS_TIMEOUT
+                 && cp_text_is(error.category, "timeout")
+                 && cp_text_is(error.reason, "router_stopped")
+                 && report.outcome == CP_ROUTER_FAILED && storage.session.wire_count == 0U
+                 && storage.session.via_count == 0U && report.copper.connections == 0U), label);
+}
+
+/* R2: a stop request ends the router and its child process at each moment. No file stays,
+ * and there is no result. The longest time limit is much longer than the test. */
+static void test_stop(void)
+{
+    CpDsnJob job = test_job();
+    char path[CP_PATH_CAP];
+    save("router-mode.txt", "hang");
+    request.timeout_ms = CP_CHILD_MAX_TIMEOUT_MS;
+    cp_platform_set_interrupt(stop_alive, NULL);
+    bool routed = route(&job);
+    cp_platform_set_interrupt(NULL, NULL);
+    size_t before = alive_size();
+    expect_stopped(routed, "a stop while the router runs");
+    check((bool)(before > 0U && report.router_ms > 0U && report.router_ms < 60000U),
+          "the child process was alive before the stop");
+    cp_platform_sleep_ms(400U);
+    check(alive_size() == before, "the child process ended after the stop");
+    check(only(3U), "no file stays after the stop");
+    check((bool)(path_of(path, work_dir, "alive.txt") && remove(path) == 0), "remove the mark");
+    request.timeout_ms = 20000U;
+    save("session.ses", session_text);
+    save("router-mode.txt", "complete");
+    cp_platform_set_interrupt(stop_result, NULL);
+    routed = route(&job);
+    cp_platform_set_interrupt(NULL, NULL);
+    expect_stopped(routed, "a stop after the router wrote its result");
+    check(only(2U), "no file stays after a late stop");
+    /* Each moment, until the route is complete before the stop. */
+    unsigned stopped = 0U;
+    routed = false;
+    for (unsigned stop = 1U; stop < 100000U && !routed; stop += 1U + stop / 4U) {
+        Stop at = {0U, stop};
+        cp_platform_set_interrupt(stop_after, &at);
+        routed = route(&job);
+        cp_platform_set_interrupt(NULL, NULL);
+        if (routed) {
+            check((bool)(report.outcome == CP_ROUTER_COMPLETE && at.looks < stop),
+                  "a complete route before the stop");
+        } else {
+            expect_stopped(routed, "a stop at one moment");
+            stopped++;
+        }
+        check(only(2U), "no file stays after a stop at one moment");
+    }
+    check((bool)(routed && stopped > 3U), "the moments of the stop");
+}
+
+#ifndef COPPERLINE_TEST_WINDOWS
+/* R2: a signal ends this process while the router runs, for example Ctrl+C. */
+static void test_signal(int number)
+{
+    CpDsnJob job = test_job();
+    char path[CP_PATH_CAP];
+    int status = 0;
+    save("router-mode.txt", "hang");
+    (void)fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0) {
+        (void)route(&job);
+        _exit(3);
+    }
+    for (unsigned i = 0U; i < 1000U && alive_size() == 0U; ++i) {
+        cp_platform_sleep_ms(10U);
+    }
+    check((bool)(child > 0 && kill(child, number) == 0 && waitpid(child, &status, 0) == child
+                 && WIFSIGNALED(status) && WTERMSIG(status) == number), "a signal ends the route");
+    const size_t before = alive_size();
+    cp_platform_sleep_ms(400U);
+    check((bool)(before > 0U && alive_size() == before), "the router ended after the signal");
+    check(only(3U), "no file stays after the signal");
+    check((bool)(path_of(path, work_dir, "alive.txt") && remove(path) == 0), "remove the mark");
+}
+#endif
+
 /* A directory of a different run stays as it is. */
 static void test_existing_stage(void)
 {
@@ -252,6 +397,9 @@ static void test_settings(void)
                  && strstr(text, "\"C:\\\\a\\\"b\\\\result.json\"") != NULL
                  && strstr(text, "\"job_timeout\":\"00:00:45\"") != NULL), "settings");
     cp_text_init(&out, text, sizeof text);
+    check((bool)(cp_freerouting_settings(&job, "/a", CP_CHILD_MAX_TIMEOUT_MS, &out)
+                 && strstr(text, "\"job_timeout\":\"00:22:30\"") != NULL), "the longest time");
+    cp_text_init(&out, text, sizeof text);
     check((bool)!cp_freerouting_settings(&job, "/a\nb", 60000U, &out), "a control character");
     cp_text_init(&out, small, sizeof small);
     check((bool)!cp_freerouting_settings(&job, "/a", 60000U, &out), "small settings memory");
@@ -270,7 +418,7 @@ static void test_requests(void)
     request.program = work_dir;
     check((bool)(!route(&job) && cp_text_is(error.reason, "router_missing")), "no program");
     request = good;
-    request.timeout_ms = 60001U;
+    request.timeout_ms = (unsigned)CP_CHILD_MAX_TIMEOUT_MS + 1U;
     check((bool)(!route(&job) && cp_text_is(error.reason, "invalid_timeout")), "long time");
     request = good;
     request.directory = request.program;
@@ -399,8 +547,8 @@ static void test_real_classes(int32_t width)
             at.x = MM(21);
             at.y = MM(16);
         }
-        CpDsnPad pad = {pad_nets[i], at, i, 1U};
-        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}};
+        CpDsnPad pad = {pad_nets[i], at, i, 1U, 0, false, NO_HOLE};
+        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}, false};
         CpDsnComponent part = {i, 1U};
         for (uint32_t k = 0U; k < 4U; ++k) {
             CpBoardPoint corner = {at.x + (k == 0U || k == 3U ? -MM(0.175) : MM(0.175)),
@@ -412,11 +560,11 @@ static void test_real_classes(int32_t width)
         parts[i] = part;
         nets[pad.net].net_class = pad.net % 2U;
     }
-    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true};
+    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0};
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
-        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
+        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points), false
     };
     request.timeout_ms = 60000U;
     check(route(&job), "Freerouting routes a board with two net classes");
@@ -472,8 +620,14 @@ int main(int argc, char **argv)
     } else {
         test_success();
         test_partial();
+        test_outside();
         test_failures();
         test_timeout();
+        test_stop();
+#ifndef COPPERLINE_TEST_WINDOWS
+        test_signal(SIGTERM);
+        test_signal(SIGINT);
+#endif
         test_existing_stage();
         test_moved_stage();
         test_settings();

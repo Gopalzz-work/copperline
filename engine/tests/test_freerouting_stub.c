@@ -97,6 +97,35 @@ static int flood(void)
     return 0;
 }
 
+/* The router must stay below the memory limit of a child process. The native programs read
+ * the arguments, and Java reads the variable. */
+static bool memory_ok(char **argv)
+{
+    const char *java = getenv("JAVA_TOOL_OPTIONS");
+    const char *arenas = getenv("MALLOC_ARENA_MAX");
+    return (bool)(java != NULL && strstr(java, "-Xmx2048m") != NULL && arenas != NULL
+                  && strcmp(arenas, "2") == 0
+                  && strcmp(argv[9], "-XX:ReservedAddressSpaceSize=3g") == 0
+                  && strcmp(argv[10], "-Xmx2048m") == 0);
+}
+
+/* Leave a file in the private directory for temporary files, as Freerouting does when it
+ * is stopped. Java gets the same directory in quotation marks. */
+static bool leave_temporary(const char *argument, const char *data)
+{
+    static const char option[] = "-Djava.io.tmpdir=";
+    const char *java = getenv("JAVA_TOOL_OPTIONS");
+    const char *place = java == NULL ? NULL : strstr(java, option);
+    char path[CP_PATH_CAP];
+    char quoted[CP_PATH_CAP + 2];
+    int written = snprintf(quoted, sizeof quoted, "\"%s\"", argument + strlen(option));
+    return (bool)(strncmp(argument, option, strlen(option)) == 0
+                  && strncmp(argument + strlen(option), data, strlen(data)) == 0
+                  && written > 0 && place != NULL && strcmp(place + strlen(option), quoted) == 0
+                  && join(path, argument + strlen(option), "freerouting-dsn-1.dsn")
+                  && save(path, "(pcb copperline)"));
+}
+
 /* Give the directory of Copperline another name. Some systems refuse this. */
 static int move_away(const char *root)
 {
@@ -212,7 +241,7 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "--child") == 0) {
         return live(argv[2]);
     }
-    if (argc != 8 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
+    if (argc != 11 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
         || strncmp(argv[5], data_option, strlen(data_option)) != 0
         || strcmp(argv[6], "--usage_and_diagnostic_data.disable_analytics=true") != 0) {
         return 9;
@@ -225,7 +254,7 @@ int main(int argc, char **argv)
         return 8;
     }
     memcpy(mode, text, strlen(text) + 1U);
-    if (!inputs_ok(argv[2], data)) {
+    if (!memory_ok(argv) || !leave_temporary(argv[8], data) || !inputs_ok(argv[2], data)) {
         return 7;
     }
     if (strcmp(mode, "crash") == 0) {

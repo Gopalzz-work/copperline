@@ -17,8 +17,9 @@ enum {
 };
 
 #define MM(value) ((int32_t)((value) * 1000000))
-#define ROUND_PAD {{{7U, 0U}}, {4U, 1U, MM(1.5), false}}
-#define SQUARE_PAD(first) {{{1U, 0U}}, {(first), 4U, 0, true}}
+#define NO_HOLE {0U, 0U, 0, false}
+#define ROUND_PAD {{{7U, 0U}}, {4U, 1U, MM(1.5), false}, false}
+#define SQUARE_PAD(first) {{{1U, 0U}}, {(first), 4U, 0, true}, false}
 #define SQUARE(x, y) {MM((x) - 0.5), MM((y) - 0.5)}, {MM((x) + 0.5), MM((y) - 0.5)}, \
     {MM((x) + 0.5), MM((y) + 0.5)}, {MM((x) - 0.5), MM((y) + 0.5)}
 
@@ -44,20 +45,20 @@ static const CpDsnViaType job_via_types[] = {
 };
 static const CpDsnComponent job_components[] = {{0U, 4U}, {4U, 4U}};
 static const CpDsnPad job_pads[JOB_PADS] = {
-    {0U, {MM(5), MM(5)}, 0U, 1U},
-    {1U, {MM(5), MM(10)}, 1U, 1U},
-    {2U, {MM(5), MM(15)}, 2U, 1U},
-    {3U, {7000500, MM(12)}, 3U, 1U},
-    {2U, {MM(25), MM(5)}, 4U, 1U},
-    {1U, {MM(25), MM(10)}, 5U, 1U},
-    {0U, {MM(25), MM(15)}, 6U, 1U},
-    {3U, {MM(21), MM(12)}, 7U, 1U}
+    {0U, {MM(5), MM(5)}, 0U, 1U, 0, false, NO_HOLE},
+    {1U, {MM(5), MM(10)}, 1U, 1U, 0, false, NO_HOLE},
+    {2U, {MM(5), MM(15)}, 2U, 1U, 0, false, NO_HOLE},
+    {3U, {7000500, MM(12)}, 3U, 1U, 0, false, NO_HOLE},
+    {2U, {MM(25), MM(5)}, 4U, 1U, 0, false, NO_HOLE},
+    {1U, {MM(25), MM(10)}, 5U, 1U, 0, false, NO_HOLE},
+    {0U, {MM(25), MM(15)}, 6U, 1U, 0, false, NO_HOLE},
+    {3U, {MM(21), MM(12)}, 7U, 1U, 0, false, NO_HOLE}
 };
 static const CpDsnCopper job_copper[] = {
     SQUARE_PAD(5U), SQUARE_PAD(9U), SQUARE_PAD(13U),
-    {{{1U, 0U}}, {25U, 2U, MM(0.8), false}},
+    {{{1U, 0U}}, {25U, 2U, MM(0.8), false}, false},
     SQUARE_PAD(17U), SQUARE_PAD(21U), ROUND_PAD,
-    {{{1U, 0U}}, {27U, 2U, MM(0.8), false}}
+    {{{1U, 0U}}, {27U, 2U, MM(0.8), false}, false}
 };
 /* The last track is not locked: the router can replace it. */
 static const CpDsnWire job_wires[JOB_WIRES] = {
@@ -69,7 +70,7 @@ static const CpDsnWire job_wires[JOB_WIRES] = {
 };
 static const CpDsnVia job_vias[] = {{{13000060, 13000060}, 3U, 1U, true}};
 static const CpDsnKeepout job_keepouts[] = {
-    {{{1U, 0U}}, {33U, 4U, 0, true}, true, true}
+    {{{1U, 0U}}, {33U, 4U, 0, true}, true, true, 0}
 };
 static const CpDsnContour job_contours[] = {{0U, 4U, false}, {37U, 4U, true}};
 static const CpDsnPlane job_planes[] = {{1U, 1U, 29U, 4U}};
@@ -86,7 +87,7 @@ static CpDsnJob test_job(void)
         job_copper, COUNT_OF(job_copper), job_wires, COUNT_OF(job_wires),
         job_vias, COUNT_OF(job_vias), job_keepouts, COUNT_OF(job_keepouts),
         job_contours, COUNT_OF(job_contours), job_planes, COUNT_OF(job_planes),
-        job_points, COUNT_OF(job_points)
+        job_points, COUNT_OF(job_points), false
     };
     return job;
 }
