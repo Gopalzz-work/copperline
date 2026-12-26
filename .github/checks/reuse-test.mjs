@@ -19,7 +19,7 @@ const clone = join(root, 'clone');
 function git(directory, ...args) {
   const child = spawnSync('git', ['-C', directory, '-c', 'user.name=Copperline Property',
     '-c', 'user.email=copperline-property@example.invalid', '-c', 'commit.gpgsign=false',
-    '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
+    '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (child.status !== 0) throw new Error(`git ${args.join(' ')}: ${child.stderr}`);
   return child.stdout;
 }
@@ -104,7 +104,8 @@ async function look(commits, change = () => {}) {
   return { found, text: lines.join('\n') };
 }
 // All systems must find the run. A change must stop at least one of them.
-async function check(label, commits, expected, change) {
+// "reason" is the text that a complete run must give, so a test does not pass for another reason.
+async function check(label, commits, expected, change, reason = /(?:)/) {
   const found = [];
   let text = '';
   for (const system of Object.keys(current)) {
@@ -117,6 +118,7 @@ async function check(label, commits, expected, change) {
   }
   const reuse = found.every(value => value === '7');
   assert.equal(reuse, expected, `${label}: ${found}: ${text}`);
+  assert.match(text, reason, label);
   pass(`${label}: ${expected ? 'the result is used' : 'complete run'}`);
 }
 
@@ -186,19 +188,22 @@ await twoNames('two small letters with one capital letter', 'docs/adr/s.md', 'do
 // A complete run stops if git status is not clean, but the decision does not have the files.
 // So only new text in a document of the earlier run is permitted, and only text that gives
 // a clean checkout on each system. The index can have each of these entries on each system.
-async function entry(label, path, mode, text) {
-  git(work, 'reset', '-q', '--hard', base);
-  const id = mode === '160000' ? base : git(work, 'rev-parse', `HEAD:${path}`).trim();
-  if (text === undefined) git(work, 'update-index', '--add', '--cacheinfo', `${mode},${id},${path}`);
-  else {
+// A commit after "from" with another entry. It does not use the files of the checkout.
+function entered(from, path, mode, text) {
+  git(work, 'read-tree', from);
+  let id = base;
+  if (text !== undefined) {
     const source = join(root, 'blob');
     writeFileSync(source, text);
-    const blob = git(work, 'hash-object', '-w', '--no-filters', source).trim();
-    git(work, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`);
-  }
-  git(work, 'commit', '-q', '-m', 'entry');
-  const next = git(work, 'rev-parse', 'HEAD').trim();
-  await check(label, [next], false);
+    id = git(work, 'hash-object', '-w', '--no-filters', source).trim();
+  } else if (mode !== '160000') id = git(work, 'rev-parse', `${from}:${path}`).trim();
+  git(work, 'update-index', '--add', '--cacheinfo', `${mode},${id},${path}`);
+  return git(work, 'commit-tree', git(work, 'write-tree').trim(), '-p', from, '-m', 'entry').trim();
+}
+async function entry(label, path, mode, text) {
+  const next = entered(base, path, mode, text);
+  await check(label, [next], false, undefined,
+    text === undefined || mode !== '100644' ? /special document: / : /not a plain text: |other rules for Git: /);
   return next;
 }
 const lineEnds = await entry('a document with CRLF against .gitattributes', 'cubic.yaml', '100644', 'review: false\r\n');
@@ -207,10 +212,50 @@ await entry('a document with CR', 'docs/HANDOFF.md', '100644', 'one\rtwo\n');
 await entry('a document with a zero byte', 'docs/HANDOFF.md', '100644', 'one\0two\n');
 await entry('a document that is not UTF-8', 'docs/HANDOFF.md', '100644', Uint8Array.of(0xff, 0xfe, 0x41, 0x0a));
 await entry('a document that is too large', 'docs/HANDOFF.md', '100644', 'x'.repeat(1024 * 1024 + 1));
+await entry('a document with more bytes than characters', 'docs/HANDOFF.md', '100644', '\u6f22'.repeat(400_000));
 await entry('a document that is a program', 'docs/HANDOFF.md', '100755');
 await entry('a document that is a link', 'docs/HANDOFF.md', '120000', '../LICENSE');
 await entry('a document that is a submodule', 'docs/HANDOFF.md', '160000');
 await entry('other attributes in a directory with documents', 'docs/adr/.gitattributes', '100644', '*.md text eol=crlf\n');
+// The earlier run can have attributes that make a checkout with other plain text not clean.
+async function rules(label, expected, path, text, document = 'new\n', mode = '100644') {
+  const first = entered(base, path, mode, text);
+  const second = entered(first, 'docs/HANDOFF.md', '100644', document);
+  await check(label, [second], expected, setup => { setup.run.head_sha = first; },
+    expected ? undefined : /attributes that are not permitted: |special attributes: /);
+  return second;
+}
+const permitted = await rules('the attributes text, eol=lf and whitespace', true, 'docs/.gitattributes',
+  '# rules\n\n*.md text eol=lf\n/adr/** -text whitespace=cr-at-eol,-trailing-space\n');
+const unclean = [
+  await rules('the attribute ident', false, '.gitattributes', '*.md ident\n', '$Id: planted $\n'),
+  await rules('the attribute working-tree-encoding', false, '.gitattributes',
+    'docs/HANDOFF.md working-tree-encoding=ISO-8859-1\n', '\u6f22\n')];
+for (const [label, path, text, mode] of [
+  ['a filter such as LFS', '.gitattributes', '*.md filter=lfs diff=lfs merge=lfs -text\n'],
+  ['an attribute in another directory', 'engine/.gitattributes', '*.c ident\n'],
+  ['an attribute after permitted ones', '.gitattributes', '*.sh text\n*.md text eol=lf ident\n'],
+  ['a macro', '.gitattributes', '[attr]plain ident\n*.md text\n'],
+  ['a pattern in quotation marks', '.gitattributes', '"docs/HANDOFF.md" text\n'],
+  ['attributes with CR', '.gitattributes', '*.md text\r\n'],
+  ['attributes in capital letters', 'docs/.GITATTRIBUTES', '*.md ident\n'],
+  ['attributes with a letter that macOS compares as "s"', 'docs/.gitattribute\u017f', '*.md ident\n'],
+  ['attributes in a link', 'docs/.gitattributes', '../LICENSE', '120000']]) {
+  await rules(label, false, path, text, 'new\n', mode);
+}
+const capital = entered(base, 'docs/agents/.GITATTRIBUTES', '100644', '*.md text\n');
+await check('new text in attributes in capital letters',
+  [entered(capital, 'docs/agents/.GITATTRIBUTES', '100644', '*.md -text\n')], false,
+  setup => { setup.run.head_sha = capital; }, /other rules for Git: /);
+// The settings of the computer can have attributes too.
+mkdirSync(join(clone, '.git/info'), { recursive: true });
+writeFileSync(join(clone, '.git/info/attributes'), '*.md ident\n');
+answers.clear();
+await check('an attribute from the settings of the computer', [documents], false, undefined,
+  /settings of Git have the attribute ident/);
+rmSync(join(clone, '.git/info/attributes'));
+answers.clear();
+await check('no attribute from the settings of the computer', [documents], true);
 const shortName = 'docs/adr/PROBE-~1.MD';
 git(work, 'reset', '-q', '--hard', base);
 for (const path of ['docs/adr/PROBE-LONG-NAME.md', shortName]) {
@@ -220,18 +265,33 @@ git(work, 'commit', '-q', '-m', 'short name');
 const shortNames = git(work, 'rev-parse', 'HEAD').trim();
 await check('a document with the short name of another one', [shortNames], false);
 // The removal of the files must not hide such a checkout from a complete run.
-function removal(name, revision) {
+function removal(name, revision, ...settings) {
   const place = join(root, name);
   git(root, 'clone', '-q', '--no-checkout', work, place);
-  git(place, 'checkout', '-q', '--detach', revision);
-  removeOtherFiles(args => git(place, ...args), readList(list), path => existsSync(join(place, path)));
+  const configured = settings.flatMap(pair => ['-c', pair.join('=')]);
+  git(place, ...configured, 'checkout', '-q', '--detach', revision);
+  removeOtherFiles(args => git(place, ...configured, ...args), readList(list), path => existsSync(join(place, path)));
   assert.equal(existsSync(join(place, 'cubic.yaml')), false);
 }
 removal('clean', base);
+// The systems have different settings for line ends. Plain text is clean with each of them.
+for (const convert of ['false', 'true', 'input']) {
+  for (const end of ['lf', 'crlf', 'native']) {
+    if (convert === 'input' && end === 'crlf') continue; // Git refuses this pair.
+    for (const [name, revision] of [['text', documents], ['rules', permitted]]) {
+      removal(`${name}-${convert}-${end}`, revision, ['core.autocrlf', convert], ['core.eol', end]);
+    }
+  }
+}
+pass('plain text gives a clean checkout with each setting of the line ends');
 for (let count = 0; count < 10; count += 1) {
   assert.throws(() => removal(`lines-${count}`, lineEnds), /is not clean: .*cubic[.]yaml/s);
 }
 pass('a checkout with other line ends stops each job');
+for (const [count, revision] of unclean.entries()) {
+  assert.throws(() => removal(`rules-${count}`, revision), /not clean|git (status|checkout)/);
+}
+pass('a checkout that an attribute makes not clean stops each job');
 if (process.platform === 'win32') {
   assert.throws(() => removal('short', shortNames), /is not clean: .*PROBE-/s);
   pass('a checkout with a short name of another file stops each job');

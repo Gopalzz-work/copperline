@@ -62,6 +62,10 @@ export function readList(text) {
 const isInput = (path, list) =>
   !list.some(entry => entry.endsWith('/') ? path.startsWith(entry) : path === entry);
 
+// Two names with an equal result can be one name on Windows or macOS. The capital letters
+// at the end find two small letters with one capital letter.
+const sameName = name => name.normalize('NFC').toLowerCase().toUpperCase();
+
 // Windows and macOS give two names that differ only in capital letters one file. macOS does
 // the same with the Unicode forms of a letter. A list of the files shows such names, for
 // example in unit_script_policy and in git status, but not the files that are not in the
@@ -72,8 +76,7 @@ function refuseEqualNames(paths) {
     const parts = path.split('/');
     for (let count = 1; count <= parts.length; count += 1) {
       const name = parts.slice(0, count).join('/');
-      // The capital letters at the end find two small letters with one capital letter.
-      const key = name.normalize('NFC').toLowerCase().toUpperCase();
+      const key = sameName(name);
       const other = names.get(key) ?? name;
       if (other !== name) {
         throw new Error(`two names differ only in capital letters or Unicode form: ${other} ${name}`);
@@ -90,10 +93,32 @@ const readTree = (git, commit) => new Map(git(['ls-tree', '-r', '-z', '--full-tr
     return [line.slice(tab + 1), line.slice(0, tab)];
   }));
 
+// With these attributes, plain text always gives a clean checkout. With "ident", an encoding
+// or a filter, this depends on the text. A line that has another form, such as a macro or
+// a pattern in quotation marks, is not permitted.
+const attributeLine = /^[ \t]*([\w.*?/-]+([ \t]+(-?text|eol=lf|whitespace=[a-z0-9=,-]+))+[ \t]*|#.*)?$/;
+const attributeNames = ['text', 'eol', 'whitespace', 'diff'];
+
+function attributesFault(git, files, commit, changed) {
+  for (const [path, entry] of files) {
+    if (!/(^|\/)\.GITATTRIBUTES$/.test(sameName(path))) continue;
+    if (!entry.startsWith('100644 blob ')) return `special attributes: ${path}`;
+    const other = git(['cat-file', 'blob', entry.split(' ')[2]]).split('\n')
+      .find(line => !attributeLine.test(line));
+    if (other !== undefined) return `attributes that are not permitted: ${path}: ${other}`;
+  }
+  if (changed.length === 0) return '';
+  // Git also reads attributes from the settings of the computer. They come with the image.
+  const values = git(['check-attr', '-a', '-z', `--source=${commit}`, '--', ...changed]).split('\0');
+  const name = values.find((value, index) => index % 3 === 1 && !attributeNames.includes(value));
+  return name === undefined ? '' : `the settings of Git have the attribute ${name}`;
+}
+
 // A reason why the checks can give another result for "files" than for the files of the
 // earlier commit, or nothing. Only one difference is permitted: new text in a document
 // that the earlier commit has too. So each name, mode, link and attribute was in a run
-// that is green. A text without CR gives a clean checkout on each system.
+// that is green. With the permitted attributes, a text without CR gives a clean checkout
+// on each system.
 export function treeFault(git, files, earlier, commit) {
   // The list is an input. So two trees without a fault have the same list.
   const list = readList(git(['cat-file', 'blob', `${commit}:${listFile}`]));
@@ -104,13 +129,15 @@ export function treeFault(git, files, earlier, commit) {
     if (![files, earlier].every(tree => /^100644 blob /.test(tree.get(path) ?? ''))) {
       return `new, deleted or special document: ${path}`;
     }
-    if (/(^|\/)\.git[^/]*$/.test(path)) return `other rules for Git: ${path}`;
+    if (/(^|\/)\.GIT[^/]*$/.test(sameName(path))) return `other rules for Git: ${path}`;
   }
   if (changed.length > maximumDocuments) return `${changed.length} changed documents`;
+  const attributes = attributesFault(git, files, commit, changed);
+  if (attributes) return attributes;
   for (const path of changed) {
     const text = git(['cat-file', 'blob', files.get(path).split(' ')[2]]);
     // Bytes that are not UTF-8 become U+FFFD.
-    if (text.length > maximumLength || /[\r\0\ufffd]/.test(text)) return `not a plain text: ${path}`;
+    if (Buffer.byteLength(text) > maximumLength || /[\r\0\ufffd]/.test(text)) return `not a plain text: ${path}`;
   }
   return '';
 }

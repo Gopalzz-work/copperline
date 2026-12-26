@@ -32,23 +32,28 @@ All of these must be true for each file that is different from the earlier run:
 - The list names it, or its directory.
 - The earlier commit has a file with the same path, so there is no new, deleted or renamed file.
 - It is a normal file (mode 100644) in both commits: no program, no link and no submodule.
-- Its name does not start with `.git`, so the attributes and the ignored files do not change.
-- Its new text is UTF-8, has no CR and no zero byte, and has at most 1 MiB.
+- Its name does not start with `.git`, also in capital letters, so the attributes and the ignored files do not change.
+- Its new text is UTF-8, has no CR and no zero byte, and has at most 1 MiB (1,048,576 bytes).
 - At most 50 documents are different.
 
-The first design compared only the inputs and ignored all other files. Three reviews each found a commit for which a complete run is red but the decision used an earlier result: two names with different capital letters, a file and a directory, and line ends or short names that make `git status` not clean. Each correction added one more check to the decision. This rule closes the class in another way: all that is not the text of a document was in a run that is green. A new or a deleted document now needs a complete run. That is the price.
+The attributes must also be simple. Each `.gitattributes` file of the commit, in each directory, can have only `text`, `-text`, `eol=lf` and `whitespace`. A line that has another form, for example a macro (`[attr]`) or a pattern in quotation marks, is not permitted. If you add another attribute, no result is used until you add it to `attributeLine` in `reuse.mjs`. Add it only if plain text always gives a clean checkout with it.
+
+The first design compared only the inputs and ignored all other files. Three reviews each found a commit for which a complete run is red but the decision used an earlier result: two names with different capital letters, a file and a directory, and line ends or short names that make `git status` not clean. This rule permits less instead: all that is not the text of a document was in a run that is green. A fourth review showed that this is not sufficient for attributes, because with `ident` or `working-tree-encoding` the text decides if the checkout is clean. So the rule also limits the attributes. A new or a deleted document now needs a complete run. That is the price.
 
 These are all things of a commit or an event on which a check depends, and which are not an input file:
 
 | A check depends on | Where | Why the result is the same |
 | --- | --- | --- |
-| Clean `git status` | `revision-guard`, `reuse.mjs` | Line ends, attributes, modes, links and names are equal to those of the green run. A text without CR is clean with `eol=lf`, with `text`, without attributes, and with `core.autocrlf` on Windows. |
+| Clean `git status` | `revision-guard`, `reuse.mjs` | Attributes, modes, links and names are equal to those of the green run. The rule permits only attributes with which plain text without CR is always clean. |
+| `core.autocrlf`, `core.eol` | Settings of Git, different on the three systems (`true` on Windows) | They change LF to CRLF in the checkout, and Git changes it back before it compares. `reuse-test.mjs` tests each pair of values that Git permits. |
+| `info/attributes`, global and system attributes | Settings of Git, from the image | The decision asks Git on each system for all attributes of each changed document (`git check-attr`). It permits only `text`, `eol`, `whitespace` and `diff`. Git for Windows has only `diff` there. |
+| Filter driver, for example LFS | Settings of Git, installed on the images | A driver runs only for a file with the attribute `filter`, and this attribute is not permitted. |
 | Names of the files | `unit_script_policy`, Windows and macOS checkouts | All names are equal: capital letters, Unicode forms, short names, long paths and names that Windows does not permit. |
 | List of the files with `git ls-files` | Self-tests that copy the repository, `ccache.ps1` | They leave out the removed files, and all names are equal. |
 | Text of a document | No check | The file is not in the checkout. `docs/agent-guide.md` and the other documents that a check reads are inputs. |
 | Hash of the commit and of the tree | `git rev-parse` in the evidence, `CANDIDATE_REVISION` | The checks only compare it with itself and write it in a report. |
 | Message, author, date and parents | No check | No script reads them. The checkout has one commit and no history. |
-| Size | `git fetch`, time limit of a job | At most 50 documents of 1 MiB change. |
+| Size | `git fetch`, time limit of a job | At most 50 documents of 1,048,576 bytes change. |
 | Submodules | No check | The repository has none, and a new one is another mode. |
 | Merge commit | `portable` | It must obey the rule itself. |
 | `github.event.pull_request.base.sha` | `performance` | The base must obey the rule itself. Then the benchmark compares equal programs, as the earlier run did. |
