@@ -4,6 +4,7 @@
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
+include("${SCRIPTS}/board_proof_answer.cmake")
 foreach(required TOOL FIXTURES WORK REAL_KICAD_CLI PART)
   if(NOT DEFINED ${required})
     message(FATAL_ERROR "${required} is required")
@@ -12,10 +13,19 @@ endforeach()
 
 set(base "${WORK}/board-proof-${PART}")
 cp_make_empty("${base}")
-file(MAKE_DIRECTORY "${base}/temporary")
-execute_process(COMMAND "${REAL_KICAD_CLI}" version --format plain
+file(MAKE_DIRECTORY "${base}/temporary" "${base}/home")
+# The environment of the command. The time to start KiCad is that of the other
+# cases with the real KiCad, for a busy computer. The product has 10 seconds.
+set(command_environment "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
+  "HOME=${base}/home" "XDG_CONFIG_HOME=${base}/home" "KICAD_CONFIG_HOME=${base}/home"
+  "TMPDIR=${base}/temporary" "TMP=${base}/temporary" "TEMP=${base}/temporary"
+  "COPPERLINE_KICAD_TIMEOUT_MS=25000")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env ${command_environment}
+    "${REAL_KICAD_CLI}" version --format plain
   OUTPUT_VARIABLE version OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE result TIMEOUT 30)
 cp_assert_eq("${result}" "0" "read the KiCad version")
+# KiCad leaves a directory there. The command must leave nothing.
+cp_make_empty("${base}/temporary")
 
 # Make a project from the fixture. BOARD is added to the board, and RULES is
 # the custom rules file. REPLACE is a list of old and new texts of the project
@@ -86,9 +96,7 @@ function(compare_command name)
     list(APPEND arguments --baseline "${base}/${ARGN}/proof.kicad_pcb")
   endif()
   cp_make_empty("${base}/${name}/command")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "KICAD_CLI=${REAL_KICAD_CLI}"
-      "KICAD_SHARE=${REAL_KICAD_SHARE}" "TMPDIR=${base}/temporary"
-      "TMP=${base}/temporary" "TEMP=${base}/temporary"
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env ${command_environment}
       "${CLI}" check board ${arguments} --report full
     WORKING_DIRECTORY "${base}/${name}/command"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
@@ -109,17 +117,21 @@ function(compare_command name)
   cp_assert_eq("${left}" "" "${name}: private files of the command")
 endfunction()
 
-# Run the command only. The result goes to the variable json, and to verdict.
+# Run the command only. The result goes to the variable json, and to verdict. A
+# refusal, for example for a time limit, is never a result.
 function(run_command name)
   set(stem "proof")
   if(ARGN)
     set(stem "${ARGN}")
   endif()
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "KICAD_CLI=${REAL_KICAD_CLI}"
-      "KICAD_SHARE=${REAL_KICAD_SHARE}" "TMPDIR=${base}/temporary"
-      "TMP=${base}/temporary" "TEMP=${base}/temporary"
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env ${command_environment}
       "${CLI}" check board "${base}/${name}/${stem}.kicad_pcb" --report full
-    WORKING_DIRECTORY "${base}" OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
+    WORKING_DIRECTORY "${base}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
+  cp_proof_fault(fault "${result}" "${json}")
+  if(NOT fault STREQUAL "")
+    message(FATAL_ERROR "${name}: ${fault}, exit ${result}: ${json}${error}")
+  endif()
   string(JSON verdict GET "${json}" verdict)
   set(json "${json}" PARENT_SCOPE)
   set(verdict "${verdict}" PARENT_SCOPE)
@@ -221,12 +233,12 @@ function(expect name verdict_expected)
   get_problems("${json}" problems)
   foreach(line IN LISTS ARGN)
     if(NOT line IN_LIST problems)
-      message(FATAL_ERROR "${name}: ${line} is not in ${problems}")
+      message(FATAL_ERROR "${name}: ${line} is not in ${problems} (${json})")
     endif()
   endforeach()
   list(LENGTH problems got)
   list(LENGTH ARGN wanted)
-  cp_assert_eq("${got}" "${wanted}" "${name}: the number of problems (${problems})")
+  cp_assert_eq("${got}" "${wanted}" "${name}: the number of problems (${problems}) (${json})")
 endfunction()
 
 # An object of the added board text.
