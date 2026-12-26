@@ -319,9 +319,8 @@ static bool has_fill(const CpMeasure *m, const CpBoardZone *zone, CpBoardLayer l
 }
 
 /* The largest outline of a filled zone of the net on the layer. */
-static double outline_of(const CpMeasure *m, uint32_t net, CpBoardLayer layer)
+static double outline_of(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
 {
-    const CpBoardNet *record = &m->index->nets[net];
     const uint32_t first = record->first_item + record->pad_count + record->track_count
         + record->via_count;
     double most = 0.0;
@@ -341,7 +340,7 @@ static void order_nets(const CpMeasure *m, CpBoardLayer layer, CpMeasureNetList 
     double sizes[CP_MEASURE_NET_LIST];
     for (uint32_t i = 0U; i < list->count; ++i) {
         const uint32_t net = list->nets[i];
-        const double size = outline_of(m, net, layer);
+        const double size = outline_of(m, &m->index->nets[net], layer);
         uint32_t place = i;
         while (place > 0U
                && (sizes[place - 1U] < size

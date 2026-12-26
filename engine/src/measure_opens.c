@@ -25,8 +25,7 @@ bool cp_measure_open_add(CpMeasure *m, const CpMeasureOpen *open)
 /* Keep only what the plane leaves open of one part. */
 static bool cut_part(CpMeasure *m, const CpMeasureCover *cover, const CpMeasureOpen *part)
 {
-    const CpBoardPoint ends[2] = {part->from, part->to};
-    const CpGeomShape line = {ends, 2U, 0, false};
+    const CpGeomSide line = {part->from, part->to};
     CpGeomCover found = {.openings = m->opens.found, .capacity = (uint32_t)CP_MEASURE_OPENS};
     if (!cp_measure_openings(m, cover, &line, &found)) {
         return false;

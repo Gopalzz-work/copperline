@@ -171,6 +171,7 @@ static bool add_trace(CpMeasure *m, const CpMeasureTraces *traces, uint32_t trac
         const CpBoardRef ref = m->index->net_items[record->first_item + record->pad_count + i];
         const CpMeasureStretch piece = cp_measure_stretch(m->index, ref);
         fits = (bool)(piece.layer >= (CpBoardLayer)m->index->copper_count
+                      || cp_measure_is_hidden(m->index, ref)
                       || add_track(m, &piece, CP_BOARD_NONE, &start));
     }
     return fits;

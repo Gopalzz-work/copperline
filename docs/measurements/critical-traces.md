@@ -18,6 +18,8 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 | Spacing | The net is completely routed. Copper of other nets without a known shape is farther away than the result. |
 | Gaps in the guard ring | Each layer with copper of the input has a ring with at most 64 gaps, and the guard net has no zone without a fill on these layers. |
 
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. An exception is `critical.spacing`: it only looks at the copper that is not farther away than the result.
+
 **Known limits**
 
 - Spacing: without a ground net in the obligation, no net is a supply net, so supply nets count as signals. The note says so.

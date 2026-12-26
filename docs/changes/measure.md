@@ -28,10 +28,10 @@ Reviewed files: `measure*.c` and their headers. No human review is recorded.
 | Function size (rule 4) | No function has more than 60 lines, and no more than three nested levels. |
 | Integer safety | Coordinates are checked by the geometry before use. Products of lengths use `int64_t` or `double`. A `double` is checked for its range before it becomes an integer. |
 | Floating point | Values with `double` have an error that includes their rounding. |
-| Proven values | `measure_proof.c` has one table with the condition for each of the 72 rules. A rule without a row, a step without a result and copper without a known shape give no result. |
+| Proven values | `measure_proof.c` has one table with the condition for each of the 72 rules: the steps, and the directions in which more copper and less copper can change the value. A rule without a row, a step without a result and unknown copper that can correct the value give no result. |
 | Old results | Each measurement has a list of what it read. The hash of each object finds a change. The tests compare each result after an edit with a new complete measurement. |
 | Shared work space | One measurement runs at a time. A function that uses a shared array fills it first. |
 | Untrusted data | Names of the board go into a correction only as checked UTF-8 with JSON escapes. A name that does not fit is left out completely with its correction. |
 | Similar parameters | Structures join parameters of one type. No line has a suppression for a tool. |
 | Assertions (rule 5) | The files have no `assert`. The desktop exception applies: a wrong argument or a full array gives an incomplete result. |
-| Evidence | The `unit_measure_*` cases, also with the address, undefined behaviour and thread sanitizers, seven groups for properties of all rules (one compares random boards with an independent calculation), the paired runs with KiCad 10.0.9, clang-tidy, Cppcheck and the stack check. |
+| Evidence | The `unit_measure_*` cases, also with the address, undefined behaviour and thread sanitizers, twelve groups for properties of all rules (one compares random boards with an independent calculation, and one has 238 boards with a result from the definition), the paired runs with KiCad 10.0.9, clang-tidy, Cppcheck and the stack check. |

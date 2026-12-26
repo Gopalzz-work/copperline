@@ -1,6 +1,7 @@
 #include "measure_truth.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static uint32_t items[CP_OBL_RULE_COUNT];
@@ -55,14 +56,15 @@ static TrAnswer answer_of(CpOblRuleId id, const CpOblResult *result)
     return answer;
 }
 
-/* These calculations need most of the time, so not each board has them. */
+/* These calculations need most of the time, so not each board has them. The numbers have no common factor with
+ * the number of the groups, so each group has the same part of them. */
 static bool is_used(CpOblRuleId rule, uint32_t number)
 {
     const bool own = (bool)(number % (uint32_t)CP_OBL_RULE_COUNT == (uint32_t)rule);
     if (rule == CP_OBL_CURRENT_VOLTAGE_DROP) {
-        return (bool)(own || number % 24U == 0U);
+        return (bool)(own || number % 23U == 0U);
     }
-    return (bool)(rule != CP_OBL_IMPEDANCE_DIFFERENTIAL || own || number % 6U == 0U);
+    return (bool)(rule != CP_OBL_IMPEDANCE_DIFFERENTIAL || own || number % 7U == 0U);
 }
 
 bool tr_open(TrAnswers *answers, uint32_t number)
@@ -85,7 +87,7 @@ bool tr_open(TrAnswers *answers, uint32_t number)
 /* A calculation can end some nanometres beside the other one. */
 static bool is_above(int64_t bad, int64_t good)
 {
-    const int64_t size = good < 0 ? -good : good;
+    const int64_t size = good == INT64_MIN ? 0 : llabs(good);
     return (bool)(bad != INT64_MIN && good != INT64_MAX
                   && (good == INT64_MIN || bad == INT64_MAX || bad - good > 4 + size / 100000000));
 }

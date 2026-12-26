@@ -165,6 +165,7 @@ copperline_part(measure
       engine/tests/test_measure_known.c
       engine/tests/test_measure_less.c
       engine/tests/test_measure_library.c
+      engine/tests/test_measure_search.c
       engine/tests/test_measure_loop.c
       engine/tests/test_measure_loop_area.c
       engine/tests/test_measure_loop_plane.c
@@ -369,6 +370,22 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "hide_4" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_hide_5
+    RUN copperline-measure-tests
+    ARGS "hide_5" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_hide_6
+    RUN copperline-measure-tests
+    ARGS "hide_6" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_hide_7
+    RUN copperline-measure-tests
+    ARGS "hide_7" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_hide_8
+    RUN copperline-measure-tests
+    ARGS "hide_8" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_fitted_1
     RUN copperline-measure-tests
     ARGS "fitted_1" "@WORK@/board.kicad_pcb"
@@ -377,6 +394,14 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "fitted_2" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_fitted_3
+    RUN copperline-measure-tests
+    ARGS "fitted_3" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_fitted_4
+    RUN copperline-measure-tests
+    ARGS "fitted_4" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_far
     RUN copperline-measure-tests
     ARGS "far" "@WORK@/board.kicad_pcb"
@@ -384,6 +409,10 @@ copperline_part(measure
   CASE unit_measure_library
     RUN copperline-measure-tests
     ARGS "library" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_search
+    RUN copperline-measure-tests
+    ARGS "search" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_shapes
     RUN copperline-measure-tests

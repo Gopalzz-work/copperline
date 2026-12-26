@@ -94,7 +94,7 @@ bool cp_measure_free_via(CpMeasure *m, const CpMeasureHop *hop, const CpMeasureN
  * at this distance from their tracks on some layers. It uses CpMeasure.others until the last
  * call of cp_measure_rays. */
 bool cp_measure_walls_own(CpMeasure *m, const CpMeasureTraces *traces);
-bool cp_measure_walls_near(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layers,
+bool cp_measure_walls_near(CpMeasure *m, uint32_t layers, const CpMeasureTraces *traces,
                            int64_t margin);
 /* The pad or via of one of the traces at a point, as a number in walls, or CP_BOARD_NONE. */
 uint32_t cp_measure_own_end(const CpMeasure *m, uint32_t net, uint32_t layer, CpBoardPoint at);

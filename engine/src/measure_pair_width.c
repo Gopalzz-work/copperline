@@ -11,8 +11,7 @@ typedef struct {
     uint32_t item;
 } TrackStep;
 
-static const CpBoardSegment *track_next(const CpMeasure *m, const CpMeasureLineNets lines[2],
-                                        TrackStep *step, CpBoardRef *ref)
+static bool ref_next(const CpMeasure *m, const CpMeasureLineNets lines[2], TrackStep *step, CpBoardRef *ref)
 {
     while (step->line < 2U) {
         const CpMeasureLineNets *line = &lines[step->line];
@@ -26,10 +25,21 @@ static const CpBoardSegment *track_next(const CpMeasure *m, const CpMeasureLineN
             const CpBoardNet *record = &m->index->nets[line->nets[step->net]];
             *ref = m->index->net_items[record->first_item + record->pad_count + step->item];
             step->item++;
-            return &m->index->tracks[ref->index];
+            return true;
         }
     }
-    return NULL;
+    return false;
+}
+
+/* The next track that is not in a wider one. */
+static const CpBoardSegment *track_next(const CpMeasure *m, const CpMeasureLineNets lines[2],
+                                        TrackStep *step, CpBoardRef *ref)
+{
+    bool found = ref_next(m, lines, step, ref);
+    while (found && cp_measure_is_hidden(m->index, *ref)) {
+        found = ref_next(m, lines, step, ref);
+    }
+    return found ? &m->index->tracks[ref->index] : NULL;
 }
 
 static void track_place(CpMeasure *m, CpBoardRef ref)

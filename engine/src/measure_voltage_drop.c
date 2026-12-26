@@ -148,6 +148,92 @@ static void add_hole(CpMeasure *m, CpBoardRef ref)
     add_contact(m->flow, &hole);
 }
 
+/* ---- The order of the drawing ---------------------------------------------------------------- */
+
+/* The last digits of the calculation depend on the order of the shapes and of the contacts. So their places
+ * give the order, and not the file. */
+static bool is_less(int64_t one, int64_t two, bool *decided)
+{
+    const bool less = (bool)(!*decided && one < two);
+    *decided = (bool)(*decided || one != two);
+    return less;
+}
+
+static bool is_shape_before(const struct CpMeasureFlow *flow, const CpCopperShape *one, const CpCopperShape *two)
+{
+    const int64_t keys[2][8] = {
+        {(int64_t)one->form, one->layer, one->start.x, one->start.y, one->end.x, one->end.y, one->width,
+         one->point_count},
+        {(int64_t)two->form, two->layer, two->start.x, two->start.y, two->end.x, two->end.y, two->width,
+         two->point_count}};
+    bool decided = false;
+    bool before = false;
+    for (uint32_t i = 0U; !decided && i < 8U; ++i) {
+        before = is_less(keys[0][i], keys[1][i], &decided);
+    }
+    for (uint32_t i = 0U; !decided && i < one->point_count; ++i) {
+        const CpBoardPoint points[2] = {flow->points[one->first_point + i], flow->points[two->first_point + i]};
+        before = is_less(points[0].x, points[1].x, &decided);
+        before = (bool)(before || is_less(points[0].y, points[1].y, &decided));
+    }
+    return before;
+}
+
+static bool is_contact_before(const struct CpMeasureFlow *flow, const CpCopperContact *one,
+                              const CpCopperContact *two)
+{
+    if (is_shape_before(flow, &one->area, &two->area) || is_shape_before(flow, &two->area, &one->area)) {
+        return is_shape_before(flow, &one->area, &two->area);
+    }
+    return (bool)(one->terminal < two->terminal);
+}
+
+/* One object of a Shellsort: it needs no memory, and objects that are equal are the same. */
+typedef struct {
+    uint32_t at;
+    uint32_t gap;
+} Sort;
+
+/* The next object. Return false at the end. at and gap start with the half of the number. */
+static bool sort_next(Sort *sort, uint32_t count)
+{
+    sort->at++;
+    if (sort->at >= count) {
+        sort->gap /= 2U;
+        sort->at = sort->gap;
+    }
+    return (bool)(sort->gap > 0U);
+}
+
+static void order_shapes(struct CpMeasureFlow *flow)
+{
+    Sort sort = {flow->shape_count / 2U, flow->shape_count / 2U};
+    for (bool more = (bool)(sort.gap > 0U); more; more = sort_next(&sort, flow->shape_count)) {
+        const CpCopperShape moved = flow->shapes[sort.at];
+        uint32_t at = sort.at;
+        for (; at >= sort.gap && is_shape_before(flow, &moved, &flow->shapes[at - sort.gap]); at -= sort.gap) {
+            flow->shapes[at] = flow->shapes[at - sort.gap];
+        }
+        flow->shapes[at] = moved;
+    }
+}
+
+static void order_contacts(struct CpMeasureFlow *flow)
+{
+    Sort sort = {flow->contact_count / 2U, flow->contact_count / 2U};
+    for (bool more = (bool)(sort.gap > 0U); more; more = sort_next(&sort, flow->contact_count)) {
+        const CpCopperContact moved = flow->contacts[sort.at];
+        uint32_t at = sort.at;
+        for (; at >= sort.gap && is_contact_before(flow, &moved, &flow->contacts[at - sort.gap]);
+             at -= sort.gap) {
+            flow->contacts[at] = flow->contacts[at - sort.gap];
+        }
+        flow->contacts[at] = moved;
+    }
+}
+
+/* ---- The net ------------------------------------------------------------------------------ */
+
 /* The terminal of a pad: 0 or 1 for the pads of the two ends. */
 static uint32_t terminal_of(const CpMeasure *m, const CpMeasureTie *ways, CpBoardRef ref)
 {
@@ -189,6 +275,8 @@ static bool draw_net(CpMeasure *m, uint32_t net, const CpMeasureTie *ways)
             return false;
         }
     }
+    order_shapes(flow);
+    order_contacts(flow);
     if (flow->full) {
         cp_measure_give_up(m, "The copper is too large for the calculation of the voltage.");
     }
@@ -230,6 +318,20 @@ static double solve_net(CpMeasure *m, const Load *load)
 
 /* ---- The path ----------------------------------------------------------------------------- */
 
+/* The calculation of a lower limit gives a slightly different result with the two ends in the other order.
+ * So the places of the pads give the order, and not the file. */
+static CpMeasureTie order_ends(const CpMeasure *m, const CpMeasureTie *tie)
+{
+    const CpBoardPoint one = m->index->pads[m->passages.ends[tie->one].pad.index].position;
+    const CpBoardPoint two = m->index->pads[m->passages.ends[tie->two].pad.index].position;
+    CpMeasureTie ordered = *tie;
+    if (two.x < one.x || (two.x == one.x && two.y < one.y)) {
+        ordered.one = tie->two;
+        ordered.two = tie->one;
+    }
+    return ordered;
+}
+
 /* Add one net of the path. With more than two pads, use the two with the narrowest copper: the
  * drop between each two pads is a lower limit for the highest one. */
 static bool add_net(CpMeasure *m, uint32_t net, const Load *load, CpMeasureDrops *path)
@@ -238,7 +340,7 @@ static bool add_net(CpMeasure *m, uint32_t net, const Load *load, CpMeasureDrops
     if (geom == NULL || !cp_measure_current_ways(m, net, geom)) {
         return false;
     }
-    const CpMeasureTie tie = *cp_measure_narrowest_tie(&m->passages);
+    const CpMeasureTie tie = order_ends(m, cp_measure_narrowest_tie(&m->passages));
     CpMeasureDrop pair = {.net = net, .chain = path->count, .certain = true,
                  .pads = {m->passages.ends[tie.one].pad, m->passages.ends[tie.two].pad}};
     cp_measure_passage_neck(m, tie.passage, &pair.neck);

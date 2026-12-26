@@ -152,7 +152,7 @@ static void check_fill(CpMeasure *m, CpBoardRef ref)
     }
 }
 
-bool cp_measure_walls_near(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layers,
+bool cp_measure_walls_near(CpMeasure *m, uint32_t layers, const CpMeasureTraces *traces,
                            int64_t margin)
 {
     CpBoardSearch search = {.layers = {{0U, 0U}}};

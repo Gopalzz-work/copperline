@@ -46,7 +46,9 @@ Some rules cannot give a `pass` with the information of today:
 ### Words
 
 - **Plane layer.** A copper layer that is mostly filled. The definition is in `layout_obligation.h`.
-- **Clearance hole.** The opening that a filled zone has around one via or one pad of another net. It is no gap in a plane if no two points of it are more than 4 mm from each other, and if it has about the same width on all sides: the smallest width is at least 0.6 times the largest one. The kind of the pad (with or without a drilled hole) and its angle have no effect. A larger hole is a gap, and so is a slot from two or more holes that overlap. The limit comes from the largest usual hole: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of 3 mm with the same clearance has a hole with a diagonal of 5.2 mm, so it is a gap. The opening around a pad of the net of the plane itself, such as a thermal relief with spokes, is no gap at any size, if its width is about the same on all sides and at most 1.5 mm. The definitions in `layout_obligation.h` have no limit for the size, so this is stricter.
+- **Clearance hole.** The opening that a filled zone has around one via or one pad of another net. It is no gap in a plane if no two points of it are more than 4 mm from each other, and if it has about the same width on all sides: the smallest width is at least 0.6 times the largest one. The kind of the pad (with or without a drilled hole) and its angle have no effect. A larger hole is a gap, and so is a slot from two or more holes that overlap. The limit comes from the largest usual hole: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of 3 mm with the same clearance has a hole with a diagonal of 5.2 mm, so it is a gap. The opening around one pad of the net of the plane itself, such as a thermal relief with spokes, is no gap at any size, if its width is about the same on all sides and at most 1.5 mm. Reliefs that touch each other are a gap. For the impedance, the openings of a relief count in the sum of the openings beneath the trace. The definitions in `layout_obligation.h` have no limit for the size, so this is stricter.
+- **Copper of a plane.** Only copper that is connected to a filled zone on the same layer. The ring of a via in a slot is no plane.
+- **Not fitted.** A part with the attribute `dnp`. See [Parts that are not fitted](#parts-that-are-not-fitted).
 - **Fan-out.** The part of a trace at a part with both nets, where the two traces must be near each other. It does not count for a distance between them.
 
 ## Use
@@ -74,25 +76,50 @@ cp_measure_judge(&measure, &set, item, profile, &result);
 
 ## Proven values
 
-The engine gives a result only if it can prove the value. Each page of a family has the section "Proven values" with one line for each rule: the copper, the objects and the texts for which the value is proven. All other cases are `not_checked`, also a case that nobody thought of. This is true for a `pass` and for a `fail`.
+The engine gives a result only if its conditions for the value are true. Each page of a family has the section "Proven values" with one line for each rule: the copper, the objects and the texts for which the value is proven. If a condition is not true, the check is `not_checked`. This is true for a `pass` and for a `fail`. The section [Tests](#tests-of-the-conditions) says how this was tested. A test on some boards does not prove it for each possible board.
 
 These conditions apply to all rules, and the pages do not say them again:
 
-1. **All copper with an effect has a known shape.** Each measurement keeps a list of all nets, parts and areas that it read. `measure_proof.c` compares this list with the objects of the board that have copper without a known shape:
+1. **The result is the same for each possible form of the unknown copper.** Each measurement keeps a list of all nets, parts and areas that it read. `measure_proof.c` compares this list with the objects of the board that have copper without a known shape:
 
-   | Object | Effect |
+   | Object | What can be different |
    | --- | --- |
-   | A counterbore or a countersink | The copper of all nets on all layers of this hole is not known up to 3 mm from its pad. The check has no value. |
-   | A zone without a fill, or a hatched drawing | The check is incomplete |
-   | A text, a barcode, a table, a dimension or an image on copper | The check is incomplete |
+   | A counterbore or a countersink | Up to 3 mm from its pad, the copper of all nets on all layers of this hole can be less. |
+   | A zone without a fill, or a hatched drawing | There can be more copper of this net. |
+   | A text, a barcode, a table, a dimension or an image on copper | There can be more copper without a net. |
 
-   One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. A rule without a row has no result.
-2. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step says that it is complete only after its last object. If one of them did not do so, the check is incomplete.
-3. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. An array that is too small, or an object that is not clear, gives no count and no `fail`.
+   One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. It also says in which direction more copper and less copper can change the value. If such an object has an effect, there is no `pass`. If it can move the value from outside of the limit to inside, there is also no value and no `fail`. If it can only make the value worse, a `fail` stays. An old fill (`fills_old`) can have more copper and less copper than the real one. A rule without a row has no result.
+2. **The copper is near enough to have an effect.** Some rules look at a plane or at a ground net only near their objects. For them, an unknown object of this net counts only near the objects of the obligation. The distance is in the same table: 5 mm to 20 mm for the oscillators, the converters, the ground vias of capacitors and of protection parts, and ten times the thickness of the board for `impedance.single`, `impedance.differential` and `return.plane_crossings`. If the value itself is larger than this distance, all of the net counts. **The other rules use their nets on the complete board.** For them, an unknown object of such a net also counts far away. The note says this.
+3. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step is complete only after its last object, and only if each object gave a result. If a step is not complete, the check is incomplete.
+4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. An array that is too small, or an object that is not clear, gives no count and no `fail`.
+5. **The board has an edge.** If the lines on `Edge.Cuts` are not closed, or if most of the pads are outside of them, the board has no edge. A board on which only a cutout is drawn is an example. Distances to the edge then have no value.
+
+### Parts that are not fitted
+
+All families use one rule for a part with the attribute `dnp`:
+
+- A way through the part does not exist: a resistor in series, a capacitor, a protection part or a part of the loop of a converter.
+- The body, the courtyard and the height of the part do not count. It covers no test pad.
+- Its pads stay on the board. They are copper, so they count for a distance, for the copper of a net and for a target of the test equipment.
+- A part that the obligation names and that is not fitted is not checked, or it is absent. An IC or a connector is an exception, because somebody can fit it later. But no current flows through it in the loop of a converter.
+- The fan-out at its pads stays for `critical.spacing`, `pair.spacing`, `oscillator.signal_distance` and `switching.feedback_distance`. The traces go to these pads in the same way.
+
+### Tests of the conditions
+
+The tests compare each of the 72 rules on random boards. The page of the [regression properties](agents/regression-properties/measure.md) has the details:
+
+- The fill of one zone goes away, or a counterbore, a text or a hatched drawing comes to a random place, or a track goes away. The result must be equal to that of the known board, or `not_checked`.
+- The objects of the file have another order. The result must be equal.
+- Copper comes to a place far from the objects. The result must be equal.
+- A part is not fitted. The result must be equal to that of the board without the part, with the exceptions above.
+- Net ties of the KiCad library, and parts in series at random places.
+- About 230 boards with a result that a person calculated from the definition, at least eleven for each family.
+
+For some rules, a change can have no effect on the true value. The tests have a list of these rules with the reason. The test fails if another rule never had an effect.
 
 ## Incomplete measurements
 
-`examined` is the number of objects that a check compared, and `skipped` the number that it could not compare. Each object that the obligation names must be in one of the two numbers. If a rule does not use an object, the engine counts it as skipped after the rule, and the note names it. An object that only gives context, such as the ground net, does not count.
+`examined` is the number of objects that a check compared, and `skipped` the number that it could not compare. Each object that the obligation names must be in one of the two numbers. If a rule does not use an object, the engine counts it as skipped after the rule, and the note names it. An object that a rule finds itself and cannot use, such as a chip that is one too many for its list, also counts as skipped. An object that only gives context, such as the ground net, does not count.
 
 A check never gives `pass` in these cases:
 
@@ -100,7 +127,7 @@ A check never gives `pass` in these cases:
 - A zone of a net that it needs has no fill, or `fills_old` is set. KiCad fills all layers of a zone together. So a zone with a fill on only some of its layers is complete: other copper takes all its space on the other layers.
 - A net that it needs is not completely routed, and the rule is about the route.
 - An object of the obligation is not on the board, or a role that the rule needs has another kind of object.
-- A part of a circuit is marked as not fitted. An IC or a connector is an exception, because somebody can fit it later. But no current flows through it in the loop of a converter.
+- A part of the circuit that the rule needs is not fitted. See [Parts that are not fitted](#parts-that-are-not-fitted).
 - The copper has a part that the index cannot measure, such as a text on copper or a counterbore, at a place where it can have an effect. See [Proven values](#proven-values).
 - An array is too small for the board. The note says so.
 - The file has data that the engine does not know, for example a layer of an unknown type in the stackup, a tolerance in a height or more than one part in a value.
@@ -149,7 +176,7 @@ The search for a correction runs only if a value is outside of its limit. The te
 
 An answer after an edit is equal to the answer of a complete new measurement. The tests compare both after each edit, and also after many edits: the state, the value, the error, the counts, the places, the note and the correction. There is one exception. If two objects are equally near and an edit only changes their order in the file, the old answer can name the other object.
 
-The order of the objects in the board file, and the order of the objects with the same role in the obligation, change no state, value, error or count. If two places are equally bad, the answer can name the one or the other.
+The order of the objects in the board file, and the order of the objects with the same role in the obligation, change no state, value, error or count. Two calculations of an impedance or of a voltage can differ by some nanounits. If two places are equally bad, the answer can name the one or the other.
 
 ## Speed
 

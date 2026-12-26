@@ -13,7 +13,7 @@ typedef struct {
     uint32_t wide;
 } Widths;
 
-/* Step through the tracks of all traces. */
+/* Step through the tracks of all traces. A track in a wider one has no edge, so it is no part of the width. */
 typedef struct {
     uint32_t trace;
     uint32_t place;
@@ -23,12 +23,16 @@ static uint32_t next_track(const CpMeasure *m, const CpMeasureTraces *traces, St
 {
     while (step->trace < traces->count) {
         const CpBoardNet *net = &m->index->nets[traces->list[step->trace].net];
-        if (step->place < net->track_count) {
-            step->place++;
-            return m->index->net_items[net->first_item + net->pad_count + step->place - 1U].index;
+        if (step->place >= net->track_count) {
+            step->trace++;
+            step->place = 0U;
+            continue;
         }
-        step->trace++;
-        step->place = 0U;
+        const CpBoardRef ref = m->index->net_items[net->first_item + net->pad_count + step->place];
+        step->place++;
+        if (!cp_measure_is_hidden(m->index, ref)) {
+            return ref.index;
+        }
     }
     return CP_BOARD_NONE;
 }

@@ -273,9 +273,10 @@ static void add_fills(const CpMeasure *m, const CpBoardZone *zone, bool ground, 
     }
 }
 
-static Beneath look_beneath(const CpMeasure *m, uint32_t ground, CpBoardLayer layer)
+/* Compare all filled areas on the layer of start. */
+static Beneath look_beneath(const CpMeasure *m, const Beneath *start, uint32_t ground)
 {
-    Beneath beneath = {layer, HUGE_VAL, HUGE_VAL};
+    Beneath beneath = *start;
     for (uint32_t i = 0U; i < m->index->counts.zones; ++i) {
         const CpBoardZone *zone = &m->index->zones[i];
         if (!zone->rule_area && !zone->teardrop) {
@@ -287,9 +288,10 @@ static Beneath look_beneath(const CpMeasure *m, uint32_t ground, CpBoardLayer la
 
 /* The filled copper of the ground net on this layer is the plane of the oscillator: it is beneath it, or the
  * oscillator is above an opening of it. The ring of a via or a trace is no plane. */
-static bool has_plane_there(CpMeasure *m, uint32_t ground, CpBoardLayer layer)
+static bool has_plane_there(CpMeasure *m, const CpOscPlace *place, CpBoardLayer layer)
 {
-    const Beneath beneath = look_beneath(m, ground, layer);
+    const Beneath start = {layer, HUGE_VAL, HUGE_VAL};
+    const Beneath beneath = look_beneath(m, &start, place->ground);
     CpBoardBox own = {{0, 0}, {0, 0}};
     const bool there = (bool)(beneath.ground <= beneath.other);
     if (beneath.ground > 0.0 && isfinite(beneath.ground)
@@ -352,7 +354,7 @@ static bool find_plane(CpMeasure *m, CpOscPlace *place)
         if (!fill.filled || (planes & (1U << layer)) == 0U) {
             continue; /* The ground net has no plane there: see "a plane layer". */
         }
-        const bool there = has_plane_there(m, place->ground, layer);
+        const bool there = has_plane_there(m, place, layer);
         if (there && place->plane != (CpBoardLayer)CP_BOARD_NO_LAYER) {
             return say_unclear(m, place, place->plane, layer);
         }

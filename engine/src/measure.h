@@ -324,6 +324,8 @@ typedef struct {
     uint8_t known[CP_MEASURE_HOLES];
     uint8_t closed[CP_MEASURE_HOLES];
     uint32_t owner[CP_MEASURE_HOLES]; /* The net of the via or pin in a closed hole. */
+    /* A piece of copper with a filled zone. Another piece, such as the ring of a via in a slot, is no plane. */
+    bool filled[CP_MEASURE_AREAS];
 } CpMeasureHoles;
 
 /* The areas of one net on one layer, without traces and with the closed holes filled: see

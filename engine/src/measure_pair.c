@@ -73,7 +73,9 @@ static void add_net(CpMeasure *m, const CpBoardNet *record, uint32_t line)
     for (uint32_t i = record->pad_count; i < tracks; ++i) {
         CpMeasureStretch piece = cp_measure_stretch(m->index, items[i]);
         piece.line = line;
-        cp_measure_beside_add(&m->beside, &piece);
+        if (!cp_measure_is_hidden(m->index, items[i])) {
+            cp_measure_beside_add(&m->beside, &piece);
+        }
     }
     for (uint32_t i = 0U; i < record->pad_count + record->track_count + record->via_count; ++i) {
         if (items[i].kind != CP_BOARD_KIND_TRACK) {

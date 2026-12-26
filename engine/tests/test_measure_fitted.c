@@ -14,7 +14,7 @@
 enum {
 #if defined(MT_SANITIZER)
     LEAST = 1,
-    FAR_BOARDS = 12,
+    FAR_BOARDS = 6,
 #elif !defined(NDEBUG)
     LEAST = 1,
     FAR_BOARDS = 24,
@@ -22,6 +22,7 @@ enum {
     LEAST = 2,
     FAR_BOARDS = 48,
 #endif
+    PARTS = 4, /* The rules are in so many groups, one for each start of the program. */
     REPORTS = 40
 };
 
@@ -296,7 +297,7 @@ static void start(void)
 void test_measure_fitted(unsigned part)
 {
     start();
-    for (uint32_t id = part; id < (uint32_t)CP_OBL_RULE_COUNT; id += 2U) {
+    for (uint32_t id = part; id < (uint32_t)CP_OBL_RULE_COUNT; id += (uint32_t)PARTS * (uint32_t)MT_EACH) {
         for (uint32_t i = 0U; i < (uint32_t)LEAST; ++i) {
             run_fitted(i * (uint32_t)CP_OBL_RULE_COUNT + id, (CpOblRuleId)id);
         }

@@ -215,6 +215,7 @@ void test_measure_hide(unsigned part);
 void test_measure_fitted(unsigned part);
 void test_measure_far(void);
 void test_measure_library(void);
+void test_measure_search(void);
 void test_measure_shapes(void);
 void test_measure_doubles(void);
 void test_measure_missing_two_layers(void);

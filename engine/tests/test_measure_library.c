@@ -232,7 +232,7 @@ static void write_line(const Route *route)
 {
     mt_two_pads("J1", "In", at(route->start[0] - PITCH / 2.0, LINE), 0, "GND", net_name(0));
     for (int i = 0; i < route->nets; ++i) {
-        char name[8];
+        char name[24];
         const double middle = route->end[i] + PITCH / 2.0;
         mt_track("F.Cu", at(route->start[i], LINE), at(route->end[i], LINE), 300 * UM, net_name(i));
         if (i + 1 == route->nets) {
@@ -255,13 +255,13 @@ static void write_route(const Route *route)
     }
     for (int i = 0; i < route->chip_count; ++i) {
         const Chip *chip = &route->chips[i];
-        char name[8];
+        char name[24];
         (void)snprintf(name, sizeof name, "U%d", i + 2);
         mt_two_pads(name, "Chip", at(chip->tap, LINE - chip->stub - PITCH / 2.0), 90, net_name(chip->net), "GND");
         mt_track("F.Cu", at(chip->tap, LINE), at(chip->tap, LINE - chip->stub), 300 * UM, net_name(chip->net));
     }
     for (int i = 0; i + 1 < route->nets; ++i) {
-        char name[8];
+        char name[24];
         (void)snprintf(name, sizeof name, "R%d", i + 1);
         if (!route->fitted[i]) {
             CHECK(mc_not_fitted(name), "the board has this part");

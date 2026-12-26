@@ -67,6 +67,10 @@ typedef struct {
 bool cp_measure_stretch_face(const CpMeasureStretch *piece, const CpMeasureStretch *other,
                            CpMeasureFace *face);
 
+/* A wider straight track of the same net covers this straight track completely, so the track has no effect
+ * on the copper. */
+bool cp_measure_is_hidden(const CpBoardIndex *index, CpBoardRef ref);
+
 /* The length of an arc in KiCad 10.0.9. It can differ by up to 100 nm from the exact length,
  * because KiCad rounds the middle of the circle. */
 double cp_measure_arc_length(const CpBoardSegment *track);

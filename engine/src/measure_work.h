@@ -716,13 +716,14 @@ bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t par
  * certain. Each answer that uses the hole says so. cp_measure_is_closed does this. */
 bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole);
 void cp_measure_say_hatched(CpMeasure *m);
-/* The point is on copper or in a closed hole. */
+/* The point is on a filled zone or in a closed hole. */
 bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at);
 /* The piece of the mesh at this point, from 1. In a closed hole it is the piece around the
  * hole. 0 is an opening. */
 uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at);
-/* The openings along a line as in cp_geom_cover, without the closed holes: see every. */
-bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomShape *line,
+/* The openings along a straight line as in cp_geom_cover, without the closed holes: see every. Copper that is
+ * no part of a filled zone, such as the ring of a via in a slot, is a part of the opening. */
+bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomSide *line,
                          CpGeomCover *openings);
 /* The nearest edge that is not the edge of a closed hole. from is on the shape and to is on
  * the edge. distance is 0 if the shape is not completely above the plane. found is false for

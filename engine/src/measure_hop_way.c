@@ -89,7 +89,8 @@ static uint32_t add_line(CpMeasure *m, const Way *way, CpGeomSide line, uint32_t
     return cp_geom_is_point(line) ? before : add_part(m, &part, 0);
 }
 
-/* The way comes to a track. If it was there before, the shorter line counts. */
+/* The way comes to a track. If it was there before, the shorter line counts. The nearest track is the next one,
+ * so no shorter line comes to a track that is done: see needs_look. */
 static void arrive(Way *way, const Arrival *next)
 {
     uint32_t place = 0U;
@@ -101,7 +102,7 @@ static void arrive(Way *way, const Arrival *next)
     }
     if (place < way->count) {
         Arrival *old = &way->list[place];
-        if (!old->done && next->distance < old->distance) {
+        if (next->distance < old->distance) {
             *old = *next;
         }
         return;
@@ -187,6 +188,23 @@ static void meet_end(const CpMeasureStretch *piece, const CpMeasureStretch *othe
     }
 }
 
+/* The tracks cross or touch each other between their ends. */
+static void meet_between(const CpMeasureStretch *piece, const CpMeasureStretch *other, Joint *joint)
+{
+    CpBoardPoint points[2][CP_MEASURE_STRETCH_POINTS];
+    CpGeomShape lines[2] = {cp_measure_stretch_shape(piece, points[0]),
+                            cp_measure_stretch_shape(other, points[1])};
+    CpGeomGap gap = {0, {0, 0}, {0, 0}};
+    const int64_t touch = (int64_t)lines[0].radius + (int64_t)lines[1].radius;
+    lines[0].radius = 0;
+    lines[1].radius = 0;
+    if (cp_geom_distance(&lines[0], &lines[1], &gap) == CP_GEOM_OK && gap.distance <= touch) {
+        joint->found = true;
+        joint->own = cp_measure_stretch_nearest(piece, position_of(gap.from));
+        joint->other = cp_measure_stretch_nearest(other, position_of(gap.to));
+    }
+}
+
 /* Both tracks end in this pad or via, or go across its middle. */
 static void meet_pad(const CpMeasureNode *pad, const CpMeasureStretch *piece,
                      const CpMeasureStretch *other, Joint *joint)
@@ -226,6 +244,10 @@ static Joint joint_of(const CpMeasure *m, const Way *way, const CpMeasureStretch
     if (!joint.found && back.found) {
         const Joint turned = {.found = true, .own = back.other, .other = back.own};
         return turned;
+    }
+    if (!joint.found && cp_measure_boxes_touch(m->index->tracks[piece->ref.index].box,
+                                               m->index->tracks[other->ref.index].box)) {
+        meet_between(piece, other, &joint);
     }
     for (uint32_t i = 0U; !joint.found && i < m->join.count; ++i) {
         const CpMeasureNode *pad = &m->join.nodes[i];

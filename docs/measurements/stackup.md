@@ -18,6 +18,8 @@ Both rules need no subject. They read the stackup in the board file, the filled 
 | Distance to a plane | The stackup is known, the board has an edge, and no zone without a fill can be a plane. A text on copper is no plane. |
 | Asymmetry | The same |
 
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. A zone without a fill has an effect only if it is large enough to change a plane layer.
+
 **Known limits**
 
 - Distance to a plane: a board with two layers and without a stackup uses the thickness of the board. The error is then 0.1 mm, for copper of 17.5 to 70 µm and solder mask of 0 to 25 µm.

@@ -187,12 +187,18 @@ static bool build_mesh(CpMeasure *m, CpMeasureCopper *copper, CpBoardLayer layer
     return true;
 }
 
-static void say_unknown(CpMeasure *m, uint32_t net, unsigned kinds)
+/* Copper of a net without a known shape. */
+typedef struct {
+    uint32_t net;
+    unsigned kinds;
+} Unknown;
+
+static void say_unknown(CpMeasure *m, Unknown unknown)
 {
     const bool first = (bool)!m->answer->value.incomplete;
-    cp_measure_unknown(m, kinds, "The copper of ");
+    cp_measure_unknown(m, unknown.kinds, "The copper of ");
     if (first) {
-        cp_measure_say_net(m, net);
+        cp_measure_say_net(m, unknown.net);
         cp_measure_say(m, " has a zone without a fill, a hatched shape or a counterbore.");
     }
 }
@@ -203,15 +209,16 @@ static void check_mesh(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer
         return;
     }
     m->answer->fills = (bool)(m->answer->fills || has_zone(m, &m->index->nets[copper->net], layer));
-    if ((copper->broken & (1U << layer)) != 0U && cp_measure_net_in_reach(m, copper->net, cp_measure_layer_set(1U << layer))) {
+    if ((copper->broken & (1U << layer)) != 0U
+        && cp_measure_net_in_reach(m, copper->net, cp_measure_layer_set(1U << layer))) {
         /* The place of the other copper is not known. */
         const bool bored = (bool)((copper->bored & (1U << layer)) != 0U);
         const CpGeomMesh *mesh = &m->meshes[copper->first_mesh + layer];
         cp_measure_need_net(&m->answer->needs, cp_measure_layer_name(m->index, copper->net, layer));
-        say_unknown(m, copper->net,
-                    (bored ? (unsigned)CP_MEASURE_STRANGE_CUT : 0U)
-                        | (mesh->hatched > 0U || mesh->unfilled > 0U
-                               ? (unsigned)CP_MEASURE_STRANGE_OPEN : 0U));
+        const bool open = (bool)(mesh->hatched > 0U || mesh->unfilled > 0U);
+        const Unknown unknown = {copper->net, (bored ? (unsigned)CP_MEASURE_STRANGE_CUT : 0U)
+                                                  | (open ? (unsigned)CP_MEASURE_STRANGE_OPEN : 0U)};
+        say_unknown(m, unknown);
     }
 }
 
@@ -488,7 +495,7 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
     }
     cp_measure_step(m, CP_MEASURE_STEP_COPPER, true);
     if (unknown != 0U && (box != NULL || cp_measure_net_in_reach(m, net, layers))) {
-        say_unknown(m, net, unknown);
+        say_unknown(m, (Unknown){net, unknown});
     }
 }
 

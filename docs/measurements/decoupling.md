@@ -16,6 +16,8 @@ The subjects are the capacitors or their pads. More than one pad of a part is on
 | Own ground via | The obligation names the ground net, the board has an edge, and each ground zone has a fill. The engine compares all ground pads with all vias of the net. |
 | Thin connections | Known copper connects each pad with a via. All widths on this way are tracks, arcs, pads or filled areas. |
 
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. An exception is the own ground via: there it counts up to 10 mm from the capacitors, or on the complete board if the way is longer.
+
 **Known limits**
 
 - Own ground via: the engine needs the ways of the pads and vias in the neighbourhood too, because another part can have the nearer via. So an edit near them starts this check again. On one ground area with 2,000 pads and 1,000 vias, the first check needs about 0.6 s of processor time.

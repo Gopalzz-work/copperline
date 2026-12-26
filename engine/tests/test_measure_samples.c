@@ -14,6 +14,9 @@ enum {
 #if defined(MT_SANITIZER)
     PLACES = 12, /* A sanitizer needs much time. */
     STEP = 4,
+#elif !defined(NDEBUG)
+    PLACES = 32,
+    STEP = 2, /* A Debug build is slower too. */
 #else
     PLACES = 64,
     STEP = 1,

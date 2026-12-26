@@ -72,9 +72,8 @@ static void test_single_holes(void)
     /* A line over all four holes: three openings with 1.8, 10 and 2 mm. */
     CpGeomOpening list[8];
     CpGeomCover openings = {.openings = list, .capacity = 8U};
-    const CpBoardPoint line[2] = {at_mm(10, 40), at_mm(80, 40)};
-    const CpGeomShape shape = {line, 2U, 0, false};
-    CHECK(cp_measure_openings(m, &cover, &shape, &openings) && openings.count == 2U
+    const CpGeomSide line = {at_mm(10, 40), at_mm(80, 40)};
+    CHECK(cp_measure_openings(m, &cover, &line, &openings) && openings.count == 2U
           && openings.open_length == 11800 * UM, "the single hole is no opening");
 }
 

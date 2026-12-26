@@ -302,8 +302,9 @@ static void test_fitted_way(void)
 /* A part that is not fitted has no body and no height. A display with a 3D model has a body. */
 static void test_bodies(void)
 {
-    static const char *const above[] = {"", "(model \"display.step\" (offset (xyz 0 0 0)) (scale (xyz 1 1 1))"
-                                        " (rotate (xyz 0 0 0)))",
+    static const char model[] = "(model \"display.step\" (offset (xyz 0 0 0)) (scale (xyz 1 1 1))"
+                                " (rotate (xyz 0 0 0)))";
+    static const char *const above[] = {"", model,
                                         "(property \"Height\" \"4 mm\" (at 0 0) (layer \"F.Fab\"))"};
     mt_board();
     for (size_t i = 0U; i < 1U + sizeof above / sizeof above[0]; ++i) {
@@ -471,6 +472,79 @@ static void test_early_circuit(void)
     }
 }
 
+/* ---- Lists that are too small ------------------------------------------------------------------------------- */
+
+/* The crystal has 70 other parts on one net. A signal is 1 mm from the last one. */
+static void test_many_chips(void)
+{
+    mt_board();
+    mt_two_pads("Y1", "8M", at(10, 60), 0, "XI", "XO");
+    mt_track("F.Cu", at(9.2, 60), at(9.2, 40), 200 * UM, "XI");
+    mt_track("F.Cu", at(9.2, 40), at(90, 40), 200 * UM, "XI");
+    for (int i = 0; i < 70; ++i) {
+        char name[24];
+        (void)snprintf(name, sizeof name, "U%d", i + 1);
+        pad(name, at(10.0 + (double)i, 40), 0.5, "F.Cu", "XI");
+    }
+    pad("TP1", at(10.8, 55), 0.5, "F.Cu", "XO");
+    mt_track("F.Cu", at(10.8, 60), at(10.8, 55), 200 * UM, "XO");
+    zone("GND", "In1.Cu", FULL, true);
+    pad("TP2", at(79.5, 41.5), 0.5, "F.Cu", "SIG");
+    pad("TP3", at(79.5, 45), 0.5, "F.Cu", "SIG");
+    mt_track("F.Cu", at(79.5, 41.5), at(79.5, 45), 200 * UM, "SIG");
+    CHECK(mt_open(), "a crystal with many parts");
+    expect(mt_obligation(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "S:Y1 S:=XI S:=XO R:=GND", 100 * UM, -1),
+           CP_OBL_NOT_CHECKED, "more parts than the list has");
+}
+
+/* The resistor has 7 pins for each of its two sides, so there are 49 pairs of lines. */
+static void test_many_lines(void)
+{
+    char objects[256] = "S:R1.1 S:R1.2";
+    mt_board();
+    mt_two_pads("R1", "10m", at(50, 40), 0, "HIGH", "LOW");
+    for (int i = 0; i < 14; ++i) {
+        const double x = i % 2 == 0 ? 49.2 : 50.8;
+        const double y = 30.0 - (double)(i / 2);
+        char name[24];
+        (void)snprintf(name, sizeof name, "U%d", i + 1);
+        pad(name, at(x, y), 0.5, "F.Cu", i % 2 == 0 ? "HIGH" : "LOW");
+        (void)snprintf(&objects[strlen(objects)], sizeof objects - strlen(objects), " V:%s.1", name);
+    }
+    mt_track("F.Cu", at(49.2, 40), at(49.2, 24), 200 * UM, "HIGH");
+    mt_track("F.Cu", at(50.8, 40), at(50.8, 24), 200 * UM, "LOW");
+    CHECK(mt_open(), "a resistor with many lines");
+    const uint32_t item = mt_obligation(CP_OBL_SENSE_PARTS_BETWEEN, objects, -1, 0);
+    expect(item, CP_OBL_NOT_CHECKED, "more pairs of lines than the list has");
+    CHECK(mt_note_has(item, "pairs of lines more than the check can compare."), "the note");
+}
+
+/* Six nodes have a target only on the bottom. The note names four of them. */
+static void test_many_nodes(void)
+{
+    mt_board();
+    for (int i = 0; i < 6; ++i) {
+        const double x = 10.0 + 5.0 * (double)i;
+        char name[24];
+        char net[24];
+        (void)snprintf(net, sizeof net, "NODE%d", i + 1);
+        (void)snprintf(name, sizeof name, "TP%d", 2 * i + 1);
+        mt_add("(footprint \"T:B\" (layer \"B.Cu\") (uuid %s) (at %.3f 20)\n"
+               "(property \"Reference\" \"%s\" (at 0 0) (layer \"B.SilkS\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"B.Cu\" \"B.Mask\") (net \"%s\")"
+               " (uuid %s_1)))\n", name, x, name, net, name);
+        (void)snprintf(name, sizeof name, "TP%d", 2 * i + 2);
+        mt_add("(footprint \"T:B\" (layer \"B.Cu\") (uuid %s) (at %.3f 25)\n"
+               "(property \"Reference\" \"%s\" (at 0 0) (layer \"B.SilkS\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"B.Cu\" \"B.Mask\") (net \"%s\")"
+               " (uuid %s_1)))\n", name, x, name, net, name);
+    }
+    CHECK(mt_open(), "six nodes on the bottom");
+    const uint32_t item = mt_obligation(CP_OBL_MECHANICS_TEST_ACCESS, "", -1, 0);
+    expect(item, CP_OBL_PASS, "each node has a target");
+    CHECK(mt_note_has(item, " and 2 other nodes."), "the note");
+}
+
 void test_measure_dropped(void)
 {
     test_open_zone();
@@ -485,4 +559,7 @@ void test_measure_dropped(void)
     test_far_tie();
     test_far_copper();
     test_early_circuit();
+    test_many_chips();
+    test_many_lines();
+    test_many_nodes();
 }

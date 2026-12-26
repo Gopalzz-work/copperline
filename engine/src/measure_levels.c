@@ -530,7 +530,7 @@ bool cp_measure_levels(CpMeasure *m, const CpMeasureTraces *traces,
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         wanted |= (layers & (1U << i)) != 0U ? layers_to_read(m, reference, i) : 0U;
     }
-    if (!cp_measure_walls_near(m, traces, wanted, margin)) {
+    if (!cp_measure_walls_near(m, wanted, traces, margin)) {
         return false;
     }
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {

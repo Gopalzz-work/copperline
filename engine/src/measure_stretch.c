@@ -550,3 +550,41 @@ double cp_measure_arcs_coupled(const CpBoardSegment *one, const CpBoardSegment *
     const double angles[2] = {normal(low + from), normal(low + from) + high - low};
     return high - low <= least ? 0.0 : part_length(&arcs[1], angles);
 }
+
+/* ---- Tracks in wider tracks ----------------------------------------------------------------- */
+
+/* The part of the line that is farthest from the other track is one of its ends. */
+static bool is_covered(const CpBoardSegment *track, const CpBoardSegment *other)
+{
+    const CpBoardPoint line[2] = {other->start, other->end};
+    const CpBoardPoint ends[2] = {track->start, track->end};
+    const CpGeomShape wide = {line, 2U, 0, false};
+    bool inside = true;
+    for (uint32_t i = 0U; inside && i < 2U; ++i) {
+        const CpGeomShape point = {&ends[i], 1U, 0, false};
+        CpGeomGap gap = {0, {0, 0}, {0, 0}};
+        inside = (bool)(cp_geom_distance(&point, &wide, &gap) == CP_GEOM_OK
+                        && 2 * gap.distance <= (int64_t)other->width - (int64_t)track->width);
+    }
+    return inside;
+}
+
+bool cp_measure_is_hidden(const CpBoardIndex *index, CpBoardRef ref)
+{
+    const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+    if (ref.kind != CP_BOARD_KIND_TRACK || index->tracks[ref.index].arc) {
+        return false;
+    }
+    const CpBoardSegment *track = &index->tracks[ref.index];
+    const CpBoardSearch search = {all, track->box};
+    CpBoardRef next = {CP_BOARD_KIND_NONE, 0U};
+    while (cp_board_search_next(index, &search, &next)) {
+        const CpBoardSegment *other = next.kind == CP_BOARD_KIND_TRACK ? &index->tracks[next.index] : track;
+        if (other->net == track->net && other->layer == track->layer && !other->arc
+            && other->width > track->width && other->mask_open == track->mask_open
+            && is_covered(track, other)) {
+            return true;
+        }
+    }
+    return false;
+}

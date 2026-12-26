@@ -18,11 +18,13 @@ The members of a group are the nets of the obligation, and the nets of its part 
 
 ### The routed length
 
-The length is the one that KiCad 10.0.9 compares with its rule `length`: the middle lines of all tracks and arcs of the net, plus the height of each via between the layers that it connects, plus the length to the chip that a pad gives. In a via, and in a pad with its middle at the end of the trace, a straight line from the middle to the edge replaces the trace. KiCad counts a net with branches as the sum of all branches, and does not count zones and shapes. The note says if the net has them.
+The length is the one that KiCad 10.0.9 compares with its rule `length`: the middle lines of all tracks and arcs of the net, plus the height of each via between the layers that it connects, plus the length to the chip that a pad gives. In a via, and in a pad with its middle at the end of the trace, a straight line from the middle to the edge replaces the trace. KiCad counts a net with branches as the sum of all branches, and a track that is there two times counts two times, and does not count zones and shapes. The note says if the net has them.
 
 The project setting "Use stackup height" changes the length of a net with vias. The board file does not have this setting. The program that starts the check must read it from the project file (`board.design_settings.rules.use_height_for_length_calcs`, true if it is not there) and give it in `CpMeasureRevision.heights`. If it is not known, a check is incomplete only if the setting changes its value.
 
 The length was compared with KiCad for 8,520 nets with random shapes, 6,650 pads of all forms with an arc from the middle, 1,560 nets with a corner at the edge of a pad, and all nets of 18 demo boards. The value of KiCad was found to 1 nm with `kicad-cli pcb drc`. Most values are equal or differ by 1 or 2 nm.
+
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
 
 **Known limits**
 

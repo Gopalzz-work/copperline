@@ -137,11 +137,13 @@ elseif(PART STREQUAL "parts")
   compare_board(parts 1
     "mechanics.courtyard_overlaps: 145 objects, 145 compared, 192 limits, 0 not checked")
 elseif(PART STREQUAL "fixtures")
+  # A pad of GND has a counterbore, so the width and the length of its copper are not
+  # known. One part is not fitted, so its courtyard does not count.
   compare_board(all-objects boards/kicad-10/current/all-objects.kicad_pcb
-    "impedance.trace_width: 2 objects, 2 compared, 5 limits, 0 not checked"
+    "impedance.trace_width: 2 objects, 1 compared, 3 limits, 1 not checked"
     "critical.spacing: 1 objects, 0 compared, 0 limits, 1 not checked"
-    "mechanics.courtyard_overlaps: 3 objects, 3 compared, 3 limits, 0 not checked"
-    "general.trace_length: 2 objects, 2 compared, 5 limits, 0 not checked"
+    "mechanics.courtyard_overlaps: 3 objects, 2 compared, 2 limits, 1 not checked"
+    "general.trace_length: 2 objects, 1 compared, 3 limits, 1 not checked"
     "general.via_count: 2 objects, 2 compared, 4 limits, 0 not checked")
   compare_board(legacy-items boards/kicad-10/legacy/legacy-items.kicad_pcb
     "impedance.trace_width: 1 objects, 1 compared, 2 limits, 0 not checked"

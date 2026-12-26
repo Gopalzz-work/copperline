@@ -43,6 +43,8 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 | Current density | The same, on one layer and with the copper thickness in the stackup. Both limits of the current agree. |
 | Voltage drop, temperature | Never for a `pass`. A `fail` is proven if the lower limit is above the limit. |
 
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+
 **Known limits**
 
 - A step between two tracks that is smaller than 2.1 µm does not show.

@@ -60,11 +60,48 @@ static void read_triangle(CpMeasureHoles *holes, int32_t index)
     }
 }
 
+/* The piece with this filled copper is a part of the plane. */
+static void mark_fill(CpMeasure *m, const CpMeasureCover *cover, const CpBoardPolygon *polygon)
+{
+    int32_t part = 0;
+    for (uint32_t i = 0U; part <= 0 && i < polygon->point_count; ++i) {
+        const CpBoardPoint at = m->index->points[polygon->first_point + i];
+        part = cp_geom_part_at(cover->mesh, at, &part) == CP_GEOM_OK ? part : 0;
+    }
+    if (part > 0) {
+        m->holes.filled[part - 1] = true;
+    }
+}
+
+static void mark_zone(CpMeasure *m, const CpMeasureCover *cover, const CpBoardZone *zone)
+{
+    const CpBoardPolygon *fills = &m->index->polygons[zone->first_polygon + zone->outline_count];
+    for (uint32_t i = 0U; !zone->teardrop && i < zone->fill_count; ++i) {
+        if (fills[i].layer == cover->layer) {
+            mark_fill(m, cover, &fills[i]);
+        }
+    }
+}
+
+static void mark_fills(CpMeasure *m, const CpMeasureCover *cover)
+{
+    const CpBoardNet *record = &m->index->nets[cover->net];
+    const uint32_t first = record->first_item + record->pad_count + record->track_count
+        + record->via_count;
+    for (uint32_t i = 0U; i < cover->mesh->piece_count; ++i) {
+        m->holes.filled[i] = false;
+    }
+    for (uint32_t i = 0U; i < record->zone_count; ++i) {
+        mark_zone(m, cover, &m->index->zones[m->index->net_items[first + i].index]);
+    }
+}
+
 static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
 {
     static const CpBoardBox empty = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
     CpMeasureHoles *holes = &m->holes;
     if (cover->mesh->hole_count > (uint32_t)CP_MEASURE_HOLES
+        || cover->mesh->piece_count > (uint32_t)CP_MEASURE_AREAS
         || cover->mesh->triangle_count > 2U * (uint32_t)CP_MEASURE_VERTICES) {
         cp_measure_give_up(m, "A plane has too many holes.");
         return false;
@@ -79,6 +116,7 @@ static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
     for (uint32_t i = 0U; i < cover->mesh->triangle_count; ++i) {
         read_triangle(holes, (int32_t)i);
     }
+    mark_fills(m, cover);
     return true;
 }
 
@@ -402,11 +440,17 @@ bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t par
     return (bool)(m->holes.closed[hole] != 0U);
 }
 
+/* The copper of the net at this point is no part of a filled zone. */
+static bool is_loose(const CpMeasure *m, int32_t part)
+{
+    return (bool)(part > 0 && !m->holes.filled[part - 1]);
+}
+
 bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
 {
     int32_t part = 0;
     return (bool)(cp_geom_part_at(cover->mesh, at, &part) == CP_GEOM_OK
-                  && (part > 0 || cp_measure_is_closed(m, cover, part)));
+                  && !is_loose(m, part) && (part > 0 || cp_measure_is_closed(m, cover, part)));
 }
 
 /* The copper beside a triangle of the hole at the left end of its box, or 0. */
@@ -439,7 +483,7 @@ static uint32_t piece_around(const CpMeasure *m, const CpGeomMesh *mesh, int32_t
 uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
 {
     int32_t part = 0;
-    if (cp_geom_part_at(cover->mesh, at, &part) != CP_GEOM_OK) {
+    if (cp_geom_part_at(cover->mesh, at, &part) != CP_GEOM_OK || is_loose(m, part)) {
         return 0U;
     }
     if (part > 0) {
@@ -460,25 +504,75 @@ static bool is_wanted(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
                   && owner != cover->pair[0] && owner != cover->pair[1]);
 }
 
-bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomShape *line,
+/* Join the openings of a straight line to those before them. kept is their number, and open is true if the
+ * line is open up to here. */
+typedef struct {
+    CpGeomCover *openings;
+    uint32_t kept;
+    bool open;
+} Kept;
+
+static void keep_opening(Kept *kept, const CpGeomOpening *next)
+{
+    CpGeomOpening *list = kept->openings->openings;
+    if (kept->open && kept->kept > 0U) {
+        CpGeomOpening *last = &list[kept->kept - 1U];
+        const CpGeomSide side = {last->from, next->to};
+        last->to = next->to;
+        last->length = cp_geom_round(cp_geom_span(side));
+    } else if (kept->kept < kept->openings->capacity) {
+        list[kept->kept] = *next;
+        kept->kept++;
+    }
+    kept->open = true;
+}
+
+/* The copper between two openings. If it is no part of a filled zone, the plane is open there too. */
+static void look_between(const CpMeasure *m, const CpMeasureCover *cover, CpGeomSide side, Kept *kept)
+{
+    const double length = cp_geom_span(side);
+    int32_t part = 0;
+    if (length <= 0.0) {
+        return;
+    }
+    const CpGeomOpening next = {side.from, side.to, cp_geom_round(length), 0};
+    if (cp_geom_part_at(cover->mesh, cp_geom_at(side, 0.5), &part) == CP_GEOM_OK && is_loose(m, part)) {
+        keep_opening(kept, &next);
+    } else {
+        kept->open = false;
+    }
+}
+
+bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomSide *line,
                          CpGeomCover *openings)
 {
-    const CpGeomStatus status = cp_geom_cover(cover->mesh, line->points, line->count, openings);
-    uint32_t kept = 0U;
+    const CpBoardPoint ends[2] = {line->from, line->to};
+    const CpGeomStatus status = cp_geom_cover(cover->mesh, ends, 2U, openings);
+    Kept kept = {openings, 0U, false};
+    CpGeomSide between = {line->from, line->from};
     cp_measure_step(m, CP_MEASURE_STEP_PLANE, (bool)(status == CP_GEOM_OK));
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status == CP_GEOM_CUT ? CP_GEOM_FULL : status);
         return false;
     }
-    openings->open_length = 0;
     for (uint32_t i = 0U; i < openings->count; ++i) {
-        if (is_wanted(m, cover, openings->openings[i].part)) {
-            openings->openings[kept] = openings->openings[i];
-            openings->open_length += openings->openings[kept].length;
-            kept++;
+        const CpGeomOpening next = openings->openings[i]; /* The place in the list can change now. */
+        between.to = next.from;
+        look_between(m, cover, between, &kept);
+        if (is_wanted(m, cover, next.part)) {
+            keep_opening(&kept, &next);
+        } else {
+            kept.open = false;
         }
+        between.from = next.to;
     }
-    openings->count = kept;
+    between.to = line->to;
+    look_between(m, cover, between, &kept);
+    openings->count = kept.kept;
+    openings->open_length = 0;
+    for (uint32_t i = 0U; i < kept.kept; ++i) {
+        openings->open_length += openings->openings[i].length;
+    }
     return true;
 }
 

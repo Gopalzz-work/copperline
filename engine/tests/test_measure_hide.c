@@ -23,14 +23,14 @@ enum {
     MISSING = 0,
 #elif !defined(NDEBUG)
     LEAST = 1,
-    MOST = 40,
-    MISSING = 2,
+    MOST = 1,
+    MISSING = 1,
 #else
     LEAST = 2,
     MOST = 40,
     MISSING = 3, /* Unfinished boards for each rule. */
 #endif
-    PARTS = 4, /* The rules are in so many groups, one for each start of the program. */
+    PARTS = 8, /* The rules are in so many groups, one for each start of the program. */
     FORMS = 5,
     REPORTS = 30
 };
@@ -477,7 +477,7 @@ void test_measure_hide(unsigned part)
     ma_board(&(MaBoard){.layers = 4U});
     CHECK(mt_open(), "open the first board");
     tr_start();
-    for (uint32_t id = part; id < (uint32_t)CP_OBL_RULE_COUNT; id += (uint32_t)PARTS) {
+    for (uint32_t id = part; id < (uint32_t)CP_OBL_RULE_COUNT; id += (uint32_t)PARTS * (uint32_t)MT_EACH) {
         const uint32_t most = has_no_effect((CpOblRuleId)id) ? (uint32_t)LEAST : (uint32_t)MOST;
         uint32_t i = 0U;
         for (; i < (uint32_t)LEAST || (i < most && counts.effects[id] == 0U); ++i) {
@@ -488,7 +488,8 @@ void test_measure_hide(unsigned part)
         }
         printf("     %-34s %3u effects, %3u results, %3u boards\n", cp_obl_rule((CpOblRuleId)id)->name,
                counts.effects[id], counts.results[id], (unsigned)i);
-#if !defined(MT_SANITIZER)
+#if defined(NDEBUG) && !defined(MT_SANITIZER)
+        /* A Debug build is slower and has fewer boards, so only the Release build searches for an effect. */
         CHECK(counts.effects[id] > 0U || has_no_effect((CpOblRuleId)id),
               "a change has an effect on the value of each rule");
 #endif

@@ -224,7 +224,8 @@ typedef enum {
 
 /* The directions in which other copper can change a value. */
 typedef enum {
-    NO = 0,   /* Not at all. For a distance, the rule itself does not use an object that it does not know. */
+    NO = 0,   /* Not at all. For a distance, the rule itself does not use an object that it does not know. A
+               * length is that of KiCad: it comes from the tracks and the vias, and not from a zone. */
     UP = 1,   /* Only to a larger value. */
     DOWN = 2, /* Only to a smaller value. */
     ANY = UP | DOWN
@@ -272,7 +273,7 @@ static const Condition conditions[] = {
     {CP_OBL_DECOUPLING_VALUE_ORDER, TAKES_ALL, NO, NO, (unsigned)NEAR, WHOLE},
     {CP_OBL_DECOUPLING_VALUE_RATIO, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_GENERAL_DISTANCE, NETS, NO, UP, 0U, WHOLE},
-    {CP_OBL_GENERAL_TRACE_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_GENERAL_TRACE_LENGTH, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_GENERAL_VIA_COUNT, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
     {CP_OBL_HEAT_COPPER_AREA, NETS, UP, DOWN, 0U, WHOLE},
     {CP_OBL_HEAT_PAD_VIAS, NETS, UP, DOWN, 0U, WHOLE},
@@ -283,13 +284,13 @@ static const Condition conditions[] = {
      (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS | (unsigned)PAIR, FIELD},
     {CP_OBL_IMPEDANCE_SINGLE, LOOKS, ANY, ANY,
      (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS, FIELD},
-    {CP_OBL_IMPEDANCE_TRACE_WIDTH, NETS, ANY, ANY, (unsigned)ROUTED, FIELD},
+    {CP_OBL_IMPEDANCE_TRACE_WIDTH, NETS, NO, ANY, (unsigned)ROUTED, FIELD},
     {CP_OBL_ISOLATION_BRIDGES, TAKES_ALL, ANY, ANY, 0U, WHOLE},
     {CP_OBL_ISOLATION_CLEARANCE, TAKES_ALL, DOWN, UP, 0U, WHOLE},
     {CP_OBL_ISOLATION_CREEPAGE, TAKES_ALL, DOWN, ANY, (unsigned)EDGE, WHOLE},
-    {CP_OBL_MATCHING_GROUP_SPREAD, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MATCHING_GROUP_SPREAD, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MATCHING_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_MATCHING_PAIR_SKEW, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MATCHING_PAIR_SKEW, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MATCHING_VIA_DIFFERENCE, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MECHANICS_COURTYARD_OVERLAPS, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_MECHANICS_HEIGHT, TAKES_ALL, NO, NO, 0U, WHOLE},
@@ -308,7 +309,7 @@ static const Condition conditions[] = {
     {CP_OBL_PAIR_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
     {CP_OBL_PAIR_UNCOUPLED_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PAIR_UNPAIRED_VIAS, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PAIR_WIDTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PAIR_WIDTH, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, NETS, NO, UP, 0U, WHOLE},
     {CP_OBL_PROTECTION_FILTER_COUPLING, LOOKS, ANY, ANY, (unsigned)PART, WHOLE},
     {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
@@ -410,9 +411,9 @@ static unsigned kinds_of_answer(const CpMeasure *m, Takes takes)
 }
 
 /* The change can bring a value from outside of the limits to a place inside. */
-static bool can_repair(CpOblRuleId rule, unsigned change)
+static bool can_repair(const Condition *condition, unsigned change)
 {
-    const CpOblBound bound = cp_obl_rule(rule)->bound;
+    const CpOblBound bound = cp_obl_rule(condition->rule)->bound;
     if (bound == CP_OBL_BOUND_MIN) {
         return (bool)((change & (unsigned)UP) != 0U);
     }
@@ -428,7 +429,8 @@ static unsigned change_of(const Condition *condition, unsigned kinds)
     return change;
 }
 
-static void say_kinds(CpMeasure *m, unsigned kinds)
+/* With whole, the rule follows its nets on the complete board, so this object can be far from its objects. */
+static void say_kinds(CpMeasure *m, unsigned kinds, bool whole)
 {
     if ((kinds & (unsigned)CUT) != 0U) {
         cp_measure_say(m, "A counterbore or a countersink can cut copper of this check. Its size and depth "
@@ -438,6 +440,9 @@ static void say_kinds(CpMeasure *m, unsigned kinds)
     } else {
         cp_measure_say(m, "A text or another drawing on copper can have an effect on this check. Its shape "
                           "is not known.");
+    }
+    if (whole) {
+        cp_measure_say(m, "This check uses its nets on the complete board, so such an object also counts far away.");
     }
 }
 
@@ -487,9 +492,9 @@ void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
         return;
     }
     if (!said) {
-        say_kinds(m, kinds);
+        say_kinds(m, kinds, (bool)(condition.near == (int32_t)WHOLE));
     }
-    if (can_repair(rule, change_of(&condition, kinds))) {
+    if (can_repair(&condition, change_of(&condition, kinds))) {
         cp_measure_give_up(m, "");
     } else {
         cp_measure_incomplete(m, "");
@@ -500,7 +505,7 @@ void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
 bool cp_measure_old_fill_repairs(CpOblRuleId rule)
 {
     const Condition condition = condition_of(rule);
-    return can_repair(rule, (unsigned)condition.more | (unsigned)condition.less);
+    return can_repair(&condition, (unsigned)condition.more | (unsigned)condition.less);
 }
 
 void cp_measure_prove_start(CpMeasure *m)

@@ -6,7 +6,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 |---|---|---|---|---|
 | Impedance of a trace (`impedance.single`) | Makes one cross-section for each 0.5 mm of the trace, and at least one for each track. The distances between them are not equal, so openings or copper at equal distances cannot be between all of them. It gives the smallest and the largest impedance. | Usually 2 % to 3 %. More where the potential of the copper beside the trace is not known. | Incomplete without a stackup or without a permittivity for each dielectric, or with a text on copper near the trace. Outside the model if no part of the trace has a valid cross-section. | None |
 | Differential impedance (`impedance.differential`) | The same for the parts where the two traces of a pair are parallel on one layer. | Usually 3 % to 4 % | The same. Also incomplete if the obligation has only one net of the pair. Not examined without a parallel part. | None |
-| Trace width (`impedance.trace_width`) | The smallest and the largest width of all tracks of the net. | 0 | Not examined without a track | Gives up to eight tracks the width of the others |
+| Trace width (`impedance.trace_width`) | The smallest and the largest width of all tracks of the net. A track that is completely in a wider track does not count. | 0 | Not examined without a track | Gives up to eight tracks the width of the others |
 
 **The cross-section.** It comes from the copper of the board, and not only from the stackup:
 
@@ -21,7 +21,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 
 **What has no effect.** Copper beside the trace, or an opening of the plane, that is shorter than about 1 mm along the trace does not count: this is 1/30 of a wavelength at 5 GHz. The length continues at the joint of two tracks, in a pad or via, and into a branch. This is only correct for some short parts. If all short parts of a trace together are longer than 1 mm, they all count, also if each of them is short. So a plane with a grid of holes, or a row of short copper beside the trace, is not hidden.
 
-**Openings beneath the middle of the trace.** The engine does not only look at the cross-sections. It calculates the exact length of each opening beneath the middle line of the trace. The clearance holes of other nets count here too, also if each of them is small. If all openings are together longer than 1 mm, each cross-section with a part of them has no plane, and the check is then usually incomplete.
+**Openings beneath the middle of the trace.** The engine does not only look at the cross-sections. It calculates the exact length of each opening beneath the middle line of the trace. The clearance holes of other nets count here too, also if each of them is small. The openings of a thermal relief count too, also those of a pad on the net of the plane: a relief is no gap for `return.plane_crossings`, but there is no plane beneath the trace. Only the opening of a via or a pad of the trace itself does not count. If all openings are together longer than 1 mm, each cross-section with a part of them has no plane, and the check is then usually incomplete.
 
 **Parts without a value.** A cross-section can be outside the range of the calculator, for example with a gap of the pair of more than 10 mm, or with other copper less than about 0.02 mm from the trace. Then only this part has no value, and the result is that of the other parts. If more than 1 mm of a net has no valid cross-section, the check is incomplete, and the note gives the length and the reason. If the check is not decided, the note gives the smallest and the largest impedance, each with its place.
 
@@ -31,12 +31,15 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 
 | Rule | The value is proven if |
 |---|---|
-| Impedance of a trace | The stackup has each dielectric with its permittivity. The parts of the trace without a valid cross-section are together not longer than 1 mm. All copper of the board near the trace is in the cross-section, or its two possible effects are in the range. The openings beneath the middle line, also small ones, are together not longer than 1 mm, or the cross-sections include them. |
+| Impedance of a trace | The stackup has each dielectric with its permittivity. The parts of the trace without a valid cross-section are together not longer than 1 mm. All copper of the board near the trace is in the cross-section, or its two possible effects are in the range. The openings beneath the middle line, also small ones and those of thermal reliefs, are together not longer than 1 mm, or the cross-sections include them. |
 | Differential impedance | The same, and each part of one line that is near the other line has a measured distance: that of the cross-section for parallel parts, and for all other parts a distance that is the same with an error of 2 %. |
 | Trace width | All copper of the net is tracks, arcs, vias and pads. A zone or a drawn shape is not compared, so there is no `pass` with one. |
 
+**Copper far away.** For the impedance, unknown copper counts up to ten times the thickness of the board from the rectangle around the trace.
+
 **Known limits**
 
+- A narrow track that is only partly in a wider track counts with its complete length. An arc in a wider track always counts.
 - An arc of the one line beside straight tracks of the other line has no cross-section. The check then measures the real distance there: see "Parts that are not parallel" in [differential pairs](pairs.md). If this is not the distance of the parallel parts, the check is incomplete, and the note gives the place.
 - A pair counts where `pair.gap` counts: the parallel part from two pads or vias to the first bend counts only if there is no other one between the same nets. With parts in series, this is a separate decision for each section. The rest of the pair belongs to its uncoupled length.
 - The index has no outline for a text on copper. If a text or a drawing without an outline is possibly near the trace on a layer that the cross-section uses, the check is incomplete. A text in the plane has no effect on this, because the fill of the plane goes around it.

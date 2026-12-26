@@ -1,6 +1,6 @@
 # Traces that measure a current
 
-The subject is the sense resistor, or its two pads. The pins that measure have the role "serves". For each pin, the check follows the net from the pin to the resistor. The line can go through resistors in series: parts with the reference R and two pads. Then it follows the copper of each net from pad to pad.
+The subject is the sense resistor, or its two pads. The pins that measure have the role "serves". For each pin, the check follows the net from the pin to the resistor. The line can go through resistors in series: parts with the reference R and two pads that are fitted. No way goes through a resistor that is not fitted. Then it follows the copper of each net from pad to pad.
 
 | Rule | How it measures | Error | Incomplete |
 |---|---|---|---|
@@ -24,7 +24,9 @@ No rule has a fix, because another way for a line is a decision of the engineer.
 
 | Rule | The value is proven if |
 |---|---|
-| All three rules | The pins of each line are on one net, or behind a resistor in series. Known copper connects each pin to the sense resistor. For the last two rules, this copper is only tracks, arcs, vias and pads. All copper in the area between the lines has a known shape. |
+| All three rules | The pins of each line are on one net, or behind a resistor in series. Known copper connects each pin to the sense resistor. For the last two rules, this copper is only tracks, arcs, vias and pads. All copper of a net in the area between the lines has a known shape. A text or a drawing without a net does not count, so it has no effect. |
+
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
 
 **Known limits**
 

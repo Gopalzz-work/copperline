@@ -117,6 +117,8 @@ static bool run_boards(const char *group)
         test_measure_far();
     } else if (strcmp(group, "library") == 0) {
         test_measure_library();
+    } else if (strcmp(group, "search") == 0) {
+        test_measure_search();
     } else if (strcmp(group, "shapes") == 0) {
         test_measure_shapes();
     } else {

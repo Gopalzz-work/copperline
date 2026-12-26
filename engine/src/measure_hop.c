@@ -103,8 +103,7 @@ static CpBoardPoint place_on(const CpMeasureHopPoint *point, double distance)
 static bool find_first(CpMeasure *m, const CpMeasureCover *cover, const CpMeasureHopPoint *point,
                        double *first)
 {
-    const CpBoardPoint ends[2] = {point->from, point->to};
-    const CpGeomShape line = {ends, 2U, 0, false};
+    const CpGeomSide line = {point->from, point->to};
     const double length = cp_measure_span(point->from, point->to);
     CpGeomCover found = {.openings = m->opens.found, .capacity = (uint32_t)CP_MEASURE_OPENS};
     *first = 0.0;

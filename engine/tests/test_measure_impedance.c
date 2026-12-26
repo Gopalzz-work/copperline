@@ -950,15 +950,15 @@ static void test_model_range(uint32_t item)
 {
     mt_again();
     ends();
-    mt_track("F.Cu", at_um(10800, 20000), at_um(15000, 20000), 350 * UM, "SIG");
-    mt_track("F.Cu", at_um(15000, 20000), at_um(45000, 20000), 11 * MM, "SIG");
-    mt_track("F.Cu", at_um(45000, 20000), at_um(49200, 20000), 350 * UM, "SIG");
+    mt_track("F.Cu", at_um(10800, 20000), at_um(20000, 20000), 350 * UM, "SIG");
+    mt_track("F.Cu", at_um(20000, 20000), at_um(40000, 20000), 11 * MM, "SIG");
+    mt_track("F.Cu", at_um(40000, 20000), at_um(49200, 20000), 350 * UM, "SIG");
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open with a very wide part");
     const double ohm = ohm_of(outer(350 * UM, 0, 0));
     expect_near(item, ohm, ohm, __LINE__);
     CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "a part has no value");
-    CHECK(mt_note_has(item, "30 mm of SIG have no value: the cross-section is outside the range"),
+    CHECK(mt_note_has(item, "20 mm of SIG have no value: the cross-section is outside the range"),
           "the note");
 }
 
@@ -1547,14 +1547,14 @@ static void test_width(void)
     CHECK(strcmp(mt_fix(item), "") == 0, "no space for a wider track");
     mt_again();
     width_board(200 * UM, false);
-    mt_track("F.Cu", at_um(30000, 20000), at_um(31000, 20000), 250 * UM, "SIG");
+    mt_track("F.Cu", at_um(30000, 20000), at_um(30000, 21000), 250 * UM, "SIG");
     CHECK(mt_open(), "open with two narrow tracks");
     CHECK(fix_has_width(item, "\"width_nm\":350000},{"), "the fix has two edits");
     CHECK(mt_predicted(item) == 350 * UM, "the prediction for both");
     mt_again();
     width_board(200 * UM, false);
     for (int32_t i = 0; i < CP_MEASURE_EDITS; ++i) {
-        mt_track("F.Cu", at_um(30000 + i * 1000, 20000), at_um(31000 + i * 1000, 20000),
+        mt_track("F.Cu", at_um(30000 + i * 1000, 20000), at_um(30000 + i * 1000, 21000),
                  250 * UM, "SIG");
     }
     CHECK(mt_open(), "open with too many narrow tracks for one fix");

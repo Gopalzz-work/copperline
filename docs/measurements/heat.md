@@ -29,6 +29,8 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 | Distance to sensitive parts | Each part has a closed courtyard, or shapes. Copper has no effect. |
 | Temperature | Never for a `pass`. A `fail` is proven if the ambient temperature is above the limit. |
 
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+
 **Known limits**
 
 - A plane that is narrower than the thermal pad at each via gives 0. If it is filled copper, the error is its area, but at most the square of the width of the pad, so the result is usually not decided.
