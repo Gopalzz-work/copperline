@@ -282,7 +282,9 @@ set(workflow_checks
   "portable~matrix.mode == 'Release'~CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json <continue>"
   "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.mode }}"
   "macos~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
-  "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }} -Parts 4"
+  "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }}/4"
+  "macos~matrix.run == 'Debug 1/3'~ctest --test-dir native --no-tests=error --output-on-failure <continue>"
+  "macos~matrix.run == 'Debug 1/3'~bun --no-install .github/checks/ctest.mjs native/functional.xml"
   "windows~matrix.mode == 'ASan'~./.github/checks/ccache-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-wrapper-test.ps1"
@@ -366,11 +368,10 @@ function(cp_missing_checks text out_var)
     endif()
   endforeach()
   # Each value of a matrix makes a job.
-  set(linux_and_mac "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>ORDER<close>\n        mode: <open>Debug, Release<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n    runs-on:")
-  string(REPLACE "ORDER" "clang, gcc" matrix_portable "${linux_and_mac}")
+  set(matrix_portable "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>clang, gcc<close>\n        mode: <open>Debug, Release<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n          - os: macos-15\n            mode: Debug\n    runs-on:")
   set(matrix_engine "        os: <open>ubuntu-24.04<close>\n        compiler: <open>gcc, clang<close>\n        mode: <open>Debug, Release<close>\n    runs-on:")
-  # Each part of engine-parts.cmake has a job, and the check gives their number.
-  set(matrix_macos "        run: <open>Debug 1 2, Debug 2 2, Release 1 1<close>\n    env:\n")
+  # Each part of test-parts.cmake has a job, and the check gives their number.
+  set(matrix_macos "        run: <open>Debug 1/3, Debug 2/3, Debug 3/3, Release 1/1<close>\n    env:\n")
   set(matrix_msvc "        mode: <open>Debug, Release<close>\n        part: <open>1, 2, 3, 4<close>\n    env:\n")
   set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
@@ -482,11 +483,13 @@ foreach(run IN ITEMS "sanitize.sh" "tsan.sh --force")
 endforeach()
 cp_policy_proof("no part 4: msvc" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:msvc")
 cp_policy_proof("part 1 two times: msvc" "part: [1, 2, 3, 4]" "part: [1, 1, 3, 4]" "matrix:msvc")
-cp_policy_proof("more parts: msvc" "-Parts 4" "-Parts 5" "msvc:.*-Parts 4")
-cp_policy_proof("one part in each msvc job" "-Part \${{ matrix.part }}" "-Part 1" "msvc:.*-Part ")
+cp_policy_proof("more parts: msvc" "matrix.part }}/4" "matrix.part }}/5" "msvc:.*-Part ")
+cp_policy_proof("one part in each msvc job" "-Part \${{ matrix.part }}/4" "-Part 1/4" "msvc:.*-Part ")
 cp_policy_proof("no msvc Debug" "        mode: [Debug, Release]\n        part:" "        mode: [Release]\n        part:" "matrix:msvc")
-cp_policy_proof("no part 2: macos" "Debug 1 2, Debug 2 2" "Debug 1 2" "matrix:macos")
-cp_policy_proof("no macos Release" ", Release 1 1]" "]" "matrix:macos")
+cp_policy_proof("no part 2: macos" "Debug 1/3, Debug 2/3" "Debug 1/3" "matrix:macos")
+cp_policy_proof("no macos Release" ", Release 1/1]" "]" "matrix:macos")
+cp_policy_proof("no macos contracts" "if: matrix.run == 'Debug 1/3'\n        run: |" "if: matrix.run == 'Debug 1/2'\n        run: |" "macos:.*native")
+cp_policy_proof("no portable macos Release" "            mode: Debug\n    runs-on" "            mode: Release\n    runs-on" "matrix:portable")
 foreach(name IN ITEMS MACOS MSVC)
   string(TOLOWER "${name}" job)
   cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")

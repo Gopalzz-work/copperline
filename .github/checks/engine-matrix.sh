@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
 # Build and test the owned engine on a hosted Linux or macOS runner.
-# Usage: engine-matrix.sh <Debug|Release> [<part> <number of parts>]
+# Usage: engine-matrix.sh <Debug|Release> [<k>/<n>]
 # Without a part, all tests run. The hosted macOS jobs run one part each, see
-# engine-parts.cmake.
+# test-parts.cmake.
 set -euo pipefail
 
 mode="${1:-}"
 case "$mode" in
   Debug|Release) ;;
   *)
-    echo "Usage: engine-matrix.sh <Debug|Release> [<part> <number of parts>]" >&2
+    echo "Usage: engine-matrix.sh <Debug|Release> [<k>/<n>]" >&2
     exit 2
     ;;
 esac
-part="${2:-1}"
-parts="${3:-1}"
-if [[ $# -gt 3 || $# -eq 2 || ! "$part$parts" =~ ^[1-9][1-9]$ || "$part" -gt "$parts" ]]; then
+part="${2:-1/1}"
+if [[ $# -gt 2 || ! "$part" =~ ^[1-9][0-9]?/[1-9][0-9]?$ || "${part%/*}" -gt "${part#*/}" ]]; then
   echo "Not a part: ${*:2}" >&2
   exit 2
 fi
@@ -59,19 +58,25 @@ junit="$repo_root/evidence/matrix/junit-${mode}.xml"
 rm -f -- "$junit"
 selection=()
 division=()
-if [[ "$parts" -gt 1 ]]; then
+if [[ "$part" != 1/1 ]]; then
   tests="$repo_root/evidence/matrix/all-tests-${mode}.txt"
-  column=3
-  [[ "$mode" == Debug ]] || column=4
   ctest --test-dir "$build" --show-only > "$tests"
-  division=("-DTESTS=$tests" "-DPARTS=$parts" "-DPART=$part" "-DCOLUMN=$column")
-  expression="$(cmake "${division[@]}" -P .github/checks/engine-parts.cmake)"
+  kind="macos-${mode}"
+  expression="$(cmake "-DTESTS=$tests" "-DPART=$part" "-DKIND=$kind" -P .github/checks/test-parts.cmake)"
   [[ -n "$expression" ]]
+  division=("-DTESTS=$tests" "-DTEST_PART=$part" "-DKIND=$kind")
   selection=(--tests-regex "$expression")
 fi
 # One test for each processor: 4 on Linux and 3 on macOS. One after the other, the
-# tests needed up to 1194 seconds (macOS Debug, run 51660951512).
-run_logged ctest --test-dir "$build" --parallel "$(getconf _NPROCESSORS_ONLN)" \
+# tests needed up to 1194 seconds (macOS Debug, run 51660951512). The Release tests on
+# macOS wait most of the time: seven of them needed 56 seconds with 3 at a time and 37
+# with 5 (run 51909157854). Debug keeps 3, because installed_schematic already needs up
+# to 85 of its 180 seconds there.
+jobs="$(getconf _NPROCESSORS_ONLN)"
+if [[ "$(uname -s)" == Darwin && "$mode" == Release ]]; then
+  jobs=5
+fi
+run_logged ctest --test-dir "$build" --parallel "$jobs" \
   --no-tests=error --output-on-failure \
   --output-junit "$junit" ${selection[@]+"${selection[@]}"}
 run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
@@ -80,5 +85,5 @@ run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
   -P .github/checks/check-junit.cmake
 
 cat > "$repo_root/evidence/matrix/meta-${mode}.json" <<EOF
-{"schema":"copperline.engine-matrix.v1","revision":"${revision}","tree":"${tree}","worktree":"clean","mode":"${mode}","part":"${part}/${parts}","platform":"posix","compiler":"${cc_name}"}
+{"schema":"copperline.engine-matrix.v1","revision":"${revision}","tree":"${tree}","worktree":"clean","mode":"${mode}","part":"${part}","platform":"posix","compiler":"${cc_name}"}
 EOF

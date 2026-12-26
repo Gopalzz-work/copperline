@@ -16,9 +16,12 @@ jobs:
         os: [ubuntu-24.04, macos-15]
         compiler: [clang, gcc]
         mode: [Debug, Release]
+        # The job "macos" has the Debug contracts for macOS, which need 21 seconds.
         exclude:
           - os: macos-15
             compiler: gcc
+          - os: macos-15
+            mode: Debug
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -319,15 +322,16 @@ jobs:
           path: evidence/matrix/
           if-no-files-found: error
 
-  # The engine on macOS. One Debug job needed 722 seconds for the tests, and one Release
-  # job 402 (run 51890938850). The runners of macOS are few, so there are three jobs.
+  # The engine on macOS. One Debug job needed 723 seconds for the tests, and one Release
+  # job 402 (run 51890938850). Only five computers with macOS run at a time, so this job
+  # has four, and the job "portable" has one.
   macos:
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        run: [Debug 1 2, Debug 2 2, Release 1 1]
+        run: [Debug 1/3, Debug 2/3, Debug 3/3, Release 1/1]
     env:
       CC: clang
       CANDIDATE_REVISION: >-
@@ -341,18 +345,39 @@ jobs:
         run: brew install ninja
       - name: Build the owned engine and run the tests of one part
         run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
-      # TEMPORARY: remove after the measurement.
-      - name: Measure the macOS computer
-        if: matrix.run == 'Release 1 1'
-        run: bash .github/checks/probe-macos.sh
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: matrix.run == 'Debug 1/3'
+        with:
+          bun-version: 1.4.5
+      - name: Check out the pinned prototype as a separate test fixture
+        if: matrix.run == 'Debug 1/3'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943
+          path: .ci-fixture
+          sparse-checkout: prototype
+          persist-credentials: false
+      - name: Debug contracts of the prototype
+        if: matrix.run == 'Debug 1/3'
+        run: |
+          brew install jq
+          cmake -S .ci-fixture/prototype -B native -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$(brew --prefix jq)"
+          cmake --build native
+          ctest --test-dir native --no-tests=error --output-on-failure \
+            --output-junit functional.xml
+          bun --no-install .github/checks/ctest.mjs native/functional.xml
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: macos-${{ matrix.run }}
-          path: evidence/matrix/
+          # The name of an artifact cannot have the "/" of a part.
+          name: macos-${{ strategy.job-index }}
+          path: |
+            evidence/matrix/
+            native/functional.xml
           if-no-files-found: error
 
-  # The engine with MSVC. Each part runs other tests, see .github/checks/engine-parts.cmake.
+  # The engine with MSVC. Each part runs other tests, see .github/checks/test-parts.cmake.
   # One job for all tests of one mode needed 16 minutes (run 51890938850).
   msvc:
     runs-on: windows-2025
@@ -382,7 +407,7 @@ jobs:
           key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
           restore-keys: msvc-${{ matrix.mode }}-
       - name: Build the owned engine and run the tests of one part
-        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }} -Part ${{ matrix.part }} -Parts 4
+        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }} -Part ${{ matrix.part }}/4
       - name: Keep the compiler cache
         if: matrix.part == 1 && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -439,10 +464,6 @@ jobs:
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
       - name: MSVC build and contracts
         run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
-      # TEMPORARY: remove after the measurement.
-      - name: Measure the Windows computer
-        if: matrix.mode == 'Debug'
-        run: ./.github/checks/probe-windows.ps1
       - name: Install qualified KiCad and run the three-sheet fixture
         if: matrix.mode == 'Release'
         run: |

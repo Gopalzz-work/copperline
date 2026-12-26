@@ -1,12 +1,11 @@
 # Build and test the owned engine with MSVC on a hosted Windows runner.
-# Usage: msvc-engine.ps1 -Mode Debug|Release [-Part <n> -Parts <number>]
+# Usage: msvc-engine.ps1 -Mode Debug|Release [-Part <k>/<n>]
 # Without a part, all tests run. The hosted jobs run one part each, see
-# engine-parts.cmake. Each part builds all programs.
+# test-parts.cmake. Each part builds all programs.
 # If COPPERLINE_CCACHE_DIR is set, ccache.ps1 keeps the objects of the compiler there.
 param(
   [ValidateSet("Debug", "Release")] [string] $Mode = "Release",
-  [ValidateRange(1, 9)] [int] $Part = 1,
-  [ValidateRange(1, 9)] [int] $Parts = 1
+  [ValidatePattern("^[1-9][0-9]?/[1-9][0-9]?$")] [string] $Part = "1/1"
 )
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
@@ -40,6 +39,11 @@ function Invoke-Logged([string]$Label, [scriptblock]$Action) {
   }
 }
 
+# The tests and the compiler write their temporary files here.
+if ($env:RUNNER_TEMP) {
+  Invoke-Logged "temporary directory" { & "$PSScriptRoot\private-temp.ps1" -Parent $env:RUNNER_TEMP; $global:LASTEXITCODE = 0 }
+}
+
 $build = "build/engine-$Mode"
 if (Test-Path $build) { Remove-Item -Recurse -Force $build }
 $junitPath = Join-Path $repoRoot "evidence\matrix\junit-$Mode.xml"
@@ -71,30 +75,27 @@ Invoke-Logged "build" { cmake --build $build -- -k 0 }
 if ($ccache) { Invoke-Logged "ccache" { & $ccache --show-stats } }
 $selection = @()
 $check = @()
-if ($Parts -gt 1) {
+if ($Part -ne "1/1") {
   $testList = Join-Path $repoRoot "evidence\matrix\all-tests-$Mode.txt"
-  $division = @("-DTESTS=$testList", "-DPARTS=$Parts", "-DPART=$Part",
-    "-DCOLUMN=$(if ($Mode -eq "Release") { 1 } else { 2 })")
+  $kind = "msvc-$Mode"
   ctest --test-dir $build --show-only | Set-Content -Path $testList -Encoding ascii
   if ($LASTEXITCODE -ne 0) { throw "ctest cannot list the tests" }
-  $expression = cmake @division -P .github/checks/engine-parts.cmake
-  if ($LASTEXITCODE -ne 0 -or -not $expression) { throw "Part $Part of $Parts has no tests" }
+  $expression = cmake "-DTESTS=$testList" "-DPART=$Part" "-DKIND=$kind" -P .github/checks/test-parts.cmake
+  if ($LASTEXITCODE -ne 0 -or -not $expression) { throw "Part $Part has no tests" }
   $selection = @("--tests-regex", $expression)
-  $check = $division
+  $check = @("-DTESTS=$testList", "-DTEST_PART=$Part", "-DKIND=$kind")
 }
-# The runner has four processors. Three tests at a time leave one for the virus
-# scanner and the programs that a test starts. One after the other, the tests needed
-# 1307 seconds (run 51660951512). With three
-# at a time, they needed 686 seconds, and the slowest one, unit_cmake_config, 157 of
-# its 360 seconds (run 51683569045).
+# The runner has four processors, and its virus scanner does not scan the files. Ten
+# tests needed 94 seconds with TEMP on C: and three at a time, 71 seconds on D:, and 61
+# on D: with four at a time. Six at a time needed 64 (run 51909157854).
 Invoke-Logged "ctest" {
-  ctest --test-dir $build --parallel 3 --no-tests=error --output-on-failure --output-junit $junitPath @selection
+  ctest --test-dir $build --parallel 4 --no-tests=error --output-on-failure --output-junit $junitPath @selection
 }
 Invoke-Logged "mandatory-cases" {
   cmake "-DJUNIT=$junitPath" -DPLATFORM=windows -DSYNTHETIC_ONLY=ON @check `
     "-DRESULT=$resultPath" -P .github/checks/check-junit.cmake
 }
-if ($Mode -eq "Release" -and $Part -eq 1) {
+if ($Mode -eq "Release" -and $Part.StartsWith("1/")) {
   $program = Join-Path $repoRoot "evidence\matrix\copperline.exe"
   Copy-Item -LiteralPath "$build\copperline.exe" -Destination $program
   $hash = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -106,7 +107,7 @@ $meta = [ordered]@{
   tree = $tree
   worktree = "clean"
   mode = $Mode
-  part = "$Part/$Parts"
+  part = $Part
   platform = "windows"
   compiler = "msvc"
 }
