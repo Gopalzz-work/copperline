@@ -165,6 +165,17 @@ cp_fab_change("${p}/fab-limits-Edge_Cuts.gm1" "${first}${second}" "")
 cp_fab_check(3 "no cutout" "${p}" --board "${board}")
 cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "no cutout")
 
+# One side of the outline two times. It cuts the same edge, but the outline is not one closed line.
+cp_fab_copy(limits)
+file(READ "${p}/fab-limits-Edge_Cuts.gm1" text)
+if(NOT "${text}" MATCHES "\n(X[0-9]+Y-[0-9]+D02[*]\nX[0-9]+Y-[0-9]+D01[*]\n)")
+  message(FATAL_ERROR "The outline has no line: ${text}")
+endif()
+cp_fab_draw("${p}/fab-limits-Edge_Cuts.gm1" "${CMAKE_MATCH_1}")
+cp_fab_check(3 "side two times" "${p}" --board "${board}")
+cp_fab_expect_state("${report}" "outline" "pass" "side two times")
+cp_fab_expect_failure("${report}" "edge_clearance" "open_outline" "" "" "side two times")
+
 # The same arcs as straight lines or as arcs, but not as the board has them.
 cp_fab_copy(limits)
 file(READ "${board}" text)
