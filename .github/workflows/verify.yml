@@ -341,6 +341,10 @@ jobs:
         run: brew install ninja
       - name: Build the owned engine and run the tests of one part
         run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
+      # TEMPORARY: remove after the measurement.
+      - name: Measure the macOS computer
+        if: matrix.run == 'Release 1 1'
+        run: bash .github/checks/probe-macos.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -435,6 +439,10 @@ jobs:
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
       - name: MSVC build and contracts
         run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
+      # TEMPORARY: remove after the measurement.
+      - name: Measure the Windows computer
+        if: matrix.mode == 'Debug'
+        run: ./.github/checks/probe-windows.ps1
       - name: Install qualified KiCad and run the three-sheet fixture
         if: matrix.mode == 'Release'
         run: |
