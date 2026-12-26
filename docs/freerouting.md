@@ -50,6 +50,16 @@ A special via always stays, because the new vias have only a size, a drill and t
 
 The first two kinds are pads in the job, with their copper on each layer. They are in one more component after the footprints.
 
+### Distance between holes
+
+KiCad needs a distance between two round holes (`min_hole_to_hole`), also when they have the same net. Freerouting knows only copper. So each round hole that stays on the board has an area without vias: the hole of a pad with or without plating, a locked via, a special via, a via that stays in an area, and a locked via beyond the outline. A slot has no such area, because KiCad does not look at slots.
+
+The router keeps the clearance of the net class between its copper and the area. So the area is as large as necessary for the via with the smallest sum of copper ring and clearance. A via with a larger sum then has a distance that is larger than necessary. Thus the router cannot put a via in a plated pad, except when the distance permits it.
+
+An unlocked via in such an area stays, and then its hole has an area too.
+
+### Other properties
+
 A track or via that the router replaces loses its other properties: an opening in the solder mask, a cover or filling of the via, and teardrops. Lock it to keep them.
 
 ### Nets that stay with KiCad
@@ -62,6 +72,9 @@ The router does not get these nets. Their copper is locked. `uses` has the reaso
 | `CP_DSN_NET_DRAWN` | Has a line, area or text of copper that is not a track, or a pad with drawn copper without a net on it. KiCad reports such a pad as an error |
 | `CP_DSN_NET_TIED` | Is connected to another net by a footprint (net tie) |
 | `CP_DSN_NET_PAD` | Has a pad without a position for a track, or a locked track or via outside the board |
+| `CP_DSN_NET_TUNED` | Has a net class with a tuning profile. The profile has a track width for each layer, and the router has one width |
+
+As in KiCad 10.0.9, a net has a tuning profile when one of its classes or the class `Default` has one. KiCad ignores the profiles in a project file with a version before 5. Copperline does not, so such a net also stays with KiCad.
 
 ### Boards that are refused
 
@@ -81,7 +94,7 @@ KiCad must check the routed board, because the router does not know these rules:
 
 - Custom rules (`.kicad_dru`) and the layer `Margin`.
 - The clearance of a drawn shape in a footprint, and a local clearance that is smaller than the one of the net class.
-- The distance between the hole of a new via and another hole of the same net: a new via, or a pad or via that is on the board already. The router can put a via in or near a plated pad of its net. On dense random boards, KiCad reported this (`hole_to_hole`) on about one of three boards.
+- The distance between the holes of two vias that the router makes or moves. KiCad reports it as `hole_to_hole`.
 - Openings in the solder mask that are not part of a pad. A new track can go through one.
 - The width of the thermal connections in a zone.
 
@@ -150,6 +163,8 @@ Freerouting can join two locked tracks in line, split one, or add a short track 
 
 An unlocked track or via that stays at its place is accepted, also on a layer without routing or outside an area limit. The router did not make it.
 
+An old track or via of a different net can be on the copper of a pad that KiCad removes, because nothing connects to it on that layer. The check accepts it only while it stays at its place and does not touch the hole. A new track there is a short circuit (`session_short`): a track of the net of the pad on that layer brings the copper back.
+
 Copperline counts the missing connections from the copper. It does not use the count of the router. Freerouting also counts nets that it was told to ignore.
 
 Two pieces of copper of one net are connected when they overlap, as in KiCad 10.0.9. The end of a track does not need to be in the other copper. KiCad does not see the contact of some arcs that are completely in a pad. Then it reports one more missing connection. On a layer where KiCad removes unused copper, only copper that touches the hole is connected to a pad or via.
@@ -166,11 +181,23 @@ After `CP_ROUTER_NOTHING` there is no session. Change nothing on the board, and 
 
 This check does not measure clearances. KiCad must check the board after the zones are filled again.
 
+The count and the check each have a limit for their work. A board or session that needs more is refused with `limit_exceeded` or `session_limit`, and it has no result. [Time of the check](#time-of-the-check) has the measured times.
+
 ## The router process
 
 `cp_freerouting_route` writes the files in the new directory `copperline-route.stage`, runs the router there, reads its files and removes the directory. Copperline changes nothing else.
 
-The router itself uses the temporary directory of the computer. It puts a copy of the design file there (`freerouting-dsn-*.dsn`) and deletes it when it ends normally. If Copperline stops it while it reads the file, the copy stays. It has generated names and coordinates, and no name from the board. Java can also leave a small file in `hsperfdata_<user>`. The process runner of T3 must give the router its own temporary directory.
+The router has a private directory for its temporary files in `copperline-route.stage`. It puts a copy of the design file there, and Copperline removes it with the other files, also when it stops the router. Only a router that runs with Java can leave a small file of Java in `hsperfdata_<user>` of the computer.
+
+### Time limit and stop
+
+The time limit can be from 100 milliseconds to 30 minutes.
+
+The caller can stop the route at each moment with `cp_platform_set_interrupt`. Copperline then stops the router and its child processes, removes the directory and gives the reason `router_stopped`. There is no result then, also when the router was ready. Copperline does not look at the stop request while it counts the connections or compares a session, so it can answer some seconds later on a very large board.
+
+When a signal ends Copperline on Linux or macOS, for example Ctrl+C, it first stops the router and removes the directory. On Windows, the system ends the router with Copperline, and the directory can stay. The next route then gives `staging_exists`.
+
+### Results
 
 | Outcome | Meaning |
 | --- | --- |
@@ -179,11 +206,17 @@ The router itself uses the temporary directory of the computer. It puts a copy o
 | `CP_ROUTER_PARTIAL` | The session is accepted. Some connections are missing, or some copper over the edge was not used |
 | `CP_ROUTER_FAILED` | No safe result. The error has the reason |
 
-A failure has one of these reasons: `router_missing`, `router_environment`, `router_start`, `router_error`, `router_crashed`, `router_timeout`, `router_output`, `router_no_result`, `router_result`, `router_result_unreadable`, `router_version`, or a session reason. After the time limit Copperline stops the router and its child processes. A child process that leaves the process group of the router can continue on Linux and macOS. Freerouting starts no such process.
+A failure has one of these reasons: `router_missing`, `router_environment`, `router_start`, `router_error`, `router_crashed`, `router_timeout`, `router_stopped`, `router_output`, `router_no_result`, `router_result`, `router_result_unreadable`, `router_version`, or a session reason. After the time limit Copperline stops the router and its child processes. A child process that leaves the process group of the router can continue on Linux and macOS. Freerouting starts no such process.
 
 Freerouting 2.6.0 can stop with an error on a valid board (`router_error`). We saw this on one random board, where an unlocked track starts in the middle of a diagonal locked track and inside a via.
 
-Copperline limits the memory of a child process to 4,095 MiB. On Linux this is the address space, and Java reserves more than that with its usual settings on a computer with much memory. So Copperline sets `JAVA_TOOL_OPTIONS` for the router: at most 2,048 MiB for the board, and smaller areas for the program itself. It also sets `MALLOC_ARENA_MAX` when it is not set. Both are removed after the run. A board that needs more memory gives `router_error`.
+Copperline limits the memory of a child process to 4,095 MiB. On Linux this is the address space, and the router reserves more than that with its usual settings. So Copperline gives it smaller limits, with at most 2,048 MiB for the board:
+
+- The native programs get them as arguments (`-XX:ReservedAddressSpaceSize=3g -Xmx2048m`). They do not read `JAVA_TOOL_OPTIONS`. Without these arguments, the native Linux program cannot start.
+- A program that starts Java gets them in `JAVA_TOOL_OPTIONS`. It ignores the arguments.
+- `MALLOC_ARENA_MAX` is set when it is not set.
+
+The variables are removed after the run. A board that needs more memory gives `router_error`.
 
 The router gets three quarters of the time as its own limit. Then it can save a part of the result. On a large board it can need more than the remaining quarter, and the outcome is `router_timeout`.
 
@@ -197,15 +230,15 @@ Freerouting 2.6.0 has no offline setting. The setting `offline_mode` in its curr
 - Freerouting always asks a server for a newer version. No setting stops that. The proxy address `127.0.0.1:9` points to this computer and a port without a service, so the request fails here.
 - Environment variables have priority over the settings file. Copperline refuses to start the router when one of these is set: `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, or the usual `FREEROUTING__` names for the proxy, the log file, the result file and the two servers.
 
-**Known gap:** Freerouting accepts more spellings of its variable names than Copperline can examine. An unusual spelling can still change the proxy or a file location. Do not set variables that start with `FREEROUTING__`. The process runner of T3 closes this gap with an empty environment.
+**Known gap:** Freerouting accepts more spellings of its variable names than Copperline can examine. An unusual spelling can still change the proxy or a file location. Do not set variables that start with `FREEROUTING__`. An empty environment can close this gap. The process runner cannot make one yet: it can set and remove a variable with a known name, but it has no list of all variables.
 
-Without such variables, a trace of the system calls on Linux showed connections to `127.0.0.1:9` only.
+Without such variables, a trace of the system calls on Linux showed connections to `127.0.0.1:9` only (Java build). On 2026-12-26 we recorded the connections of the native Linux program in the test with `real`: also only `127.0.0.1:9`, and no name of a server was looked up. The same program without the settings of Copperline connected to two servers.
 
 ### Version
 
 Copperline refuses a result from a different version (`router_version`). It does not check the hash of the program file. The native programs of the release need no Java. The jar needs Java 25.
 
-These are the SHA-256 values on the [release page](https://github.com/freerouting/freerouting/releases/tag/v2.6.0), read on 2026-12-23. We did not download these files, so we did not confirm the values.
+These are the SHA-256 values on the [release page](https://github.com/freerouting/freerouting/releases/tag/v2.6.0), read on 2026-12-23. On 2026-12-26 we downloaded the files for Linux x64 and Windows x64, and their values agree. We did not download the others.
 
 | File | SHA-256 |
 | --- | --- |
@@ -223,7 +256,9 @@ The normal tests use a stub program, so they need no router. To test with Freero
 copperline-router-tests /opt/freerouting/freerouting-cli fixtures/router /tmp/router-work real
 ```
 
-On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. The native programs were not run.
+On 2026-12-26 this test passed with the native programs of the official release on Linux x64 and Windows x64. The programs for macOS and for Linux on ARM were never run.
+
+On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. These are its results:
 
 | Board | Limit | Result | Router | Copperline |
 | --- | --- | --- | --- | --- |
@@ -238,58 +273,74 @@ We also routed 24 boards with random locked tracks. All sessions were accepted: 
 We also routed 67 boards with random pad shapes, ovals at each angle, keepouts, holes, zones, power layers and origins, with a limit of 60 s. All sessions were accepted: 63 complete and 4 partial. The test with `real` also routes a board of 40 fine-pitch pads with two net classes, once with normal tracks and once with tracks that are too wide for its pads. One pad is alone in an area without tracks. With the default settings of Freerouting, or with an area without a name, Copperline refused these sessions.
 Later changes of the design file were tested again with 24 of the 67 boards, 12 special boards and the test with `real`.
 
-The check needs more time when many locked tracks are on one net and layer: 0.2 s for 5,000 and 3 to 5 s for 20,000 (GCC, `-O2`, on a cloud computer with other work). A net with 5,000 pads, where each pad has a short track to its centre, needs 5 to 8 s. The slowest case that we found is one track in the session for 20,000 short locked tracks in line: 5 to 6 s. The time limit of the router does not include this.
-
 The times of Copperline in the table are from a build with sanitizers. The boards have random nets, which are harder than a real board. Do not use these numbers as a benchmark.
+
+### Time of the check
+
+The time limit of the router does not include the time to count connections and to check the session. These are the times on 2026-12-26 (GCC, `-O2`, on a computer with other work):
+
+| Board | Time | Part of the work limit |
+| --- | --- | --- |
+| 20,000 locked tracks of one net on one layer | 2 s | 75 % |
+| One track of the session for 20,000 short locked tracks in line, in a mixed order | 4 s | 50 % |
+| 5,000 pads of one net, each with a short track beside its centre | 1 s | 29 % |
+| 80,000 overlapping locked tracks | Refused after 7 s | |
+| 20,000 overlapping locked tracks, all in the session | Refused after 6 s | |
+
+Overlapping means that each track crosses many others or is over them. A usual board does not have this.
 
 ### KiCad demonstration boards
 
 On 2026-12-23 we made jobs from 19 demonstration boards of KiCad 10.0.9. Two of them have no net for the router. We compared the copper of each pad, the holes, the outline and the drawn copper with KiCad. The largest difference is 0.01 mm, on custom pads with curves. In the boards with all tracks, the number of missing connections is that of KiCad. The largest boards have 4,800 and 6,900 pads and need 0.6 s and 0.4 s for the job.
 
-Then we removed all tracks and vias from 13 boards, and routed them with a limit of 60 s. KiCad filled the zones and checked each board before and after.
+On 2026-12-26 we removed all tracks and vias from 13 of these boards, and routed them with the native Linux program. KiCad filled the zones and checked each board before and after. Five routers ran at the same time on one computer.
 
-| Board | Connections | Missing | Missing in KiCad | New errors in KiCad |
-| --- | --- | --- | --- | --- |
-| `ecc83-pp_v2` | 14 | 0 | 0 | None |
-| `ecc83-pp` | 14 | 0 | 0 | None |
-| `sonde_xilinx` | 48 | 0 | 0 | None |
-| `pic_programmer` | 86 | 3 | 4 | None |
-| `complex_hierarchy` | 87 | 3 | 5 | Thermal 2 |
-| `RoyalBlue54L-Feather` | 128 | 78 | 92 | Hole to hole 1 |
-| `StickHub` | 128 | 5 | 7 | Mask 17, Thermal 1 |
-| `interf_u` | 161 | 0 | 4 | Thermal 7 |
-| `multichannel_mixer` | 173 | 0 | 2 | None |
-| `CM5_MINIMA_3` | 208 | 93 | 114 | None |
-| `One-Air-Max` | 269 | 14 | 55 | Mask 7 |
-| `tinytapeout-demo` | 300 | 181 | 181 | None |
-| `kit-dev-coldfire-xilinx_5213` | 478 | 183 | 183 | Hole to hole 1 |
+| Board | Connections | Missing, 60 s | Missing in KiCad, 60 s | Missing, 10 min | Missing in KiCad, 10 min | New errors in KiCad, 60 s and 10 min |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ecc83-pp_v2` | 14 | 0 | 0 | - | - | None |
+| `ecc83-pp` | 14 | 0 | 0 | - | - | None |
+| `sonde_xilinx` | 48 | 0 | 0 | - | - | None |
+| `pic_programmer` | 86 | 3 | 4 | 3 | 4 | None |
+| `complex_hierarchy` | 87 | 3 | 5 | 3 | 5 | Thermal 2 and 2 |
+| `RoyalBlue54L-Feather` | 128 | 79 | 95 | 50 | 64 | Hole to hole 1 and 0 |
+| `StickHub` | 128 | 11 | 14 | 5 | 7 | Mask 16 and 21, Thermal 0 and 1 |
+| `interf_u` | 161 | 0 | 4 | - | - | Thermal 6 |
+| `multichannel_mixer` | 173 | 0 | 2 | - | - | None |
+| `CM5_MINIMA_3` | 208 | 93 | 112 | 5 | 18 | None |
+| `One-Air-Max` | 269 | 19 | 51 | 5 | 50 | Mask 5 and 6 |
+| `tinytapeout-demo` | 300 | 190 | 194 | 85 | 87 | None |
+| `kit-dev-coldfire-xilinx_5213` | 478 | 261 | 259 | 79 | 85 | Hole to hole 0 and 1 |
 
-All sessions were accepted. No new track or via had a clearance, short circuit, edge or hole clearance error. Five boards are complete. "Hole to hole" is two new vias of one net that are too close. "Thermal" is `starved_thermal`, a zone with too few connections to a pad. "Mask" is `solder_mask_bridge` at an opening that is not part of a pad.
+All sessions were accepted. No new track or via had a clearance, short circuit, edge or hole clearance error. Five boards are complete after 60 s, and we did not route them again with 10 minutes. "Hole to hole" is two new vias of one net that are too close. "Thermal" is `starved_thermal`, a zone with too few connections to a pad. "Mask" is `solder_mask_bridge` at an opening that is not part of a pad.
 
-Each number is for the nets that the router gets. "Missing" does not include connections that only a zone makes. KiCad fills the zones around the new tracks, and then a zone can be in more than one part. This is the difference between the two numbers.
+Each number is for the nets that the router gets. "Missing" does not include connections that only a zone makes. KiCad fills the zones around the new tracks, and then a zone can be in more than one part. This is the usual difference between the two numbers.
 
-The limit of 60 s is too short for boards with more than about 80 connections.
+60 s is too short for most boards with more than 100 connections. More time helps, but none of the eight other boards became complete in 10 minutes. `pic_programmer` and `complex_hierarchy` stopped before the limit with 3 missing connections.
 
-On `One-Air-Max` the router drew 3 tracks in zones on power layers. They are not used.
+On `One-Air-Max` the router drew 3 tracks in zones on power layers. They are not used. On `CM5_MINIMA_3` and `tinytapeout-demo` it drew 7 and 16 items over the edge in 60 s, and 9 and 27 in 10 minutes. They are not used either.
 
-The router stops at its time limit, so these numbers change a little between two runs.
+The router stops at its time limit, so these numbers change between two runs and with the load of the computer.
 
 We also routed the 13 boards with their own tracks as the start. The router can change the unlocked ones. On `RoyalBlue54L-Feather` all 183 vias stay, because their type is blind but they go through the complete board.
 
-| Result | Boards |
-| --- | --- |
-| Complete, and KiCad has 0 missing connections | `ecc83-pp`, `ecc83-pp_v2`, `sonde_xilinx`, `StickHub`, `multichannel_mixer`, `kit-dev-coldfire-xilinx_5213` |
-| Complete without the connections that a zone makes. KiCad has 2, 4 and 9 missing | `complex_hierarchy`, `interf_u`, `One-Air-Max` |
-| Partial: 1 and 4 missing, in KiCad 1 and 6 | `pic_programmer`, `RoyalBlue54L-Feather` |
-| `router_timeout` after 60 s | `CM5_MINIMA_3`, `tinytapeout-demo` |
+| Limit | Result | Boards |
+| --- | --- | --- |
+| 60 s | Complete, and KiCad has 0 missing connections | `ecc83-pp`, `ecc83-pp_v2`, `sonde_xilinx`, `StickHub`, `multichannel_mixer` |
+| 60 s | Complete without the connections that a zone makes. KiCad has 1, 4 and 9 missing | `complex_hierarchy`, `interf_u`, `One-Air-Max` |
+| 60 s | Partial: 1 and 3 missing, in KiCad 1 and 5 | `pic_programmer`, `RoyalBlue54L-Feather` |
+| 60 s | `router_timeout` | `CM5_MINIMA_3`, `tinytapeout-demo`, `kit-dev-coldfire-xilinx_5213` |
+| 10 min | Complete, and KiCad has 0 missing connections | `CM5_MINIMA_3`, `kit-dev-coldfire-xilinx_5213` |
+| 10 min | Partial: 1 and 8 missing, in KiCad 1 and 17 | `pic_programmer`, `tinytapeout-demo` |
 
-The clearance errors that KiCad reports are where the unlocked tracks of the demonstration board already have them, with one exception. On `StickHub`, a track and a via have a space of 149.51 µm, and the rule is 150 µm. KiCad permits 0.5 µm less than the rule. The router has a grid of 0.1 µm, so the rounded space is 149.46 µm, and KiCad reports it. Thus an unlocked track that the router did not move can get such an error.
+`kit-dev-coldfire-xilinx_5213` needs about 60 s: an earlier run was complete after 58 s. On `CM5_MINIMA_3` two new vias of one net are too close.
+
+The clearance errors and short circuits that KiCad reports are where the demonstration board already has them, with one exception on two boards. On `StickHub`, a track and a via have a space of 149.51 µm, and the rule is 150 µm. KiCad permits 0.5 µm less than the rule. The router has a grid of 0.1 µm, so the rounded space is 149.46 µm, and KiCad reports it. `tinytapeout-demo` has the same with a via and a pad: 229.5 µm, and the rule is 230 µm. Thus an unlocked track or via that the router did not move can get such an error.
 
 ## What is not here
 
 | Missing | Waits for |
 | --- | --- |
-| Time limits of more than 60 seconds, a stop request, an empty environment and a private temporary directory | The process runner, T3 (#55) |
+| An empty environment for the router | A list of all variables in the process runner, T3 (#55) |
 | Apply the accepted tracks to a board | Board edits, T10 (#62) |
 | Check clearances after routing | KiCad proof, T3 (#55), and copper geometry, T6 (#58) |
 | A command and the report for a user | The parts above |
