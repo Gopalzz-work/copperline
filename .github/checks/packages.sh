@@ -16,6 +16,7 @@ set -euo pipefail
 read -r -a cp_limits <<< "${COPPERLINE_PACKAGE_LIMITS:-180 420}"
 cp_mirrors="${COPPERLINE_PACKAGE_MIRRORS:-/etc/apt/apt-mirrors.txt}"
 cp_marker="${RUNNER_TEMP:-/tmp}/copperline-package-lists"
+cp_before="${RUNNER_TEMP:-/tmp}/copperline-packages-before"
 cp_hooks="${COPPERLINE_APT_HOOKS:-/etc/apt/apt.conf.d}"
 
 # The caller has sudo, or it is root.
@@ -75,6 +76,11 @@ cp_install() {
   if [[ $# -eq 0 ]]; then
     echo "usage: packages.sh [--update] [--no-recommends] <package>..." >&2
     return 2
+  fi
+  # reuse.mjs compares this list with the packages at the end of the job.
+  if [[ ! -e "$cp_before" ]]; then
+    dpkg-query -W -f '${Package} ${Version}\n' > "$cp_before.new"
+    mv -- "$cp_before.new" "$cp_before"
   fi
   for limit in "${cp_limits[@]}"; do
     try=$((try + 1))

@@ -9,7 +9,46 @@ permissions:
   contents: read
 
 jobs:
+  # Look for an earlier complete run with the same inputs, on each system. If all three
+  # systems find the same run, the other jobs do not run. main, integration branches,
+  # releases and each second attempt always do a complete run. The design and the risks
+  # are in docs/agents/result-reuse.md.
+  reuse:
+    if: >-
+      ${{ github.run_attempt == 1 && github.event_name != 'merge_group' &&
+      !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/main' &&
+      !startsWith(github.ref, 'refs/heads/integration') &&
+      !startsWith(github.ref, 'refs/heads/release') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    # Each system writes one of these. GitHub does not use an empty value.
+    outputs:
+      linux: ${{ steps.decide.outputs.linux }}
+      macos: ${{ steps.decide.outputs.macos }}
+      windows: ${{ steps.decide.outputs.windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/checks
+          persist-credentials: false
+      - name: Look for a complete run with the same inputs
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_LABEL: ${{ matrix.os }}
+        run: node .github/checks/reuse.mjs decide
+
   portable:
+    needs: [reuse]
+    # Without the same proof from all three systems, each job runs.
+    if: &unproved >-
+      ${{ !cancelled() && (needs.reuse.outputs.linux == '' ||
+      needs.reuse.outputs.linux != needs.reuse.outputs.macos ||
+      needs.reuse.outputs.linux != needs.reuse.outputs.windows) }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +65,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # No check can read a file that is no input, see docs/agents/result-reuse.md.
+      - &inputs
+        name: Remove the files that are no input of the checks
+        run: node .github/checks/reuse.mjs inputs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.5
@@ -291,6 +334,15 @@ jobs:
           ctest --test-dir native-debug --no-tests=error --output-on-failure \
             --output-junit functional.xml
           bun --no-install .github/checks/ctest.mjs native-debug/functional.xml
+      # The environment of this job: the image and the versions of the tools. The result
+      # of this job is a proof for a later run only if both are equal.
+      - &environment
+        name: Find the environment
+        id: environment
+        run: node .github/checks/reuse.mjs environment
+      - &record
+        name: Environment ${{ steps.environment.outputs.key }}
+        run: exit 0
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -301,6 +353,8 @@ jobs:
           if-no-files-found: error
 
   engine:
+    needs: [reuse]
+    if: *unproved
     strategy:
       fail-fast: false
       matrix:
@@ -319,10 +373,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - name: Install Ninja and the compile cache
         run: bash .github/checks/packages.sh ninja-build ccache openssh-client
       - name: Build and test the owned engine
         run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -335,6 +392,8 @@ jobs:
   # job 402 (run 51890938850). Only five computers with macOS run at a time. This job
   # has three of them, and the job "portable" has one.
   macos:
+    needs: [reuse]
+    if: *unproved
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
@@ -350,9 +409,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       # ccache needs 13 seconds there, and the Debug tests save less with it.
-      - name: Install Ninja, and the compile cache for Release
-        run: brew install ninja ${{ startsWith(matrix.run, 'Release') && 'ccache' || '' }}
+      # reuse.mjs compares the version of jq in each job.
+      - name: Install jq and Ninja, and the compile cache for Release
+        run: brew install jq ninja ${{ startsWith(matrix.run, 'Release') && 'ccache' || '' }}
       - name: Build the owned engine and run the tests of one part
         run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -370,13 +431,14 @@ jobs:
       - name: Debug contracts of the prototype
         if: matrix.run == 'Debug 1/2'
         run: |
-          brew install jq
           cmake -S .ci-fixture/prototype -B native -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$(brew --prefix jq)"
           cmake --build native
           ctest --test-dir native --no-tests=error --output-on-failure \
             --output-junit functional.xml
           bun --no-install .github/checks/ctest.mjs native/functional.xml
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -390,6 +452,8 @@ jobs:
   # The engine with MSVC. Each part runs other tests, see .github/checks/test-parts.cmake.
   # One job for all tests of one mode needed 16 minutes (run 51890938850).
   msvc:
+    needs: [reuse]
+    if: *unproved
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
@@ -411,6 +475,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       # The key of each object is in ccache.ps1. This key only finds the newest file.
       # The main branch compiles all files, so an error in the cache cannot stay.
       - name: Get the compiler cache
@@ -429,6 +494,8 @@ jobs:
         with:
           path: build/ccache
           key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -438,6 +505,8 @@ jobs:
           if-no-files-found: error
 
   windows:
+    needs: [reuse]
+    if: *unproved
     runs-on: windows-2025
     timeout-minutes: 20
     env:
@@ -448,6 +517,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.5
@@ -481,6 +551,8 @@ jobs:
       - name: Install qualified KiCad and run the three-sheet fixture
         run: |
           ./.github/checks/kicad.ps1
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -496,6 +568,8 @@ jobs:
           if-no-files-found: error
 
   engineering:
+    needs: [reuse]
+    if: *unproved
     runs-on: ubuntu-24.04
     # The three parts of engine-fuzz have 48 modes and 7 modes of engine/parts. Each
     # needs 30 seconds, and three run at a time in each part.
@@ -535,6 +609,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.5
@@ -564,6 +639,9 @@ jobs:
       - name: Test that the parts of the production tests are complete
         if: matrix.check == 'verify'
         run: bash .github/checks/production-parts-test.sh
+      - name: Test that a changed input stops the reuse of a result
+        if: matrix.check == 'verify'
+        run: node .github/checks/reuse-test.mjs
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
@@ -704,6 +782,8 @@ jobs:
         run: |
           bash .github/checks/packages.sh afl++
           bash .github/checks/fuzz.sh
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -721,6 +801,8 @@ jobs:
   # minutes: 23 for the tests, one after the other, and 1.7 for the upload of the raw
   # profiles (run 51846923520).
   measurement:
+    needs: [reuse]
+    if: *unproved
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -737,10 +819,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - name: Install the build and coverage tools
         run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
       - name: Measure the tests of one part
         run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}/2
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -751,6 +836,7 @@ jobs:
   # This job requires both parts of this revision, and it applies both gates.
   coverage:
     needs: [measurement]
+    if: ${{ !cancelled() && needs.measurement.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -763,6 +849,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - name: Install the build and coverage tools
         run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -771,6 +858,8 @@ jobs:
           path: evidence/coverage-parts
       - name: Merge both parts and apply the coverage gates
         run: bash .github/checks/engine-coverage.sh --merge evidence/coverage-parts
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -782,6 +871,8 @@ jobs:
   # see .github/checks/production-parts.sh. One job for all tests needed 1130 seconds
   # (run 51890938850).
   acceptance:
+    needs: [reuse]
+    if: *unproved
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -797,6 +888,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - name: Install exact KiCad 10.0.9 and official libraries
         run: bash .github/checks/kicad-linux.sh
       - name: Prepare production build tools
@@ -808,6 +900,8 @@ jobs:
         if: matrix.part == 4
         timeout-minutes: 15
         run: bash .github/checks/parts.sh hosted build/verify/copperline
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -821,6 +915,7 @@ jobs:
   # complete run.
   production:
     needs: [acceptance]
+    if: ${{ !cancelled() && needs.acceptance.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -832,6 +927,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: production-part-*
@@ -847,6 +943,8 @@ jobs:
             -DEXPECTED_REVISION="$CANDIDATE_REVISION" \
             -DRESULT="$(pwd)/evidence/production/final-gate.json" \
             -P .github/checks/production-evidence.cmake
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -857,6 +955,8 @@ jobs:
           if-no-files-found: error
 
   authoring:
+    needs: [reuse]
+    if: *unproved
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -868,6 +968,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - *inputs
       - name: Install Ninja
         run: |
           bash .github/checks/packages.sh ninja-build
@@ -875,6 +976,8 @@ jobs:
         run: npm ci --ignore-scripts --prefix adapters/tscircuit
       - name: Test the optional tscircuit adapter in isolation
         run: bash .github/checks/authoring.sh
+      - *environment
+      - *record
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -884,13 +987,19 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, acceptance, production, authoring]
+    needs: [reuse, portable, engine, macos, msvc, windows, engineering, measurement, coverage, acceptance, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      # Each job must be a success. Only the same run number from all three systems
+      # is a proof for jobs that did not run, and then no job can have another result.
       - name: Reject failure, cancellation or skipped jobs
         env:
+          REUSE: ${{ needs.reuse.result }}
+          SYSTEM_LINUX: ${{ needs.reuse.outputs.linux }}
+          SYSTEM_MACOS: ${{ needs.reuse.outputs.macos }}
+          SYSTEM_WINDOWS: ${{ needs.reuse.outputs.windows }}
           PORTABLE: ${{ needs.portable.result }}
           ENGINE: ${{ needs.engine.result }}
           MACOS: ${{ needs.macos.result }}
@@ -903,14 +1012,23 @@ jobs:
           PRODUCTION: ${{ needs.production.result }}
           AUTHORING: ${{ needs.authoring.result }}
         run: |
-          test "$PORTABLE" = success
-          test "$ENGINE" = success
-          test "$MACOS" = success
-          test "$MSVC" = success
-          test "$WINDOWS" = success
-          test "$ENGINEERING" = success
-          test "$MEASUREMENT" = success
-          test "$COVERAGE" = success
-          test "$ACCEPTANCE" = success
-          test "$PRODUCTION" = success
-          test "$AUTHORING" = success
+          expected=success
+          if test -n "$SYSTEM_LINUX" && test "$SYSTEM_LINUX" = "$SYSTEM_MACOS" &&
+            test "$SYSTEM_LINUX" = "$SYSTEM_WINDOWS"; then
+            test "$REUSE" = success
+            expected=skipped
+            echo "::notice::Each input is equal to the inputs of run $SYSTEM_LINUX. That run did all checks."
+          else
+            test "$REUSE" = success || test "$REUSE" = skipped
+          fi
+          test "$PORTABLE" = "$expected"
+          test "$ENGINE" = "$expected"
+          test "$MACOS" = "$expected"
+          test "$MSVC" = "$expected"
+          test "$WINDOWS" = "$expected"
+          test "$ENGINEERING" = "$expected"
+          test "$MEASUREMENT" = "$expected"
+          test "$COVERAGE" = "$expected"
+          test "$ACCEPTANCE" = "$expected"
+          test "$PRODUCTION" = "$expected"
+          test "$AUTHORING" = "$expected"
