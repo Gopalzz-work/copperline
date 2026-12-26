@@ -94,7 +94,10 @@ bool cp_measure_plane_known(CpMeasure *m, CpBoardLayer layer)
 {
     const uint32_t planes = cp_measure_plane_layers(m);
     if (m->outline.area <= 0 || !m->outline.around) {
-        cp_measure_incomplete(m, "The board has no edge, so its plane layers are not known.");
+        cp_measure_incomplete(m, m->outline.area <= 0
+                              ? "The board has no edge, so its plane layers are not known."
+                              : "Most of the pads are outside of the lines on Edge.Cuts, so the plane layers are not "
+                                "known.");
         return false;
     }
     if ((planes & (1U << layer)) == 0U && is_plane(m, m->filled[layer] + m->unfilled[layer])) {

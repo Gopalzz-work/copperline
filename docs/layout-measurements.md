@@ -96,7 +96,7 @@ These conditions apply to all rules, and the pages do not say them again:
    - A rule that only asks which layers are plane layers compares the size of the unknown copper. The answer is not known if a zone without a fill can make a plane layer, or if all counterbores together can cut a plane layer below its limit.
 3. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step is complete only after its last object, and only if each object gave a result. If a step is not complete, the check is incomplete.
 4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. An array that is too small, or an object that is not clear, gives no count and no `fail`.
-5. **The board has an edge.** If the lines on `Edge.Cuts` are not closed, or if most of the pads are outside of them, the board has no edge. A board on which only a cutout is drawn is an example. Distances to the edge then have no value.
+5. **The board has an edge.** If the lines on `Edge.Cuts` are not closed, or if most of the pads are outside of them, the board has no edge. A board on which only a cutout is drawn is an example. A board with most of its parts still beside it is another one: place the parts first. Distances to the edge then have no value, and the plane layers are not known.
 
 ### Parts that are not fitted
 
@@ -132,7 +132,7 @@ Some rules are different from the board without the part:
 
 ### Tests of the conditions
 
-The tests compare each of the 72 rules on random boards. The page of the [regression properties](agents/regression-properties/measure.md) has the details:
+The tests compare each of the 72 rules on random boards. They also count the definite results: with each kind of unknown copper, each rule must have a possible `pass` on some boards, and a possible `fail` if the unknown copper can only make the value worse. The exceptions are in the test with the reason. So a rule that is too careful is found too. The page of the [regression properties](agents/regression-properties/measure.md) has the details:
 
 - The fill of one zone goes away, or a counterbore, a text or a hatched drawing comes to a random place, or a track goes away. The result must be equal to that of the known board, or `not_checked`.
 - The objects of the file have another order. The result must be equal.

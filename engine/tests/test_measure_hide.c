@@ -308,16 +308,19 @@ static void choose_via(Case *item, uint32_t *seed)
     }
 }
 
-static void choose(Case *item, uint32_t number, uint32_t *seed)
+/* A board of this kind, or of a random one with KINDS. */
+static void choose(Case *item, uint32_t number, uint32_t *seed, Kind kind)
 {
     const CpOblRuleId rule = (CpOblRuleId)(number % (uint32_t)CP_OBL_RULE_COUNT);
     const uint32_t layers = item->board.layers;
     static char net[32];
     const Hint *hint = hint_of(seed, rule);
+    hint = hint != NULL && kind != KINDS && hint->kind != kind ? NULL : hint;
     (void)snprintf(net, sizeof net, "%s", hint != NULL ? hint->net : tr_net(seed, rule));
     const CpBoardPoint near = tr_below(seed, 2U) == 0U ? tr_place(seed, rule) : tr_on_net(seed, net);
     const CpBoardPoint at = hint != NULL ? hint->at : near;
-    item->kind = hint != NULL ? hint->kind : (Kind)tr_below(seed, (uint32_t)KINDS);
+    const Kind own = hint != NULL ? hint->kind : (Kind)tr_below(seed, (uint32_t)KINDS);
+    item->kind = hint == NULL && kind != KINDS ? kind : own;
     item->net = net;
     /* Most of the copper is on the top. */
     item->number = (CpBoardLayer)(hint != NULL || tr_below(seed, 2U) == 0U ? 0U : tr_below(seed, layers));
@@ -361,6 +364,115 @@ static bool is_left_out(const Case *item, CpOblRuleId rule)
     return (bool)(item->kind == MARK && rule == CP_OBL_RETURN_UNCONNECTED_COPPER);
 }
 
+/* ---- Definite results --------------------------------------------------------------------------------- */
+
+/* How many results are definite for each kind of unknown copper. A test that accepts each NOT CHECKED cannot find
+ * a check that is too careful. */
+typedef struct {
+    unsigned passes; /* A pass is possible. */
+    unsigned fails;  /* The unknown copper has an effect, so no pass is possible, but a fail is. */
+} Definite;
+
+static Definite definite[KINDS][CP_OBL_RULE_COUNT];
+
+/* These rules have no pass with the information of today. */
+static bool never_passes(CpOblRuleId rule)
+{
+    return (bool)(rule == CP_OBL_GENERAL_PERSON_CHECK || rule == CP_OBL_CURRENT_VOLTAGE_DROP
+                  || rule == CP_OBL_CURRENT_TEMPERATURE || rule == CP_OBL_HEAT_TEMPERATURE);
+}
+
+/* The definition has all copper of the board, so there is no pass with unknown copper. Or the rule follows the
+ * ground on the complete board, and each via of this board goes through the ground plane. A text is no such
+ * copper. */
+static bool may_not_pass(CpOblRuleId rule, Kind kind)
+{
+    static const CpOblRuleId ground[] = {
+        CP_OBL_RETURN_MISSING_GROUND_VIA, CP_OBL_RETURN_GROUND_VIA_DISTANCE, CP_OBL_RETURN_GROUND_SPLITS,
+        CP_OBL_CRITICAL_GUARD_RING_GAPS, CP_OBL_HEAT_PAD_VIAS, CP_OBL_HEAT_PLANE_CONTACT,
+        CP_OBL_HEAT_COPPER_AREA, CP_OBL_PROTECTION_TRACE_WIDTH};
+    bool found = (bool)(never_passes(rule) || (rule == CP_OBL_RETURN_UNCONNECTED_COPPER && kind != MARK));
+    for (size_t i = 0U; i < sizeof ground / sizeof ground[0]; ++i) {
+        found = (bool)(found || (kind == CUT && ground[i] == rule));
+    }
+    return found;
+}
+
+/* The unknown copper can only make the value of these rules worse, or it cannot change it. So a value outside of
+ * the limit stays there, and the result is a fail. more is for a zone, a hatched shape and a text: there is
+ * more copper than the engine knows. less is for a counterbore. The table comes from the definitions.
+ * current.voltage_drop is not here: its calculation needs the shape of all copper of the net. */
+typedef struct {
+    CpOblRuleId rule;
+    bool more;
+    bool less;
+} Worse;
+
+static const Worse worse[] = {
+    /* A distance, with a minimum: more copper is nearer. */
+    {CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, true, false}, {CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, true, false},
+    {CP_OBL_CRITICAL_SPACING, true, false}, {CP_OBL_PAIR_SPACING, true, false},
+    {CP_OBL_ISOLATION_CLEARANCE, true, false}, {CP_OBL_ISOLATION_CREEPAGE, true, false},
+    {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, true, false}, {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, true, false},
+    /* A distance or a way, with a maximum: less copper is farther away. */
+    {CP_OBL_DECOUPLING_PIN_DISTANCE, false, true}, {CP_OBL_OSCILLATOR_CHIP_DISTANCE, false, true},
+    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, false, true},
+    /* An area or a number of layers, with a maximum. */
+    {CP_OBL_SWITCHING_NODE_AREA, true, false}, {CP_OBL_CRITICAL_LAYERS, true, false},
+    {CP_OBL_MATCHING_LAYERS, true, false},
+    /* A width, an area or a number of vias, with a minimum. */
+    {CP_OBL_CURRENT_COPPER_WIDTH, false, true}, {CP_OBL_PROTECTION_TRACE_WIDTH, false, true},
+    {CP_OBL_HEAT_COPPER_AREA, false, true}, {CP_OBL_HEAT_PAD_VIAS, false, true},
+    /* The width and the length of the tracks: a zone is no track. */
+    {CP_OBL_PAIR_WIDTH, true, false}, {CP_OBL_IMPEDANCE_TRACE_WIDTH, true, false},
+    {CP_OBL_MATCHING_GROUP_SPREAD, true, false}, {CP_OBL_MATCHING_PAIR_SKEW, true, false},
+    {CP_OBL_GENERAL_TRACE_LENGTH, true, false},
+    /* A counterbore removes no via. */
+    {CP_OBL_GENERAL_VIA_COUNT, false, true}, {CP_OBL_MATCHING_VIA_DIFFERENCE, false, true},
+    {CP_OBL_PAIR_UNPAIRED_VIAS, false, true}};
+
+static Worse worse_of(CpOblRuleId rule)
+{
+    Worse found = {rule, false, false};
+    for (size_t i = 0U; i < sizeof worse / sizeof worse[0]; ++i) {
+        found = worse[i].rule == rule ? worse[i] : found;
+    }
+    return found;
+}
+
+static void count_result(const Case *item, const TrAnswer *hidden, const TrAnswer *known, CpOblRuleId rule)
+{
+    if (item->kind < KINDS) {
+        Definite *count = &definite[item->kind][rule];
+        const bool pass = tr_can_pass(hidden);
+        const bool lost = (bool)(!pass && tr_can_pass(known));
+        count->passes += pass ? 1U : 0U;
+        count->fails += lost && tr_can_fail(hidden) ? 1U : 0U;
+    }
+}
+
+/* A result that no board had until now, or NULL. The kind is one that can give it. */
+static const char *missing_result(CpOblRuleId rule, Kind *wanted)
+{
+    const Worse bad = worse_of(rule);
+    unsigned more = 0U;
+    for (int kind = 0; kind < (int)KINDS; ++kind) {
+        const Definite *count = &definite[kind][rule];
+        *wanted = (Kind)kind;
+        if (count->passes == 0U && !may_not_pass(rule, (Kind)kind)) {
+            return names[kind];
+        }
+        more += kind != (int)CUT ? count->fails : 0U;
+    }
+    if (bad.more && more == 0U) {
+        *wanted = POUR;
+        return "a fail with more copper";
+    }
+    return bad.less && definite[CUT][rule].fails == 0U ? "a fail with less copper" : NULL;
+}
+
+/* ---- The comparison -------------------------------------------------------------------------------------- */
+
 static void compare(uint32_t number, const Case *item, const TrAnswers *answers)
 {
     /* Without the shape it is another board. */
@@ -380,6 +492,7 @@ static void compare(uint32_t number, const Case *item, const TrAnswers *answers)
         }
         counts.effects[id] += changed ? 1U : 0U;
         counts.results[id] += tr_decides(hidden) ? 1U : 0U;
+        count_result(item, hidden, &answers[first].rules[id], (CpOblRuleId)id);
     }
 }
 
@@ -426,8 +539,8 @@ static void run(uint32_t number, Kind kind)
     if (!tr_open(&answers[1], number)) {
         return;
     }
-    if (kind == KINDS) {
-        choose(&item, number, &seed);
+    if (kind <= KINDS) {
+        choose(&item, number, &seed, kind);
     } else {
         item.kind = kind;
         choose_missing(&item, number, &seed);
@@ -471,6 +584,22 @@ static bool has_no_effect(CpOblRuleId rule)
     return false;
 }
 
+/* The boards for one rule, until each kind of result was there. Each second board has the kind that is still
+ * missing. Return the number of the boards. */
+static uint32_t run_rule(CpOblRuleId rule)
+{
+    uint32_t i = 0U;
+    Kind wanted = KINDS;
+    bool more = true;
+    for (; i < (uint32_t)LEAST || (i < (uint32_t)MOST && more); ++i) {
+        run(i * (uint32_t)CP_OBL_RULE_COUNT + (uint32_t)rule, i % 2U == 0U ? KINDS : wanted);
+        const bool missing = (bool)(missing_result(rule, &wanted) != NULL);
+        wanted = missing ? wanted : KINDS;
+        more = (bool)(missing || (counts.effects[rule] == 0U && !has_no_effect(rule)));
+    }
+    return i;
+}
+
 void test_measure_hide(unsigned part)
 {
     mt_board();
@@ -478,11 +607,7 @@ void test_measure_hide(unsigned part)
     CHECK(mt_open(), "open the first board");
     tr_start();
     for (uint32_t id = part; id < (uint32_t)CP_OBL_RULE_COUNT; id += (uint32_t)PARTS * (uint32_t)MT_EACH) {
-        const uint32_t most = has_no_effect((CpOblRuleId)id) ? (uint32_t)LEAST : (uint32_t)MOST;
-        uint32_t i = 0U;
-        for (; i < (uint32_t)LEAST || (i < most && counts.effects[id] == 0U); ++i) {
-            run(i * (uint32_t)CP_OBL_RULE_COUNT + id, KINDS);
-        }
+        const uint32_t i = run_rule((CpOblRuleId)id);
         for (uint32_t k = 0U; k < (uint32_t)MISSING; ++k) {
             run((100U + k) * (uint32_t)CP_OBL_RULE_COUNT + id, k == 0U ? EDGE : BREAK);
         }
@@ -492,6 +617,9 @@ void test_measure_hide(unsigned part)
         /* A Debug build is slower and has fewer boards, so only the Release build searches for an effect. */
         CHECK(counts.effects[id] > 0U || has_no_effect((CpOblRuleId)id),
               "a change has an effect on the value of each rule");
+        Kind kind = KINDS;
+        const char *missing = missing_result((CpOblRuleId)id, &kind);
+        CHECK(missing == NULL, missing);
 #endif
     }
 }

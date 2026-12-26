@@ -280,12 +280,12 @@ static bool read_bodies(CpMeasure *m)
         const CpYardState one = cp_yard_read(m, front);
         const CpYardState two = cp_yard_read(m, back);
         good = (bool)(one != CP_YARD_FULL && two != CP_YARD_FULL);
-        if ((one == CP_YARD_UNKNOWN || two == CP_YARD_UNKNOWN)
-            && part->pad_count + part->shape_count > 0U) {
+        if (one == CP_YARD_UNKNOWN || two == CP_YARD_UNKNOWN) {
+            const bool drawn = (bool)(part->pad_count + part->shape_count > 0U);
             cp_measure_skipped(m, 1U);
             cp_measure_say(m, "The courtyard of ");
             cp_measure_say_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, i});
-            cp_measure_say(m, " is not closed.");
+            cp_measure_say(m, drawn ? " is not closed." : " is not drawn, so the place of the part is not known.");
         }
     }
     return good;

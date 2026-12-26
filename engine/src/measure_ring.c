@@ -317,14 +317,27 @@ static double view_of(CpBoardPoint from, CpGeomSide line)
     return fabs(atan2(ax * by - ay * bx, ax * bx + ay * by));
 }
 
-/* The middle of the input, so that the order of its pieces has no effect. A corner of it can be
- * very near to a gap, and then a small gap fills a large part of the view. */
+/* The middle of all lines of the input. The order of its pieces has no effect, and also not the angle of the
+ * board. A corner of the input can be very near to a gap, and then a small gap fills a large part of the view. */
 static CpBoardPoint middle_of_input(const CpMeasure *m)
 {
-    CpBoardBox box = {m->shapes.shapes[0].points[0], m->shapes.shapes[0].points[0]};
-    (void)cp_measure_list_box(m->shapes.shapes, m->shapes.shape_count, &box);
-    const CpGeomSide across = {box.min, box.max};
-    return cp_geom_at(across, 0.5);
+    double sums[3] = {0.0, 0.0, 0.0};
+    for (uint32_t i = 0U; i < m->shapes.shape_count; ++i) {
+        const CpGeomShape *shape = &m->shapes.shapes[i];
+        for (uint32_t k = 0U; k < shape->count; ++k) {
+            const uint32_t last = shape->filled ? 0U : k;
+            const CpGeomSide line = {shape->points[k], shape->points[k + 1U < shape->count ? k + 1U : last]};
+            const double weight = cp_geom_span(line) + 2.0 * (double)shape->radius / (double)shape->count;
+            sums[0] += weight * ((double)line.from.x + (double)line.to.x) / 2.0;
+            sums[1] += weight * ((double)line.from.y + (double)line.to.y) / 2.0;
+            sums[2] += weight;
+        }
+    }
+    if (!(sums[2] > 0.0)) {
+        return m->shapes.shapes[0].points[0];
+    }
+    const CpBoardPoint middle = {(int32_t)lround(sums[0] / sums[2]), (int32_t)lround(sums[1] / sums[2])};
+    return middle;
 }
 
 typedef struct {

@@ -166,6 +166,7 @@ copperline_part(measure
       engine/tests/test_measure_known.c
       engine/tests/test_measure_less.c
       engine/tests/test_measure_boards.c
+      engine/tests/test_measure_optional.c
       engine/tests/test_measure_library.c
       engine/tests/test_measure_search.c
       engine/tests/test_measure_loop.c

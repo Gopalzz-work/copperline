@@ -46,6 +46,9 @@ bool tr_passes_alone(const TrAnswer *one, const TrAnswer *other);
 /* The two answers pass and fail for the same limits. */
 bool tr_is_equal(const TrAnswer *one, const TrAnswer *two);
 /* The answer passes or fails for some limit. */
+/* A limit exists for which the answer is a certain pass, or a certain fail. */
+bool tr_can_pass(const TrAnswer *answer);
+bool tr_can_fail(const TrAnswer *answer);
 bool tr_decides(const TrAnswer *answer);
 void tr_print(const char *label, const TrAnswer *answer);
 /* The rule has an object with this name, such as "U2" or "=GND". A pin "U2.9" is an object of U2. */

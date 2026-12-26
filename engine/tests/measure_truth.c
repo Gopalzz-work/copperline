@@ -130,6 +130,16 @@ bool tr_decides(const TrAnswer *answer)
                   || answer->good[MAXIMUM] != INT64_MAX || answer->good[MINIMUM] != INT64_MAX);
 }
 
+bool tr_can_pass(const TrAnswer *answer)
+{
+    return (bool)(answer->good[MAXIMUM] != INT64_MAX || answer->good[MINIMUM] != INT64_MAX);
+}
+
+bool tr_can_fail(const TrAnswer *answer)
+{
+    return (bool)(answer->bad[MAXIMUM] > 0 || answer->bad[MINIMUM] != INT64_MIN);
+}
+
 void tr_print(const char *label, const TrAnswer *answer)
 {
     printf("     %s: %s %s", label, cp_obl_state_name(answer->state), cp_obl_reason_name(answer->reason));

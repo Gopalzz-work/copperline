@@ -929,6 +929,60 @@ static void test_wide_ring(void)
     }
 }
 
+/* The trace of the input has a corner, so the box around it is another one after a turn. The guard has eight
+ * tracks around it, and some of them are missing. The point turns around the middle of the board. */
+enum {
+    TURNED_TRACKS = 8
+};
+
+static CpBoardPoint turned(double x, double y, double angle)
+{
+    const double turn = angle * 3.14159265358979 / 180.0;
+    return at(50.0 + x * cos(turn) - y * sin(turn), 40.0 + x * sin(turn) + y * cos(turn));
+}
+
+/* Bit i of missing is for track i. */
+static void open_ring(unsigned missing, double angle)
+{
+    const CpBoardPoint corner = turned(2.6, -1.2, angle);
+    const CpBoardPoint ends[2] = {turned(-1.6, -1.2, angle), turned(2.6, 1.4, angle)};
+    for (int i = 0; i < 2; ++i) {
+        mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid R%d) (at %.6f %.6f)\n"
+               "(property \"Reference\" \"R%d\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" smd circle (at 0 0) (size 0.4 0.4) (layers \"F.Cu\") (net \"IN\") (uuid R%d_1)))\n",
+               i + 1, ends[i].x / 1e6, ends[i].y / 1e6, i + 1, i + 1);
+    }
+    track("IN", ends[0], corner);
+    track("IN", corner, ends[1]);
+    for (unsigned i = 0U; i < (unsigned)TURNED_TRACKS; ++i) {
+        const double from = 6.283185307179586 * i / (double)TURNED_TRACKS;
+        const double to = 6.283185307179586 * (i + 1U) / (double)TURNED_TRACKS;
+        if (((missing >> i) & 1U) == 0U) {
+            track("GUARD", turned(4.0 * cos(from), 4.0 * sin(from), angle),
+                  turned(4.0 * cos(to), 4.0 * sin(to), angle));
+        }
+    }
+}
+
+/* The number of gaps is the same at each angle of the board. */
+static void test_turned_rings(void)
+{
+    static const double angles[] = {0.0, 45.0, 73.0};
+    mt_board();
+    for (unsigned missing = 1U; missing < (1U << (unsigned)TURNED_TRACKS); missing += 2U) {
+        int64_t first = 0;
+        for (size_t i = 0U; i < sizeof angles / sizeof angles[0]; ++i) {
+            mt_again();
+            open_ring(missing, angles[i]);
+            CHECK(mt_open(), "open a turned ring");
+            const uint32_t item = mt_obligation(CP_OBL_CRITICAL_GUARD_RING_GAPS, "S:=IN R:=GUARD", -1, 0);
+            const CpOblMeasurement *value = &mt_judge(item)->measured;
+            first = i == 0U ? value->high : first;
+            CHECK(value->high == first, "the gaps of a turned ring");
+        }
+    }
+}
+
 /* The end of the ring goes along its start. The gap of 0.3 mm is between the end and the middle
  * of a long side, where the copper has no corner. */
 static void test_ring_beside_itself(void)
@@ -1128,6 +1182,7 @@ void test_measure_critical(void)
     test_two_rings();
     test_random_gaps();
     test_wide_ring();
+    test_turned_rings();
     test_ring_beside_itself();
     test_random_double_rings();
     test_random_rings();

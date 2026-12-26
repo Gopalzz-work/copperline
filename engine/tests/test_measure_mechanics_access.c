@@ -182,6 +182,28 @@ static void test_beneath(void)
     expect(item, 0, "a connector at the edge of the board");
 }
 
+/* A heat sink has only a 3D model or a height, and nothing is drawn. Its place is not known. */
+static void test_not_drawn(void)
+{
+    static const char *const texts[] = {
+        "(model \"${KICAD9_3DMODEL_DIR}/Heatsink.3dshapes/HS.wrl\" (offset (xyz 0 0 0)))\n",
+        "(property \"Height\" \"9 mm\" (at 0 0) (layer \"F.Fab\") (uuid HS1_h))\n", ""};
+    mt_board();
+    for (size_t i = 0U; i < sizeof texts / sizeof texts[0]; ++i) {
+        mt_again();
+        two_resistors();
+        test_point("TP1", "F", 20.0, "A");
+        tm_part("HS1", 20.0, 60.0, 0, "");
+        mt_add("%s", texts[i]);
+        tm_end();
+        CHECK(mt_open(), "a heat sink without a drawing");
+        const uint32_t item = access_rule("S:=A");
+        const bool body = (bool)(i < 2U);
+        CHECK(mt_judge(item)->state == (body ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), "a heat sink without a drawing");
+        CHECK(!body || mt_note_has(item, "The courtyard of HS1 is not drawn"), "the note names the part");
+    }
+}
+
 /* The pins of a part with holes are free on its other side. */
 static void test_holes(void)
 {
@@ -247,6 +269,7 @@ void test_measure_mechanics_access(void)
     test_test_points();
     test_vias();
     test_beneath();
+    test_not_drawn();
     test_holes();
     test_many_nodes();
 }

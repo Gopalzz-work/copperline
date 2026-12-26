@@ -347,14 +347,15 @@ static void test_hot_air(void)
 }
 
 /* The ground plane is the largest area of the layer. D1 is above the smaller one. The size of a zone without a
- * fill is known, so a small one has no effect. */
+ * fill is known, so a small one has no effect. A counterbore has an effect only up to 10 mm from D1. */
 static void test_far_ground(void)
 {
-    static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_NOT_CHECKED, CP_OBL_PASS, CP_OBL_PASS};
+    static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_NOT_CHECKED, CP_OBL_PASS, CP_OBL_PASS, CP_OBL_PASS,
+                                        CP_OBL_NOT_CHECKED};
     static const CpOblRuleId rules[] = {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, CP_OBL_DECOUPLING_OWN_GROUND_VIA};
     const CpBoardBox left = {at(1, 1), at(50, 79)};
     mt_board();
-    for (int kind = 0; kind < 4; ++kind) {
+    for (int kind = 0; kind < 6; ++kind) {
         mt_again();
         mt_two_pads("D1", "TVS", at(90, 20), 0, "LINE", "GND");
         mt_track("F.Cu", at(90.8, 20), at(93, 20), 400 * UM, "GND");
@@ -364,6 +365,10 @@ static void test_far_ground(void)
             mt_plane("GND", "In1.Cu", left, NULL, 0U);
         } else if (kind < 3) {
             open_zone("GND", "In1.Cu", kind == 1 ? left : (CpBoardBox){at(1, 1), at(9, 9)});
+        } else if (kind > 3) {
+            mt_add("(via (at %d %d) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+                   " (front_post_machining counterbore (size 1) (depth 0.2)) (net \"GND\") (uuid bored))\n",
+                   kind == 4 ? 60 : 90, kind == 4 ? 20 : 28);
         }
         CHECK(mt_open(), "two ground areas");
         for (size_t i = 0U; i < 2U; ++i) {
@@ -451,6 +456,158 @@ static void test_ground_and_line(void)
     }
 }
 
+/* A zone is no via, so it does not change the number of the vias. */
+static void test_zone_and_vias(void)
+{
+    static const struct {
+        CpOblRuleId rule;
+        const char *objects;
+    } rules[] = {{CP_OBL_GENERAL_VIA_COUNT, "S:=DP"}, {CP_OBL_MATCHING_VIA_DIFFERENCE, "S:=DP S:=DN"},
+                 {CP_OBL_PAIR_UNPAIRED_VIAS, "S:=DP S:=DN"}};
+    static const char *const nets[] = {"DP", "DN"};
+    mt_board();
+    mt_again();
+    for (int i = 0; i < 2; ++i) {
+        const double y = 20 + 2 * i;
+        mt_two_pads(i == 0 ? "R1" : "R3", "22", at(9.2, y), 0, i == 0 ? "A" : "B", nets[i]);
+        mt_track("F.Cu", at(10, y), at(30, y), 200 * UM, nets[i]);
+        mt_via(i == 0 ? "V1" : "V2", at(30, y), nets[i]);
+        mt_track("B.Cu", at(30, y), at(50, y), 200 * UM, nets[i]);
+        mt_via(i == 0 ? "V3" : "V4", at(50, y), nets[i]);
+        mt_track("F.Cu", at(50, y), at(60, y), 200 * UM, nets[i]);
+        mt_two_pads(i == 0 ? "R2" : "R4", "22", at(60.8, y), 0, nets[i], i == 0 ? "C" : "D");
+    }
+    open_zone("DP", "In2.Cu", (CpBoardBox){at(5, 5), at(70, 30)});
+    CHECK(mt_open(), "a zone of a pair");
+    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+        const bool range = (bool)(rules[i].rule == CP_OBL_GENERAL_VIA_COUNT);
+        expect(mt_obligation(rules[i].rule, rules[i].objects, range ? 0 : -1, 2 * CP_OBL_SCALE), CP_OBL_PASS,
+               "a zone and the vias", 0);
+        expect(mt_obligation(rules[i].rule, rules[i].objects, range ? 0 : -1, range ? CP_OBL_SCALE : 0),
+               range ? CP_OBL_FAIL : CP_OBL_PASS, "a zone and too many vias", 0);
+    }
+}
+
+/* ---- Unknown copper with an effect --------------------------------------------------------------------- */
+
+/* A zone without a fill, a hatched drawing or a counterbore is near the objects of a rule. On another board it is
+ * far away or it is not there, and the result is definite. */
+
+/* The ground plane has a large opening beneath a crystal. A hatched ground drawing can close it. */
+static void test_drawing_in_opening(void)
+{
+    const CpBoardBox hole = around(at(50, 40), 6);
+    mt_board();
+    for (int hatch = 0; hatch < 2; ++hatch) {
+        mt_again();
+        mt_two_pads("Y1", "16MHz", at(50, 40), 0, "XI", "XO");
+        mt_plane("GND", "B.Cu", FULL, &hole, 1U);
+        if (hatch == 1) {
+            mt_add("(gr_rect (start 45 35) (end 55 45) (stroke (width 0.1) (type solid)) (fill hatch)"
+                   " (layer \"B.Cu\") (net \"GND\") (uuid hatched))\n");
+        }
+        CHECK(mt_open(), "a drawing in an opening of the ground");
+        const CpOblState state = hatch == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL;
+        expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0), state, "gaps", 0);
+        expect(mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1), state, "the edge", 0);
+    }
+}
+
+/* The ground fills only a small part of In1.Cu, so this is no plane layer. A large zone of another net can make
+ * a plane layer of it, and then the ground hides the switch net. */
+static void test_open_layer(void)
+{
+    mt_board();
+    for (int kind = 0; kind < 3; ++kind) {
+        mt_again();
+        mt_two_pads("R1", "1k", at(29.2, 40), 0, "A", "FB");
+        mt_track("F.Cu", at(30, 40), at(40, 40), 200 * UM, "FB");
+        mt_add("(footprint \"T:B\" (layer \"B.Cu\") (uuid L1) (at 35 41)\n"
+               "(property \"Reference\" \"L1\" (at 0 0) (layer \"B.SilkS\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"B.Cu\") (net \"SW\") (uuid L1_1)))\n");
+        mt_plane("GND", "In1.Cu", (CpBoardBox){at(20, 30), at(50, 50)}, NULL, 0U);
+        if (kind == 1) {
+            open_zone("VIN", "In1.Cu", (CpBoardBox){at(55, 1), at(99, 79)});
+        } else if (kind == 2) {
+            mt_plane("VIN", "In1.Cu", (CpBoardBox){at(55, 1), at(99, 79)}, NULL, 0U);
+        }
+        CHECK(mt_open(), "a layer that is possibly a plane");
+        static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_NOT_CHECKED, CP_OBL_PASS};
+        expect(mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1), states[kind],
+               "the feedback net above the switch net", 0);
+    }
+}
+
+/* The way from the line to the protection part is long. A zone of the line can make a shorter one. */
+static void test_zone_at_branch(void)
+{
+    mt_board();
+    for (int kind = 0; kind < 3; ++kind) {
+        const CpBoardBox zone = {at(18, 19.9), at(20.2, 26)};
+        mt_again();
+        mt_two_pads("J1", "In", at(9.2, 20), 0, "GND", "LINE");
+        mt_track("F.Cu", at(10, 20), at(40, 20), 200 * UM, "LINE");
+        mt_two_pads("U1", "MCU", at(40.8, 20), 0, "LINE", "GND");
+        mt_track("F.Cu", at(30, 20), at(30, 26), 200 * UM, "LINE");
+        mt_track("F.Cu", at(30, 26), at(20, 26), 200 * UM, "LINE");
+        mt_two_pads("D1", "TVS", at(19.2, 26), 180, "LINE", "GND");
+        if (kind == 1) {
+            open_zone("LINE", "F.Cu", zone);
+        } else if (kind == 2) {
+            mt_plane("LINE", "F.Cu", zone, NULL, 0U);
+        }
+        CHECK(mt_open(), "a zone at a branch");
+        static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_NOT_CHECKED, CP_OBL_PASS};
+        expect(mt_obligation(CP_OBL_PROTECTION_SIDE_BRANCH, "S:D1.1 V:J1.2", -1, 8 * MM), states[kind],
+               "a long branch", 0);
+    }
+}
+
+/* A counterbore beside a trace. It can cut copper up to 3 mm from its pad, and this is less than the field of the
+ * trace. The board has a thickness of about 1.6 mm, so the field ends at 16 mm. */
+static void test_field_of_trace(void)
+{
+    mt_board();
+    for (int kind = 0; kind < 2; ++kind) {
+        mt_again();
+        mt_two_pads("R1", "1k", at(9.2, 40), 0, "A", "SIG");
+        mt_two_pads("R2", "1k", at(88.8, 40), 0, "SIG", "B");
+        mt_track("F.Cu", at(10, 40), at(88, 40), 200 * UM, "SIG");
+        mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid H1) (at 50 %d)\n"
+               "(property \"Reference\" \"H1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 4 4) (drill 2) (layers \"*.Cu\" \"*.Mask\")"
+               " (front_post_machining counterbore (size 5) (depth 0.6)) (net \"GND\") (uuid H1_1)))\n",
+               kind == 0 ? 47 : 65);
+        mt_plane("GND", "In1.Cu", FULL, NULL, 0U);
+        CHECK(mt_open(), "a counterbore near a trace");
+        const CpOblState state = kind == 0 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS;
+        expect(mt_obligation(CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND", 0, 200 * (int64_t)CP_OBL_SCALE), state,
+               kind == 0 ? "2 mm from the trace" : "20 mm from the trace", 0);
+        expect(mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0), state,
+               kind == 0 ? "2 mm beside the crossings" : "20 mm beside the crossings", 0);
+    }
+}
+
+/* Most of the parts are not placed yet, and they are outside of the board. */
+static void test_parked_parts(void)
+{
+    mt_board();
+    mt_again();
+    mt_two_pads("R1", "1k", at(9.2, 40), 0, "A", "SIG");
+    mt_two_pads("R2", "1k", at(88.8, 40), 0, "SIG", "B");
+    mt_track("F.Cu", at(10, 40), at(88, 40), 200 * UM, "SIG");
+    for (int i = 0; i < 9; ++i) {
+        char name[8];
+        (void)snprintf(name, sizeof name, "C%d", i);
+        mt_two_pads(name, "1u", at(120 + 5 * i, 40), 0, "VDD", "GND");
+    }
+    mt_plane("GND", "In1.Cu", FULL, NULL, 0U);
+    CHECK(mt_open(), "parts outside of the board");
+    const uint32_t item = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);
+    expect(item, CP_OBL_NOT_CHECKED, "parts outside of the board", 0);
+    CHECK(mt_note_has(item, "Most of the pads are outside of the lines on Edge.Cuts"), "the note has the reason");
+}
+
 /* ---- The tests ----------------------------------------------------------------------------------------- */
 
 void test_measure_boards(void)
@@ -469,4 +626,10 @@ void test_measure_boards(void)
     test_far_from_feedback();
     test_far_from_filter();
     test_ground_and_line();
+    test_zone_and_vias();
+    test_drawing_in_opening();
+    test_open_layer();
+    test_zone_at_branch();
+    test_field_of_trace();
+    test_parked_parts();
 }

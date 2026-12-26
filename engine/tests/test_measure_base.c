@@ -323,8 +323,26 @@ static void test_long_note(void)
     }
 }
 
+/* A step is complete only if it was complete each time. A later good step does not correct a bad one. */
+static void test_steps(void)
+{
+    const unsigned one = CP_MEASURE_STEP_NEAR;
+    const unsigned two = CP_MEASURE_STEP_EDGE;
+    mt_board();
+    CpMeasure *m = mt_work(open_plane(NULL, 0U));
+    m->shown = 0U;
+    m->missed = 0U;
+    cp_measure_step(m, one, true);
+    CHECK(m->shown == one && m->missed == 0U, "a complete step");
+    cp_measure_step(m, one, false);
+    cp_measure_step(m, one, true);
+    cp_measure_step(m, two, false);
+    CHECK(m->shown == one && m->missed == (one | two), "two steps that were not complete");
+}
+
 void test_measure_base(void)
 {
+    test_steps();
     test_long_note();
     test_note_of_each_answer();
     test_missing_objects();
