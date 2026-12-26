@@ -79,14 +79,14 @@ static double place_of(const CpMeasureSection *section, uint32_t number, uint32_
 }
 
 /* Add the part of the trace that this section stands for, on a line beside its middle. */
-static bool add_along(CpMeasure *m, uint32_t number, uint32_t plane, double aside)
+static bool add_along(CpMeasure *m, uint32_t number, const CpMeasureLevel *level, double aside)
 {
     const CpMeasureSection *section = &m->field.sections[number];
     CpMeasureSection along = *section;
     along.at = across(section, aside);
     along.x = section->y;
     along.y = -section->x;
-    const CpMeasureOpen open = {.track = number, .trace = section->trace, .plane = plane,
+    const CpMeasureOpen open = {.track = number, .trace = section->trace, .plane = level->plane,
                                 .from = across(&along, section->shift - section->length / 2.0),
                                 .to = across(&along, section->shift + section->length / 2.0),
                                 .end = section->length};
@@ -102,7 +102,7 @@ static bool open_line(CpMeasure *m, const CpMeasureTraces *traces, uint32_t laye
     for (uint32_t i = 0U; i < field->count; ++i) {
         const CpMeasureSection *section = &field->sections[i];
         if (is_wanted(section, layer)
-            && !add_along(m, i, level->plane, place_of(section, line[0], line[1]))) {
+            && !add_along(m, i, level, place_of(section, line[0], line[1]))) {
             return false;
         }
     }

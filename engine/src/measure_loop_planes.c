@@ -46,19 +46,23 @@ static double between(const double one[2], const double two[2])
     return hypot(one[0] - two[0], one[1] - two[1]);
 }
 
+static void add_to_box(CpLoopRound *round, const double place[2])
+{
+    for (int axis = 0; axis < 2; ++axis) {
+        round->low[axis] = fmin(round->low[axis], place[axis]);
+        round->high[axis] = fmax(round->high[axis], place[axis]);
+    }
+}
+
 /* The boxes of the openings of one plane. low and high are the corners. */
 static void read_boxes(const CpMeasure *m, const CpGeomMesh *mesh, CpLoopRound *rounds)
 {
     for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
         const CpGeomTriangle *triangle = &mesh->triangles[i];
         for (int32_t k = 0; triangle->part < 0 && k < 3; ++k) {
-            CpLoopRound *round = &rounds[-(triangle->part + 1)];
             double place[2];
             (void)from_middle(m, mesh->vertices[triangle->vertex[k]].at, place);
-            for (int axis = 0; axis < 2; ++axis) {
-                round->low[axis] = fmin(round->low[axis], place[axis]);
-                round->high[axis] = fmax(round->high[axis], place[axis]);
-            }
+            add_to_box(&rounds[-(triangle->part + 1)], place);
         }
     }
 }

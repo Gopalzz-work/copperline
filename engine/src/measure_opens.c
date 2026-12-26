@@ -44,6 +44,21 @@ static bool cut_part(CpMeasure *m, const CpMeasureCover *cover, const CpMeasureO
     return true;
 }
 
+/* A plane of the net of the trace itself is no reference, so the part stays open for it. */
+static bool cut_or_keep(CpMeasure *m, const CpMeasureTrace *trace, CpMeasureSpot plane,
+                        const CpMeasureOpen *part)
+{
+    CpMeasureCover cover;
+    if (trace->net == plane.net) {
+        return cp_measure_open_add(m, part);
+    }
+    if (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, trace->pair, &cover)) {
+        return false;
+    }
+    cover.every = m->opens.every ? trace->net : CP_BOARD_NONE;
+    return cut_part(m, &cover, part);
+}
+
 /* Compare the parts from first with the plane of one net. */
 static bool cut_parts(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureSpot plane,
                       uint32_t first)
@@ -55,19 +70,7 @@ static bool cut_parts(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureSpot
     m->opens.count = first;
     for (uint32_t i = 0U; i < count; ++i) {
         const CpMeasureOpen *part = &m->opens.next[i];
-        const CpMeasureTrace *trace = &traces->list[part->trace];
-        CpMeasureCover cover;
-        if (trace->net == plane.net) {
-            if (!cp_measure_open_add(m, part)) {
-                return false;
-            }
-            continue;
-        }
-        if (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, trace->pair, &cover)) {
-            return false;
-        }
-        cover.every = m->opens.every ? trace->net : CP_BOARD_NONE;
-        if (!cut_part(m, &cover, part)) {
+        if (!cut_or_keep(m, &traces->list[part->trace], plane, part)) {
             return false;
         }
     }

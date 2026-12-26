@@ -421,18 +421,23 @@ static void scan_shapes(CpMeasure *m, Search *search, const Bodies *bodies, Coup
     }
 }
 
-/* Compare all shapes of the two layers that are nearer than the radius. */
+/* Compare one shape of the first net with all shapes of the other one that are nearer than the radius. */
+static void scan_shape(CpMeasure *m, Search *search, const Bodies *bodies, uint32_t own, Near *best)
+{
+    const Body *other = bodies->other;
+    for (uint32_t i = 0U; !search->failed && i < other->count; ++i) {
+        if (layer_of(other, i) == search->two && counts(other, i)
+            && is_wanted(search, cp_measure_box_gap(bodies->own->boxes[own], other->boxes[i]), best)) {
+            scan_shapes(m, search, bodies, (Couple){own, i}, best);
+        }
+    }
+}
+
 static void scan(CpMeasure *m, Search *search, const Bodies *bodies, Near *best)
 {
-    const Body *own = bodies->own;
-    const Body *other = bodies->other;
-    for (uint32_t i = 0U; !search->failed && i < own->count; ++i) {
-        const bool good = (bool)(layer_of(own, i) == search->one && counts(own, i));
-        for (uint32_t k = 0U; good && !search->failed && k < other->count; ++k) {
-            if (layer_of(other, k) == search->two && counts(other, k)
-                && is_wanted(search, cp_measure_box_gap(own->boxes[i], other->boxes[k]), best)) {
-                scan_shapes(m, search, bodies, (Couple){i, k}, best);
-            }
+    for (uint32_t i = 0U; !search->failed && i < bodies->own->count; ++i) {
+        if (layer_of(bodies->own, i) == search->one && counts(bodies->own, i)) {
+            scan_shape(m, search, bodies, i, best);
         }
     }
 }
@@ -480,13 +485,15 @@ static bool search_planes(CpMeasure *m, const Feedback *work, const Bodies *bodi
     *widest = nothing;
     for (uint32_t i = 0U; widest->steps >= 0.0 && i < m->index->copper_count; ++i) {
         CpMeasureCover cover;
+        Search own = *search;
         Near next = work->sure;
         if ((planes & (1U << i)) == 0U) {
             continue;
         }
-        search->cover = &cover;
+        own.cover = &cover;
         if (!cp_measure_cover(m, work->ground, (CpBoardLayer)i, NULL, &cover)
-            || !search_plane(m, search, bodies, &next)) {
+            || !search_plane(m, &own, bodies, &next)) {
+            search->failed = own.failed;
             return false;
         }
         if (next.steps < 0.0 || !widest->gap.found

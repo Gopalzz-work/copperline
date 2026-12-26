@@ -196,18 +196,24 @@ static void close_ends(const CpMeasureBeside *beside, CpMeasureApart *run)
     }
 }
 
+/* Join the run with the runs before it. */
+static void join_run(CpMeasureBeside *beside, uint32_t run)
+{
+    close_ends(beside, &beside->runs[run]);
+    for (uint32_t i = 0U; i < run; ++i) {
+        if (is_joined(beside, &beside->runs[run], &beside->runs[i])) {
+            const uint32_t one = group_of(beside, run);
+            const uint32_t two = group_of(beside, i);
+            beside->runs[one > two ? one : two].group = one > two ? two : one;
+        }
+    }
+}
+
 /* Runs that follow each other are one part. Its length is in the first run. */
 static void join_runs(CpMeasureBeside *beside)
 {
     for (uint32_t i = 0U; i < beside->run_count; ++i) {
-        close_ends(beside, &beside->runs[i]);
-        for (uint32_t k = 0U; k < i; ++k) {
-            if (is_joined(beside, &beside->runs[i], &beside->runs[k])) {
-                const uint32_t one = group_of(beside, i);
-                const uint32_t two = group_of(beside, k);
-                beside->runs[one > two ? one : two].group = one > two ? two : one;
-            }
-        }
+        join_run(beside, i);
     }
     for (uint32_t i = 0U; i < beside->run_count; ++i) {
         CpMeasureApart *first = &beside->runs[group_of(beside, i)];

@@ -204,7 +204,9 @@ static bool read_value(const CpMeasure *m, Capacitor *capacitor)
     const bool copied = cp_board_text_copy(
         m->index, m->index->footprints[capacitor->part].value, text, sizeof text);
     for (size_t i = 0U; copied && text[i] != '\0'; ++i) {
-        text[i] = text[i] == '_' ? ' ' : text[i]; /* As in "100n_0402". */
+        if (text[i] == '_') {
+            text[i] = ' '; /* As in "100n_0402". */
+        }
     }
     if (!copied || !cp_amount_from_text(text, &amount, &rest)
         || (amount.unit != CP_AMOUNT_FARAD
