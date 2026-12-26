@@ -720,6 +720,11 @@ bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t par
  * certain. Each answer that uses the hole says so. cp_measure_is_closed does this. */
 bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole);
 void cp_measure_say_hatched(CpMeasure *m);
+/* The one definition of a plane for all rules. part is that of cp_geom_part_at, of an opening or of a triangle.
+ * The result is the piece of the plane there, from 1. In a closed hole, and also on the pad or via in it, it is
+ * the piece around the hole. Else it is the opening, which is 0 or less. Copper that touches no filled zone is
+ * no plane, so it belongs to the opening around it. */
+int32_t cp_measure_plane_at(CpMeasure *m, const CpMeasureCover *cover, int32_t part);
 /* The point is on a filled zone or in a closed hole. */
 bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at);
 /* The piece of the mesh at this point, from 1. In a closed hole it is the piece around the

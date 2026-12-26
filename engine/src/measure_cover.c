@@ -69,7 +69,7 @@ static void mark_fill(CpMeasure *m, const CpMeasureCover *cover, const CpBoardPo
         part = cp_geom_part_at(cover->mesh, at, &part) == CP_GEOM_OK ? part : 0;
     }
     if (part > 0) {
-        m->holes.filled[part - 1] = true;
+        m->holes.around[part - 1] = 1;
     }
 }
 
@@ -89,10 +89,28 @@ static void mark_fills(CpMeasure *m, const CpMeasureCover *cover)
     const uint32_t first = record->first_item + record->pad_count + record->track_count
         + record->via_count;
     for (uint32_t i = 0U; i < cover->mesh->piece_count; ++i) {
-        m->holes.filled[i] = false;
+        m->holes.around[i] = 0;
+        m->holes.left[i] = INT32_MAX;
     }
     for (uint32_t i = 0U; i < record->zone_count; ++i) {
         mark_zone(m, cover, &m->index->zones[m->index->net_items[first + i].index]);
+    }
+}
+
+/* The leftmost corner of a piece is on its outer edge, so the opening there is the one around the piece. */
+static void find_around(CpMeasureHoles *holes, const CpGeomTriangle *triangle)
+{
+    for (int32_t i = 0; triangle->part > 0 && i < 3; ++i) {
+        const int32_t next = triangle->next[i];
+        const int32_t beside = next < 0 ? 0 : holes->mesh->triangles[next].part;
+        const int32_t one = holes->mesh->vertices[triangle->vertex[i]].at.x;
+        const int32_t two = holes->mesh->vertices[triangle->vertex[cp_geom_after(i)]].at.x;
+        const int32_t left = one < two ? one : two;
+        const uint32_t piece = (uint32_t)triangle->part - 1U;
+        if (holes->around[piece] <= 0 && beside <= 0 && left < holes->left[piece]) {
+            holes->around[piece] = beside;
+            holes->left[piece] = left;
+        }
     }
 }
 
@@ -117,6 +135,9 @@ static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
         read_triangle(holes, (int32_t)i);
     }
     mark_fills(m, cover);
+    for (uint32_t i = 0U; i < cover->mesh->triangle_count; ++i) {
+        find_around(holes, &cover->mesh->triangles[i]);
+    }
     return true;
 }
 
@@ -440,19 +461,6 @@ bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t par
     return (bool)(m->holes.closed[hole] != 0U);
 }
 
-/* The copper of the net at this point is no part of a filled zone. */
-static bool is_loose(const CpMeasure *m, int32_t part)
-{
-    return (bool)(part > 0 && !m->holes.filled[part - 1]);
-}
-
-bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
-{
-    int32_t part = 0;
-    return (bool)(cp_geom_part_at(cover->mesh, at, &part) == CP_GEOM_OK
-                  && !is_loose(m, part) && (part > 0 || cp_measure_is_closed(m, cover, part)));
-}
-
 /* The copper beside a triangle of the hole at the left end of its box, or 0. */
 static int32_t outer_piece(const CpGeomMesh *mesh, const CpGeomTriangle *triangle, int32_t left)
 {
@@ -480,23 +488,42 @@ static uint32_t piece_around(const CpMeasure *m, const CpGeomMesh *mesh, int32_t
     return (uint32_t)piece;
 }
 
+int32_t cp_measure_plane_at(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
+{
+    enum { LEVELS = 8 }; /* A piece in an opening of a piece in an opening. */
+    for (int32_t i = 0; i < (int32_t)LEVELS; ++i) {
+        if (part > 0 && m->holes.around[part - 1] > 0) {
+            return part;
+        }
+        part = part > 0 ? m->holes.around[part - 1] : part;
+        if (!cp_measure_is_closed(m, cover, part)) {
+            return part;
+        }
+        part = (int32_t)piece_around(m, cover->mesh, -(part + 1));
+    }
+    return 0;
+}
+
 uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
 {
     int32_t part = 0;
-    if (cp_geom_part_at(cover->mesh, at, &part) != CP_GEOM_OK || is_loose(m, part)) {
+    if (cp_geom_part_at(cover->mesh, at, &part) != CP_GEOM_OK) {
         return 0U;
     }
-    if (part > 0) {
-        return (uint32_t)part;
-    }
-    return cp_measure_is_closed(m, cover, part) ? piece_around(m, cover->mesh, -(part + 1)) : 0U;
+    part = cp_measure_plane_at(m, cover, part);
+    return part > 0 ? (uint32_t)part : 0U;
+}
+
+bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
+{
+    return (bool)(cp_measure_cover_piece(m, cover, at) != 0U);
 }
 
 /* The opening is no closed hole, or the caller wants the closed ones too. The hole of a via or a pad of the
  * trace itself is where the trace goes to another layer. */
 static bool is_wanted(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
 {
-    if (!cp_measure_is_closed(m, cover, part)) {
+    if (cp_measure_plane_at(m, cover, part) <= 0) {
         return true;
     }
     const uint32_t owner = m->holes.owner[-(part + 1)];
@@ -527,8 +554,8 @@ static void keep_opening(Kept *kept, const CpGeomOpening *next)
     kept->open = true;
 }
 
-/* The copper between two openings. If it is no part of a filled zone, the plane is open there too. */
-static void look_between(const CpMeasure *m, const CpMeasureCover *cover, CpGeomSide side, Kept *kept)
+/* The copper between two openings. If it is no part of the plane, the plane is open there too. */
+static void look_between(CpMeasure *m, const CpMeasureCover *cover, CpGeomSide side, Kept *kept)
 {
     const double length = cp_geom_span(side);
     int32_t part = 0;
@@ -536,7 +563,8 @@ static void look_between(const CpMeasure *m, const CpMeasureCover *cover, CpGeom
         return;
     }
     const CpGeomOpening next = {side.from, side.to, cp_geom_round(length), 0};
-    if (cp_geom_part_at(cover->mesh, cp_geom_at(side, 0.5), &part) == CP_GEOM_OK && is_loose(m, part)) {
+    if (cp_geom_part_at(cover->mesh, cp_geom_at(side, 0.5), &part) == CP_GEOM_OK
+        && cp_measure_plane_at(m, cover, part) <= 0) {
         keep_opening(kept, &next);
     } else {
         kept->open = false;
@@ -613,6 +641,16 @@ bool cp_measure_plane_edge(CpMeasure *m, const CpMeasureCover *cover, const CpGe
     CpBoardBox box = {{0, 0}, {0, 0}};
     CpGeomStatus status = cp_geom_box(shape, &box);
     *found = false;
+    /* Copper in an opening is no plane, so the shape is already beside the edge. */
+    if (status == CP_GEOM_OK && cover->mesh->status == CP_GEOM_OK && cover->mesh->piece_count > 0U
+        && !cp_measure_is_covered(m, cover, shape->points[0])) {
+        const CpGeomGap none = {0, shape->points[0], shape->points[0]};
+        *gap = none;
+        *found = true;
+        cp_measure_step(m, CP_MEASURE_STEP_PLANE, true);
+        cp_measure_reads_area(m, all, near_box(m, cover, box, 0));
+        return true;
+    }
     /* Each round looks into the hole with the nearest edge, or it is the last one. */
     for (uint32_t i = 0U; status == CP_GEOM_OK && i <= cover->mesh->hole_count; ++i) {
         int32_t beside = 0;

@@ -172,6 +172,108 @@ static void test_barrier_places(void)
     }
 }
 
+/* ---- What a plane is ---------------------------------------------------------------------------------- */
+
+/* A square on B.Cu with this half side, in micrometres. */
+static CpBoardBox around(CpBoardPoint place, int32_t half)
+{
+    const CpBoardBox box = {{place.x - half * UM, place.y - half * UM}, {place.x + half * UM, place.y + half * UM}};
+    return box;
+}
+
+/* The own object of the plane in its clearance hole, or nothing. */
+typedef struct {
+    const char *text; /* After the place, or NULL. */
+    int32_t half;     /* Of the hole. */
+    const char *net;
+} Island;
+
+static const Island islands[] = {
+    {"smd rect (at 0 0) (size 1 1) (layers \"B.Cu\" \"B.Mask\")", 1000, "GND"},
+    {"smd rect (at 0 0) (size 6 6) (layers \"B.Cu\" \"B.Mask\")", 3500, "GND"},
+    {"thru_hole rect (at 0 0) (size 1.5 1.5) (drill 0.8) (layers \"*.Cu\" \"*.Mask\")", 1250, "GND"},
+    {"via", 600, "GND"},
+    {"smd rect (at 0 0) (size 1 1) (layers \"B.Cu\" \"B.Mask\")", 800, "VCC"},
+    {"drawing", 1000, "GND"}, /* A shape without a pad: this opening is no clearance hole. */
+    {NULL, 1000, "GND"}};
+
+static void add_island(const Island *island, CpBoardPoint place)
+{
+    const double x = place.x / 1e6;
+    const double y = place.y / 1e6;
+    if (island->text == NULL) {
+        return;
+    }
+    if (strcmp(island->text, "via") == 0) {
+        mt_via("V9", place, island->net);
+    } else if (strcmp(island->text, "drawing") == 0) {
+        mt_add("(gr_rect (start %.6f %.6f) (end %.6f %.6f) (stroke (width 0) (type solid)) (fill yes)"
+               " (layer \"B.Cu\") (net \"%s\") (uuid X9))\n", x - 0.5, y - 0.5, x + 0.5, y + 0.5, island->net);
+    } else {
+        mt_add("(footprint \"T:I\" (layer \"B.Cu\") (uuid H9) (at %.6f %.6f)\n"
+               "(property \"Reference\" \"H9\" (at 0 0) (layer \"B.SilkS\"))\n"
+               "(pad \"1\" %s (net \"%s\") (uuid H9_1)))\n", x, y, island->text, island->net);
+    }
+}
+
+/* A trace goes over the middle of an object in its hole. The object and its hole are no gap in the plane. */
+static void test_island_crossing(void)
+{
+    mt_board();
+    for (size_t i = 0U; i < sizeof islands / sizeof islands[0]; ++i) {
+        const CpBoardPoint place = at(50, 40);
+        const CpBoardBox hole = around(place, islands[i].half);
+        mt_again();
+        mt_two_pads("R1", "1k", at(19.2, 40), 0, "A", "SIG");
+        mt_two_pads("R2", "1k", at(80.8, 40), 0, "SIG", "B");
+        mt_track("F.Cu", at(20, 40), at(80, 40), 200 * UM, "SIG");
+        add_island(&islands[i], place);
+        mt_plane("GND", "B.Cu", FULL, &hole, 1U);
+        CHECK(mt_open(), "an object of the plane in its hole");
+        expect(mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0),
+               i < 5U ? CP_OBL_PASS : CP_OBL_FAIL, islands[i].text == NULL ? "an empty hole" : islands[i].text, 0);
+    }
+}
+
+/* The two rules about the plane beneath a crystal have the same definition of a gap. */
+static void test_island_crystal(void)
+{
+    mt_board();
+    for (size_t i = 0U; i < sizeof islands / sizeof islands[0]; ++i) {
+        const CpBoardPoint place = at(50, 40);
+        const CpBoardBox hole = around(place, islands[i].half);
+        mt_again();
+        mt_two_pads("Y1", "16MHz", place, 0, "XI", "XO");
+        mt_track("F.Cu", at(50.8, 40), at(49.6, 40), 200 * UM, "XO"); /* The copper is above the hole. */
+        add_island(&islands[i], place);
+        mt_plane("GND", "B.Cu", FULL, &hole, 1U);
+        CHECK(mt_open(), "a crystal above an object of the plane");
+        const char *label = islands[i].text == NULL ? "an empty hole beneath a crystal" : islands[i].text;
+        const CpOblState state = i < 5U ? CP_OBL_PASS : CP_OBL_FAIL;
+        expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0), state, label, 0);
+        expect(mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1), state, label, 0);
+    }
+}
+
+/* The ground has only a track in a slot of another plane. It hides the switch net at no place. */
+static void test_track_in_slot(void)
+{
+    const CpBoardBox slot = {at(20, 39.5), at(80, 40.5)};
+    mt_board();
+    mt_again();
+    mt_two_pads("R1", "1k", at(29.2, 40), 0, "A", "FB");
+    mt_track("F.Cu", at(30, 40), at(60, 40), 200 * UM, "FB");
+    mt_add("(footprint \"T:B\" (layer \"B.Cu\") (uuid L1) (at 60 40)\n"
+           "(property \"Reference\" \"L1\" (at 0 0) (layer \"B.SilkS\"))\n"
+           "(pad \"1\" smd rect (at 0 0) (size 0.2 0.2) (layers \"B.Cu\") (net \"SW\") (uuid L1_1)))\n");
+    mt_track("B.Cu", at(40, 40), at(60, 40), 200 * UM, "SW");
+    mt_track("In1.Cu", at(21, 40), at(79, 40), 600 * UM, "GND");
+    mt_plane("VIN", "In1.Cu", FULL, &slot, 1U);
+    CHECK(mt_open(), "a ground track in a slot");
+    expect(mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", MM, -1), CP_OBL_FAIL,
+           "a ground track in a slot", 0);
+}
+
 /* ---- The tests ----------------------------------------------------------------------------------------- */
 
 void test_measure_boards(void)
@@ -181,4 +283,7 @@ void test_measure_boards(void)
     test_loads();
     test_subject_places();
     test_barrier_places();
+    test_island_crossing();
+    test_island_crystal();
+    test_track_in_slot();
 }

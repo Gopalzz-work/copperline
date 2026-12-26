@@ -69,7 +69,7 @@ static bool is_known(const Gaps *gaps, int32_t part)
     return found;
 }
 
-/* The first shape above a triangle without copper, or false. */
+/* The first shape above a triangle, or false. */
 static bool shape_above(const CpMeasure *m, const CpMeasureTriangle *triangle,
                         CpMeasurePlace *place)
 {
@@ -87,7 +87,7 @@ static bool shape_above(const CpMeasure *m, const CpMeasureTriangle *triangle,
     return false;
 }
 
-/* Look at each triangle without copper, and count each gap one time. */
+/* Look at each triangle that is no plane, and count each gap one time. */
 static void find_gaps(CpMeasure *m, const CpOscPlace *place, const CpMeasureCover *cover,
                       Gaps *gaps)
 {
@@ -98,13 +98,15 @@ static void find_gaps(CpMeasure *m, const CpOscPlace *place, const CpMeasureCove
         const CpGeomTriangle *triangle = &mesh->triangles[i];
         CpMeasureTriangle part;
         CpMeasurePlace gap = {.layer = place->plane};
-        if (triangle->part > 0 || is_known(gaps, triangle->part)) {
+        const bool plane = (bool)(triangle->part > 0 && m->holes.around[triangle->part - 1] > 0);
+        if (plane || is_known(gaps, triangle->part)
+            || !cp_measure_triangle(mesh, i, window, &part) || !shape_above(m, &part, &gap)) {
             continue;
         }
-        if (cp_measure_triangle(mesh, i, window, &part) && shape_above(m, &part, &gap)
-            && !cp_measure_is_closed(m, cover, triangle->part)) {
+        const int32_t opening = cp_measure_plane_at(m, cover, triangle->part);
+        if (opening <= 0 && !is_known(gaps, opening)) {
             cp_measure_place(m, &gap);
-            gaps->parts[gaps->count] = triangle->part;
+            gaps->parts[gaps->count] = opening;
             gaps->count++;
         }
     }
