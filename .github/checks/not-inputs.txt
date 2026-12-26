@@ -40,8 +40,10 @@ docs/edits.md
 docs/freerouting.md
 docs/inspect-cli.md
 docs/kicad-board-format.md
+docs/layout-measurements.md
 docs/layout-obligations.md
 docs/mcp-server.md
+docs/measurements/
 docs/package.md
 docs/part-evidence.md
 docs/reference-circuits.md
