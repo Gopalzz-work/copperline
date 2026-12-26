@@ -123,6 +123,15 @@ static int move_away(const char *board)
         && cp_append(moved, sizeof moved, "-moved") && rename(stage, moved) == 0 ? 4 : 2;
 }
 
+/* Run until another program stops this one, or for 60 seconds. */
+static int wait_long(void)
+{
+    const time_t start = time(NULL);
+    while (difftime(time(NULL), start) < 60.0) {
+    }
+    return 4;
+}
+
 static int check(const char *directory, int argc, char **argv)
 {
     const char *output = NULL;
@@ -144,12 +153,8 @@ static int check(const char *directory, int argc, char **argv)
     if (cp_text_is(mode.text, "move")) {
         return move_away(board);
     }
-    /* Run until another program stops this one, or for 60 seconds. */
     if (cp_text_is(mode.text, "wait")) {
-        const time_t start = time(NULL);
-        while (difftime(time(NULL), start) < 60.0) {
-        }
-        return 4;
+        return wait_long();
     }
     if (cp_text_is(mode.text, "silent")) {
         return 0;
@@ -179,6 +184,10 @@ int main(int argc, char **argv)
     }
     if (!cp_text_is(argv[1], "version")) {
         return 2;
+    }
+    /* KiCad that starts too slowly. */
+    if (cp_text_is(read_line(directory, "mode.txt").text, "slow-start")) {
+        return wait_long();
     }
     const Line text = read_line(directory,
         cp_text_is(argv[argc - 1], "commit") ? "stub-commit.txt"
