@@ -1,6 +1,7 @@
 #include "measure_change.h"
 #include "measure_box.h"
 #include "measure_text.h"
+#include "text.h"
 
 /* A hash with 64 bits for each object. The hashes stay in this process, so they do
  * not need to be equal on all machines. */
@@ -16,17 +17,12 @@ enum {
 
 void cp_measure_zero(void *data, size_t size)
 {
-    unsigned char *bytes = (unsigned char *)data;
-    for (size_t i = 0U; i < size; ++i) {
-        bytes[i] = 0U;
-    }
+    cp_zero_bytes(data, size);
 }
 
 void cp_measure_clear(uint32_t *list, size_t count)
 {
-    for (size_t i = 0U; i < count; ++i) {
-        list[i] = 0U;
-    }
+    cp_zero_bytes(list, count * sizeof *list);
 }
 
 uint64_t cp_measure_mixed(uint64_t hash, uint64_t value)

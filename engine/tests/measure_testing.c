@@ -19,6 +19,7 @@ enum {
 static CpMeasure measure;
 static CpOblSet set;
 static CpBoardWorkspace board;
+static bool in_memory = false; /* The board is in the memory of keep_board and not in one of its own. */
 static bool is_open = false;
 static CpBoardIndex board_index;
 static CpBoardInfo info;
@@ -456,14 +457,9 @@ static double seconds_since(clock_t start)
     return (double)(clock() - start) / (double)CLOCKS_PER_SEC;
 }
 
-/* Give the board of this file to the measurements. */
-static bool open_board(const char *path)
+/* Give the board in the workspace to the measurements. */
+static bool read_board(void)
 {
-    if (!cp_board_workspace_open_indexed(&board, path, 0U, &error)) {
-        printf("The board is refused: %s %s\n", error.reason, error.message);
-        CHECK(false, "open the board");
-        return false;
-    }
     is_open = true;
     compared = false;
     revision++;
@@ -482,20 +478,62 @@ static bool open_board(const char *path)
     return true;
 }
 
+static bool open_board(const char *path)
+{
+    if (!cp_board_workspace_open_indexed(&board, path, 0U, &error)) {
+        printf("The board is refused: %s %s\n", error.reason, error.message);
+        CHECK(false, "open the board");
+        return false;
+    }
+    return read_board();
+}
+
 static void close_board(void)
 {
-    if (is_open) {
+    if (is_open && !in_memory) {
         cp_board_workspace_release(&board);
-        is_open = false;
     }
+    is_open = false;
+    in_memory = false;
 }
+
+#if !defined(MT_SANITIZER)
+/* Put the board into one memory for all boards. A file for each board needs 60 ms on a computer with a virus
+ * scanner, thus as much time as the measurements. A sanitizer needs a new memory for each board, so that it
+ * finds a pointer to the board before, and uses a file. test_measure_valid.c opens files in each build. */
+static bool keep_board(const char *data, size_t len)
+{
+    enum {
+        INDEX_SIZE = 4 * TEXT_CAP + CP_BOARD_INDEX_BASE
+    };
+    static char *memory = NULL;
+    memory = memory != NULL ? memory : malloc((size_t)TEXT_CAP + (size_t)INDEX_SIZE);
+    if (memory == NULL || len + (size_t)CP_BOARD_EDIT_SLACK > (size_t)TEXT_CAP) {
+        return false;
+    }
+    memcpy(memory, data, len);
+    const CpBoardWorkspace next = {.data = memory, .capacity = (size_t)TEXT_CAP, .len = len,
+                                   .hash = cp_board_hash_start(),
+                                   .index = (unsigned char *)memory + TEXT_CAP, .index_size = (size_t)INDEX_SIZE};
+    board = next;
+    cp_hash_fnv1a_update(&board.hash, (const unsigned char *)data, len);
+    in_memory = true;
+    return true;
+}
+#endif
 
 bool mt_open(void)
 {
     static char expanded[2 * TEXT_CAP];
     close_board();
     mt_add(")\n");
-    if (text_full || !file_write(work_path, expanded, expand_names(expanded, sizeof expanded))) {
+    const size_t len = expand_names(expanded, sizeof expanded);
+#if !defined(MT_SANITIZER)
+    if (!text_full && keep_board(expanded, len)) {
+        return read_board();
+    }
+#endif
+    if (text_full || !file_write(work_path, expanded, len)) {
         CHECK(false, "write the board");
         return false;
     }

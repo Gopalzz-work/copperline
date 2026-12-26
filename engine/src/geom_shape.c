@@ -148,16 +148,13 @@ static CpBoardBox side_box(CpGeomSide side)
     return box;
 }
 
-/* The boxes of the two lines show that the distance is at least limit. */
-static bool apart(CpGeomSide first, CpGeomSide second, double limit)
+/* The boxes show that the distance is at least limit. */
+static bool apart(const CpBoardBox *a, const CpBoardBox *b, double limit)
 {
-    CpBoardBox a = side_box(first);
-    CpBoardBox b = side_box(second);
-    const double space[4] = {
-        (double)((int64_t)b.min.x - a.max.x), (double)((int64_t)a.min.x - b.max.x),
-        (double)((int64_t)b.min.y - a.max.y), (double)((int64_t)a.min.y - b.max.y)
-    };
-    return (bool)(fmax(fmax(space[0], space[1]), fmax(space[2], space[3])) >= limit);
+    return (bool)((double)((int64_t)b->min.x - a->max.x) >= limit
+                  || (double)((int64_t)a->min.x - b->max.x) >= limit
+                  || (double)((int64_t)b->min.y - a->max.y) >= limit
+                  || (double)((int64_t)a->min.y - b->max.y) >= limit);
 }
 
 /* The number of times that a line from the point to the right crosses the
@@ -177,13 +174,33 @@ static bool inside(const CpGeomShape *shape, CpBoardPoint point)
     return odd;
 }
 
-/* The nearer one of best and the distance between a line and an outline. */
-static Near nearer(Near best, CpGeomSide side, const CpGeomShape *shape)
+/* The box of all points of a shape, without its radius. */
+static CpBoardBox points_box(const CpGeomShape *shape)
 {
-    uint32_t sides = cp_geom_side_count(shape);
+    CpBoardBox box = {shape->points[0], shape->points[0]};
+    for (uint32_t i = 1U; i < shape->count; ++i) {
+        const CpBoardPoint point = shape->points[i];
+        box.min.x = point.x < box.min.x ? point.x : box.min.x;
+        box.min.y = point.y < box.min.y ? point.y : box.min.y;
+        box.max.x = point.x > box.max.x ? point.x : box.max.x;
+        box.max.y = point.y > box.max.y ? point.y : box.max.y;
+    }
+    return box;
+}
+
+/* The nearer one of best and the distance between a line and an outline. all is the box of the outline:
+ * if the line is too far from it, it is too far from each side. */
+static Near nearer(Near best, CpGeomSide side, const CpGeomShape *shape, const CpBoardBox *all)
+{
+    const uint32_t sides = cp_geom_side_count(shape);
+    const CpBoardBox own = side_box(side);
+    if (apart(&own, all, best.distance)) {
+        return best;
+    }
     for (uint32_t i = 0U; i < sides; ++i) {
-        CpGeomSide other = cp_geom_shape_side(shape, i);
-        if (!apart(side, other, best.distance)) {
+        const CpGeomSide other = cp_geom_shape_side(shape, i);
+        const CpBoardBox box = side_box(other);
+        if (!apart(&own, &box, best.distance)) {
             Near near = between_sides(side, other);
             best = near.distance < best.distance ? near : best;
         }
@@ -202,9 +219,13 @@ static Near between_shapes(const CpGeomShape *first, const CpGeomShape *second)
         Near near = {0.0, first->points[0], first->points[0]};
         return near;
     }
-    uint32_t sides = cp_geom_side_count(first);
+    const uint32_t sides = cp_geom_side_count(first);
+    if (sides == 1U && cp_geom_side_count(second) == 1U) {
+        return best; /* The one pair of lines. */
+    }
+    const CpBoardBox all = points_box(second);
     for (uint32_t i = 0U; i < sides; ++i) {
-        best = nearer(best, cp_geom_shape_side(first, i), second);
+        best = nearer(best, cp_geom_shape_side(first, i), second, &all);
     }
     return best;
 }
@@ -273,15 +294,7 @@ CpGeomStatus cp_geom_box(const CpGeomShape *shape, CpBoardBox *box)
     if (status != CP_GEOM_OK || box == NULL) {
         return status != CP_GEOM_OK ? status : CP_GEOM_BAD_INPUT;
     }
-    box->min = shape->points[0];
-    box->max = shape->points[0];
-    for (uint32_t i = 1U; i < shape->count; ++i) {
-        CpBoardPoint point = shape->points[i];
-        box->min.x = point.x < box->min.x ? point.x : box->min.x;
-        box->min.y = point.y < box->min.y ? point.y : box->min.y;
-        box->max.x = point.x > box->max.x ? point.x : box->max.x;
-        box->max.y = point.y > box->max.y ? point.y : box->max.y;
-    }
+    *box = points_box(shape);
     box->min.x -= shape->radius;
     box->min.y -= shape->radius;
     box->max.x += shape->radius;
