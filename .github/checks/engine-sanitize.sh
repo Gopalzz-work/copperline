@@ -8,7 +8,7 @@ set -euo pipefail
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 source "$repo_root/.github/checks/sanitizer-parts.sh"
-kind=asan
+kind=linux-asan
 sanitizer_part "$@"
 out="$repo_root/evidence/sanitize"
 build="$repo_root/build/sanitize"

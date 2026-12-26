@@ -75,15 +75,19 @@ Invoke-Logged "build" { cmake --build $build -- -k 0 }
 if ($ccache) { Invoke-Logged "ccache" { & $ccache --show-stats } }
 $selection = @()
 $check = @()
+$kind = "msvc-$Mode"
+# ctest starts the longest test first.
+Invoke-Logged "times" {
+  cmake "-DCOSTS=$build/Testing/Temporary/CTestCostData.txt" "-DKIND=$kind" -P .github/checks/test-parts.cmake
+}
 if ($Part -ne "1/1") {
   $testList = Join-Path $repoRoot "evidence\matrix\all-tests-$Mode.txt"
-  $kind = "msvc-$Mode"
   ctest --test-dir $build --show-only | Set-Content -Path $testList -Encoding ascii
   if ($LASTEXITCODE -ne 0) { throw "ctest cannot list the tests" }
   $expression = cmake "-DTESTS=$testList" "-DPART=$Part" "-DKIND=$kind" -P .github/checks/test-parts.cmake
   if ($LASTEXITCODE -ne 0 -or -not $expression) { throw "Part $Part has no tests" }
   $selection = @("--tests-regex", $expression)
-  $check = @("-DTESTS=$testList", "-DTEST_PART=$Part", "-DKIND=$kind")
+  $check = @("-DTESTS=$testList", "-DPART=$Part", "-DKIND=$kind")
 }
 # The runner has four processors, and its virus scanner does not scan the files. Ten
 # tests needed 94 seconds with TEMP on C: and three at a time, 71 seconds on D:, and 61

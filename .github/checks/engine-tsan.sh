@@ -13,7 +13,7 @@ set -euo pipefail
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 source "$repo_root/.github/checks/sanitizer-parts.sh"
-kind=tsan
+kind=linux-tsan
 sanitizer_part
 out="$repo_root/evidence/tsan"
 mkdir -p "$out"

@@ -327,7 +327,7 @@ set(workflow_checks
   "engineering~matrix.check == 'engine-tsan-3'~bash .github/checks/engine-tsan.sh --force --part 3/5"
   "engineering~matrix.check == 'engine-tsan-4'~bash .github/checks/engine-tsan.sh --force --part 4/5"
   "engineering~matrix.check == 'engine-tsan-5'~bash .github/checks/engine-tsan.sh --force --part 5/5"
-  "measurement~~bash .github/checks/engine-coverage.sh --part \${{ matrix.part }}"
+  "measurement~~bash .github/checks/engine-coverage.sh --part \${{ matrix.part }}/2"
   "coverage~~bash .github/checks/engine-coverage.sh --merge evidence/coverage-parts"
   "engineering~matrix.check == 'engine-static-3'~bash .github/checks/engine-fuzz-test.sh"
   "engineering~matrix.check == 'engine-fuzz-1'~bash .github/checks/engine-fuzz.sh --part 1/4"
@@ -524,7 +524,7 @@ foreach(name IN ITEMS MACOS MSVC)
 endforeach()
 cp_policy_proof("no part 2: coverage" "part: [1, 2]" "part: [1]" "matrix:measurement")
 cp_policy_proof("part 1 two times: coverage" "part: [1, 2]" "part: [1, 1]" "matrix:measurement")
-cp_policy_proof("one part in each coverage job" "--part \${{ matrix.part }}" "--part 1" "measurement:.*--part")
+cp_policy_proof("one part in each coverage job" "--part \${{ matrix.part }}/2" "--part 1/2" "measurement:.*--part")
 cp_policy_proof("the coverage gates run a part" "--merge evidence/coverage-parts" "--part 1" "coverage:.*--merge")
 cp_policy_proof("the coverage gates do not wait" "    needs: [measurement]\n" "" "parts:coverage")
 cp_policy_proof("the coverage gates get other files" "pattern: engine-coverage-part-*" "pattern: engine-coverage-part-1" "parts:coverage")

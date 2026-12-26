@@ -5,9 +5,9 @@
 # Usage:
 #   engine-coverage.sh
 #     The complete run: all tests, the merge of the profiles and both gates.
-#   engine-coverage.sh --part 1|2
-#     Only the tests of one part (sanitizer-parts.cmake). The merged profile and the
-#     report are in evidence/coverage-parts/<part>. No gate runs.
+#   engine-coverage.sh --part 1/2|2/2
+#     Only the tests of one part (test-parts.cmake). The merged profile and the
+#     report are in evidence/coverage-parts/1 or 2. No gate runs.
 #   engine-coverage.sh --merge <directory>
 #     No test runs. Require both parts in this directory, from this revision, merge
 #     their profiles and apply both gates.
@@ -23,11 +23,12 @@ unset CMAKE_C_COMPILER_LAUNCHER
 trap 'if [[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ]]; then compile_cache_end > /dev/null || true; fi' EXIT
 out="$repo_root/evidence/coverage"
 build="$repo_root/build/coverage"
+kind=linux-coverage
 parts=""
 part=""
 if [[ "${1:-}" == "--merge" ]]; then
   if [[ $# -ne 2 || ! -d "$2" ]]; then
-    echo "usage: engine-coverage.sh [--part 1|2 | --merge <directory>]" >&2
+    echo "usage: engine-coverage.sh [--part 1/2|2/2 | --merge <directory>]" >&2
     exit 2
   fi
   parts="$(cd -P "$2" && pwd -P)"
@@ -37,7 +38,11 @@ if [[ "${1:-}" == "--merge" ]]; then
   fi
 else
   sanitizer_part "$@"
-  [[ -z "$part" ]] || out="$repo_root/evidence/coverage-parts/$part"
+  if [[ -n "$part" && "$part" != */2 ]]; then
+    echo "the coverage has the parts 1/2 and 2/2, not $part" >&2
+    exit 2
+  fi
+  [[ -z "$part" ]] || out="$repo_root/evidence/coverage-parts/${part%/*}"
 fi
 rm -rf -- "$build" "$out"
 mkdir -p "$out"
@@ -124,7 +129,7 @@ else
     fail "a merged profile is damaged; see ${log}"
 fi
 if [[ -n "$part" ]]; then
-  run_logged cmake -DMODE=write "-DPART=$part" "-DDIRECTORY=$out" "-DREVISION=$revision" \
+  run_logged cmake -DMODE=write "-DPART=${part%/*}" "-DDIRECTORY=$out" "-DREVISION=$revision" \
     "-DTREE=$tree" "-DTOOLS=$tools" -P .github/checks/coverage-parts.cmake
   echo "PASS engine coverage tests, part ${part}: ${out}. The gates need both parts."
   exit 0

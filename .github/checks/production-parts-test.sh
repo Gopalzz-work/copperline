@@ -19,7 +19,9 @@ fail() {
 # tests are those with a known cost.
 write_list() {
   local names=(production_install production_cleanup)
-  mapfile -t -O 2 names < <(sed -n '/^#/d;s/ .*//p' "$checks/production-times.txt" | head -n $(($2 / 2)))
+  mapfile -t -O 2 names < <(awk -v kind=production '$1 == "test" { for (i = 2; i <= NF; i++) if ($i == kind) column = i }
+    column && $1 != "test" && $column != "-" { print $column, $1 }' "$checks/test-seconds.txt" |
+    LC_ALL=C sort -k1,1nr -k2 | cut -d ' ' -f 2 | head -n $(($2 / 2)))
   while [[ "${#names[@]}" -lt "$2" ]]; do names+=("unit_new_${#names[@]}"); done
   {
     printf 'Test project /build\n'
@@ -31,7 +33,7 @@ write_list() {
 
 # Write the evidence of all parts, as the jobs do.
 write_parts() {
-  local list="$1" part number name selection
+  local list="$1" part name expression
   rm -rf -- "$root/in"
   for part in $(seq 1 "$parts"); do
     mkdir -p "$root/in/$part"
@@ -39,13 +41,11 @@ write_parts() {
     printf 'revision=%s\ntree=2\nworktree=clean\n' "$revision" > "$root/in/$part/revision.txt"
     echo program > "$root/in/$part/copperline"
     sha256sum "$root/in/$part/copperline" | cut -d ' ' -f 1 > "$root/in/$part/executable.sha256"
-    selection="$(bash "$checks/production-parts.sh" select "$part" "$list")"
-    [[ "$(head -n 1 <<< "$selection")" = --tests-information ]] || fail "select: $selection"
-    selection="$(tail -n 1 <<< "$selection")"
+    expression="$(cmake "-DTESTS=$list" "-DPART=$part/$parts" -DKIND=production \
+      -P "$checks/test-parts.cmake")" || fail "part $part of $list"
     {
       printf '<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="Linux"\n\ttests="1"\n\t>\n'
-      for number in 1 2 $(tr ',' ' ' <<< "${selection#0,0,0,}"); do
-        name="$(sed -nE "s/^ *Test +#$number: (.*)$/\\1/p" "$list")"
+      for name in $(sed -nE 's/^ *Test +#[0-9]+: (.*)$/\1/p' "$list" | grep -E -- "$expression"); do
         printf '\t<testcase name="%s" classname="%s" time="1" status="run">\n' "$name" "$name"
         printf '\t\t<system-out>&lt;testcase name="other"\n</system-out>\n\t</testcase>\n'
       done
@@ -55,7 +55,7 @@ write_parts() {
 }
 join() {
   status=0
-  bash "$checks/production-parts.sh" join "$root/in" "$revision" "$root/report.xml" \
+  bash "$checks/production-parts.sh" "$root/in" "$revision" "$root/report.xml" \
     > "$root/out" 2>&1 || status=$?
 }
 
@@ -108,7 +108,7 @@ fault "a program that was not tested" "did not test the program" 'echo other > 2
 fault "another revision" "does not have the revision" "sed -i 's/revision=1/revision=2/' 3/revision.txt"
 fault "no report" "has no junit.xml" 'rm 4/junit.xml'
 
-for arguments in "select 0 $root/list" "select 5 $root/list" "select x $root/list" "select 1 /dev/null" "join $root/none $revision $root/report.xml"; do
+for arguments in "" "$root/in" "$root/in $revision" "$root/none $revision $root/report.xml" "$root/in $revision $root/report.xml x"; do
   # shellcheck disable=SC2086
   if bash "$checks/production-parts.sh" $arguments > "$root/out" 2>&1; then
     fail "accepted: $arguments"

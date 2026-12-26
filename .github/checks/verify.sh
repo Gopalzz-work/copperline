@@ -29,7 +29,7 @@ case "$scope" in
     scope=local
     ;;
   production-part)
-    [[ $# -eq 2 && "$2" =~ ^[1-9]$ ]] || usage
+    [[ $# -eq 2 && "$2" =~ ^[1-4]$ ]] || usage
     part="$2"
     ;;
   production-join)
@@ -704,12 +704,17 @@ if [[ "$scope" = production-part ]]; then
   part_dir="$PWD/evidence/production-parts/$part"
   mkdir -p "$part_dir"
   ctest --test-dir build/verify --show-only > "$part_dir/tests.txt"
-  selection="$(bash .github/checks/production-parts.sh select "$part" "$part_dir/tests.txt")"
-  mapfile -t selection <<< "$selection"
+  # production-parts.sh has the same number of parts.
+  expression="$(cmake "-DTESTS=$part_dir/tests.txt" "-DPART=$part/4" -DKIND=production \
+    -P .github/checks/test-parts.cmake)"
+  [[ -n "$expression" ]]
+  # ctest starts the longest test first.
+  cmake -DCOSTS=build/verify/Testing/Temporary/CTestCostData.txt -DKIND=production \
+    -P .github/checks/test-parts.cmake
   cp evidence/production/*.* build/verify/CMakeCache.txt \
     build/verify/compile_commands.json "$part_dir/"
   cp "$exe" "$part_dir/copperline"
-  CTEST_PARALLEL_LEVEL="$parallel_level" $ctest_command "${selection[@]}" \
+  CTEST_PARALLEL_LEVEL="$parallel_level" $ctest_command --tests-regex "$expression" \
     --output-junit "$(native_dir "$part_dir")/junit.xml"
   cp "$binding_src" "$part_dir/executable.sha256"
   echo "PASS part $part of the production tests. The job \"production\" joins the parts."
@@ -717,7 +722,7 @@ if [[ "$scope" = production-part ]]; then
 elif [[ "$scope" = production-join ]]; then
   # The parts did these runs. This directory gets only the files that the checks
   # below read.
-  bash .github/checks/production-parts.sh join "$parts_dir" "$expected_revision" "$junit"
+  bash .github/checks/production-parts.sh "$parts_dir" "$expected_revision" "$junit"
   mkdir -p "$(dirname "$binding_src")"
   cp "$parts_dir/1/CMakeCache.txt" "$parts_dir/1/compile_commands.json" build/verify/
   cp "$parts_dir/1/executable.sha256" "$binding_src"

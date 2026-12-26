@@ -78,14 +78,17 @@ junit="$repo_root/evidence/matrix/junit-${mode}.xml"
 rm -f -- "$junit"
 selection=()
 division=()
+kind="linux-${mode}"
+if [[ "$(uname -s)" == Darwin ]]; then kind="macos-${mode}"; fi
+# ctest starts the longest test first.
+run_logged cmake "-DCOSTS=$build/Testing/Temporary/CTestCostData.txt" "-DKIND=$kind" \
+  -P .github/checks/test-parts.cmake
 if [[ "$part" != 1/1 ]]; then
   tests="$repo_root/evidence/matrix/all-tests-${mode}.txt"
   ctest --test-dir "$build" --show-only > "$tests"
-  kind="linux-${mode}"
-  if [[ "$(uname -s)" == Darwin ]]; then kind="macos-${mode}"; fi
   expression="$(cmake "-DTESTS=$tests" "-DPART=$part" "-DKIND=$kind" -P .github/checks/test-parts.cmake)"
   [[ -n "$expression" ]]
-  division=("-DTESTS=$tests" "-DTEST_PART=$part" "-DKIND=$kind")
+  division=("-DTESTS=$tests" "-DPART=$part" "-DKIND=$kind")
   selection=(--tests-regex "$expression")
 fi
 # One test for each processor: 4 on Linux and 3 on macOS. One after the other, the

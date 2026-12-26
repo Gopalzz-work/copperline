@@ -714,7 +714,7 @@ jobs:
           if-no-files-found: error
 
   # The coverage of the engine. Each part runs other tests, see
-  # .github/checks/sanitizer-parts.cmake. One job for all tests needed 26 of its 35
+  # .github/checks/test-parts.cmake. One job for all tests needed 26 of its 35
   # minutes: 23 for the tests, one after the other, and 1.7 for the upload of the raw
   # profiles (run 51846923520).
   measurement:
@@ -737,7 +737,7 @@ jobs:
       - name: Install the build and coverage tools
         run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm ccache
       - name: Measure the tests of one part
-        run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}
+        run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}/2
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
