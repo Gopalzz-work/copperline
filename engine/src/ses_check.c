@@ -698,7 +698,8 @@ static bool avoids_areas(const Check *check, const CpSesWire *wire)
         return true;
     }
     /* Look at the areas two times more. */
-    if (!spend(check, 2U * check->areas) || cp_ses_in_area(job, &complete, &layers, CP_SES_FOR_RULES)) {
+    if (!spend(check, 2U * check->areas)
+        || cp_ses_in_area(job, &complete, &layers, CP_SES_FOR_RULES)) {
         return false;
     }
     bool rest = leave_pads(check, wire, ends);
@@ -843,6 +844,17 @@ static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers)
     return item;
 }
 
+static CpSesItem pad_item(const CpDsnJob *job, const CpDsnPad *pad, const CpDsnCopper *copper)
+{
+    CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
+    item.shape = shape_of(job, &copper->shape);
+    if (copper->hole_only) {
+        item.hole = shape_of(job, &pad->hole);
+    }
+    item.no_zone = pad->no_zone;
+    return item;
+}
+
 static void add_pads(Check *check)
 {
     const CpDsnJob *job = check->job;
@@ -850,13 +862,7 @@ static void add_pads(Check *check)
         const CpDsnPad *pad = &job->pads[i];
         uint32_t first = check->count;
         for (uint32_t k = 0U; k < pad->copper_count; ++k) {
-            const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
-            CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
-            item.shape = shape_of(job, &copper->shape);
-            if (copper->hole_only) {
-                item.hole = shape_of(job, &pad->hole);
-            }
-            item.no_zone = pad->no_zone;
+            const CpSesItem item = pad_item(job, pad, &job->copper[pad->first_copper + k]);
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
         }
@@ -985,22 +991,29 @@ static uint64_t touch_steps(const CpSesItem *left, const CpSesItem *right)
     return (uint64_t)STEPS_PER_EDGE * left->shape.count * right->shape.count;
 }
 
-/* Is this track or via of the session an unlocked one of the board at its place? */
+/* Is this via of the session an unlocked one of the board at its place? */
+static bool is_old_via(const Check *check, const Track *disc)
+{
+    const CpDsnJob *job = check->job;
+    const bool enough = spend(check, job->via_count);
+    for (uint32_t i = 0U; enough && i < job->via_count; ++i) {
+        const CpDsnVia *old = &job->vias[i];
+        if (!old->locked && old->net == disc->net
+            && near_width(job->via_types[old->type].size, disc->width)
+            && near_points(old->position, disc->ends[0])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The same for a track or a via. */
 static bool is_old(const Check *check, const CpSesItem *item)
 {
     const CpDsnJob *job = check->job;
     Track track = {item->shape.points, item->net, (int32_t)(2.0 * item->shape.radius), 0U};
     if (item->shape.count == 1U) {
-        const bool enough = spend(check, job->via_count);
-        for (uint32_t i = 0U; enough && i < job->via_count; ++i) {
-            const CpDsnVia *old = &job->vias[i];
-            if (!old->locked && old->net == item->net
-                && near_width(job->via_types[old->type].size, track.width)
-                && near_points(old->position, track.ends[0])) {
-                return true;
-            }
-        }
-        return false;
+        return is_old_via(check, &track);
     }
     while (track.layer < job->layer_count && !cp_dsn_layer_has(&item->layers, track.layer)) {
         track.layer++;

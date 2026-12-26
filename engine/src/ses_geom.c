@@ -13,7 +13,8 @@ static const double TOUCHING = 0.25;
  * a board that is refused later can be farther away. */
 static bool fits(int64_t difference)
 {
-    return (bool)(difference <= 2 * CP_DSN_MAX_NM && difference >= -2 * CP_DSN_MAX_NM);
+    const int64_t limit = 2 * (int64_t)CP_DSN_MAX_NM;
+    return (bool)(difference <= limit && difference >= -limit);
 }
 
 static bool all_fit(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
