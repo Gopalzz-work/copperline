@@ -497,7 +497,7 @@ typedef struct {
 struct CpMeasureFlow;
 
 /* Copper without a known shape, of one kind: see measure_proof.c. A counterbore has a row for itself,
- * and one for each net that it can cut. */
+ * and one for each net and each part that it can cut. */
 enum {
     CP_MEASURE_STRANGES = 1024,
     CP_MEASURE_STRANGE_CUT = 1,  /* The copper near a counterbore. */
@@ -507,7 +507,8 @@ enum {
 typedef struct {
     unsigned kind;
     CpBoardRef ref;
-    uint32_t net; /* Or CP_BOARD_NONE. */
+    uint32_t net;  /* Or CP_BOARD_NONE. */
+    uint32_t part; /* The same. */
     CpBoardLayerSet layers;
     CpBoardBox box;
     bool read; /* The current measurement read an area at this place. */

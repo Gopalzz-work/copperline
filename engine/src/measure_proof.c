@@ -28,7 +28,7 @@ static bool on_copper(const CpMeasure *m, CpBoardLayerSet layers)
     return cp_board_layer_overlap(layers, cp_measure_layer_set(cp_measure_all_layers(m)));
 }
 
-/* Add each net with copper that a counterbore can cut. The depth and the size of a
+/* Add each net and each part with copper that a counterbore can cut. The depth and the size of a
  * counterbore are not in the index, so it can cut each layer of the hole. */
 static void add_cut(CpMeasure *m, const CpMeasureStrange *hole)
 {
@@ -47,6 +47,19 @@ static void add_cut(CpMeasure *m, const CpMeasureStrange *hole)
             add_strange(&m->stranges, &cut);
         }
     }
+    cut.net = CP_BOARD_NONE;
+    for (cut.part = 0U; cut.part < m->index->counts.footprints; ++cut.part) {
+        const CpBoardFootprint *record = &m->index->footprints[cut.part];
+        bool near = false;
+        for (uint32_t i = 0U; !near && i < record->pad_count; ++i) {
+            const CpBoardPad *pad = &m->index->pads[record->first_pad + i];
+            near = (bool)(cp_board_layer_overlap(pad->layers, hole->layers)
+                          && cp_measure_boxes_touch(pad->box, hole->box));
+        }
+        if (near) {
+            add_strange(&m->stranges, &cut);
+        }
+    }
 }
 
 static void add_holes(CpMeasure *m)
@@ -58,7 +71,7 @@ static void add_holes(CpMeasure *m)
         CpBoardFacts facts;
         if (cp_measure_is_machined(m->index, ref) && cp_board_facts(m->index, ref, &facts)) {
             const CpMeasureStrange hole = {
-                CP_MEASURE_STRANGE_CUT, ref, CP_BOARD_NONE, facts.layers,
+                CP_MEASURE_STRANGE_CUT, ref, CP_BOARD_NONE, CP_BOARD_NONE, facts.layers,
                 cp_measure_larger_box(facts.box, (int64_t)CP_MEASURE_MACHINED_MORE), false};
             add_strange(&m->stranges, &hole);
             add_cut(m, &hole);
@@ -99,8 +112,8 @@ static void add_open(CpMeasure *m, CpBoardRef ref)
     CpBoardFacts facts;
     if (cp_board_facts(m->index, ref, &facts) && on_copper(m, facts.layers)
         && is_open(m, ref, facts.layers)) {
-        const CpMeasureStrange open = {CP_MEASURE_STRANGE_OPEN, ref, facts.net, facts.layers,
-                                       facts.box, false};
+        const CpMeasureStrange open = {CP_MEASURE_STRANGE_OPEN, ref, facts.net, CP_BOARD_NONE,
+                                       facts.layers, facts.box, false};
         add_strange(&m->stranges, &open);
     }
 }
@@ -114,7 +127,7 @@ static void add_texts(CpMeasure *m)
         const CpBoardLabel *label = &index->labels[i];
         if (!label->hidden && label->layer < (CpBoardLayer)index->copper_count) {
             const CpMeasureStrange text = {
-                CP_MEASURE_STRANGE_TEXT, {CP_BOARD_KIND_LABEL, i}, CP_BOARD_NONE,
+                CP_MEASURE_STRANGE_TEXT, {CP_BOARD_KIND_LABEL, i}, CP_BOARD_NONE, CP_BOARD_NONE,
                 cp_measure_layer_set(1U << label->layer), cp_measure_text_box(index, label), false};
             add_strange(&m->stranges, &text);
         }
@@ -123,7 +136,7 @@ static void add_texts(CpMeasure *m)
         const CpBoardOther *other = &index->others[i];
         if (cp_measure_has_copper(index, other)) {
             const CpMeasureStrange object = {
-                CP_MEASURE_STRANGE_TEXT, {CP_BOARD_KIND_OTHER, i}, CP_BOARD_NONE,
+                CP_MEASURE_STRANGE_TEXT, {CP_BOARD_KIND_OTHER, i}, CP_BOARD_NONE, CP_BOARD_NONE,
                 cp_measure_layer_set(1U << other->layer), all, false};
             add_strange(&m->stranges, &object);
         }
@@ -135,6 +148,8 @@ static uint64_t hash_of(const CpMeasure *m, const CpMeasureStrange *strange)
 {
     uint64_t hash = cp_measure_mixed(strange->kind, strange->net == CP_BOARD_NONE ? 0U
         : cp_measure_net_name(m->index, strange->net));
+    hash = cp_measure_mixed(hash, strange->part == CP_BOARD_NONE ? 0U
+        : cp_measure_part_name(m->index, strange->part));
     hash = cp_measure_mixed(hash, strange->layers.bits[0]);
     hash = cp_measure_mixed(hash, (uint32_t)strange->box.min.x);
     hash = cp_measure_mixed(hash, (uint32_t)strange->box.min.y);
@@ -236,7 +251,7 @@ static Condition condition_of(CpOblRuleId rule)
         {CP_OBL_HEAT_COPPER_AREA, NETS, 0U},
         {CP_OBL_HEAT_PAD_VIAS, NETS, 0U},
         {CP_OBL_HEAT_PLANE_CONTACT, NETS, 0U},
-        {CP_OBL_HEAT_SENSITIVE_DISTANCE, NETS, (unsigned)PART},
+        {CP_OBL_HEAT_SENSITIVE_DISTANCE, TAKES_ALL, (unsigned)PART},
         {CP_OBL_HEAT_TEMPERATURE, NETS, 0U},
         {CP_OBL_IMPEDANCE_DIFFERENTIAL, LOOKS,
          (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS | (unsigned)PAIR},
@@ -297,9 +312,12 @@ static Condition condition_of(CpOblRuleId rule)
 
 /* ---- The comparison ---------------------------------------------------------------------------- */
 
-static bool has_net(const CpMeasure *m, const CpMeasureStrange *strange)
+static bool has_name(const CpMeasure *m, const CpMeasureStrange *strange)
 {
     const CpMeasureNeeds *needs = &m->answer->needs;
+    if (strange->part != CP_BOARD_NONE) {
+        return cp_measure_needs_net(needs, cp_measure_part_name(m->index, strange->part));
+    }
     if (strange->net == CP_BOARD_NONE) {
         return false;
     }
@@ -330,7 +348,7 @@ void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox b
 static bool has_effect(const CpMeasure *m, const CpMeasureStrange *strange)
 {
     return (bool)(strange->read || (m->answer->needs.reads & (unsigned)CP_MEASURE_READ_ALL) != 0U
-                  || has_net(m, strange));
+                  || has_name(m, strange));
 }
 
 /* The kinds of all objects that can have an effect on this answer. */
