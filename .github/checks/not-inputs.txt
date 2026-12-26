@@ -37,6 +37,7 @@ docs/circuit-simulation.md
 docs/copper-geometry.md
 docs/datasheets-md.md
 docs/edits.md
+docs/fabrication-check.md
 docs/freerouting.md
 docs/inspect-cli.md
 docs/kicad-board-format.md

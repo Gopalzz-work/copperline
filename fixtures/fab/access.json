@@ -1,0 +1,19 @@
+{
+  "schema": "copperline.test-access.v1",
+  "probe_diameter": 1,
+  "nets": [
+    {
+      "net": "SIG",
+      "method": "probe"
+    },
+    {
+      "net": "GND",
+      "method": "probe"
+    },
+    {
+      "net": "LED_A",
+      "method": "other",
+      "evidence": "The LED shows this net: it is on when the net is good."
+    }
+  ]
+}
