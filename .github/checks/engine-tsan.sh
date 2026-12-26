@@ -4,7 +4,7 @@
 # When a thread-creation primitive appears in engine/src, this script builds and
 # runs the engine tests with ThreadSanitizer instead of reporting N/A.
 # Usage:
-#   engine-tsan.sh [--force] [--part 1|2] [--detect-only <out.json>]
+#   engine-tsan.sh [--force] [--part <k>/<n>] [--detect-only <out.json>]
 # Without a part, all tests run. The hosted jobs run one part each.
 # Optional environment for tests:
 #   COPPERLINE_TSAN_SOURCES=<directory>  Scan another source directory.
@@ -13,6 +13,7 @@ set -euo pipefail
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 source "$repo_root/.github/checks/sanitizer-parts.sh"
+kind=linux-tsan
 sanitizer_part
 out="$repo_root/evidence/tsan"
 mkdir -p "$out"

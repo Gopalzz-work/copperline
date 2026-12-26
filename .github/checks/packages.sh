@@ -16,30 +16,47 @@ set -euo pipefail
 read -r -a cp_limits <<< "${COPPERLINE_PACKAGE_LIMITS:-180 420}"
 cp_mirrors="${COPPERLINE_PACKAGE_MIRRORS:-/etc/apt/apt-mirrors.txt}"
 cp_marker="${RUNNER_TEMP:-/tmp}/copperline-package-lists"
+cp_hooks="${COPPERLINE_APT_HOOKS:-/etc/apt/apt.conf.d}"
 
 # The caller has sudo, or it is root.
 cp_root() {
   if [[ "$(id -u)" = 0 ]]; then "$@"; else sudo "$@"; fi
 }
 
-# apt-get with a time limit. A server that does not answer has 20 seconds.
+# After each update of the lists, Ubuntu makes the databases of "command not found"
+# and of the software center. In run 51890938850, "apt-get update" got its files in 2
+# seconds, and it ended 10 seconds later. No check reads these databases. So a hosted
+# runner, which GitHub deletes after the job, does not make them.
+cp_without_databases() {
+  [[ "${GITHUB_ACTIONS:-}" = true ]] || return 0
+  cp_root rm -f -- "$cp_hooks/50appstream" "$cp_hooks/50command-not-found"
+}
+
+# apt-get with a time limit. A server that does not answer has 20 seconds. The
+# translations of the package descriptions and the search for services that need a
+# restart are not necessary.
 cp_apt() {
   local seconds="$1"
   shift
   cp_root timeout --kill-after=10 "$seconds" env DEBIAN_FRONTEND=noninteractive \
-    apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 \
-    -o Acquire::https::Timeout=20 "$@"
+    NEEDRESTART_SUSPEND=1 apt-get -o Acquire::Languages=none -o Acquire::Retries=1 \
+    -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 "$@"
+}
+
+# Read the package lists, if this job has not read them.
+cp_lists() {
+  [[ ! -e "$cp_marker" ]] || return 0
+  cp_without_databases || return 1
+  cp_apt "$1" update || return 1
+  touch "$cp_marker"
 }
 
 # Read the package lists and download the packages before the deadline.
 cp_download() {
   local rest="$1" start=$SECONDS
   shift
-  if [[ ! -e "$cp_marker" ]]; then
-    cp_apt "$rest" update || return 1
-    touch "$cp_marker"
-    rest=$((rest - (SECONDS - start)))
-  fi
+  cp_lists "$rest" || return 1
+  rest=$((rest - (SECONDS - start)))
   # A limit of 0 would be no limit.
   (( rest > 0 )) || return 1
   cp_apt "$rest" install -y --download-only "$@"

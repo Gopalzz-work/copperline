@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include "../src/cp_limits.h"
@@ -400,6 +401,79 @@ static int run_path_split_tests(void)
                                  "relative destination without parent");
     failures += check_split_path("/tmp/..", false, NULL, NULL,
                                  "traversal base");
+    return failures;
+}
+
+enum { AREA_BYTES = 1048579 };
+
+typedef struct {
+    unsigned char before[GUARD_BYTES];
+    unsigned char bytes[AREA_BYTES];
+    unsigned char after[GUARD_BYTES];
+} GuardedArea;
+
+static unsigned char pattern(size_t index)
+{
+    return (unsigned char)(index % 251U + 1U);
+}
+
+static int expect_same_byte(unsigned char expected, unsigned char got, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *label, const char *what)
+{
+    return expected == got ? 0 : fail_text(label, what);
+}
+
+/* The first size bytes have the new value, and all other bytes the old one. */
+static int expect_area(const GuardedArea *area, size_t size, bool copied,
+                       const char *label)
+{
+    for (size_t i = 0U; i < (size_t)GUARD_BYTES; ++i) {
+        if (area->before[i] != 0xA5U || area->after[i] != 0xA5U) {
+            return fail_text(label, "a byte before or after the area changed");
+        }
+    }
+    for (size_t i = 0U; i < (size_t)AREA_BYTES; ++i) {
+        const unsigned char changed = copied ? pattern(i) : 0U;
+        if (expect_same_byte(i < size ? changed : 0xA5U, area->bytes[i], label,
+                             "wrong byte in the area") != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int run_byte_area_tests(void)
+{
+    static GuardedArea area;
+    static unsigned char from[AREA_BYTES];
+    const size_t sizes[] = {0U, 1U, 4095U, 4096U, (size_t)AREA_BYTES};
+    int failures = 0;
+    for (size_t i = 0U; i < (size_t)AREA_BYTES; ++i) {
+        from[i] = pattern(i);
+    }
+    for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        fill_bytes(&area, sizeof area, 0xA5U);
+        cp_zero_bytes(area.bytes, sizes[i]);
+        failures += expect_area(&area, sizes[i], false, "cp_zero_bytes");
+        fill_bytes(&area, sizeof area, 0xA5U);
+        cp_copy_bytes(area.bytes, from, sizes[i]);
+        failures += expect_area(&area, sizes[i], true, "cp_copy_bytes");
+    }
+    /* Without an object, nothing changes, also with a size. */
+    fill_bytes(&area, sizeof area, 0xA5U);
+    cp_zero_bytes(NULL, 0U);
+    cp_zero_bytes(NULL, sizeof area.bytes);
+    cp_copy_bytes(NULL, from, 0U);
+    cp_copy_bytes(NULL, from, sizeof from);
+    cp_copy_bytes(area.bytes, NULL, 0U);
+    cp_copy_bytes(area.bytes, NULL, sizeof area.bytes);
+    cp_copy_bytes(NULL, NULL, sizeof area.bytes);
+    failures += expect_area(&area, 0U, true, "no object");
+    for (size_t i = 0U; i < (size_t)AREA_BYTES; ++i) {
+        if (from[i] != pattern(i)) {
+            return failures + fail_text("cp_copy_bytes", "the source changed");
+        }
+    }
     return failures;
 }
 
@@ -1145,6 +1219,7 @@ int main(void)
 
     failures += run_sexpr_field_tests();
     failures += run_basename_tests();
+    failures += run_byte_area_tests();
     failures += run_path_split_tests();
     failures += run_json_utf8_tests();
     failures += run_json_key_tests();
