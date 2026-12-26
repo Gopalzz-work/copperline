@@ -7,6 +7,8 @@
 # run 51911447817. msvc and macos: run 51915668229, and the older runs for the tests with
 # "fab". linux-asan and linux-tsan: run 51909344972, with the speed of each computer
 # taken out, and the tests with "fab" from run 51890938850.
+# The four unit_cmake tests were one test in these runs. Their times are parts of its
+# time, in the proportion of a local run.
 # "production" is the time multiplied by the processors that ctest reserves.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
 circuit_builder_contract 2 2 1 1 1 4 1 1 2 1
@@ -206,7 +208,10 @@ unit_calc_heat 5 4 35 37 11 6 7 2 6 3
 unit_calc_heat_board 6 4 52 39 11 6 6 3 6 4
 unit_calc_return 1 1 1 1 1 1 1 1 1 1
 unit_calc_via 1 1 1 1 1 1 1 1 1 1
-unit_cmake_config 78 137 149 201 169 192 126 150 141 119
+unit_cmake_config 26 46 50 67 57 64 42 50 47 40
+unit_cmake_multi 35 62 67 90 76 86 57 67 63 53
+unit_cmake_programs 7 12 13 18 15 17 11 14 13 11
+unit_cmake_roots 10 17 19 25 21 24 16 19 18 15
 unit_coverage_gate 21 27 27 26 52 38 13 48 53 40
 unit_decision 1 1 1 2 1 1 2 2 1 1
 unit_decision_faults 1 1 2 2 2 1 3 2 1 1

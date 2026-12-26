@@ -59,7 +59,9 @@ join() {
     > "$root/out" 2>&1 || status=$?
 }
 
-for count in 12 57 255 284; do
+# The last part starts with the time of the hosted scripts, so a shorter list than 24
+# tests can leave it without a test.
+for count in 24 57 255 284; do
   write_list "$root/list" "$count"
   write_parts "$root/list"
   join
