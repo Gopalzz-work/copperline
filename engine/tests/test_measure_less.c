@@ -244,47 +244,102 @@ static void test_slots(void)
 
 /* ---- Pads in a plane ---------------------------------------------------------------------- */
 
-/* A trace crosses a hole of the ground plane on the bottom. In the hole is a pad of another net with
- * 0.5 mm around it. Only a pin with a drilled hole can close the hole, and only up to 4 mm. */
-static void pad_board(double size, bool drilled)
+/* A pad of another net or of the ground in the plane, and its hole. */
+typedef struct {
+    double wide;
+    double high;
+    double more; /* The clearance around it. */
+    double angle;
+    bool drilled;
+    bool own; /* A pad of the ground with four spokes. */
+} PadHole;
+
+static CpBoardPoint turned(const PadHole *pad, double x, double y)
 {
-    const double half = size / 2.0 + 0.5;
-    const CpBoardBox hole = {at(30 - half, 20 - half), at(30 + half, 20 + half)};
+    const double turn = pad->angle * 3.14159265358979 / 180.0;
+    return at(30.0 + x * cos(turn) + y * sin(turn), 20.0 - x * sin(turn) + y * cos(turn));
+}
+
+/* The ground plane on the bottom has a hole around the pad. The outline of the fill goes to the hole
+ * and back on one line. */
+static void add_ground(const PadHole *pad)
+{
+    static const double sides[5][2] = {{-1, -1}, {-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+    mt_add("(zone (net \"GND\") (layer \"B.Cu\") (uuid zg) (hatch edge 0.5) (connect_pads (clearance"
+           " 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))\n"
+           "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))\n"
+           "(filled_polygon (layer \"B.Cu\") (pts (xy 1 1)");
+    for (int i = 0; i < 5; ++i) {
+        const CpBoardPoint corner = turned(pad, sides[i][0] * (pad->wide / 2.0 + pad->more),
+                                           sides[i][1] * (pad->high / 2.0 + pad->more));
+        mt_add(" (xy %.6f %.6f)", corner.x / 1e6, corner.y / 1e6);
+    }
+    mt_add(" (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))\n");
+    /* A cross through the pad connects it. */
+    for (int i = 0; pad->own && i < 2; ++i) {
+        const double x = i == 0 ? pad->wide / 2.0 + pad->more + 0.1 : 0.25;
+        const double y = i == 0 ? 0.25 : pad->high / 2.0 + pad->more + 0.1;
+        const CpBoardPoint c[4] = {turned(pad, -x, -y), turned(pad, x, -y), turned(pad, x, y),
+                                   turned(pad, -x, y)};
+        mt_add("(filled_polygon (layer \"B.Cu\") (pts (xy %.6f %.6f) (xy %.6f %.6f)"
+               " (xy %.6f %.6f) (xy %.6f %.6f)))\n", c[0].x / 1e6, c[0].y / 1e6, c[1].x / 1e6,
+               c[1].y / 1e6, c[2].x / 1e6, c[2].y / 1e6, c[3].x / 1e6, c[3].y / 1e6);
+    }
+    mt_add(")\n");
+}
+
+/* A trace crosses the plane beside the middle of the pad. */
+static void pad_board(const PadHole *pad)
+{
     mt_again();
-    mt_two_pads("R1", "0", at(9.2, 20), 0, "A", "SIG");
-    mt_two_pads("R2", "0", at(50.8, 20), 0, "SIG", "B");
-    mt_track("F.Cu", at(10, 20), at(50, 20), 350 * UM, "SIG");
-    mt_plane("GND", "B.Cu", (CpBoardBox){at(1, 1), at(99, 79)}, &hole, 1U);
+    mt_two_pads("R1", "0", at(9.2, 20.4), 0, "A", "SIG");
+    mt_two_pads("R2", "0", at(50.8, 20.4), 0, "SIG", "B");
+    mt_track("F.Cu", at(10, 20.4), at(50, 20.4), 350 * UM, "SIG");
+    add_ground(pad);
     mt_add("(footprint \"T:Q\" (layer \"B.Cu\") (uuid Q1) (at 30 20)\n"
            "(property \"Reference\" \"Q1\" (at 0 0) (layer \"B.SilkS\"))\n"
-           "(pad \"1\" %s rect (at 0 0) (size %.3f %.3f) %s (net \"VOUT\") (uuid Q1_1)))\n",
-           drilled ? "thru_hole" : "smd", size, size,
-           drilled ? "(drill 1) (layers \"*.Cu\")" : "(layers \"B.Cu\")");
+           "(pad \"1\" %s rect (at 0 0 %.0f) (size %.3f %.3f) %s (net \"%s\") (uuid Q1_1)))\n",
+           pad->drilled ? "thru_hole" : "smd", pad->angle, pad->wide, pad->high,
+           pad->drilled ? "(drill 0.3) (layers \"*.Cu\")" : "(layers \"B.Cu\")",
+           pad->own ? "GND" : "VOUT");
     CHECK(mt_open(), "a pad in a plane");
 }
 
+/* The limit is 4 mm between two points of the hole, for each kind of pad and each angle. The hole of a
+ * ground pad with its spokes is never a gap. The numbers are from the sizes, not from the code. */
 static void test_pads(void)
 {
-    static const double sizes[] = {1.5, 2.0, 2.9, 3.1, 6.0, 10.0};
+    static const double sizes[][3] = {{0.5, 0.5, 0.3}, {1.0, 1.0, 0.5}, {1.5, 1.5, 0.5},
+                                      {1.8, 1.8, 0.5}, {1.9, 1.9, 0.5}, {2.9, 2.9, 0.5},
+                                      {2.8, 0.5, 0.5}, {3.0, 0.5, 0.5}, {4.0, 0.5, 0.5},
+                                      {8.0, 8.0, 0.5}};
+    static const double angles[] = {0.0, 30.0, 45.0, 90.0};
     mt_board();
-    for (size_t i = 0U; i < 2U * sizeof sizes / sizeof sizes[0]; ++i) {
-        const bool drilled = (bool)(i % 2U == 0U);
-        const double size = sizes[i / 2U];
-        pad_board(size, drilled);
-        const uint32_t item = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);
-        const uint32_t ohm = mt_obligation(CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND", 0,
-                                           1000 * (int64_t)CP_OBL_SCALE);
-        const bool closed = (bool)(drilled && size < 3.0);
-        const CpOblState crossing = mt_judge_only(item)->state;
-        const CpOblState impedance = mt_judge_only(ohm)->state;
-        if (crossing != (closed ? CP_OBL_PASS : CP_OBL_FAIL)
-            || (impedance == CP_OBL_PASS && !closed)) {
+    mt_measure_once();
+    for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0] * 16U; ++i) {
+        const double *size = sizes[i / 16U];
+        const PadHole pad = {size[0], size[1], size[2], angles[i / 4U % 4U], (i & 1U) != 0U,
+                             (i & 2U) != 0U};
+        const double most = hypot(pad.wide + 2.0 * pad.more, pad.high + 2.0 * pad.more);
+        pad_board(&pad);
+        const uint32_t crossings = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);
+        const uint32_t impedance = mt_obligation(CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND",
+                                                 20 * (int64_t)CP_OBL_SCALE,
+                                                 200 * (int64_t)CP_OBL_SCALE);
+        const CpOblState wanted = pad.own || most <= 4.0 ? CP_OBL_PASS : CP_OBL_FAIL;
+        const CpOblState state = mt_judge_only(crossings)->state;
+        const CpOblState single = mt_judge_only(impedance)->state;
+        /* The impedance counts each hole of another net, and 1 mm of them together. */
+        const bool strict = (bool)(!pad.own && pad.angle == 0.0 && pad.wide + 2.0 * pad.more > 1.0);
+        if (state != wanted || (strict && single != CP_OBL_NOT_CHECKED)) {
             CHECK(false, "the hole of a pad");
-            printf("     pad %.1f mm, drilled %d\n", size, (int)drilled);
-            ma_print(item, "crossings");
-            ma_print(ohm, "impedance");
+            printf("     pad %.1f x %.1f mm at %.0f degrees, drilled %d, own %d, hole %.2f mm\n",
+                   pad.wide, pad.high, pad.angle, pad.drilled, pad.own, most);
+            ma_print(crossings, "crossings");
+            ma_print(impedance, "impedance");
         }
     }
+    mt_compare_with_new();
 }
 
 /* ---- The plane of an oscillator, and a guard ring ------------------------------------------- */

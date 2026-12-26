@@ -16,6 +16,9 @@ bool cp_measure_node_object(CpMeasure *m, CpBoardRef ref);
 bool cp_measure_nodes_touch(CpMeasure *m, const CpMeasureNode *one, const CpMeasureNode *two);
 /* The layers on which the copper of two nodes touches. */
 uint32_t cp_measure_nodes_layers(CpMeasure *m, const CpMeasureNode *one, const CpMeasureNode *two);
+/* The copper of the node on this layer touches the shape. */
+bool cp_measure_node_touches(CpMeasure *m, const CpMeasureNode *node, const CpGeomShape *shape,
+                             CpBoardLayer layer);
 /* Make a node of each object of a net. */
 bool cp_measure_nodes_read(CpMeasure *m, uint32_t net);
 /* Connect the nodes that touch, tell each node if its group has a pad, and count. */

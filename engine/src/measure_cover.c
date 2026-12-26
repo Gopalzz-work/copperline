@@ -2,10 +2,10 @@
 #include <math.h>
 #include "geom_math.h"
 
-/* Planes without the clearance holes and thermal reliefs of single vias and drilled pins.
+/* Planes without the clearance holes and thermal reliefs of single vias and pads.
  *
- * KiCad keeps the same distance on all sides of a via or pin. So a hole in the plane belongs
- * to one via or pin if nothing else is in it, and if its edge has about the same distance to
+ * KiCad keeps the same distance on all sides of a via or pad. So a hole in the plane belongs
+ * to one via or pad if nothing else is in it, and if its edge has about the same distance to
  * this object everywhere. Holes that overlap, and a slot with a via in it, are different. */
 
 enum {
@@ -15,8 +15,10 @@ enum {
     RELIEF_MAX = 1500000,
     EVEN = 50000,
     LOOK_MORE = 500000,
-    /* A larger hole is an opening too, although it belongs to one pin. This is the hole of a pin of a
-     * terminal block with a pitch of 5.08 mm: a pad of 3 mm with a clearance of 0.5 mm. */
+    /* The largest distance between two points of a hole. A larger hole is an opening too, although it
+     * belongs to one via or pad: the return current must go around it. This is the hole of a pin of a
+     * terminal block with a pitch of 5.08 mm: a round pad of 3 mm with a clearance of 0.5 mm. The kind
+     * of the pad and its angle have no effect. */
     HOLE_MAX = 4000000,
     /* More objects than this are never one via or one pair. */
     OBJECTS_MAX = 3
@@ -64,7 +66,7 @@ static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
     CpMeasureHoles *holes = &m->holes;
     if (cover->mesh->hole_count > (uint32_t)CP_MEASURE_HOLES
         || cover->mesh->triangle_count > 2U * (uint32_t)CP_MEASURE_VERTICES) {
-        cp_measure_incomplete(m, "A plane has too many holes.");
+        cp_measure_give_up(m, "A plane has too many holes.");
         return false;
     }
     holes->mesh = cover->mesh;
@@ -88,6 +90,7 @@ bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint
     cover->layer = layer;
     cover->pair[0] = pair != NULL ? pair[0] : CP_BOARD_NONE;
     cover->pair[1] = pair != NULL ? pair[1] : CP_BOARD_NONE;
+    cover->every = CP_BOARD_NONE;
     cover->mesh = cp_measure_mesh(m, net, layer);
     if (cover->mesh == NULL) {
         return false;
@@ -241,10 +244,6 @@ static void look_at_drill(CpMeasure *m, Look *look, CpBoardRef ref, uint32_t net
         m->others = mark;
         return;
     }
-    /* The pad of a part without a drilled hole can be large, and the plane has no copper there. */
-    look->strange = (bool)(look->strange
-                           || (ref.kind == CP_BOARD_KIND_PAD
-                               && m->index->pads[ref.index].drill.x <= 0));
     if (look->objects < (uint32_t)OBJECTS_MAX) {
         look->nets[look->objects] = net;
         look->objects++;
@@ -334,10 +333,38 @@ static void say_unknown(CpMeasure *m, int32_t hole)
     }
 }
 
-static bool is_small(CpBoardBox box)
+/* The point is farther than the limit from a corner of the hole. */
+static bool is_far(const CpMeasure *m, const CpGeomMesh *mesh, int32_t hole, CpBoardPoint at)
 {
-    return (bool)((int64_t)box.max.x - box.min.x <= (int64_t)HOLE_MAX + CP_GEOM_ROUND_ERROR_NM
-                  && (int64_t)box.max.y - box.min.y <= (int64_t)HOLE_MAX + CP_GEOM_ROUND_ERROR_NM);
+    bool far = false;
+    for (int32_t index = m->holes.first[hole]; !far && index >= 0; index = m->holes.next[index]) {
+        for (int32_t i = 0; !far && i < 3; ++i) {
+            const CpGeomSide side = {at, mesh->vertices[mesh->triangles[index].vertex[i]].at};
+            far = (bool)(cp_geom_span(side) > (double)HOLE_MAX + (double)CP_GEOM_ROUND_ERROR_NM);
+        }
+    }
+    return far;
+}
+
+/* No two points of the hole are farther from each other than the limit. */
+static bool is_small(const CpMeasure *m, const CpGeomMesh *mesh, int32_t hole)
+{
+    const CpGeomSide box = {m->holes.boxes[hole].min, m->holes.boxes[hole].max};
+    const double most = (double)HOLE_MAX + (double)CP_GEOM_ROUND_ERROR_NM;
+    if (cp_geom_span(box) <= most) {
+        return true;
+    }
+    if ((double)box.to.x - (double)box.from.x > most || (double)box.to.y - (double)box.from.y > most) {
+        return false;
+    }
+    bool small = true;
+    for (int32_t index = m->holes.first[hole]; small && index >= 0; index = m->holes.next[index]) {
+        for (int32_t i = 0; small && i < 3; ++i) {
+            small = (bool)!is_far(m, mesh, hole,
+                                  mesh->vertices[mesh->triangles[index].vertex[i]].at);
+        }
+    }
+    return small;
 }
 
 static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
@@ -353,8 +380,10 @@ static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
         look_at(m, &look, ref);
     }
     m->holes.known[hole] = look.hatched ? (uint8_t)HATCHED : (uint8_t)KNOWN;
-    m->holes.closed[hole] = is_small(m->holes.boxes[hole]) && is_single(&look)
+    /* The relief of a pad of the plane itself is no gap, also around a large pad. */
+    m->holes.closed[hole] = is_single(&look) && (look.own || is_small(m, cover->mesh, hole))
             && is_even(&look, rim_of(m, &look, 0U)) ? 1U : 0U;
+    m->holes.owner[hole] = look.own ? cover->net : look.nets[0];
 }
 
 /* ---- Questions ------------------------------------------------------------------------- */
@@ -421,6 +450,17 @@ uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoa
     return cp_measure_is_closed(m, cover, part) ? piece_around(m, cover->mesh, -(part + 1)) : 0U;
 }
 
+/* The opening is no closed hole, or the caller wants the closed ones of other nets too. */
+static bool is_wanted(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
+{
+    if (!cp_measure_is_closed(m, cover, part)) {
+        return true;
+    }
+    const uint32_t owner = m->holes.owner[-(part + 1)];
+    return (bool)(cover->every != CP_BOARD_NONE && owner != cover->every && owner != cover->net
+                  && owner != cover->pair[0] && owner != cover->pair[1]);
+}
+
 bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomShape *line,
                          CpGeomCover *openings)
 {
@@ -432,7 +472,7 @@ bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeom
     }
     openings->open_length = 0;
     for (uint32_t i = 0U; i < openings->count; ++i) {
-        if (!cp_measure_is_closed(m, cover, openings->openings[i].part)) {
+        if (is_wanted(m, cover, openings->openings[i].part)) {
             openings->openings[kept] = openings->openings[i];
             openings->open_length += openings->openings[kept].length;
             kept++;

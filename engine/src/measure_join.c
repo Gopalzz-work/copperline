@@ -158,6 +158,18 @@ bool cp_measure_nodes_touch(CpMeasure *m, const CpMeasureNode *one, const CpMeas
     return touch;
 }
 
+bool cp_measure_node_touches(CpMeasure *m, const CpMeasureNode *node, const CpGeomShape *shape,
+                             CpBoardLayer layer)
+{
+    CpGeomGap gap = {0, {0, 0}, {0, 0}};
+    bool found = false;
+    cp_geom_shapes_clear(&m->shapes);
+    cp_geom_shapes_clear(&m->others);
+    return (bool)(cp_measure_add_shape(&m->shapes, shape) && node_shapes(m, node, layer, &m->others)
+                  && cp_measure_list_gap(m, &m->shapes, &m->others, &gap, &found)
+                  && found && gap.distance == 0);
+}
+
 uint32_t cp_measure_nodes_layers(CpMeasure *m, const CpMeasureNode *one, const CpMeasureNode *two)
 {
     const uint32_t common = cp_measure_boxes_near(one->box, two->box, 0)

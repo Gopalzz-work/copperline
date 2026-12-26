@@ -1,33 +1,31 @@
 #include "measure_return.h"
 #include <math.h>
 
-/* The points of a trace beside a layer change, for its reference plane.
+/* The parts of a trace beside a layer change, for its reference plane.
  *
- * The first point is the via itself. The next ones are at fixed distances along the copper of the
- * trace, up to 4 mm. The way goes on at each joint, through a pad and into each branch, so a division
- * of a track has no effect. Each point knows the one before it. */
+ * The first part is the via itself. The next ones are straight lines along the copper of the trace, up
+ * to 4 mm. The way goes on at each joint, through a pad and into each branch, so a division of a track
+ * has no effect. Each part knows the one before it. The way cannot follow a zone or a drawn shape of
+ * the net: a part that touches one has leaks set. */
 
 enum {
     TRACKS = 64, /* Of one way. */
-    RANKS = 6    /* The via itself, and this number of points minus 1. */
+    MOST = 4000000, /* The way ends at this distance from the middle of the via. */
+    BENT = 1000     /* A straight part differs from an arc by up to this. */
 };
-
-/* The distance of each point from the middle of the via, in nanometres. */
-static const double rank_distance[RANKS] = {0.0, 250000.0, 500000.0, 1000000.0, 2000000.0,
-                                            4000000.0};
 
 /* The way comes to a track at this position on it. */
 typedef struct {
     uint32_t node; /* In CpMeasureJoin. */
     double at;
     double distance;
-    uint32_t before; /* The last point. */
+    uint32_t before; /* The last part. */
     bool done;
 } Arrival;
 
 typedef struct {
     uint32_t layer;
-    uint32_t root; /* The point of the via. */
+    uint32_t root; /* The part of the via. */
     uint32_t count;
     Arrival list[TRACKS];
     bool full;
@@ -44,8 +42,29 @@ static CpMeasurePosition position_of(CpBoardPoint at)
     return result;
 }
 
-/* Add a point, and return its number. The last one counts for each of them that does not fit. */
-static uint32_t add_point(CpMeasure *m, const CpMeasureHopPoint *point)
+/* Another kind of copper of the net touches this part. */
+static bool find_leak(CpMeasure *m, const CpMeasureHopPoint *part, int32_t width)
+{
+    const CpBoardPoint ends[2] = {part->from, part->to};
+    const CpGeomShape shape = {ends, 2U, width / 2, false};
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    bool found = false;
+    if (cp_geom_box(&shape, &box) != CP_GEOM_OK) {
+        return true;
+    }
+    for (uint32_t i = 0U; !found && i < m->join.count; ++i) {
+        const CpMeasureNode *node = &m->join.nodes[i];
+        found = (bool)((node->ref.kind == CP_BOARD_KIND_ZONE || node->ref.kind == CP_BOARD_KIND_SHAPE)
+                       && (node->layers & (1U << part->layer)) != 0U
+                       && cp_measure_boxes_touch(box, node->box)
+                       && cp_measure_node_touches(m, node, &shape, (CpBoardLayer)part->layer));
+    }
+    return found;
+}
+
+/* Add a part with this width of the copper, and return its number. The last one counts for each of
+ * them that does not fit. */
+static uint32_t add_part(CpMeasure *m, const CpMeasureHopPoint *part, int32_t width)
 {
     CpMeasureHops *hops = &m->hops;
     const uint32_t place = hops->point_count;
@@ -53,7 +72,8 @@ static uint32_t add_point(CpMeasure *m, const CpMeasureHopPoint *point)
         hops->full = true;
         return (uint32_t)CP_MEASURE_HOP_POINTS - 1U;
     }
-    hops->points[place] = *point;
+    hops->points[place] = *part;
+    hops->points[place].leaks = find_leak(m, part, width);
     for (uint32_t i = 0U; i < (uint32_t)CP_MEASURE_NEAR; ++i) {
         hops->points[place].spots[i].net = CP_BOARD_NONE;
     }
@@ -61,11 +81,19 @@ static uint32_t add_point(CpMeasure *m, const CpMeasureHopPoint *point)
     return place;
 }
 
+/* Add the straight line through a pad. */
+static uint32_t add_line(CpMeasure *m, const Way *way, CpGeomSide line, uint32_t before)
+{
+    const CpMeasureHopPoint part = {.from = line.from, .to = line.to, .before = before,
+                                    .layer = way->layer};
+    return cp_geom_is_point(line) ? before : add_part(m, &part, 0);
+}
+
 /* The way comes to a track. If it was there before, the shorter line counts. */
 static void arrive(Way *way, const Arrival *next)
 {
     uint32_t place = 0U;
-    if (next->distance > rank_distance[RANKS - 1]) {
+    if (next->distance > (double)MOST) {
         return;
     }
     while (place < way->count && way->list[place].node != next->node) {
@@ -86,6 +114,17 @@ static void arrive(Way *way, const Arrival *next)
     way->count++;
 }
 
+/* The way did not come to this track before, or only on a longer line. */
+static bool needs_look(const Way *way, uint32_t node, double distance)
+{
+    bool needs = true;
+    for (uint32_t i = 0U; i < way->count; ++i) {
+        needs = (bool)(needs && (way->list[i].node != node
+                                 || (!way->list[i].done && distance < way->list[i].distance)));
+    }
+    return needs;
+}
+
 /* The track with the shortest way that needs a look, or NULL. */
 static Arrival *next_track(Way *way)
 {
@@ -101,35 +140,27 @@ static Arrival *next_track(Way *way)
 
 /* ---- Along one track --------------------------------------------------------------------- */
 
-/* Add the points of one direction of the track. Return the last one. */
-static uint32_t add_points(CpMeasure *m, const Way *way, const Arrival *from,
-                           const CpMeasureStretch *piece, bool forward)
+/* Add the parts from the start of the way on this track to a position. Return the last one. The way
+ * ends at its largest distance, and goes on behind it. */
+static uint32_t add_parts(CpMeasure *m, const Way *way, const Arrival *from,
+                          const CpMeasureStretch *piece, double to)
 {
-    const double length = forward ? piece->length - from->at : from->at;
+    const double whole = fabs(to - from->at);
+    const double length = fmin(whole, (double)MOST - from->distance);
+    const double sign = to < from->at ? -1.0 : 1.0;
+    const double most = piece->arc ? sqrt(8.0 * (double)BENT * piece->radius) : length;
+    const uint32_t count = length > 0.0 ? (uint32_t)ceil(length / fmax(most, 1.0)) : 0U;
     uint32_t last = from->before;
-    for (uint32_t i = 1U; i < (uint32_t)RANKS; ++i) {
-        const double more = rank_distance[i] - from->distance;
-        if (more <= 0.0 || more > length) {
-            continue;
-        }
-        const double at = from->at + (forward ? more : -more);
-        const CpMeasureHopPoint point = {
-            .at = cp_measure_position_point(cp_measure_stretch_at(piece, at)), .before = last,
-            .layer = way->layer, .rank = i, .last = (bool)(i + 1U == (uint32_t)RANKS)};
-        last = add_point(m, &point);
+    for (uint32_t i = 0U; i < count; ++i) {
+        const double begin = from->at + sign * length * (double)i / (double)count;
+        const double end = from->at + sign * length * (double)(i + 1U) / (double)count;
+        const CpMeasureHopPoint part = {
+            .from = cp_measure_position_point(cp_measure_stretch_at(piece, begin)),
+            .to = cp_measure_position_point(cp_measure_stretch_at(piece, end)), .before = last,
+            .layer = way->layer, .last = (bool)(i + 1U == count && whole > length)};
+        last = add_part(m, &part, piece->width);
     }
     return last;
-}
-
-/* The last point of the way before this distance. */
-static uint32_t point_before(const CpMeasure *m, uint32_t last, double distance)
-{
-    uint32_t point = last;
-    while (m->hops.points[point].before != CP_BOARD_NONE
-           && rank_distance[m->hops.points[point].rank] > distance) {
-        point = m->hops.points[point].before;
-    }
-    return point;
 }
 
 /* ---- To the next track ------------------------------------------------------------------- */
@@ -139,7 +170,7 @@ typedef struct {
     bool found;
     double own;
     double other;
-    double more; /* The way in a pad between them. */
+    CpGeomSide pad; /* The line in a pad between them. */
 } Joint;
 
 /* An end of one track is on the other one. */
@@ -167,7 +198,7 @@ static void meet_pad(const CpMeasureNode *pad, const CpMeasureStretch *piece,
             joint->found = true;
             joint->own = i / 2U == 0U ? 0.0 : piece->length;
             joint->other = i % 2U == 0U ? 0.0 : other->length;
-            joint->more = cp_measure_span(one, two);
+            joint->pad = (CpGeomSide){one, two};
         }
     }
 }
@@ -175,14 +206,14 @@ static void meet_pad(const CpMeasureNode *pad, const CpMeasureStretch *piece,
 static Joint joint_of(const CpMeasure *m, const Way *way, const CpMeasureStretch *piece,
                       const CpMeasureStretch *other)
 {
-    Joint joint = {false, 0.0, 0.0, 0.0};
-    Joint back = {false, 0.0, 0.0, 0.0};
+    Joint joint = {.found = false};
+    Joint back = {.found = false};
     meet_end(piece, other, 0U, &joint);
     meet_end(piece, other, 1U, &joint);
     meet_end(other, piece, 0U, &back);
     meet_end(other, piece, 1U, &back);
     if (!joint.found && back.found) {
-        const Joint turned = {true, back.other, back.own, 0.0};
+        const Joint turned = {.found = true, .own = back.other, .other = back.own};
         return turned;
     }
     for (uint32_t i = 0U; !joint.found && i < m->join.count; ++i) {
@@ -204,10 +235,10 @@ static void follow(CpMeasure *m, Way *way, const Arrival *from)
 {
     const CpMeasureNode *own = &m->join.nodes[from->node];
     const CpMeasureStretch piece = cp_measure_stretch(m->index, own->ref);
-    const uint32_t last[2] = {add_points(m, way, from, &piece, false),
-                              add_points(m, way, from, &piece, true)};
+    (void)add_parts(m, way, from, &piece, 0.0);
+    (void)add_parts(m, way, from, &piece, piece.length);
     /* The largest pad that a way goes through is not larger than the way. */
-    const CpBoardBox box = cp_measure_larger_box(own->box, (int64_t)rank_distance[RANKS - 1]);
+    const CpBoardBox box = cp_measure_larger_box(own->box, (int64_t)MOST);
     for (uint32_t i = 0U; i < m->join.count; ++i) {
         const CpMeasureNode *node = &m->join.nodes[i];
         if (i == from->node || !is_track(node, way->layer)
@@ -216,10 +247,11 @@ static void follow(CpMeasure *m, Way *way, const Arrival *from)
         }
         const CpMeasureStretch other = cp_measure_stretch(m->index, node->ref);
         const Joint joint = joint_of(m, way, &piece, &other);
-        if (joint.found) {
-            const double distance = from->distance + fabs(joint.own - from->at) + joint.more;
-            const Arrival next = {i, joint.other, distance,
-                                  point_before(m, last[joint.own >= from->at ? 1 : 0], distance),
+        const double distance = from->distance + fabs(joint.own - from->at)
+            + cp_geom_span(joint.pad);
+        if (joint.found && distance <= (double)MOST && needs_look(way, i, distance)) {
+            const uint32_t before = add_parts(m, way, from, &piece, joint.own);
+            const Arrival next = {i, joint.other, distance, add_line(m, way, joint.pad, before),
                                   false};
             arrive(way, &next);
         }
@@ -229,7 +261,7 @@ static void follow(CpMeasure *m, Way *way, const Arrival *from)
 /* ---- The start ------------------------------------------------------------------------------ */
 
 /* The pad is in the copper of the via, and the track ends in this pad. */
-static void start_in_pad(const CpMeasure *m, Way *way, const CpMeasureHop *hop,
+static void start_in_pad(CpMeasure *m, Way *way, const CpMeasureHop *hop,
                          const CpMeasureNode *pad)
 {
     for (uint32_t i = 0U; i < 2U * m->join.count; ++i) {
@@ -240,8 +272,9 @@ static void start_in_pad(const CpMeasure *m, Way *way, const CpMeasureHop *hop,
         const CpMeasureStretch piece = cp_measure_stretch(m->index, node->ref);
         const CpBoardPoint end = piece.ends[i % 2U];
         if (cp_measure_box_has(pad->box, end)) {
-            const Arrival first = {i / 2U, i % 2U == 0U ? 0.0 : piece.length,
-                                   cp_measure_span(hop->at, end), way->root, false};
+            const CpGeomSide line = {hop->at, end};
+            const Arrival first = {i / 2U, i % 2U == 0U ? 0.0 : piece.length, cp_geom_span(line),
+                                   add_line(m, way, line, way->root), false};
             arrive(way, &first);
         }
     }
@@ -269,16 +302,31 @@ static void start(CpMeasure *m, Way *way, const CpMeasureHop *hop, const CpMeasu
     }
 }
 
+/* A zone or a drawn shape of the net touches the via on this layer. */
+static bool has_leak(CpMeasure *m, const CpMeasureNode *via, uint32_t bit)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < m->join.count; ++i) {
+        const CpMeasureNode *node = &m->join.nodes[i];
+        found = (bool)((node->ref.kind == CP_BOARD_KIND_ZONE || node->ref.kind == CP_BOARD_KIND_SHAPE)
+                       && (node->layers & bit) != 0U
+                       && (cp_measure_nodes_layers(m, via, node) & bit) != 0U);
+    }
+    return found;
+}
+
 bool cp_measure_hop_way(CpMeasure *m, CpMeasureHop *hop, const CpMeasureNode *via)
 {
     hop->first_point = m->hops.point_count;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         Way way = {.layer = i};
-        const CpMeasureHopPoint own = {.at = hop->at, .before = CP_BOARD_NONE, .layer = i};
+        const CpMeasureHopPoint own = {.from = hop->at, .to = hop->at, .before = CP_BOARD_NONE,
+                                       .layer = i};
         if ((hop->layers & (1U << i)) == 0U) {
             continue;
         }
-        way.root = add_point(m, &own);
+        way.root = add_part(m, &own, 0);
+        m->hops.points[way.root].leaks = has_leak(m, via, 1U << i);
         start(m, &way, hop, via);
         for (Arrival *next = next_track(&way); next != NULL; next = next_track(&way)) {
             const Arrival from = *next;
@@ -289,7 +337,7 @@ bool cp_measure_hop_way(CpMeasure *m, CpMeasureHop *hop, const CpMeasureNode *vi
     }
     hop->end_point = m->hops.point_count;
     if (m->hops.full) {
-        cp_measure_incomplete(m, "The traces have too many branches beside their layer changes.");
+        cp_measure_give_up(m, "The traces have too many branches beside their layer changes.");
     }
     return (bool)!m->hops.full;
 }

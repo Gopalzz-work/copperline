@@ -14,7 +14,7 @@ double cp_measure_span(CpBoardPoint one, CpBoardPoint two)
 bool cp_measure_open_add(CpMeasure *m, const CpMeasureOpen *open)
 {
     if (m->opens.count >= (uint32_t)CP_MEASURE_OPENS) {
-        cp_measure_incomplete(m, "The traces have too many parts for this check.");
+        cp_measure_give_up(m, "The traces have too many parts for this check.");
         return false;
     }
     m->opens.list[m->opens.count] = *open;
@@ -57,10 +57,17 @@ static bool cut_parts(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureSpot
         const CpMeasureOpen *part = &m->opens.next[i];
         const CpMeasureTrace *trace = &traces->list[part->trace];
         CpMeasureCover cover;
-        const bool own = (bool)(trace->net == plane.net);
-        if (own ? !cp_measure_open_add(m, part)
-                : (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, trace->pair, &cover)
-                   || !cut_part(m, &cover, part))) {
+        if (trace->net == plane.net) {
+            if (!cp_measure_open_add(m, part)) {
+                return false;
+            }
+            continue;
+        }
+        if (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, trace->pair, &cover)) {
+            return false;
+        }
+        cover.every = m->opens.every ? trace->net : CP_BOARD_NONE;
+        if (!cut_part(m, &cover, part)) {
             return false;
         }
     }
@@ -75,7 +82,7 @@ bool cp_measure_opens_cut(CpMeasure *m, const CpMeasureTraces *traces, uint32_t 
         return false;
     }
     for (uint32_t i = 0U; i < planes.count; ++i) {
-        const CpMeasureSpot plane = {planes.nets[i], layer, 0U, 0U};
+        const CpMeasureSpot plane = {planes.nets[i], layer, 0U};
         if (!cut_parts(m, traces, plane, first)) {
             return false;
         }

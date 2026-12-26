@@ -43,32 +43,34 @@ typedef struct {
     uint32_t unsure;
 } CpMeasureReference;
 
-/* The area of a plane that is the reference at one point. net is CP_BOARD_NONE without one.
- * rank is 0 for the point itself, and is larger for a point farther along the trace. */
+/* The area of a plane that is the reference at one point. net is CP_BOARD_NONE without one. */
 typedef struct {
     uint32_t net;
     uint32_t layer;
     uint32_t piece;
-    uint32_t rank;
 } CpMeasureSpot;
 
-/* A point of the trace beside a layer change on one layer. before is the point before it on the way
- * from the via, or CP_BOARD_NONE for the via itself. spots has the area of the plane above and below
- * the point, and tied is set if there are two. The trace can go on after a point with last. */
+/* A straight part of the trace beside a layer change on one layer, from the via or from the part before
+ * it. The part of the via itself has the same two points, and before is CP_BOARD_NONE. spots has the
+ * first area of the plane above and below this part, and reached its distance from the start of the
+ * part. tied is set if two areas start there. The trace goes on behind a part with last, and other
+ * copper of the net touches a part with leaks. */
 typedef struct {
-    CpBoardPoint at;
+    CpBoardPoint from;
+    CpBoardPoint to;
     uint32_t before;
     uint32_t layer;
-    uint32_t rank;
     bool last;
+    bool leaks;
     bool tied[CP_MEASURE_NEAR];
+    double reached[CP_MEASURE_NEAR];
     CpMeasureSpot spots[CP_MEASURE_NEAR];
 } CpMeasureHopPoint;
 
 /* A via or a plated pad of a trace that connects more layers. layers has the copper layers on
  * which other copper of the net touches it. spots has the reference on each of them, or no net
  * if unclear is set: the tracks there then have different ones, or no point of the trace has one
- * although the trace goes on. first_point and end_point give its points in CpMeasureHops. */
+ * although the trace goes on. first_point and end_point give its parts in CpMeasureHops. */
 typedef struct {
     CpBoardRef ref;
     uint32_t trace; /* The number of the net in CpMeasureTraces. */
@@ -117,6 +119,7 @@ typedef struct {
     CpMeasureOpen next[CP_MEASURE_OPENS];
     double length[CP_MEASURE_OPENS]; /* Of each group. */
     CpGeomOpening found[CP_MEASURE_OPENS];
+    bool every; /* The clearance holes of other nets count too: see CpMeasureCover.every. */
 } CpMeasureOpens;
 
 #endif

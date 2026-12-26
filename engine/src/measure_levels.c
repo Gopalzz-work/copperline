@@ -10,7 +10,10 @@
 enum {
     /* A line that only touches a round hole can have such an opening: see measure_crossing.c. */
     SHORT = 25000,
-    MANY = 1000000 /* All openings along a trace. */
+    MANY = 1000000, /* All openings along a trace. */
+    /* The lines along the trace are not farther apart. The smallest clearance hole is larger. */
+    LINES_APART = 200000,
+    LINES_MORE = 62
 };
 
 /* In heights of the trace above its plane. Farther away, an edge adds 0.3 % or less, and other
@@ -68,11 +71,19 @@ static void add_opening(CpMeasureField *field, const CpMeasureOpen *open, double
     }
 }
 
-/* Add the part of the trace that this section stands for. */
-static bool add_along(CpMeasure *m, uint32_t number, uint32_t plane)
+/* The distance from the middle of the trace to line number of count beneath it. */
+static double place_of(const CpMeasureSection *section, uint32_t number, uint32_t count)
+{
+    return -section->reach[0]
+        + (section->reach[0] + section->reach[1]) * (double)number / (double)(count - 1U);
+}
+
+/* Add the part of the trace that this section stands for, on a line beside its middle. */
+static bool add_along(CpMeasure *m, uint32_t number, uint32_t plane, double aside)
 {
     const CpMeasureSection *section = &m->field.sections[number];
     CpMeasureSection along = *section;
+    along.at = across(section, aside);
     along.x = section->y;
     along.y = -section->x;
     const CpMeasureOpen open = {.track = number, .trace = section->trace, .plane = plane,
@@ -82,32 +93,60 @@ static bool add_along(CpMeasure *m, uint32_t number, uint32_t plane)
     return cp_measure_open_add(m, &open);
 }
 
-/* The lines across the trace can miss a narrow opening. So this measures the openings beneath the
- * middle of the trace along the trace. If they are longer than 1 mm together, each section with a part
- * of them has no plane. */
+/* Find the open part of each section on one line. sides[2] and sides[3] have its start and its end. */
+static bool open_line(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
+                      const CpMeasureLevel *level, const uint32_t line[2])
+{
+    CpMeasureField *field = &m->field;
+    m->opens.count = 0U;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        const CpMeasureSection *section = &field->sections[i];
+        if (is_wanted(section, layer)
+            && !add_along(m, i, level->plane, place_of(section, line[0], line[1]))) {
+            return false;
+        }
+    }
+    m->opens.every = true;
+    const bool good = cp_measure_opens_cut(m, traces, level->plane, 0U);
+    m->opens.every = false;
+    for (uint32_t i = 0U; good && i < m->opens.count; ++i) {
+        const CpMeasureOpen *part = &m->opens.list[i];
+        field->sides[2][part->track] = fmin(field->sides[2][part->track], part->begin);
+        field->sides[3][part->track] = fmax(field->sides[3][part->track], part->end);
+    }
+    return good;
+}
+
+/* The lines across the trace can miss a narrow opening, and one clearance hole is too short for them.
+ * So this measures along the trace where the plane is open beneath any part of its width, also in the
+ * clearance holes of other nets. If this is longer than 1 mm together, each section with a part of it
+ * has no plane. */
 static bool find_many(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
                       const CpMeasureLevel *level)
 {
     CpMeasureField *field = &m->field;
     double open[CP_MEASURE_TRACES] = {0.0};
-    m->opens.count = 0U;
+    double wide = 0.0;
+    fill(field, field->sides[2], HUGE_VAL);
+    fill(field, field->sides[3], 0.0);
     for (uint32_t i = 0U; i < field->count; ++i) {
-        if (is_wanted(&field->sections[i], layer) && !add_along(m, i, level->plane)) {
+        const CpMeasureSection *section = &field->sections[i];
+        wide = is_wanted(section, layer) ? fmax(wide, section->reach[0] + section->reach[1]) : wide;
+    }
+    const uint32_t lines = 2U + (uint32_t)fmin(wide / (double)LINES_APART, (double)LINES_MORE);
+    for (uint32_t i = 0U; i < lines; ++i) {
+        if (!open_line(m, traces, layer, level, (const uint32_t[2]){i, lines})) {
             return false;
         }
     }
-    if (!cp_measure_opens_cut(m, traces, level->plane, 0U)) {
-        return false;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        open[field->sections[i].trace] += fmax(field->sides[3][i] - field->sides[2][i], 0.0);
     }
-    for (uint32_t i = 0U; i < m->opens.count; ++i) {
-        const CpMeasureOpen *part = &m->opens.list[i];
-        open[part->trace] += part->end - part->begin;
-    }
-    for (uint32_t i = 0U; i < m->opens.count; ++i) {
-        const CpMeasureOpen *part = &m->opens.list[i];
-        if (open[part->trace] > (double)MANY) {
-            field->sides[0][part->track] = -1.0;
-            field->sides[1][part->track] = -1.0;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        if (field->sides[3][i] > field->sides[2][i]
+            && open[field->sections[i].trace] > (double)MANY) {
+            field->sides[0][i] = -1.0;
+            field->sides[1][i] = -1.0;
         }
     }
     return true;
