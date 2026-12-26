@@ -157,6 +157,12 @@ static void read_layers(CpMeasure *measure, const CpBoardIndex *index)
     }
     measure->stack_round = measure->history.round;
     measure->outline_round = measure->history.round;
+    const bool around = cp_measure_outline_is_around(&measure->outline, index);
+    if (around != measure->outline.around) {
+        /* The parts moved and not the edge, so no answer has this change in its list. */
+        measure->history.start = measure->history.round;
+        measure->outline.around = around;
+    }
 }
 
 bool cp_measure_board(CpMeasure *measure, const CpBoardIndex *index,
@@ -229,7 +235,7 @@ static void read_facts(CpMeasure *measure)
     cp_measure_reads(measure, (unsigned)CP_MEASURE_READ_STACK | (unsigned)CP_MEASURE_READ_EDGE);
     facts->stackup_hash = measure->stack.hash;
     facts->copper_layers = measure->stack.copper_count;
-    facts->has_outline = (bool)(outline->complete && outline->list.shape_count > 0U);
+    facts->has_outline = (bool)(outline->complete && outline->around && outline->list.shape_count > 0U);
     if (facts->has_outline) {
         facts->width = (int64_t)outline->box.max.x - outline->box.min.x;
         facts->height = (int64_t)outline->box.max.y - outline->box.min.y;

@@ -258,6 +258,15 @@ bool cp_measure_outline_follow(CpMeasureOutline *outline, const CpBoardIndex *in
     return (bool)(outline->complete && count == outline->drawn);
 }
 
+bool cp_measure_outline_is_around(const CpMeasureOutline *outline, const CpBoardIndex *index)
+{
+    uint32_t inside = 0U;
+    for (uint32_t i = 0U; i < index->counts.pads; ++i) {
+        inside += cp_measure_box_has(outline->box, index->pads[i].position) ? 1U : 0U;
+    }
+    return (bool)(outline->list.shape_count == 0U || inside >= index->counts.pads - inside);
+}
+
 bool cp_measure_outline_distance(const CpMeasureOutline *outline, const CpGeomShape *shape,
                                  CpGeomGap *gap, uint32_t *edge)
 {

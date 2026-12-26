@@ -12,19 +12,23 @@
  * board with the unknown copper must agree with the result of each of them for each limit, or it is NOT
  * CHECKED. The places are at the worst place of one rule after the other.
  *
- * The same board with its objects in another order must have equal results. */
+ * A board that is not finished has the same condition: a track or the edge is missing, and the complete board
+ * is known. The same board with its objects in another order must have equal results. */
 
 enum {
     /* The boards for each rule, and the most boards until one has an effect on the value of the rule. */
 #if defined(MT_SANITIZER)
     LEAST = 1,
     MOST = 1,
+    MISSING = 0,
 #elif !defined(NDEBUG)
     LEAST = 1,
     MOST = 40,
+    MISSING = 2,
 #else
     LEAST = 2,
     MOST = 40,
+    MISSING = 3, /* Unfinished boards for each rule. */
 #endif
     PARTS = 4, /* The rules are in so many groups, one for each start of the program. */
     FORMS = 5,
@@ -37,7 +41,9 @@ typedef enum {
     HATCH = 2, /* A shape with a net. */
     MARK = 3,  /* A text. */
     CUT = 4,   /* A counterbore at a via. */
-    KINDS = 5
+    KINDS = 5,
+    BREAK = 5, /* A net that is not completely routed: one track is not there. */
+    EDGE = 6   /* The board has no edge. */
 } Kind;
 
 typedef struct {
@@ -57,7 +63,8 @@ typedef struct {
 } Case;
 
 static const char *const names[] = {"a zone without a fill", "a zone of the board without a fill",
-                                    "a hatched shape", "a text", "a counterbore"};
+                                    "a hatched shape", "a text", "a counterbore",
+                                    "a missing track", "no edge"};
 static TrCounts counts;
 static unsigned reports;
 
@@ -132,11 +139,12 @@ static void write_form(const Case *item, int form)
         board.empty_zone = form == 0 ? item->zone : 0U;
         board.gone_zone = form == 1 ? item->zone : 0U;
     }
+    board.no_edge = (bool)(item->kind == EDGE && form == 0);
     if (item->added.x != 0) {
         board.opening = item->added;
     }
     ma_board(&board);
-    if (item->gone[0].x != 0) {
+    if (item->gone[0].x != 0 && (item->kind != BREAK || form == 0)) {
         CHECK(mc_drop_track(item->gone[0], item->gone[1]), "the board has this track");
     }
     if (item->added.x != 0) {
@@ -146,7 +154,7 @@ static void write_form(const Case *item, int form)
         if (form != 1) {
             write_cut(item, form);
         }
-    } else if (item->kind != GONE && form != 1) {
+    } else if ((item->kind == POUR || item->kind == HATCH || item->kind == MARK) && form != 1) {
         if (item->kind == POUR) {
             write_pour(item, form);
         } else if (item->kind == MARK && form == 0) {
@@ -391,7 +399,23 @@ static void compare_order(uint32_t number, const Case *item, const TrAnswers *an
     }
 }
 
-static void run(uint32_t number)
+/* An unfinished board: a track of the rule or the edge is missing. The board with it is known. */
+static void choose_missing(Case *item, uint32_t number, uint32_t *seed)
+{
+    static char net[32];
+    (void)snprintf(net, sizeof net, "%s", tr_net(seed, (CpOblRuleId)(number % (uint32_t)CP_OBL_RULE_COUNT)));
+    item->net = net;
+    item->layer = "";
+    item->count = 2;
+    if (item->kind == BREAK) {
+        const CpBoardSegment *track = track_of(seed, mt_net(net), tr_on_net(seed, net), false);
+        item->count = track != NULL ? 2 : 1;
+        item->gone[0] = track != NULL ? track->start : item->gone[0];
+        item->gone[1] = track != NULL ? track->end : item->gone[1];
+    }
+}
+
+static void run(uint32_t number, Kind kind)
 {
     static TrAnswers answers[FORMS];
     uint32_t seed = number * 7919U + 17U;
@@ -402,7 +426,12 @@ static void run(uint32_t number)
     if (!tr_open(&answers[1], number)) {
         return;
     }
-    choose(&item, number, &seed);
+    if (kind == KINDS) {
+        choose(&item, number, &seed);
+    } else {
+        item.kind = kind;
+        choose_missing(&item, number, &seed);
+    }
     bool good = (bool)(item.count > 1);
     for (int form = 0; good && form < item.count; ++form) {
         if (form != 1 || item.kind == GONE || item.added.x != 0 || item.gone[0].x != 0) {
@@ -452,7 +481,10 @@ void test_measure_hide(unsigned part)
         const uint32_t most = has_no_effect((CpOblRuleId)id) ? (uint32_t)LEAST : (uint32_t)MOST;
         uint32_t i = 0U;
         for (; i < (uint32_t)LEAST || (i < most && counts.effects[id] == 0U); ++i) {
-            run(i * (uint32_t)CP_OBL_RULE_COUNT + id);
+            run(i * (uint32_t)CP_OBL_RULE_COUNT + id, KINDS);
+        }
+        for (uint32_t k = 0U; k < (uint32_t)MISSING; ++k) {
+            run((100U + k) * (uint32_t)CP_OBL_RULE_COUNT + id, k == 0U ? EDGE : BREAK);
         }
         printf("     %-34s %3u effects, %3u results, %3u boards\n", cp_obl_rule((CpOblRuleId)id)->name,
                counts.effects[id], counts.results[id], (unsigned)i);

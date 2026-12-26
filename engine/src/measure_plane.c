@@ -79,7 +79,7 @@ uint32_t cp_measure_plane_layers(CpMeasure *m)
 bool cp_measure_plane_known(CpMeasure *m, CpBoardLayer layer)
 {
     const uint32_t planes = cp_measure_plane_layers(m);
-    if (m->outline.area <= 0) {
+    if (m->outline.area <= 0 || !m->outline.around) {
         cp_measure_incomplete(m, "The board has no edge, so its plane layers are not known.");
         return false;
     }

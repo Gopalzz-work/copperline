@@ -335,7 +335,7 @@ static bool is_on_side(const CpMeasure *m, CpBoardLayer layer, CpYardSide side)
 static bool is_frame(const CpMeasure *m, const CpBoardShape *shape)
 {
     const CpBoardBox board = m->outline.box;
-    return (bool)(m->outline.list.shape_count > 0U && shape->box.min.x <= board.min.x
+    return (bool)(m->outline.list.shape_count > 0U && m->outline.around && shape->box.min.x <= board.min.x
                   && shape->box.min.y <= board.min.y && shape->box.max.x >= board.max.x
                   && shape->box.max.y >= board.max.y);
 }

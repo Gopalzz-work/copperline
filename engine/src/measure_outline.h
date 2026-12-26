@@ -32,6 +32,7 @@ typedef struct {
     double areas[CP_MEASURE_EDGES];  /* Two times the area of each loop. */
     bool complete;
     bool closed;
+    bool around; /* See cp_measure_outline_is_around. */
     CpBoardBox box;
     int64_t area;
 } CpMeasureOutline;
@@ -40,6 +41,10 @@ void cp_measure_outline_read(CpMeasureOutline *outline, const CpBoardIndex *inde
 /* The edge is the same, but its records in the index can have other numbers. Return
  * false if the outline must be read again. */
 bool cp_measure_outline_follow(CpMeasureOutline *outline, const CpBoardIndex *index);
+
+/* The box of the outline has at least half of the pads. Otherwise the board has only the lines of a cutout
+ * or of a slot, and its edge is not drawn. */
+bool cp_measure_outline_is_around(const CpMeasureOutline *outline, const CpBoardIndex *index);
 
 /* The shortest line from a shape to the edge. edge is the record of the line in the
  * index. Return false if the board has no edge. */

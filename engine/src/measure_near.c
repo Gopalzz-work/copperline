@@ -361,9 +361,13 @@ static void check_side(const CpMeasure *m, const CpGeomShape *shape, CpGeomGap *
 bool cp_measure_edge_known(CpMeasure *m)
 {
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_EDGE);
-    cp_measure_step(m, CP_MEASURE_STEP_EDGE, m->outline.closed);
+    cp_measure_step(m, CP_MEASURE_STEP_EDGE, (bool)(m->outline.closed && m->outline.around));
     if (m->outline.list.shape_count == 0U) {
         cp_measure_incomplete(m, "The board has no edge.");
+        return false;
+    }
+    if (m->outline.closed && !m->outline.around) {
+        cp_measure_incomplete(m, "Most of the pads are outside of the lines on Edge.Cuts, so the board has no edge.");
         return false;
     }
     if (!m->outline.closed) {
