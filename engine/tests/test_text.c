@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include "../src/cp_limits.h"
@@ -400,6 +401,79 @@ static int run_path_split_tests(void)
                                  "relative destination without parent");
     failures += check_split_path("/tmp/..", false, NULL, NULL,
                                  "traversal base");
+    return failures;
+}
+
+enum { AREA_BYTES = 1048579 };
+
+typedef struct {
+    unsigned char before[GUARD_BYTES];
+    unsigned char bytes[AREA_BYTES];
+    unsigned char after[GUARD_BYTES];
+} GuardedArea;
+
+static unsigned char pattern(size_t index)
+{
+    return (unsigned char)(index % 251U + 1U);
+}
+
+static int expect_same_byte(unsigned char expected, unsigned char got, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *label, const char *what)
+{
+    return expected == got ? 0 : fail_text(label, what);
+}
+
+/* The first size bytes have the new value, and all other bytes the old one. */
+static int expect_area(const GuardedArea *area, size_t size, bool copied,
+                       const char *label)
+{
+    for (size_t i = 0U; i < (size_t)GUARD_BYTES; ++i) {
+        if (area->before[i] != 0xA5U || area->after[i] != 0xA5U) {
+            return fail_text(label, "a byte before or after the area changed");
+        }
+    }
+    for (size_t i = 0U; i < (size_t)AREA_BYTES; ++i) {
+        const unsigned char changed = copied ? pattern(i) : 0U;
+        if (expect_same_byte(i < size ? changed : 0xA5U, area->bytes[i], label,
+                             "wrong byte in the area") != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int run_byte_area_tests(void)
+{
+    static GuardedArea area;
+    static unsigned char from[AREA_BYTES];
+    const size_t sizes[] = {0U, 1U, 4095U, 4096U, (size_t)AREA_BYTES};
+    int failures = 0;
+    for (size_t i = 0U; i < (size_t)AREA_BYTES; ++i) {
+        from[i] = pattern(i);
+    }
+    for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        fill_bytes(&area, sizeof area, 0xA5U);
+        cp_zero_bytes(area.bytes, sizes[i]);
+        failures += expect_area(&area, sizes[i], false, "cp_zero_bytes");
+        fill_bytes(&area, sizeof area, 0xA5U);
+        cp_copy_bytes(area.bytes, from, sizes[i]);
+        failures += expect_area(&area, sizes[i], true, "cp_copy_bytes");
+    }
+    /* Without an object, nothing changes, also with a size. */
+    fill_bytes(&area, sizeof area, 0xA5U);
+    cp_zero_bytes(NULL, 0U);
+    cp_zero_bytes(NULL, sizeof area.bytes);
+    cp_copy_bytes(NULL, from, 0U);
+    cp_copy_bytes(NULL, from, sizeof from);
+    cp_copy_bytes(area.bytes, NULL, 0U);
+    cp_copy_bytes(area.bytes, NULL, sizeof area.bytes);
+    cp_copy_bytes(NULL, NULL, sizeof area.bytes);
+    failures += expect_area(&area, 0U, true, "no object");
+    for (size_t i = 0U; i < (size_t)AREA_BYTES; ++i) {
+        if (from[i] != pattern(i)) {
+            return failures + fail_text("cp_copy_bytes", "the source changed");
+        }
+    }
     return failures;
 }
 
@@ -1005,6 +1079,103 @@ static int run_json_char_tests(void)
     return failures;
 }
 
+/* A new error also names each directory of the earlier one, and each only one
+ * time. A clear error has no directory. */
+static int run_later_error_test(void)
+{
+    static const struct {
+        CpStatus status;
+        const char *earlier;
+        const char *later;
+    } rows[] = {
+        {CP_STATUS_TOOL, "Do this.", "Do that."},
+        {CP_STATUS_TOOL, "Remove the directory 'x' after lunch.", "Do that."},
+        {CP_STATUS_TOOL, "Remove the directory 'x", "Do that."},
+        {CP_STATUS_INTERNAL, "Remove the directory '/t/x-1' after you check who owns it.",
+         "Do that. Also remove the directory '/t/x-1' after you check who owns it."},
+        {CP_STATUS_OK, "Remove the directory '/t/x-1' after you check who owns it.",
+         "Do that."},
+        {CP_STATUS_TOOL,
+         "Do this. Also remove the directory '/t/it's' after you check who owns it."
+         " Also remove the directory 'C:\\t\\y' after you check who owns it.",
+         "Do that. Also remove the directory '/t/it's' after you check who owns it."
+         " Also remove the directory 'C:\\t\\y' after you check who owns it."},
+        {CP_STATUS_TOOL, "Do this. A private directory also stays. Its path is too long for this text.",
+         "Do that. A private directory also stays. Its path is too long for this text."},
+        {CP_STATUS_INTERNAL,
+         "Remove the private directory after you check who owns it. Its path is too long for this text.",
+         "Do that. A private directory also stays. Its path is too long for this text."}};
+    CpError error;
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        cp_error_set(&error, rows[i].status, "tool", "first", "It failed.", rows[i].earlier);
+        cp_error_replace(&error, CP_STATUS_INPUT, "input", "second", "It is wrong.", "Do that.");
+        failures += strcmp(error.recovery, rows[i].later) == 0
+            && strcmp(error.reason, "second") == 0
+            && error.status == CP_STATUS_INPUT ? 0 : 1;
+    }
+    cp_error_clear(&error);
+    cp_error_cleanup(&error, "internal", "It stays.", "/t/x", "");
+    cp_error_cleanup(&error, "internal", "It stays.", "/t/x-1", " Then run.");
+    cp_error_add_directory(&error, "/t/x-1");
+    cp_error_add_directory(&error, "/t/x");
+    failures += strcmp(error.recovery,
+        "Remove the directory '/t/x-1' after you check who owns it. Then run."
+        " Also remove the directory '/t/x' after you check who owns it.") == 0 ? 0 : 1;
+    /* A recovery without space for the note stays as it is. */
+    char full[CP_RECOVERY_CAP];
+    (void)memset(full, 'a', sizeof full - 1U);
+    full[sizeof full - 1U] = '\0';
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", full);
+    cp_error_add_directory(&error, "/t/x");
+    failures += strcmp(error.recovery, full) == 0 ? 0 : 1;
+    cp_error_replace(NULL, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    if (failures != 0) {
+        (void)fputs("FAIL later error\n", stderr);
+    }
+    return failures;
+}
+
+/* The error names the directory that stays. A path that does not fit gives a
+ * complete text without it. */
+static int run_cleanup_error_test(void)
+{
+    char path[CP_PATH_CAP];
+    CpError error;
+    cp_error_clear(&error);
+    cp_error_cleanup(&error, "internal", "It stays.", "/t/x-1", " Then run.");
+    int failures = strcmp(error.recovery,
+        "Remove the directory '/t/x-1' after you check who owns it. Then run.") == 0
+        && strcmp(error.reason, "cleanup_failed") == 0
+        && strcmp(error.category, "internal") == 0
+        && error.status == CP_STATUS_INTERNAL ? 0 : 1;
+    fill_base(path, 1023U, 'a', 0);
+    cp_error_clear(&error);
+    cp_error_cleanup(&error, "internal", "It stays.", path, "");
+    failures += strcmp(error.recovery,
+        "Remove the private directory after you check who owns it. Its path is too long for this text.")
+        == 0 ? 0 : 1;
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, "/t/x-1");
+    failures += strcmp(error.recovery,
+        "Do this. Also remove the directory '/t/x-1' after you check who owns it.") == 0
+        && strcmp(error.reason, "first") == 0
+        && error.status == CP_STATUS_TOOL ? 0 : 1;
+    cp_error_set(&error, CP_STATUS_TOOL, "tool", "first", "It failed.", "Do this.");
+    cp_error_add_directory(&error, path);
+    failures += strcmp(error.recovery,
+        "Do this. A private directory also stays. Its path is too long for this text.")
+        == 0 ? 0 : 1;
+    cp_error_add_directory(&error, path);
+    failures += strcmp(error.recovery,
+        "Do this. A private directory also stays. Its path is too long for this text.")
+        == 0 ? 0 : 1;
+    if (failures != 0) {
+        (void)fputs("FAIL cleanup error\n", stderr);
+    }
+    return failures;
+}
+
 int main(void)
 {
     char base[CP_PATH_CAP + 1];
@@ -1048,6 +1219,7 @@ int main(void)
 
     failures += run_sexpr_field_tests();
     failures += run_basename_tests();
+    failures += run_byte_area_tests();
     failures += run_path_split_tests();
     failures += run_json_utf8_tests();
     failures += run_json_key_tests();
@@ -1059,6 +1231,8 @@ int main(void)
     failures += run_sheet_text_tests();
     failures += run_value_edit_tests();
     failures += run_json_char_tests();
+    failures += run_cleanup_error_test();
+    failures += run_later_error_test();
 
     if (failures != 0) {
         return 1;

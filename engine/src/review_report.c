@@ -40,8 +40,14 @@ void cp_review_summary(const CpReview *review, char out[CP_SUMMARY_CAP])
     } else if (!cp_review_has_gate(review)) {
         cp_text_add(&text, "no mandatory requirement has a method for the schematic stage, so nothing was checked");
     } else {
-        add_count(&text, review->blocking, " result blocks it, and ",
-                  " results block it, and ");
+        add_count(&text, review->blocking, " result blocks it, ",
+                  " results block it, ");
+        if (review->blocking_inputs > 0U) {
+            add_count(&text, review->blocking_inputs,
+                      " input is old or did not pass, ",
+                      " inputs are old or did not pass, ");
+        }
+        cp_text_add(&text, "and ");
         add_count(&text, open, " item has no current approval",
                   " items have no current approval");
     }
@@ -244,12 +250,13 @@ static void write_evidence(CpJsonWriter *w, const CpReviewRow *row)
     cp_json_write_end(w);
 }
 
-static void write_uses(CpJsonWriter *w, const CpReview *review,
-                       const CpReviewRow *row)
+static void write_uses(CpJsonWriter *w, const char *key,
+                       const CpReview *review, const CpReviewUse *uses,
+                       size_t count)
 {
-    cp_json_write_array(w, "inputs");
-    for (size_t i = 0U; i < row->use_count; ++i) {
-        const CpReviewUse *use = &row->uses[i];
+    cp_json_write_array(w, key);
+    for (size_t i = 0U; i < count; ++i) {
+        const CpReviewUse *use = &uses[i];
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "id", review->inputs[use->input].id);
         cp_json_write_text(w, "recorded", use->hash);
@@ -293,8 +300,28 @@ static void write_row(CpJsonWriter *w, const CpReview *review,
     cp_json_write_text(w, "requirement_sha256", row->requirement_current);
     cp_json_write_text(w, "claim_sha256", row->requirement_claim);
     write_evidence(w, row);
-    write_uses(w, review, row);
+    write_uses(w, "inputs", review, row->uses, row->use_count);
     write_waiver(w, review, row);
+    cp_json_write_end(w);
+}
+
+/* Each input with its hash now. A new result copies the hash from here. */
+static void write_inputs(CpJsonWriter *w, const CpReview *review)
+{
+    cp_json_write_array(w, "inputs");
+    for (size_t i = 0U; i < review->input_count; ++i) {
+        const CpReviewInput *input = &review->inputs[i];
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "id", input->id);
+        cp_json_write_text(w, "kind", input->kind);
+        cp_json_write_optional(w, "path", input->path);
+        cp_json_write_optional(w, "sha256", input->hash);
+        cp_json_write_bool(w, "blocks", cp_review_input_blocks(review, i));
+        cp_json_write_optional(w, "problem",
+                               cp_review_input_problem(review, i));
+        write_uses(w, "made_from", review, input->uses, input->use_count);
+        cp_json_write_end(w);
+    }
     cp_json_write_end(w);
 }
 
@@ -357,6 +384,7 @@ static void write_counts(CpJsonWriter *w, const CpReview *review)
     }
     cp_json_write_uint(w, "claimed", claimed);
     cp_json_write_uint(w, "blocking", review->blocking);
+    cp_json_write_uint(w, "blocking_inputs", review->blocking_inputs);
     cp_json_write_uint(w, "later", later);
     cp_json_write_end(w);
 }
@@ -375,6 +403,13 @@ static void write_blocking(CpJsonWriter *w, const CpReview *review)
     for (size_t i = 0U; i < review->row_count; ++i) {
         if (cp_review_row_blocks(&review->rows[i])) {
             cp_json_write_text(w, NULL, review->rows[i].key);
+        }
+    }
+    cp_json_write_end(w);
+    cp_json_write_array(w, "inputs");
+    for (size_t i = 0U; i < review->input_count; ++i) {
+        if (cp_review_input_blocks(review, i)) {
+            cp_json_write_text(w, NULL, review->inputs[i].id);
         }
     }
     cp_json_write_end(w);
@@ -459,6 +494,7 @@ bool cp_review_report(const CpReview *review, CpSink *sink)
                                                          : "draft");
     write_counts(&w, review);
     write_blocking(&w, review);
+    write_inputs(&w, review);
     write_items(&w, review);
     cp_json_write_array(&w, "rows");
     for (size_t i = 0U; i < review->row_count; ++i) {

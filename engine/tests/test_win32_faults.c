@@ -177,6 +177,7 @@ static bool copy_in_place(char path[CP_PATH_CAP])
     return cp_copy(path, CP_PATH_CAP, canonical);
 }
 
+/* Another program can use the new name for a short time, so there are more tries. */
 static bool make_temp_dir(char out[CP_PATH_CAP])
 {
     char base[CP_PATH_CAP];
@@ -184,13 +185,13 @@ static bool make_temp_dir(char out[CP_PATH_CAP])
     if (length == 0U || length >= (DWORD)sizeof base) {
         return false;
     }
-    if (GetTempFileNameA(base, "cpl", 0U, out) == 0U) {
-        return false;
+    for (unsigned i = 0U; i < 5U; ++i) {
+        if (GetTempFileNameA(base, "cpl", 0U, out) != 0U && DeleteFileA(out) != 0
+            && CreateDirectoryA(out, NULL) != 0) {
+            return true;
+        }
     }
-    if (DeleteFileA(out) == 0) {
-        return false;
-    }
-    return CreateDirectoryA(out, NULL) != 0;
+    return false;
 }
 
 static bool write_file(const char *path, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
@@ -1142,7 +1143,7 @@ static int run_args_probe(int argc, char **argv)
     if (wrote != 0) {
         return wrote;
     }
-    if (argc > 8) {
+    if (argc > 12) {
         return 3;
     }
     for (int i = 3; i < argc; ++i) {
@@ -1180,10 +1181,10 @@ static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
                          const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *what)
 {
-    if (extra_count > 5U) {
+    if (extra_count > 9U) {
         return fail_text(label, "probe vector too long");
     }
-    const char *argv[9];
+    const char *argv[13];
     argv[0] = fx->self;
     argv[1] = "--args-probe";
     argv[2] = marker;
@@ -1208,8 +1209,8 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
                                const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
                                const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *argv[10] = {fx->self, "--args-probe", marker,
-                            "a", "b", "c", "d", "e", "f", NULL};
+    const char *argv[14] = {fx->self, "--args-probe", marker, "a", "b", "c",
+                            "d", "e", "f", "g", "h", "i", "j", NULL};
     char out[16] = "unchanged";
     size_t out_len = 1U;
     int exit_code = -1;
@@ -1217,7 +1218,7 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
         fx->root, out, sizeof out, &out_len, &exit_code);
     if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
         || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
-        return fail_text(label, "9 arguments was not rejected before launch");
+        return fail_text(label, "13 arguments was not rejected before launch");
     }
     return 0;
 }
@@ -1269,11 +1270,11 @@ static int run_spawn_args_test(void)
         return failure;
     }
     char marker7[CP_PATH_CAP];
-    char marker8[CP_PATH_CAP];
-    char marker9[CP_PATH_CAP];
+    char marker12[CP_PATH_CAP];
+    char marker13[CP_PATH_CAP];
     if (!cp_path_join(marker7, fx.temp, "args7.marker")
-        || !cp_path_join(marker8, fx.temp, "args8.marker")
-        || !cp_path_join(marker9, fx.temp, "args9.marker")) {
+        || !cp_path_join(marker12, fx.temp, "args12.marker")
+        || !cp_path_join(marker13, fx.temp, "args13.marker")) {
         bool removed = remove_if_present(fx.root, true);
         if (!remove_if_present(fx.temp, true) || !removed) {
             return fail_text(label, "fixture cleanup failed");
@@ -1284,21 +1285,21 @@ static int run_spawn_args_test(void)
     failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
                             "7 arguments did not run as expected");
     if (failure == 0) {
-        const char *five[5] = {"a", "b", "c", "d", "e"};
-        failure = spawn_ok_case(&fx, marker8, five, 5U, "a,b,c,d,e", label,
-                                "8 arguments did not run as expected");
+        const char *nine[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+        failure = spawn_ok_case(&fx, marker12, nine, 9U, "a,b,c,d,e,f,g,h,i",
+                                label, "12 arguments did not run as expected");
     }
     if (failure == 0) {
-        failure = spawn_too_many_case(&fx, marker9, label);
+        failure = spawn_too_many_case(&fx, marker13, label);
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
     }
     bool cleaned = remove_if_present(marker7, false);
-    if (!remove_if_present(marker8, false)) {
+    if (!remove_if_present(marker12, false)) {
         cleaned = false;
     }
-    if (!remove_if_present(marker9, false)) {
+    if (!remove_if_present(marker13, false)) {
         cleaned = false;
     }
     if (!remove_if_present(fx.root, true)) {
@@ -1759,6 +1760,124 @@ static int check_short_reader(const CpDirRef *left, const char *root)
     return failures;
 }
 
+/* Open a directory as a program that does not permit another program to write. */
+static HANDLE hold_directory(const char *path)
+{
+    return CreateFileA(path, FILE_LIST_DIRECTORY | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+typedef enum { OPEN_PATH, OPEN_AT, MATCH_OWNED, OPEN_WAYS } OpenWay;
+
+static bool open_way(OpenWay way, const CpDirRef *left, const char *path,
+                     const CpDirIdentity *owned)
+{
+    CpDirRef dir;
+    cp_platform_dir_init(&dir);
+    if (way == MATCH_OWNED) {
+        return cp_platform_dir_matches_at(left, "dir", owned);
+    }
+    const bool opened = way == OPEN_PATH
+        ? cp_platform_dir_open(&dir, path)
+        : cp_platform_dir_open_at(left, "dir", &dir);
+    return (bool)(cp_platform_dir_close(&dir) && opened);
+}
+
+/* Such a program stops the use of a directory only for a time. If it keeps the
+ * directory, the command ends with a refusal and does not wait without a limit. */
+static int check_held_directory(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows held directory";
+    char path[CP_PATH_CAP];
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    if (!cp_path_join(path, root, "left/dir")
+        || !cp_platform_dir_identity(path, &owned)) {
+        return fail_text(label, "setup");
+    }
+    for (int way = 0; way < (int)OPEN_WAYS; ++way) {
+        cp_platform_operation_begin();
+        HANDLE holder = hold_directory(path);
+        if (holder == INVALID_HANDLE_VALUE) {
+            return fail_text(label, "holder");
+        }
+        HANDLE thread = CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+        if (!open_way((OpenWay)way, left, path, &owned)) {
+            failures += fail_text(label, "a short holder");
+        }
+        if (thread == NULL || WaitForSingleObject(thread, 5000U) != WAIT_OBJECT_0
+            || CloseHandle(thread) == 0) {
+            return failures + fail_text(label, "thread");
+        }
+        holder = hold_directory(path);
+        const ULONGLONG start = GetTickCount64();
+        if (holder == INVALID_HANDLE_VALUE
+            || open_way((OpenWay)way, left, path, &owned)
+            || GetTickCount64() - start > 6000ULL || CloseHandle(holder) == 0) {
+            failures += fail_text(label, "a holder that stays");
+        }
+    }
+    return failures;
+}
+
+/* Open a directory that another program keeps for 200 ms. */
+static bool open_after_wait(const char *path)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_directory(path);
+    HANDLE thread = holder == INVALID_HANDLE_VALUE ? NULL
+        : CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+    const bool opened = cp_platform_dir_open(&dir, path);
+    return (bool)(cp_platform_dir_close(&dir) && thread != NULL
+                  && WaitForSingleObject(thread, 5000U) == WAIT_OBJECT_0
+                  && CloseHandle(thread) != 0 && opened);
+}
+
+/* A rollback opens a directory many times. All opens of an operation together
+ * wait about one second. A stop request ends the waits and uses none of them. */
+static int check_wait_budget(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows wait budget";
+    char path[CP_PATH_CAP];
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    if (!cp_path_join(path, root, "left/dir")
+        || !cp_platform_dir_identity(path, &owned)) {
+        return fail_text(label, "setup");
+    }
+    cp_platform_operation_begin();
+    HANDLE holder = hold_directory(path);
+    cp_platform_set_interrupt(interrupt_now, NULL);
+    const bool stopped = !open_way(OPEN_PATH, left, path, &owned);
+    cp_platform_set_interrupt(NULL, NULL);
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0 || !stopped
+        || !open_after_wait(path)) {
+        failures += fail_text(label, "a stopped wait");
+    }
+    cp_platform_operation_begin();
+    holder = hold_directory(path);
+    const ULONGLONG start = GetTickCount64();
+    for (int i = 0; i < 200; ++i) {
+        if (open_way((OpenWay)(i % (int)OPEN_WAYS), left, path, &owned)) {
+            failures += fail_text(label, "a held directory");
+        }
+    }
+    const ULONGLONG used = GetTickCount64() - start;
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0
+        || used < 900ULL || used > 10000ULL) {
+        failures += fail_text(label, "the time of 200 opens");
+    }
+    if (open_after_wait(path)) {
+        failures += fail_text(label, "an open without a wait");
+    }
+    cp_platform_operation_begin();
+    if (!open_after_wait(path)) {
+        failures += fail_text(label, "the next operation");
+    }
+    return failures;
+}
+
 /* The current directory of a process can be the project, as in a terminal. */
 static int check_current_directory(const CpDirRef *left, const char *root)
 {
@@ -1814,6 +1933,8 @@ static int run_transaction_files_test(void)
         failures = check_list_and_lock(&left);
         failures += check_current_directory(&left, root);
         failures += check_short_reader(&left, root);
+        failures += check_held_directory(&left, root);
+        failures += check_wait_budget(&left, root);
         failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {
@@ -1822,6 +1943,470 @@ static int run_transaction_files_test(void)
     remove_quiet(left_path, true);
     remove_quiet(right_path, true);
     remove_quiet(root, true);
+    return failures;
+}
+
+/* Removal while another program has an object open */
+
+typedef struct {
+    const char *what;
+    const char *path;
+    DWORD share;
+} BusyCase;
+
+enum {
+    BUSY_READ = FILE_SHARE_READ | FILE_SHARE_WRITE,
+    BUSY_ALL = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+};
+
+/* With the right to delete, the object keeps its name after the removal until the
+ * other program closes it. */
+static const BusyCase busy_cases[] = {
+    {"a file", "top/sub/b", (DWORD)BUSY_READ},
+    {"a removed file", "top/sub/b", (DWORD)BUSY_ALL},
+    {"a removed file of the root", "top/a", (DWORD)BUSY_ALL},
+    {"a directory", "top/sub", (DWORD)BUSY_READ},
+    {"a removed directory", "top/sub", (DWORD)BUSY_ALL},
+    {"the root", "top", (DWORD)BUSY_READ},
+    {"the removed root", "top", (DWORD)BUSY_ALL},
+    {"the root without a write", "top", FILE_SHARE_READ | FILE_SHARE_DELETE},
+    {"the directory above", ".", FILE_SHARE_READ}
+};
+
+typedef struct {
+    char base[CP_PATH_CAP];
+    char top[CP_PATH_CAP];
+    char keep[CP_PATH_CAP];
+    CpDirIdentity owned;
+} BusyTree;
+
+static bool busy_path(char out[CP_PATH_CAP], const BusyTree *t, const char *name)
+{
+    return cp_path_join(out, t->base, name);
+}
+
+static bool busy_file(const BusyTree *t, const char *name)
+{
+    char path[CP_PATH_CAP];
+    return (bool)(busy_path(path, t, name) && write_file(path, "text"));
+}
+
+/* The files are 'keep' and, in the directory to remove, 'a', 'sub/b' and 'sub/c'. */
+static bool busy_fill(BusyTree *t)
+{
+    char sub[CP_PATH_CAP];
+    return (bool)(busy_path(sub, t, "top/sub")
+        && cp_platform_mkdir(t->top) == CP_DIR_OK
+        && cp_platform_mkdir(sub) == CP_DIR_OK && busy_file(t, "top/a")
+        && busy_file(t, "top/sub/b") && busy_file(t, "top/sub/c")
+        && cp_platform_dir_identity(t->top, &t->owned));
+}
+
+static HANDLE busy_open(const BusyTree *t, const char *name, DWORD share)
+{
+    char path[CP_PATH_CAP];
+    return busy_path(path, t, name)
+        ? CreateFileA(path, GENERIC_READ, share, NULL, OPEN_EXISTING,
+                      FILE_FLAG_BACKUP_SEMANTICS, NULL)
+        : INVALID_HANDLE_VALUE;
+}
+
+static bool busy_absent(const char *path)
+{
+    return (bool)(GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES
+                  && GetLastError() == ERROR_FILE_NOT_FOUND);
+}
+
+static bool busy_released(HANDLE thread)
+{
+    return (bool)(thread != NULL
+        && WaitForSingleObject(thread, 5000U) == WAIT_OBJECT_0
+        && CloseHandle(thread) != 0);
+}
+
+/* The other program closes the object after 200 ms. A stopped operation cleans up
+ * in the same way. */
+static int check_busy_short(BusyTree *t, bool stopped)
+{
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof busy_cases / sizeof busy_cases[0]; ++i) {
+        const BusyCase *c = &busy_cases[i];
+        cp_platform_operation_begin();
+        HANDLE holder = busy_fill(t) ? busy_open(t, c->path, c->share)
+                                     : INVALID_HANDLE_VALUE;
+        if (holder == INVALID_HANDLE_VALUE) {
+            return failures + fail_text("windows busy setup", c->what);
+        }
+        HANDLE thread = CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+        cp_platform_set_interrupt(stopped ? interrupt_now : NULL, NULL);
+        const bool removed = cp_platform_remove_owned_tree(t->top, &t->owned);
+        cp_platform_set_interrupt(NULL, NULL);
+        if (!removed || !busy_absent(t->top)) {
+            failures += fail_text("windows busy for a short time", c->what);
+        }
+        cp_platform_operation_begin();
+        if (!busy_released(thread) || (!busy_absent(t->top)
+                && !cp_platform_remove_owned_tree(t->top, &t->owned))) {
+            return failures + fail_text("windows busy release", c->what);
+        }
+    }
+    return failures;
+}
+
+/* The other program keeps the object. All removals of one operation have one time
+ * limit, and the next one has its own. */
+static int check_busy_long(BusyTree *t)
+{
+    const char *label = "windows busy without an end";
+    int failures = 0;
+    cp_platform_operation_begin();
+    const ULONGLONG start = GetTickCount64();
+    for (size_t i = 0U; i < sizeof busy_cases / sizeof busy_cases[0]; ++i) {
+        const BusyCase *c = &busy_cases[i];
+        HANDLE holder = busy_fill(t) ? busy_open(t, c->path, c->share)
+                                     : INVALID_HANDLE_VALUE;
+        if (holder == INVALID_HANDLE_VALUE) {
+            return failures + fail_text("windows busy setup", c->what);
+        }
+        for (unsigned k = 0U; k < 20U; ++k) {
+            if (cp_platform_remove_owned_tree(t->top, &t->owned)
+                != (bool)(c->path[0] == '.' && k == 0U)) {
+                failures += fail_text(label, c->what);
+            }
+        }
+        if (CloseHandle(holder) == 0 || (!busy_absent(t->top)
+                && !cp_platform_remove_owned_tree(t->top, &t->owned))) {
+            return failures + fail_text("windows busy release", c->what);
+        }
+    }
+    const ULONGLONG used = GetTickCount64() - start;
+    if (used < 1900ULL || used > 10000ULL) {
+        failures += fail_text(label, "the time of all removals");
+    }
+    return failures;
+}
+
+typedef struct {
+    HANDLE handle;
+    char path[CP_PATH_CAP];
+    char moved[CP_PATH_CAP];
+    union {
+        FILE_RENAME_INFO info;
+        BYTE bytes[sizeof(FILE_RENAME_INFO) + CP_PATH_CAP * sizeof(wchar_t)];
+    } target;
+    CpDirIdentity first;
+    bool dir;
+    bool made;
+} BusySwap;
+
+static BusySwap busy_swap; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* Give the open object another name, and make a new object with the old one. This
+ * is at the first wait, so the call saw the first object, also on a slow computer. */
+static void swap_at_wait(int event)
+{
+    BusySwap *swap = &busy_swap;
+    bool moved = false;
+    if (event != CP_TEST_FS_WAIT || swap->handle == NULL) {
+        return;
+    }
+    /* A virus scanner on the test computer can also stop this rename. */
+    for (unsigned i = 0U; i < 10U && !moved; ++i) {
+        Sleep(i == 0U ? 0U : 100U);
+        moved = SetFileInformationByHandle(swap->handle, FileRenameInfo,
+            &swap->target, (DWORD)sizeof swap->target) != 0;
+    }
+    const bool made = (bool)(moved && (swap->dir
+        ? CreateDirectoryA(swap->path, NULL) != 0
+        : write_file(swap->path, "other")));
+    swap->made = (bool)(CloseHandle(swap->handle) != 0 && made);
+    swap->handle = NULL;
+}
+
+/* The other program gives the object the name 'moved', outside of the tree. */
+static bool swap_start(const BusyTree *t, const char *name, bool dir)
+{
+    BusySwap *swap = &busy_swap;
+    cp_zero_bytes(swap, sizeof *swap);
+    swap->dir = dir;
+    if (!busy_path(swap->path, t, name) || !busy_path(swap->moved, t, "moved")
+        || !cp_platform_path_identity(swap->path, &swap->first)
+        || !to_wide(swap->target.info.FileName, swap->moved)) {
+        return false;
+    }
+    swap->target.info.FileNameLength
+        = (DWORD)(wcslen(swap->target.info.FileName) * sizeof(wchar_t));
+    swap->handle = CreateFileA(swap->path, GENERIC_READ | DELETE,
+        (DWORD)BUSY_READ, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (swap->handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    cp_test_set_fs_hook(swap_at_wait);
+    return true;
+}
+
+/* The two objects are there, each with its name and its content. */
+static bool swap_kept(const BusyTree *t)
+{
+    const BusySwap *swap = &busy_swap;
+    CpDirIdentity moved = {0U, 0U};
+    CpDirIdentity made = {0U, 0U};
+    cp_test_set_fs_hook(NULL);
+    if (!swap->made || !cp_platform_path_identity(swap->moved, &moved)
+        || !cp_platform_path_identity(swap->path, &made)) {
+        return false;
+    }
+    return (bool)(moved.part1 == swap->first.part1
+        && moved.part2 == swap->first.part2 && made.part2 != moved.part2
+        && (swap->dir || (read_file(t->base, swap->path, "other")
+                          && read_file(t->base, swap->moved, "text"))));
+}
+
+static int check_busy_replaced(BusyTree *t)
+{
+    const char *label = "windows busy replaced file";
+    int failures = 0;
+    cp_platform_operation_begin();
+    if (!busy_fill(t) || !swap_start(t, "top/sub/b", false)) {
+        return fail_text(label, "setup");
+    }
+    if (cp_platform_remove_owned_tree(t->top, &t->owned)) {
+        failures += fail_text(label, "the cleanup succeeded");
+    }
+    if (!swap_kept(t)) {
+        failures += fail_text(label, "a file of another program was removed");
+    }
+    cp_platform_operation_begin();
+    return failures + (cp_platform_remove_owned_tree(t->top, &t->owned)
+        && DeleteFileA(busy_swap.moved) != 0 ? 0 : fail_text(label, "end"));
+}
+
+/* The file of a program that ended stays in use for a short time. */
+static int check_busy_program(BusyTree *t)
+{
+    const char *label = "windows busy program";
+    char self[CP_PATH_CAP] = {0};
+    char path[CP_PATH_CAP];
+    const DWORD length = GetModuleFileNameA(NULL, self, (DWORD)sizeof self);
+    cp_platform_operation_begin();
+    if (length == 0U || length >= (DWORD)sizeof self || !busy_fill(t)
+        || !busy_path(path, t, "top/sub/program.exe")
+        || CopyFileA(self, path, TRUE) == 0) {
+        return fail_text(label, "setup");
+    }
+    HANDLE file = busy_open(t, "top/sub/program.exe", (DWORD)BUSY_ALL);
+    HANDLE image = file == INVALID_HANDLE_VALUE ? NULL
+        : CreateFileMappingA(file, NULL, PAGE_READONLY | SEC_IMAGE, 0U, 0U, NULL);
+    if (image == NULL || CloseHandle(file) == 0) {
+        return fail_text(label, "image");
+    }
+    HANDLE thread = CreateThread(NULL, 0U, close_later, image, 0U, NULL);
+    const bool removed = cp_platform_remove_owned_tree(t->top, &t->owned);
+    if (!busy_released(thread)) {
+        return fail_text(label, "release");
+    }
+    if (removed && busy_absent(t->top)) {
+        return 0;
+    }
+    return fail_text(label, "result")
+        + (cp_platform_remove_owned_tree(t->top, &t->owned)
+           ? 0 : fail_text(label, "end"));
+}
+
+/* A read-only file stays. No wait can change that. */
+static int check_busy_read_only(BusyTree *t)
+{
+    const char *label = "windows read-only file in a cleanup";
+    char path[CP_PATH_CAP];
+    int failures = 0;
+    cp_platform_operation_begin();
+    if (!busy_fill(t) || !busy_path(path, t, "top/sub/b")
+        || SetFileAttributesA(path, FILE_ATTRIBUTE_READONLY) == 0) {
+        return fail_text(label, "setup");
+    }
+    const ULONGLONG start = GetTickCount64();
+    if (cp_platform_remove_owned_tree(t->top, &t->owned)
+        || GetTickCount64() - start > 1000ULL
+        || !read_file(t->base, path, "text")) {
+        failures += fail_text(label, "result");
+    }
+    return failures + (SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL) != 0
+        && cp_platform_remove_owned_tree(t->top, &t->owned)
+        ? 0 : fail_text(label, "end"));
+}
+
+typedef enum {
+    BUSY_UNLINK, BUSY_UNLINK_AT, BUSY_RMDIR, BUSY_RMDIR_AT, BUSY_RENAME,
+    BUSY_MOVE_AT, BUSY_WRITABLE, BUSY_CALLS
+} BusyCall;
+
+/* One call, and then the use of the name that is free. */
+static bool busy_call(BusyCall call, const CpDirRef *top, const char *file, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *dir, const char *other)
+{
+    CpPlatformFile made = {-1, NULL, false, {0}};
+    switch (call) {
+    case BUSY_UNLINK:
+        return (bool)(cp_platform_unlink(file) && write_file(file, "text"));
+    case BUSY_UNLINK_AT:
+        return (bool)(cp_platform_unlink_at(top, "file")
+            && cp_platform_file_create_at(&made, top, "file") == CP_FILE_OK
+            && cp_platform_file_close(&made));
+    case BUSY_RMDIR:
+        return (bool)(cp_platform_rmdir(dir)
+                      && cp_platform_mkdir(dir) == CP_DIR_OK);
+    case BUSY_RMDIR_AT:
+        return (bool)(cp_platform_rmdir_at(top, "dir")
+                      && cp_platform_dir_make_at(top, "dir") == CP_DIR_OK);
+    case BUSY_RENAME:
+        return (bool)(cp_platform_rename(file, other)
+                      && cp_platform_rename(other, file));
+    case BUSY_MOVE_AT:
+        return (bool)(cp_platform_file_move_at(top, "file", top, "other")
+            && cp_platform_file_move_at(top, "other", top, "file"));
+    case BUSY_WRITABLE:
+    default:
+        return cp_platform_file_writable_at(top, "file");
+    }
+}
+
+static const char *const busy_names[BUSY_CALLS] = {"unlink", "unlink_at",
+    "rmdir", "rmdir_at", "rename", "file_move_at", "file_writable_at"};
+
+/* Another program replaces the object during the wait. No call removes or moves
+ * the new object, or the first one at its new place. */
+static int check_busy_call_replaced(const BusyTree *t, const CpDirRef *top,
+                                    char paths[3][CP_PATH_CAP])
+{
+    int failures = 0;
+    for (int i = 0; i < (int)BUSY_CALLS; ++i) {
+        const BusyCall call = (BusyCall)i;
+        const bool dir = (bool)(call == BUSY_RMDIR || call == BUSY_RMDIR_AT);
+        cp_platform_operation_begin();
+        if (!swap_start(t, dir ? "top/dir" : "top/file", dir)) {
+            return failures + fail_text("windows replaced setup", busy_names[i]);
+        }
+        const bool done = busy_call(call, top, paths[0], paths[1], paths[2]);
+        if (!swap_kept(t) || done || !busy_absent(paths[2])) {
+            failures += fail_text("windows replaced object", busy_names[i]);
+        }
+        /* The first object gets its name again. */
+        remove_quiet(paths[2], false);
+        remove_quiet(busy_swap.path, dir);
+        if (MoveFileA(busy_swap.moved, busy_swap.path) == 0) {
+            return failures + fail_text("windows replaced end", busy_names[i]);
+        }
+    }
+    return failures;
+}
+
+/* A rename does not replace a file or an empty directory. */
+static int check_rename_target(char paths[3][CP_PATH_CAP], const char *base)
+{
+    const char *label = "windows rename target";
+    int failures = 0;
+    cp_platform_operation_begin();
+    if (!write_file(paths[2], "keep") || cp_platform_rename(paths[0], paths[2])
+        || cp_platform_rename(paths[0], paths[1])
+        || cp_platform_rename(paths[1], paths[2])
+        || !read_file(base, paths[2], "keep")
+        || !read_file(base, paths[0], "text") || DeleteFileA(paths[2]) == 0) {
+        failures += fail_text(label, "an object that exists");
+    }
+    if (!cp_platform_rename(paths[1], paths[2])
+        || !cp_platform_rename(paths[2], paths[1])
+        || cp_platform_rename(paths[2], paths[1])) {
+        failures += fail_text(label, "a directory");
+    }
+    if (cp_platform_unlink(paths[1]) || cp_platform_rmdir(paths[0])
+        || !cp_platform_unlink(paths[2]) || !cp_platform_rmdir(paths[2])
+        || SetFileAttributesA(paths[0], FILE_ATTRIBUTE_READONLY) == 0
+        || cp_platform_unlink(paths[0]) || !read_file(base, paths[0], "text")
+        || SetFileAttributesA(paths[0], FILE_ATTRIBUTE_NORMAL) == 0) {
+        failures += fail_text(label, "the kind of the object");
+    }
+    return failures;
+}
+
+static int check_busy_calls(const BusyTree *t)
+{
+    static char paths[3][CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    CpDirRef top;
+    int failures = 0;
+    if (!busy_path(paths[0], t, "top/file") || !busy_path(paths[1], t, "top/dir")
+        || !busy_path(paths[2], t, "top/other")
+        || cp_platform_mkdir(t->top) != CP_DIR_OK
+        || cp_platform_mkdir(paths[1]) != CP_DIR_OK || !busy_file(t, "top/file")
+        || !cp_platform_dir_open(&top, t->top)) {
+        return fail_text("windows busy calls", "setup");
+    }
+    for (int i = 0; i < (int)BUSY_CALLS * 2; ++i) {
+        const BusyCall call = (BusyCall)(i / 2);
+        const bool dir = (bool)(call == BUSY_RMDIR || call == BUSY_RMDIR_AT);
+        cp_platform_operation_begin();
+        HANDLE holder = busy_open(t, dir ? "top/dir" : "top/file",
+            i % 2 == 0 ? (DWORD)BUSY_READ : (DWORD)BUSY_ALL);
+        HANDLE thread = holder == INVALID_HANDLE_VALUE ? NULL
+            : CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+        if (!busy_call(call, &top, paths[0], paths[1], paths[2])) {
+            failures += fail_text(i % 2 == 0 ? "windows busy call"
+                : "windows busy call with the right to delete",
+                busy_names[call]);
+        }
+        if (!busy_released(thread)) {
+            failures += fail_text("windows busy calls", "thread");
+        }
+    }
+    /* The last new file is empty. */
+    if (!write_file(paths[0], "text")) {
+        return failures + fail_text("windows busy calls", "content");
+    }
+    failures += check_busy_call_replaced(t, &top, paths);
+    failures += check_rename_target(paths, t->base);
+    cp_platform_operation_begin();
+    HANDLE holder = busy_open(t, "top/file", (DWORD)BUSY_READ);
+    const ULONGLONG start = GetTickCount64();
+    for (unsigned i = 0U; i < 200U; ++i) {
+        if (cp_platform_file_move_at(&top, "file", &top, "other")
+            || cp_platform_rename(paths[0], paths[2])) {
+            failures += fail_text("windows busy calls", "a file that stays open");
+        }
+    }
+    const ULONGLONG used = GetTickCount64() - start;
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0
+        || used < 2900ULL || used > 10000ULL) {
+        failures += fail_text("windows busy calls", "the time of 400 renames");
+    }
+    if (!cp_platform_dir_close(&top) || DeleteFileA(paths[0]) == 0
+        || RemoveDirectoryA(paths[1]) == 0 || RemoveDirectoryA(t->top) == 0) {
+        failures += fail_text("windows busy calls", "end");
+    }
+    return failures;
+}
+
+static int run_busy_removal_test(void)
+{
+    static BusyTree tree; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    int failures = 0;
+    if (!make_temp_dir(tree.base) || !copy_in_place(tree.base)
+        || !busy_path(tree.top, &tree, "top")
+        || !busy_path(tree.keep, &tree, "keep")
+        || !write_file(tree.keep, "keep")) {
+        return fail_text("windows busy removal", "fixture setup failed");
+    }
+    failures += check_busy_short(&tree, false);
+    failures += check_busy_short(&tree, true);
+    failures += check_busy_long(&tree);
+    failures += check_busy_replaced(&tree);
+    failures += check_busy_program(&tree);
+    failures += check_busy_read_only(&tree);
+    failures += check_busy_calls(&tree);
+    if (!read_file(tree.base, tree.keep, "keep")) {
+        failures += fail_text("windows busy removal",
+                              "a file outside of the directory changed");
+    }
+    remove_quiet(tree.keep, false);
+    remove_quiet(tree.base, true);
     return failures;
 }
 
@@ -1842,6 +2427,7 @@ int main(int argc, char **argv)
     failures += run_stage_handle_isolation_test();
     failures += run_stage_publish_ref_test();
     failures += run_transaction_files_test();
+    failures += run_busy_removal_test();
     failures += run_capture_redirect_test();
     failures += run_circuit_file_fault_test();
     failures += run_spawn_args_test();

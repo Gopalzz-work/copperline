@@ -1,0 +1,21 @@
+P  JOB   fab-mini                                                               
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+317GND              VIA        MD0157PA00X+007874Y-004331X0315Y0000R000 S3      
+317GND              VIA        MD0157PA00X+003937Y-005512X0315Y0000R000 S3      
+317GND              J1    -2    D0394PA00X+001969Y-004437X0669Y0669R000 S0      
+327GND              D1    -1          A01X+007874Y-003543X0394Y0472R000 S2      
+327GND              C1    -2          A04X+004409Y-005512X0394Y0472R000 S1      
+327LED_A            R1    -2          A01X+005039Y-003150X0394Y0472R000 S2      
+327LED_A            D1    -2          A01X+007874Y-002756X0394Y0472R000 S2      
+367N/C              H1         MD0866UA00X+001378Y-001378X0866Y0000R000 S0      
+317SIG              J2    -1    D0394PA00X+009449Y-005512X0866Y1260R000 S0      
+327SIG              TP1   -1          A01X+006299Y-005512X0591Y0000R000 S2      
+317VCC              VIA        MD0157PA00X+005512Y-005512X0315Y0000R000 S3      
+317VCC              J1    -1    D0394PA00X+001969Y-003437X0669Y0669R000 S0      
+327VCC              R1    -1          A01X+004409Y-003150X0394Y0472R000 S2      
+327VCC              C1    -1          A04X+005039Y-005512X0394Y0472R000 S1      
+999                                                                             

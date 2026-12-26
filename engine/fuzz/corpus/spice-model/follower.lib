@@ -1,0 +1,14 @@
+* A dual amplifier for the tests of Copperline. It is written by hand and it is
+* not the model of a real part. Each amplifier has a gain of 100000, an input
+* resistance of 10 megohm and an output resistance of 10 ohm. It has no supply
+* limit and no frequency limit.
+.subckt dual_amplifier inp_a inn_a vdd vss out_a inp_b inn_b out_b
++ params: gain=100000
+rina inp_a inn_a 10meg
+ea stage_a vss inp_a inn_a {gain}
+roa stage_a out_a 10
+rinb inp_b inn_b 10meg
+eb stage_b vss inp_b inn_b {gain}
+rob stage_b out_b 10
+rsupply vdd vss 10k
+.ends dual_amplifier

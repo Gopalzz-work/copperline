@@ -1,5 +1,6 @@
 #include <string.h>
 #include "board_proof.h"
+#include "board_proof_copy.h"
 #include "text.h"
 
 /* A missing or repeated minimum clearance counts as 0 when it was not above 0
@@ -21,6 +22,9 @@ typedef struct {
     int64_t class_microvia;
     bool standard_seen;
     CpRulesClasses *classes;
+    bool place_text;
+    bool library_error;
+    bool *ignored;
 } Reader;
 
 /* The values of KiCad for a project without these members. */
@@ -171,12 +175,70 @@ static void read_rules(Reader *r)
     }
 }
 
+static bool token_is(const Reader *r, const char *word)
+{
+    const size_t len = strlen(word);
+    return (bool)(r->p->token.length == len
+                  && memcmp(r->p->scanner.text + r->p->token.offset, word, len) == 0);
+}
+
+static void read_severities(Reader *r)
+{
+    while (cp_json_pull_member(r->p)) {
+        const bool library = cp_text_is(r->p->text, "lib_footprint_mismatch");
+        const size_t check = cp_drc_check_find(r->p->text);
+        if (!cp_json_pull_value(r->p)) {
+            return;
+        }
+        if (check < cp_drc_check_count()) {
+            r->ignored[check] = token_is(r, "\"ignore\"");
+        }
+        r->library_error = library ? token_is(r, "\"error\"") : r->library_error;
+        (void)cp_json_pull_skip(r->p);
+    }
+}
+
 static void read_settings(Reader *r)
 {
     while (cp_json_pull_member(r->p)) {
-        if (enter(r, "rules")) {
+        const bool severities = cp_text_is(r->p->text, "rule_severities");
+        if (!enter(r, severities ? "rule_severities" : "rules")) {
+            continue;
+        }
+        if (severities) {
+            read_severities(r);
+        } else {
             read_rules(r);
         }
+    }
+}
+
+/* JSON can have a character as a number, for example "\u0024". */
+static bool has_number(const char *text, size_t len)
+{
+    bool found = false;
+    for (size_t i = 1U; i < len; ++i) {
+        found = (bool)(found || (text[i - 1U] == '\\' && text[i] == 'u'));
+    }
+    return found;
+}
+
+/* The text variables of the project. */
+static void read_variables(Reader *r)
+{
+    while (cp_json_pull_member(r->p)) {
+        if (!cp_json_pull_value(r->p)) {
+            return;
+        }
+        if (r->p->token.kind != CP_JSON_TOKEN_STRING) {
+            (void)cp_json_pull_skip(r->p);
+            continue;
+        }
+        /* The text between the quotes. */
+        const char *text = r->p->scanner.text + r->p->token.offset + 1U;
+        const size_t len = r->p->token.length - 2U;
+        r->place_text = (bool)(r->place_text || cp_proof_place_text(text, len)
+                               || has_number(text, len));
     }
 }
 
@@ -333,6 +395,12 @@ static void read_lists(Reader *r, bool profiles)
 static void read_part(Reader *r)
 {
     const bool board = cp_text_is(r->p->text, "board");
+    if (cp_text_is(r->p->text, "text_variables")) {
+        if (enter(r, "text_variables")) {
+            read_variables(r);
+        }
+        return;
+    }
     const bool profiles = cp_text_is(r->p->text, "tuning_profiles");
     const char *name = profiles ? "tuning_profiles" : "net_settings";
     if (!enter(r, board ? "board" : name)) {
@@ -350,8 +418,12 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
 {
     Reader r = {pull, false, false, false, false, false, false, false, EDGE_DEFAULT, 0, 0,
                 MICROVIA_MINIMUM,
-                INT64_MAX, false, &project->classes};
+                INT64_MAX, false, &project->classes, false, false,
+                project->ignored};
     cp_error_clear(error);
+    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
+        project->ignored[i] = false;
+    }
     project->zero_clearance = true;
     project->tuning_profile = true;
     project->pair_profile = true;
@@ -361,6 +433,8 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
     project->silk = 0;
     project->mask = 0;
     project->silk_off = true;
+    project->place_text = true;
+    project->library_error = true;
     project->classes.minimum = 0;
     project->classes.count = 0U;
     project->classes.too_many = false;
@@ -383,10 +457,126 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
     project->silk = r.silk;
     project->mask = r.mask;
     project->silk_off = r.silk_off;
+    project->place_text = r.place_text;
+    project->library_error = r.library_error;
     if (!r.standard_seen && r.class_microvia > MICROVIA_DEFAULT) {
         r.class_microvia = MICROVIA_DEFAULT;
     }
     project->small_microvia = (bool)(r.class_microvia < r.board_microvia);
     project->pair_profile = (bool)(r.profile && r.pair_profile);
+    return true;
+}
+
+/* True if one entry of the list of top-level sheets has only this file name. */
+static bool is_root(CpJsonPull *p, const char *file)
+{
+    bool found = false;
+    if (!cp_json_pull_object(p)) {
+        return false;
+    }
+    while (cp_json_pull_member(p)) {
+        const bool name = cp_text_is(p->text, "filename");
+        if (!cp_json_pull_value(p)) {
+            return false;
+        }
+        if (name && (!cp_json_pull_string(p) || !cp_text_is(p->text, file))) {
+            return false;
+        }
+        found = (bool)(found || name);
+        if (!cp_json_pull_skip(p)) {
+            return false;
+        }
+    }
+    return found;
+}
+
+/* Go to the value of the next member with this name in the open object. */
+static bool next_member(CpJsonPull *p, const char *name)
+{
+    while (cp_json_pull_member(p)) {
+        const bool found = cp_text_is(p->text, name);
+        if (!cp_json_pull_value(p) || found) {
+            return (bool)!p->failed;
+        }
+        if (!cp_json_pull_skip(p)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool only_root(CpJsonPull *p, const char *file)
+{
+    bool good = cp_json_pull_array(p);
+    while (good && cp_json_pull_item(p)) {
+        good = is_root(p, file);
+    }
+    return (bool)(good && !p->failed);
+}
+
+/* Take the file name from the setting. Return false for a file that the private
+ * copy would not have. */
+static bool sheet_file(const char *value, char file[CP_SHEET_FILE_CAP]) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char embedded[] = "kicad-embed://";
+    static const char project[] = "${KIPRJMOD}/";
+    size_t skipped = strncmp(value, project, sizeof project - 1U) == 0
+        ? sizeof project - 1U : 0U;
+    skipped += strncmp(&value[skipped], "./", 2U) == 0 ? 2U : 0U;
+    /* A file in the board itself is in each copy of it. */
+    if (value[0] == '\0'
+        || strncmp(value, embedded, sizeof embedded - 1U) == 0) {
+        file[0] = '\0';
+        return true;
+    }
+    /* KiCad replaces each variable. */
+    return (bool)(cp_is_relative_name(&value[skipped])
+                  && strchr(&value[skipped], '$') == NULL
+                  && cp_copy(file, (size_t)CP_SHEET_FILE_CAP, &value[skipped]));
+}
+
+bool cp_proof_project_drawing_sheet(const char *text, size_t len,
+                                    CpJsonPull *pull,
+                                    char file[CP_SHEET_FILE_CAP],
+                                    CpError *error)
+{
+    bool good = (bool)(cp_json_pull_init(pull, text, len)
+                       && cp_json_pull_object(pull));
+    file[0] = '\0';
+    while (good && next_member(pull, "pcbnew")) {
+        good = cp_json_pull_object(pull);
+        while (good && next_member(pull, "page_layout_descr_file")) {
+            good = (bool)(cp_json_pull_string(pull)
+                          && sheet_file(pull->text, file));
+        }
+    }
+    if (!good || pull->failed) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+            "unsupported_drawing_sheet",
+            "The drawing sheet file of the board is not in the project directory, or this setting cannot be read.",
+            "Put the .kicad_wks file in the project directory, select it in the page settings of the board, save the project, and run the command again.");
+        return false;
+    }
+    return true;
+}
+
+bool cp_proof_project_root_only(const char *text, size_t len, CpJsonPull *pull,
+                                const char *file, CpError *error)
+{
+    bool good = (bool)(cp_json_pull_init(pull, text, len)
+                       && cp_json_pull_object(pull));
+    while (good && next_member(pull, "schematic")) {
+        good = cp_json_pull_object(pull);
+        while (good && next_member(pull, "top_level_sheets")) {
+            good = only_root(pull, file);
+        }
+    }
+    if (!good || pull->failed) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+            "unsupported_top_level_sheet",
+            "The project file lists another top-level sheet than the root sheet, or this list cannot be read.",
+            "Put each sheet below the root sheet of the project in KiCad, save the project, and run the command again.");
+        return false;
+    }
     return true;
 }

@@ -1,5 +1,6 @@
 # Owned production engine sources measured by the hosted POSIX coverage gate.
-# platform/win32.c is compiled and tested by the required Windows job.
+# The required Windows job compiles and tests platform/win32.c and
+# platform/stop_win32.c.
 set(CP_OWNED_ENGINE_SOURCES
   engine/src/main.c
   engine/src/inspect.c
@@ -83,6 +84,38 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/rail_text.c
   engine/src/rail_report.c
   engine/src/rail_cli.c
+  engine/src/pcb_read.c
+  engine/src/pcb_model.c
+  engine/src/pcb_math.c
+  engine/src/pcb_load.c
+  engine/src/pcb_join.c
+  engine/src/pcb_trace.c
+  engine/src/pcb_width.c
+  engine/src/pcb_spacing.c
+  engine/src/pcb_eval.c
+  engine/src/pcb_nets.c
+  engine/src/pcb_rules.c
+  engine/src/pcb_files.c
+  engine/src/pcb_text.c
+  engine/src/pcb_report.c
+  engine/src/pcb_cli.c
+  engine/src/stress_math.c
+  engine/src/stress_read.c
+  engine/src/stress_model.c
+  engine/src/stress_join.c
+  engine/src/stress_load.c
+  engine/src/stress_eval.c
+  engine/src/stress_values.c
+  engine/src/stress_ambient.c
+  engine/src/stress_part.c
+  engine/src/stress_network.c
+  engine/src/stress_guard.c
+  engine/src/stress_fault.c
+  engine/src/stress_expose.c
+  engine/src/stress_scope.c
+  engine/src/stress_text.c
+  engine/src/stress_report.c
+  engine/src/stress_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c
@@ -98,6 +131,9 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/schem_layout_simple.c
   engine/src/schem_layout_detail.c
   engine/src/schem_layout_bank.c
+  engine/src/schem_layout_sides.c
+  engine/src/schem_layout_index.c
+  engine/src/schem_layout_notes.c
   engine/src/schem_layout_flow.c
   engine/src/schem_layout_route.c
   engine/src/schem_layout_side.c
@@ -145,6 +181,21 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/check.c
   engine/src/check_files.c
   engine/src/check_side.c
+  engine/src/check_rules.c
+  engine/src/sheet_pins.c
+  engine/src/net_names.c
+  engine/src/finding_state.c
+  engine/src/net_graph.c
+  engine/src/net_sheet.c
+  engine/src/net_state.c
+  engine/src/net_bus.c
+  engine/src/label_pairs.c
+  engine/src/object_inputs.c
+  engine/src/project_inputs.c
+  engine/src/symbol_inputs.c
+  engine/src/rule_inputs.c
+  engine/src/net_members.c
+  engine/src/symbol_pins.c
   engine/src/kicad_run.c
   engine/src/schem_expect.c
   engine/src/expectation.c
@@ -178,6 +229,50 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/sim_result.c
+  engine/src/sim_report.c
+  engine/src/sim_tool.c
+  engine/src/sim_decimal.c
+  engine/src/system_read.c
+  engine/src/system_scenario.c
+  engine/src/system_scenario_tests.c
+  engine/src/system_bind.c
+  engine/src/system_source.c
+  engine/src/system_variables.c
+  engine/src/system_series.c
+  engine/src/system_measure.c
+  engine/src/system_omc.c
+  engine/src/system_report.c
+  engine/src/system_inputs.c
+  engine/src/system_operation.c
+  engine/src/system_cli.c
+  engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
+  engine/src/spice_raw.c
+  engine/src/spice_measure.c
+  engine/src/spice_bench.c
+  engine/src/spice_bench_check.c
+  engine/src/spice_bind.c
+  engine/src/spice_notes.c
+  engine/src/spice_deck.c
+  engine/src/simulate.c
+  engine/src/simulate_run.c
+  engine/src/simulate_cli.c
+  engine/src/vary_math.c
+  engine/src/vary_stats.c
+  engine/src/vary_samples.c
+  engine/src/vary_study.c
+  engine/src/vary_check.c
+  engine/src/vary_run.c
+  engine/src/vary_judge.c
+  engine/src/vary_notes.c
+  engine/src/vary_report.c
+  engine/src/vary_cli.c
   engine/src/project_tx.c
   engine/src/tx_run.c
   engine/src/tx_files.c
@@ -195,10 +290,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/upgrade_newer.c
   engine/src/decision_record.c
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -208,8 +305,38 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_names.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
+  engine/src/drawings_shape.c
+  engine/src/drawings_map.c
+  engine/src/drawings_scan.c
+  engine/src/drawings_contact.c
+  engine/src/drawings_join.c
+  engine/src/drawings_overlap.c
+  engine/src/drawings_nets.c
+  engine/src/drawings_index.c
+  engine/src/drawings_facts.c
+  engine/src/drawings_draw.c
+  engine/src/drawings_report.c
+  engine/src/drawings_html.c
+  engine/src/drawings_tables.c
+  engine/src/drawings_page.c
+  engine/src/drawings_files.c
+  engine/src/drawings_run.c
+  engine/src/drawings_cli.c
   engine/src/platform/posix.c
+  engine/src/platform/stop_posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
 )

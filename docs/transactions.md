@@ -14,10 +14,11 @@ copperline tx <project> --checkpoint <name> --recover <digest>
 1. The first form shows the open transaction and all checkpoints. It changes nothing. For each file, it shows its place and what a recovery does with it.
 2. `next` in the report is the exact next command. It contains the digest of the state that the report shows. If the state changes, the digest is refused (`stale_digest`, exit code 4).
 3. `--checkpoint` shows the undo of a finished change.
+4. The report does not take the lock. It reads the list of the checkpoints, the open transaction, its state and the place of each file, and then all of this again. If one of them changed, it starts again, at most 8 times. Thus the report is the state of one moment between the changes of other Copperline commands. A transaction is in the list or open, never both, and a file that Copperline moves at that time is not `unknown`. After 8 times, for example while a large change moves its files, the report gives `transaction_busy` (exit code 3). For the changes of other programs, the report shows what the two reads found.
 
 `<project>` is the project directory, its `.kicad_pro` file or its root `.kicad_sch` file. The command also finds a project when the interruption took the named file.
 
-The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. The exit code is 3 when a file needs a review, when an open transaction stops the command, or when an undo does not start because of [a review](#reviews).
+The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. `checkpoints` is `null` when the list could not be read. After a complete recovery, this is not an error: `ok` stays `true`, and `summary` says that the recovery is complete. The exit code is 3 when a file needs a review, when an open transaction stops the command, when another command changes the project (`transaction_busy`), or when an undo does not start because of [a review](#reviews).
 
 A recovery does not restore an approval. `approvals_restored` is always `false`. Review and confirm the project again.
 
@@ -75,6 +76,8 @@ A finished change removes each preparation that an interruption left. If all nin
 
 Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change, a recovery and an undo need a free number: they are refused after `0999` (`limit_exceeded`). Only the undo of `0999` itself is possible, because it keeps its number.
 
+The boards of the project can have 128 MiB together. Each other file can have 16 MiB, and all other files 64 MiB. If the project has more, a change, a recovery and an undo are refused with `limit_exceeded`, and no file changes. Make the file smaller or move it out of the project, and run the command again.
+
 ## Steps of a change
 
 1. Check the files. The project must have the hashes of the plan, no KiCad editor can have it open, and each old file must be writable. Take the lock, and compare all files of the project with the preview again, also those that the change does not contain.
@@ -108,6 +111,7 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 - A change has at most 256 files and 16 new directories. Two names that differ only in the case of letters are refused.
 - The lock check finds a KiCad editor that has the project open at the start. It does not prevent a later start of KiCad. The hash checks before and after each move find a change of a file, but a program can still write to an open file after its move.
 - A recovery needs a project that Copperline can read. For example, remove a link that was added to the project.
+- On Windows, a program that reads a file stops its move for a short time. Copperline then [tries again](roundtrip-cli.md#files-in-use-on-windows), and the order of the moves stays the same. If the file stays in use, the change stops, and the recovery brings back each file that is not in use.
 - Windows has no flush for the names in a directory. After a power failure, the last moves can be missing. The places show this, and the recovery uses them.
 - An empty directory of a deleted file stays in the project.
 - The history of a project, `.history` of KiCad and `.git`, is not read or changed. A sheet there is refused.
@@ -117,6 +121,6 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 | Test | Proof |
 | --- | --- |
 | `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo, and the work before the first move |
-| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, and 400 random projects with random interruptions and work of a person |
+| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, 400 random projects with random interruptions and work of a person, and a rename of the transaction or a move of a file at each moment of a report |
 | `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left. Two reviews, a review of another project, a damaged history and a broken review: one reopening for each, also after a stop at each step of a recovery and of an undo. A history without a free name, a damaged history and a broken review with a history stop an undo and not a recovery. After the repair, the undo works |
 | `unit_posix_faults`, `unit_win32_faults` | The moves, flushes and rights of the platform |

@@ -24,6 +24,9 @@ set(CP_MANDATORY_CASES_COMMON
   unit_script_policy
   unit_test_parts
   unit_cmake_config
+  unit_cmake_multi
+  unit_cmake_roots
+  unit_cmake_programs
   installed_qualification
   installed_inspect_synthetic
   installed_circuit_json
@@ -74,6 +77,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_schematic_random
   unit_schematic_layout
   unit_schematic_overview
+  unit_schematic_index
   unit_schematic_path
   installed_schematic
   installed_schematic_review
@@ -84,14 +88,36 @@ set(CP_MANDATORY_CASES_COMMON
   installed_upgrade_check
   installed_schematic_check
   installed_eval
+  installed_eval_merge
+  installed_eval_parts
+  installed_eval_apply
   unit_eval
   unit_snapshot_compare
+  unit_sheet_rules
+  unit_net_members
+  unit_net_property
+  unit_rule_inputs
   unit_expectation
   unit_preview
   unit_project_tx
   unit_tx_faults
   installed_tx
   unit_kicad_readers
+  unit_pcb
+  installed_constraints
+  unit_sim_result
+  unit_system_sim
+  unit_system_omc
+  unit_system_report
+  installed_system_simulation
+  unit_spice_data
+  unit_spice_bench
+  installed_simulate_circuit
+  unit_vary_math
+  unit_vary_study
+  installed_simulate_variation
+  unit_stress
+  installed_stress_check
   unit_sheet_merge
   unit_upgrade
   installed_upgrade
@@ -103,6 +129,10 @@ set(CP_MANDATORY_CASES_COMMON
   unit_authority_faults
   installed_native
   installed_session
+  unit_drawings
+  installed_drawings
+  unit_handoff
+  installed_handoff
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
@@ -118,9 +148,16 @@ set(CP_MANDATORY_CASES_POSIX
   installed_schematic_real_overview
   installed_relayout_real_kicad
   installed_schematic_real_check
+  installed_constraints_real_kicad
+  installed_simulate_real
+  installed_variation_real
   installed_eval_real_kicad
+  installed_findings_real_kicad
+  installed_states_real_kicad
+  installed_files_real_kicad
   installed_upgrade_real_kicad
   installed_native_real_kicad
+  installed_schematic_real_drawings
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -129,15 +166,21 @@ set(CP_MANDATORY_CASES_WINDOWS
   unit_win32_faults
 )
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
-# real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
+# real KiCad cases and the real ngspice case. Portable, sanitizer, coverage and
+# TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
-  installed_eval_real_kicad installed_upgrade_real_kicad
-  installed_native_real_kicad)
+  installed_constraints_real_kicad
+  installed_simulate_real
+  installed_variation_real
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad
+  installed_upgrade_real_kicad
+  installed_native_real_kicad
+  installed_schematic_real_drawings)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
@@ -145,8 +188,13 @@ list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
-  installed_eval_real_kicad installed_upgrade_real_kicad
-  installed_native_real_kicad)
+  installed_constraints_real_kicad
+  installed_simulate_real
+  installed_variation_real
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad
+  installed_upgrade_real_kicad
+  installed_native_real_kicad
+  installed_schematic_real_drawings)
 
 # The cases of engine/parts are mandatory too.
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopperlineParts.cmake")

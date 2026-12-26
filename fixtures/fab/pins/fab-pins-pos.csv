@@ -1,0 +1,4 @@
+Ref,Val,Package,PosX,PosY,Rot,Side
+"J1","Pads_1x04","Pads_1x04",8.000000,-32.000000,0.000000,top
+"U1","Thermal_Vias","Thermal_Vias",12.000000,-12.000000,0.000000,top
+"U2","Pad_Parts","Pad_Parts",12.000000,-22.000000,0.000000,top

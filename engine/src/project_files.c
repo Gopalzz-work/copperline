@@ -7,6 +7,7 @@ typedef struct {
     char dirs[CP_MAX_PROJECT_DIRS + 1][CP_SHEET_FILE_CAP];
     size_t count;
     unsigned long long bytes;
+    unsigned long long board_bytes;
     char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
 } Walk;
 
@@ -79,6 +80,119 @@ bool cp_project_file_is_local(const char *name)
                       || cp_text_is(base_of(name), "fp-info-cache")));
 }
 
+/* The records of Copperline in a project. KiCad never reads one of them. This is the
+ * only list. A new record must be in it, and unit_versions_records finds a new file
+ * name in the sources. A pattern has "*" only at the start of a part between two
+ * "/": it is one or more characters but not "/". "#" is one digit. A record beside a
+ * board can be in each directory, and the others are in that of the project. */
+typedef struct {
+    const char *pattern;
+    bool any_directory;
+} Record;
+
+static const Record unread_records[] = {
+    {"copperline-schematic.json", false},
+    {"copperline-pins.json", false},
+    {"copperline-toolchain.json", false},
+    {"copperline-upgrade.json", false},
+    {"copperline-constraints.json", false},
+    {"copperline-review/*.svg", false},
+    /* The obligations of a board, their profile, and the requests for a decision.
+     * A stopped command leaves the last one of a pair. */
+    {"*.obligations.jsonl", true},
+    {"*.layout-profile.json", true},
+    {"*.requests/####.json", true},
+    {"*.requests/####.new", true},
+    /* A review and the history of its decisions, with their signatures. */
+    {"*.review.json", true},
+    {"*.decisions/####.json", true},
+    {"*.decisions/####.json.sig", true},
+    {"*.decisions/####.new-#", true},
+    /* A stopped copy of a board. */
+    {"*.copperline-stage/copy", true}
+};
+
+static size_t part_length(const char *text)
+{
+    size_t length = 0U;
+    while (text[length] != '\0' && text[length] != '/') {
+        length++;
+    }
+    return length;
+}
+
+/* Compare one part of a name with one part of a pattern. */
+static bool same_part(const char *name, size_t length, const char *pattern,
+                      size_t wanted)
+{
+    const bool open = (bool)(pattern[0] == '*');
+    const size_t tail = open ? wanted - 1U : wanted;
+    if (open ? length <= tail : length != tail) {
+        return false;
+    }
+    for (size_t i = 0U; i < tail; ++i) {
+        const char has = name[length - tail + i];
+        const char want = pattern[wanted - tail + i];
+        if (want == '#' ? has < '0' || has > '9' : has != want) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool matches(const char *name, const char *pattern)
+{
+    size_t n = 0U;
+    size_t p = 0U;
+    for (;;) {
+        const size_t length = part_length(&name[n]);
+        const size_t wanted = part_length(&pattern[p]);
+        if (!same_part(&name[n], length, &pattern[p], wanted)) {
+            return false;
+        }
+        n += length;
+        p += wanted;
+        if (name[n] == '\0' || pattern[p] == '\0') {
+            return (bool)(name[n] == pattern[p]);
+        }
+        n++;
+        p++;
+    }
+}
+
+static bool is_record(const char *name, const Record *record)
+{
+    bool found = matches(name, record->pattern);
+    for (size_t i = 0U; name[i] != '\0' && !found && record->any_directory; ++i) {
+        found = (bool)(name[i] == '/' && matches(&name[i + 1U], record->pattern));
+    }
+    return found;
+}
+
+bool cp_project_file_is_unread(const char *name)
+{
+    if (name == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < sizeof unread_records / sizeof unread_records[0]; ++i) {
+        if (is_record(name, &unread_records[i])) {
+            return true;
+        }
+    }
+    return cp_project_file_is_local(name);
+}
+
+static bool is_board(const char *name)
+{
+    return ends_with(name, ".kicad_pcb");
+}
+
+size_t cp_project_file_limit(const char *name)
+{
+    return name != NULL && is_board(name) ? (size_t)CP_MAX_TREE_BOARD_BYTES
+                                          : (size_t)CP_MAX_TREE_FILE_BYTES;
+}
+
 bool cp_project_file_hash(const char *root, const char *path,
                           char out[CP_SHA256_CAP])
 {
@@ -87,11 +201,11 @@ bool cp_project_file_hash(const char *root, const char *path,
     CpPlatformFile file = {-1, NULL, false, {0}};
     CpSha256 hash;
     bool complete = false;
-    const size_t steps = (size_t)CP_MAX_TREE_FILE_BYTES / sizeof chunk + 2U;
     if (root == NULL || path == NULL || out == NULL
         || cp_platform_file_open(&file, root, path) != CP_FILE_OK) {
         return false;
     }
+    const size_t steps = cp_project_file_limit(path) / sizeof chunk + 2U;
     cp_sha256_init(&hash);
     for (size_t i = 0U; i < steps && !complete; ++i) {
         size_t got = 0U;
@@ -136,6 +250,18 @@ static bool add_directory(Walk *walk, const char *name, CpError *error)
     return true;
 }
 
+/* A board can be larger than the other files. */
+static bool add_size(Walk *walk, bool board, unsigned long long size)
+{
+    if (board) {
+        walk->board_bytes += size;
+        return (bool)(walk->board_bytes <= (unsigned long long)CP_MAX_TREE_BOARD_BYTES);
+    }
+    walk->bytes += size;
+    return (bool)(size <= (unsigned long long)CP_MAX_TREE_FILE_BYTES
+                  && walk->bytes <= (unsigned long long)CP_MAX_TREE_TOTAL_BYTES);
+}
+
 static bool add_file(Walk *walk, CpProjectFiles *files, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *name, const char *path, CpError *error)
 {
@@ -150,10 +276,8 @@ static bool add_file(Walk *walk, CpProjectFiles *files, const char *root, // NOL
         return refuse(error, "unreadable_project",
                       "A file of the project cannot be read.");
     }
-    walk->bytes += size;
     if (files->count >= (size_t)CP_MAX_TREE_FILES
-        || size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
-        || walk->bytes > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES
+        || !add_size(walk, is_board(name), size)
         || !cp_copy(files->names[files->count], sizeof files->names[0],
                     name)) {
         return refuse(error, "limit_exceeded",
@@ -164,7 +288,7 @@ static bool add_file(Walk *walk, CpProjectFiles *files, const char *root, // NOL
                       "A file of the project cannot be read.");
     }
     files->board_present = (bool)(files->board_present
-                                  || ends_with(name, ".kicad_pcb"));
+                                  || is_board(name));
     files->count++;
     return true;
 }
@@ -296,6 +420,7 @@ bool cp_project_files_read(const char *directory, CpProjectFiles *files,
     cp_zero_bytes(files, sizeof *files);
     walk.count = 1U;
     walk.bytes = 0ULL;
+    walk.board_bytes = 0ULL;
     walk.dirs[0][0] = '\0';
     for (size_t i = 0U; i < walk.count; ++i) {
         if (!read_directory(&walk, files, directory, walk.dirs[i], error)) {

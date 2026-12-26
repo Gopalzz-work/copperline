@@ -14,6 +14,8 @@
 #   CP_PART_FUZZ_MODES       fuzz modes, with CP_FUZZ_<name>_<field>
 #   CP_PART_COMMANDS         commands as <part>/<name>, because parts can share a
 #                            name, with CP_COMMAND_<part>/<name>_<field>
+#   CP_PART_TOOLS            tools of the MCP server, sorted by name, with
+#                            CP_TOOL_<name>_<field>
 #   CP_PART_HOSTED           hosted scripts
 #   CP_PART_CASES_POSIX, _POSIX_SYNTHETIC and _WINDOWS
 #   CP_PART_CASES_REAL_KICAD
@@ -27,15 +29,16 @@ set(CP_PART_FIELDS_PROGRAM FILES)
 set(CP_PART_FIELDS_CASE RUN SCRIPT ARGS DEFINES TIMEOUT PLATFORM REAL_KICAD)
 set(CP_PART_FIELDS_FUZZ FILES FUNCTION)
 set(CP_PART_FIELDS_COMMAND HEADER HANDLER ACCEPTS USAGE)
-set(CP_PART_SINGLE_FIELDS RUN SCRIPT TIMEOUT PLATFORM FUNCTION HEADER HANDLER ACCEPTS)
+set(CP_PART_FIELDS_TOOL HEADER DATA)
+set(CP_PART_SINGLE_FIELDS RUN SCRIPT TIMEOUT PLATFORM FUNCTION HEADER HANDLER ACCEPTS DATA)
 # The build sets these names for each script case.
-set(CP_PART_RESERVED CLI STUB_EXE EXE_SUFFIX FIXTURES WORK SCRIPTS SOURCE_DIR
+set(CP_PART_RESERVED CLI VERSION STUB_EXE EXE_SUFFIX FIXTURES WORK SCRIPTS SOURCE_DIR
   DISCOVERY_PROBE FAULT_CLI ENGINE_WRAPPER C_COMPILER REAL_KICAD_CLI
   REAL_KICAD_SHARE REAL_KICAD_COMMIT HOST_KICAD_HIDER SANITIZER_FLAGS
-  SANITIZER_COMPILER)
+  SANITIZER_COMPILER NGSPICE_STUB_EXE DIVIDER_STUB_EXE OMC_STUB_EXE REAL_OMC)
 set(CP_PART_LISTS CP_PARTS CP_PART_SOURCES CP_PART_CONFIGURES CP_PART_PROGRAMS
   CP_PART_CASES CP_PART_FUZZ_MODES CP_PART_COMMANDS CP_PART_HOSTED
-  CP_PART_TEST_FILES CP_PART_USED_PROGRAMS)
+  CP_PART_TEST_FILES CP_PART_USED_PROGRAMS CP_PART_TOOLS)
 foreach(_cp_list IN LISTS CP_PART_LISTS)
   set(${_cp_list} "")
 endforeach()
@@ -55,9 +58,19 @@ function(cp_part_file part path pattern)
   endif()
 endfunction()
 
-# Stop if another part or a shared list has the name already.
+# Stop if another part or a shared list has the name already. Each pattern has the
+# complete name, so a text without the name cannot match. The search for the name is
+# 80 times faster than the pattern. An if() examines all its conditions, so the
+# pattern has its own if().
 function(cp_part_unique part kind name list shared_text pattern)
-  if(name IN_LIST ${list} OR shared_text MATCHES "${pattern}")
+  set(found OFF)
+  string(FIND "${shared_text}" "${name}" position)
+  if(NOT position EQUAL -1)
+    if(shared_text MATCHES "${pattern}")
+      set(found ON)
+    endif()
+  endif()
+  if(found OR name IN_LIST ${list})
     cp_part_fail("duplicate_${kind}" "Part ${part} registers the ${kind} '${name}', but another part or a shared list has it already.")
   endif()
 endfunction()
@@ -83,8 +96,9 @@ function(cp_part_shared_text out_var)
   set(${out_var} "${text}" PARENT_SCOPE)
 endfunction()
 
-# Check if a test script has the complete file name outside a comment.
-function(cp_part_in_scripts out_var name)
+# Check if a test script has the complete file name outside a comment, after the
+# text that the pattern `before` accepts.
+function(cp_part_in_scripts out_var name before)
   set(${out_var} OFF PARENT_SCOPE)
   string(REPLACE "." "[.]" pattern "${name}")
   foreach(path IN LISTS ARGN)
@@ -92,7 +106,7 @@ function(cp_part_in_scripts out_var name)
     string(FIND "${text}" "${name}" position)
     if(NOT position EQUAL -1)
       cp_part_shared_text(text "${path}")
-      if(text MATCHES "[^A-Za-z0-9_-]${pattern}([^A-Za-z0-9_]|$)")
+      if(text MATCHES "${before}[^A-Za-z0-9_-]${pattern}([^A-Za-z0-9_]|$)")
         set(${out_var} ON PARENT_SCOPE)
         return()
       endif()
@@ -130,11 +144,13 @@ function(cp_part_scan part text)
     endif()
     set(has_value ON)
     set(rest "${token}")
-    set(last "")
-    while(field STREQUAL "USAGE" AND NOT rest STREQUAL last)
-      set(last "${rest}")
-      string(REGEX REPLACE "\\[[^][]*\\]" "" rest "${last}")
-    endwhile()
+    if(field STREQUAL "USAGE")
+      set(last "")
+      while(NOT rest STREQUAL last)
+        set(last "${rest}")
+        string(REGEX REPLACE "\\[[^][]*\\]" "" rest "${last}")
+      endwhile()
+    endif()
     if(rest MATCHES "[][;\\]")
       cp_part_fail("invalid_text" "Part ${part} has a semicolon, a backslash or a bracket in the ${field} value ${token}. Only USAGE can have brackets, in pairs.")
     endif()
@@ -156,6 +172,7 @@ cp_part_shared_text(CP_SHARED_CHECKS CMakeLists.txt .github/checks/verify.sh)
 cp_part_shared_text(CP_SHARED_REPLAY engine/tests/case_fuzz_replay.cmake)
 cp_part_shared_text(CP_SHARED_MAIN engine/src/main.c)
 cp_part_shared_text(CP_SHARED_CASES engine/tests/required_cases.cmake)
+cp_part_shared_text(CP_SHARED_TOOLS engine/src/mcp_tools.c)
 
 # Check one complete record. The function reads record_kind, record_name and the
 # field variables of copperline_part().
@@ -267,6 +284,18 @@ function(cp_part_check_record part kind name)
         endif()
       endif()
     endforeach()
+  elseif(kind STREQUAL "TOOL")
+    if(NOT name MATCHES "^[a-z][a-z0-9_]*$")
+      cp_part_fail("invalid_name" "Tool '${name}' of part ${part} must have only a-z, 0-9 and _.")
+    endif()
+    foreach(field HEADER DATA)
+      cp_part_need("${part}" "TOOL ${name}" "${f_${field}}" ${field})
+    endforeach()
+    cp_part_file("${part}" "${f_HEADER}" "engine/src/[a-z0-9_]+\\.h")
+    cp_part_function("${part}" "TOOL ${name}" DATA "${f_DATA}")
+    # mcp_tools.c has the tools of the first release, and the names of the
+    # operations that the server refuses.
+    cp_part_unique("${part}" tool "${name}" CP_PART_TOOLS "${CP_SHARED_TOOLS}" "\"${name}\"")
   endif()
   set(CP_PART_SOURCES "${CP_PART_SOURCES}" PARENT_SCOPE)
   set(CP_PART_HOSTED "${CP_PART_HOSTED}" PARENT_SCOPE)
@@ -288,6 +317,7 @@ macro(cp_part_store)
     set(list_CASE CP_PART_CASES)
     set(list_FUZZ CP_PART_FUZZ_MODES)
     set(list_COMMAND CP_PART_COMMANDS)
+    set(list_TOOL CP_PART_TOOLS)
     set(record_key "${record_name}")
     if(record_kind STREQUAL "COMMAND")
       set(record_key "${part}/${record_name}")
@@ -312,7 +342,8 @@ macro(cp_part_store)
     endif()
   endif()
   foreach(field IN LISTS CP_PART_FIELDS_PART CP_PART_FIELDS_PROGRAM
-      CP_PART_FIELDS_CASE CP_PART_FIELDS_FUZZ CP_PART_FIELDS_COMMAND)
+      CP_PART_FIELDS_CASE CP_PART_FIELDS_FUZZ CP_PART_FIELDS_COMMAND
+      CP_PART_FIELDS_TOOL)
     set(f_${field} "")
   endforeach()
 endmacro()
@@ -338,7 +369,7 @@ function(copperline_part part)
       endif()
       set(record_name "${word}")
       set(field "")
-    elseif(word MATCHES "^(PROGRAM|CASE|FUZZ|COMMAND)$")
+    elseif(word MATCHES "^(PROGRAM|CASE|FUZZ|COMMAND|TOOL)$")
       cp_part_store()
       set(record_kind "${word}")
       set(field NAME)
@@ -404,6 +435,12 @@ foreach(_cp_file IN LISTS _cp_part_files)
   include("${_cp_file}")
 endforeach()
 
+# An agent keeps the list of the tools, so their order does not depend on the parts.
+list(SORT CP_PART_TOOLS)
+if(CP_PART_TOOLS AND NOT "tool" IN_LIST CP_PARTS)
+  cp_part_fail("missing_part" "The part 'tool' offers the tools of all parts, but engine/parts/tool.cmake does not exist.")
+endif()
+
 foreach(_cp_program IN LISTS CP_PART_USED_PROGRAMS)
   if(NOT _cp_program IN_LIST CP_PART_PROGRAMS)
     cp_part_fail("missing_program" "A case uses the program '${_cp_program}', but no part registers it.")
@@ -462,22 +499,35 @@ foreach(_cp_word IN LISTS _cp_words)
     list(APPEND _cp_known_scripts "case_${_cp_name}.cmake")
   endif()
 endforeach()
+# A script can also be a piece that a registered script includes.
+set(_cp_used_scripts "")
+foreach(_cp_path IN LISTS _cp_scripts)
+  get_filename_component(_cp_name "${_cp_path}" NAME)
+  if(_cp_name IN_LIST _cp_known_scripts OR _cp_path IN_LIST CP_PART_TEST_FILES)
+    list(APPEND _cp_used_scripts "${_cp_path}")
+  endif()
+endforeach()
 set(_cp_unregistered "")
 foreach(_cp_kind sources scripts programs)
-  foreach(_cp_path IN LISTS _cp_${_cp_kind})
-    set(_cp_name "${_cp_path}")
-    if(NOT _cp_kind STREQUAL "sources")
-      get_filename_component(_cp_name "${_cp_path}" NAME)
+  # The scripts and programs are all in engine/tests, and their known names have no
+  # directory. One command removes all known files, because a search in the lists for
+  # each file needs much more time.
+  if(NOT _cp_kind STREQUAL "sources")
+    list(TRANSFORM _cp_known_${_cp_kind} PREPEND "engine/tests/")
+  endif()
+  set(_cp_unknown "${_cp_${_cp_kind}}")
+  list(REMOVE_ITEM _cp_unknown "" ${_cp_known_${_cp_kind}} ${CP_PART_SOURCES}
+    ${CP_PART_TEST_FILES})
+  foreach(_cp_path IN LISTS _cp_unknown)
+    get_filename_component(_cp_name "${_cp_path}" NAME)
+    set(_cp_found OFF)
+    if(_cp_kind STREQUAL "programs")
+      cp_part_in_scripts(_cp_found "${_cp_name}" "" ${_cp_scripts})
+    elseif(_cp_kind STREQUAL "scripts")
+      cp_part_in_scripts(_cp_found "${_cp_name}" "include[(][^()]*" ${_cp_used_scripts})
     endif()
-    if(NOT _cp_name IN_LIST _cp_known_${_cp_kind} AND NOT _cp_path IN_LIST CP_PART_SOURCES
-       AND NOT _cp_path IN_LIST CP_PART_TEST_FILES)
-      set(_cp_found OFF)
-      if(_cp_kind STREQUAL "programs")
-        cp_part_in_scripts(_cp_found "${_cp_name}" ${_cp_scripts})
-      endif()
-      if(NOT _cp_found)
-        list(APPEND _cp_unregistered "${_cp_path}")
-      endif()
+    if(NOT _cp_found)
+      list(APPEND _cp_unregistered "${_cp_path}")
     endif()
   endforeach()
 endforeach()

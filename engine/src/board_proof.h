@@ -6,8 +6,11 @@
 #include "board.h"
 #include "board_drc.h"
 #include "board_proof_copy.h"
+#include "board_proof_env.h"
 #include "board_rules.h"
+#include "cp_limits.h"
 #include "json_pull.h"
+#include "sha256.h"
 #include "sink.h"
 #include "status.h"
 
@@ -16,8 +19,29 @@
  * See docs/board-proof.md. */
 enum {
     CP_PROOF_MAX_FINDINGS = 3 * CP_DRC_MAX_FINDINGS,
-    CP_PROOF_MAX_PROBLEMS = 4 * CP_DRC_MAX_CHECKS
+    CP_PROOF_MAX_PROBLEMS = 4 * CP_DRC_MAX_CHECKS,
+    /* The checks of the saved report, and the new ones of the two others. */
+    CP_PROOF_MAX_CHECKS = CP_DRC_MAX_CHECKS + 2 * CP_DRC_MAX_NEW_CHECKS,
+    /* The board, the project, the rules, the library table, the drawing sheet and
+     * the sheets. */
+    CP_PROOF_MAX_FILES = CP_MAX_SHEETS + 5
 };
+
+/* One file of the project. hash is "" for a file that does not exist: a rules
+ * file that appears during the proof changes the project too. */
+typedef struct {
+    char name[CP_SHEET_FILE_CAP];
+    char hash[CP_SHA256_CAP];
+} CpProofFile;
+
+typedef struct {
+    /* The canonical directory of the project. */
+    char root[CP_PATH_CAP];
+    CpProofFile items[CP_PROOF_MAX_FILES];
+    size_t count;
+    /* The file that caused an error, or "". */
+    char refused[CP_SHEET_FILE_CAP];
+} CpProofFiles;
 
 typedef enum {
     CP_PROOF_PASS = 0,
@@ -27,6 +51,9 @@ typedef enum {
 
 /* The project file. */
 typedef struct {
+    /* The project file has the severity "ignore" for this check. A check that
+     * KiCad ignores by default and that the project does not name is not here. */
+    bool ignored[CP_DRC_MAX_CHECKS];
     /* Two objects can have the clearance 0. */
     bool zero_clearance;
     /* A net class has a tuning profile. */
@@ -47,6 +74,10 @@ typedef struct {
     int64_t silk;
     /* The minimum clearance of copper to an opening of the solder mask. */
     int64_t mask;
+    /* A variable of the project can use the place of the board file. */
+    bool place_text;
+    /* A footprint that is not equal to that of its library is an error. */
+    bool library_error;
     CpRulesClasses classes;
 } CpProofProject;
 
@@ -98,11 +129,15 @@ typedef struct {
     const CpRulesFacts *facts;
     /* The facts of the board that KiCad saved after it filled the zones. */
     const CpProofCopyFacts *copy;
+    /* The variables of the environment that texts use, or NULL. */
+    const CpProofVariables *variables;
     CpProofObjects objects;
     CpProofProject project;
     /* An earlier state of the board, or saved is NULL. It has an effect on the
      * comparison only, not on the verdict. */
     CpProofReports baseline;
+    /* The files that KiCad examined, or NULL. */
+    const CpProofFiles *files;
 } CpProofInput;
 
 typedef enum {
@@ -144,6 +179,31 @@ typedef enum {
     CP_PROOF_CHECK_NOT_CHECKED = 7
 } CpProofCheckState;
 
+/* What the report shows about the objects of one check. The state of a check can
+ * be "failed" or "warned" although a part of the board was not examined, so this
+ * value is separate. Only the first three values after 0 say that no object is
+ * left out. */
+typedef enum {
+    CP_PROOF_EXTENT_UNKNOWN = 0,
+    /* KiCad examined each object. */
+    CP_PROOF_EXTENT_ALL,
+    /* The board has no object for the check, or no rule starts it. */
+    CP_PROOF_EXTENT_NO_OBJECTS,
+    CP_PROOF_EXTENT_NO_RULE,
+    CP_PROOF_EXTENT_IGNORED,
+    CP_PROOF_EXTENT_CUT,
+    /* A check did not run, or its strictest limit is not proven. */
+    CP_PROOF_EXTENT_NOT_PROVEN,
+    /* KiCad leaves out objects of this board, for example slots. */
+    CP_PROOF_EXTENT_LEFT_OUT,
+    /* KiCad does not say if it examined an object. */
+    CP_PROOF_EXTENT_SILENT,
+    /* KiCad did not find the library of a footprint, or it does not say so. */
+    CP_PROOF_EXTENT_LIBRARY,
+    /* Copperline does not know the check. */
+    CP_PROOF_EXTENT_NEW_CHECK
+} CpProofExtent;
+
 typedef enum {
     CP_PROOF_RULES_NOT_LOADED = 0,
     CP_PROOF_MANDATORY_IGNORED,
@@ -166,11 +226,16 @@ typedef enum {
     CP_PROOF_PAIR_CLEARANCE,
     CP_PROOF_NEGATIVE_CLEARANCE,
     CP_PROOF_NOT_EXAMINED,
+    CP_PROOF_PLACE_TEXT,
+    CP_PROOF_FONT_TEXT,
+    CP_PROOF_VARIANT_TEXT,
+    CP_PROOF_ENVIRONMENT_VARIABLE,
+    CP_PROOF_LIBRARY_MISSING,
     CP_PROOF_UNKNOWN_CHECK
 } CpProofCode;
 
 /* One reason against a pass. subject is a check key, a constraint type, a file
- * name or "". count and limit are 0 if they have no meaning. */
+ * name, the name of a variable or "". count and limit are 0 if they have no meaning. */
 typedef struct {
     CpProofCode code;
     CpProofVerdict verdict;
@@ -179,6 +244,12 @@ typedef struct {
     size_t limit;
 } CpProofProblem;
 
+/* key is in the catalog or in a report. */
+typedef struct {
+    const char *key;
+    CpProofExtent extent;
+} CpProofExamined;
+
 typedef struct {
     CpProofVerdict verdict;
     CpProofProblem problems[CP_PROOF_MAX_PROBLEMS];
@@ -186,6 +257,10 @@ typedef struct {
     /* For each check of the saved report. */
     CpProofCheckState states[CP_DRC_MAX_CHECKS];
     size_t check_count;
+    /* Each check of each report one time, also a new check that only a stricter
+     * report has. The first ones are those of the saved report. */
+    CpProofExamined examined[CP_PROOF_MAX_CHECKS];
+    size_t examined_count;
     CpProofList findings;
     /* The findings of the earlier state, when there is one. */
     CpProofList earlier;
@@ -211,9 +286,35 @@ CpProofObjects cp_proof_objects(const CpBoardInfo *info,
 /* Read the project file (.kicad_pro). */
 bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
                            CpProofProject *project, CpError *error);
+/* The drawing sheet file (.kicad_wks) of the board, relative to the project, or
+ * "" if the project has none of its own. KiCad looks for text variables without
+ * a value in it. False for a file in another directory. */
+bool cp_proof_project_drawing_sheet(const char *text, size_t len,
+                                    CpJsonPull *pull,
+                                    char file[CP_SHEET_FILE_CAP],
+                                    CpError *error);
+/* KiCad can have more top-level sheets than the root sheet. Copperline does not
+ * read them, so a comparison with the schematic would not have their parts. True
+ * if the project has only this one. */
+bool cp_proof_project_root_only(const char *text, size_t len, CpJsonPull *pull,
+                                const char *file, CpError *error);
 void cp_proof_judge(const CpProofInput *input, CpProofResult *result);
+/* CP_PROOF_EXTENT_UNKNOWN for a check that no report of this proof has. */
+CpProofExtent cp_proof_extent(const CpProofResult *result, const char *key);
+/* No object of the check is left out. False for an unknown value. */
+bool cp_proof_extent_full(CpProofExtent extent);
+/* A check that the problem is about has no full extent. False shows that the
+ * problem is a gap that no check shows. */
+bool cp_proof_explained(const CpProofResult *result, const CpProofProblem *problem);
 /* The name of a code in the JSON result, for example "list_cut". */
 const char *cp_proof_code_name(CpProofCode code);
+/* What the code means and how to correct the project. */
+const char *cp_proof_code_message(CpProofCode code);
+const char *cp_proof_verdict_name(CpProofVerdict verdict);
+const char *cp_proof_state_name(CpProofCheckState state);
+const char *cp_proof_change_name(CpProofChange change);
+/* The UUID of an object. False if the board file has none for it. */
+bool cp_proof_uuid(const CpDrcItem *item, char text[CP_DRC_UUID_CAP]);
 
 /* The parts of the judge. */
 
@@ -225,6 +326,8 @@ bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy
  * has another result on the board of the stricter checks. */
 bool cp_proof_moved_rule(const CpRulesFacts *facts, const CpProofCopyFacts *copy,
                          size_t type);
+/* A rule of this constraint type changes the limits of the check. */
+bool cp_proof_type_limits(const char *type, const char *check);
 /* A rule has a constraint of this type. */
 bool cp_proof_uses_type(const CpRules *rules, const char *type);
 /* The number of vias and holes that KiCad does not stop at a rule area. */
@@ -254,7 +357,7 @@ bool cp_proof_with_clearance(const char *key);
 /* True when all needed reports are complete for this check. */
 bool cp_proof_complete(const CpProofReports *reports, const char *key);
 
-/* Write the result as copperline.board-proof.v1. */
+/* Write the complete record as copperline.board-proof.v1. */
 bool cp_proof_write(const CpProofInput *input, const CpProofResult *result,
                     CpSink *sink);
 

@@ -1,0 +1,202 @@
+{
+  "schema": "copperline.fab-profile.v1",
+  "process": "Fixture process without a plated hole tolerance",
+  "revision": "1",
+  "sources": [
+    {
+      "id": "data-sheet",
+      "document": "Copperline test fixture. This fabricator does not exist.",
+      "read": "2026-12-23"
+    }
+  ],
+  "boards": [
+    {
+      "id": "any",
+      "layers_min": 1,
+      "layers_max": 8,
+      "outer_copper_oz": 1,
+      "inner_copper_oz": [
+        0.5,
+        1
+      ]
+    }
+  ],
+  "limits": [
+    {
+      "id": "board_length",
+      "min": 3,
+      "max": 300,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "board_width",
+      "min": 3,
+      "max": 300,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "board_thickness",
+      "values": [
+        1.6
+      ],
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "track_width",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "hole_size",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "npth_hole_size",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "slot_width",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "npth_slot_width",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "via_diameter",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "annular_width",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "via_annular_width",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "hole_to_hole",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "via_hole_to_hole",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "hole_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "via_hole_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "npth_hole_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "inner_hole_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "inner_via_hole_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "edge_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "silk_line_width",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "silk_clearance",
+      "min": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "npth_hole_tolerance",
+      "plus": 0.1,
+      "minus": 0.1,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    },
+    {
+      "id": "hole_position_tolerance",
+      "max": 0.05,
+      "unit": "mm",
+      "source": "data-sheet",
+      "evidence": "Fixture value"
+    }
+  ],
+  "bom_fields": [
+    "LCSC"
+  ]
+}

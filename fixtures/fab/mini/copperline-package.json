@@ -1,0 +1,114 @@
+{
+  "schema": "copperline.fab-package.v1",
+  "board": {
+    "file": "fab-mini.kicad_pcb",
+    "sha256": "5676f85448ca1e1d9e6fceb98f10ea162f55cf9423e38876b65ccf03f05cd004"
+  },
+  "tools": {
+    "kicad": "10.0.9",
+    "copperline": "0.1.0"
+  },
+  "files": [
+    {
+      "path": "fab-mini-B_Cu.gbl",
+      "role": "copper",
+      "sha256": "4799b267e1441b4fa075199dcdad119a2c24fc81466fac10b559ee430a158afb"
+    },
+    {
+      "path": "fab-mini-B_Mask.gbs",
+      "role": "mask_bottom",
+      "sha256": "488186477604ba405d05ddaafc18d0c0372d995a95cf0083f2e8c357cc7f3ac1"
+    },
+    {
+      "path": "fab-mini-B_Paste.gbp",
+      "role": "paste_bottom",
+      "sha256": "a11dbfdd1951a6697b625987011ed278cbfb5119c9f6543258f8a7ba3678ecd1"
+    },
+    {
+      "path": "fab-mini-B_Silkscreen.gbo",
+      "role": "silk_bottom",
+      "sha256": "27eaf6072364ae6a37d9b993e03399ebe0f3f800ede39590810a1476fcb48300"
+    },
+    {
+      "path": "fab-mini-Edge_Cuts.gm1",
+      "role": "outline",
+      "sha256": "e82f86056d9a44e67bda7db4d7a7f637d9ed3e3dae48ec339d8f7fe557e57ead"
+    },
+    {
+      "path": "fab-mini-F_Cu.gtl",
+      "role": "copper",
+      "sha256": "8c29bcb034c3dd3a29cd0e308afc2cf6c71663dbe6b9cbf2a1ef3e822c0a74c8"
+    },
+    {
+      "path": "fab-mini-F_Mask.gts",
+      "role": "mask_top",
+      "sha256": "a3cdb81f4b40111f912116802bc32681d30b490b5b071243e1efc0022567fbbb"
+    },
+    {
+      "path": "fab-mini-F_Paste.gtp",
+      "role": "paste_top",
+      "sha256": "4aa14cb6f895c65d86dff0b9a7d6e45342782cacb7cf6fa6350db1c40dc4c37c"
+    },
+    {
+      "path": "fab-mini-F_Silkscreen.gto",
+      "role": "silk_top",
+      "sha256": "7bb1ee2df500abc6f5d42b9f825c93fc5132d589a6c59c246bcdb4b57fb8c041"
+    },
+    {
+      "path": "fab-mini-In1_Cu.g1",
+      "role": "copper",
+      "sha256": "6e78792532bd1911c2ebf0de1c3d93f0a55d71b9da6ae3417565fe0dbd3de5b8"
+    },
+    {
+      "path": "fab-mini-In2_Cu.g2",
+      "role": "copper",
+      "sha256": "fc6b4e73934dc91d3d7157cbdc4f87c290f6f96c1d953f54966bfb5f66e8252b"
+    },
+    {
+      "path": "fab-mini-NPTH.drl",
+      "role": "drill",
+      "sha256": "8f139748e3f040cdebd808c112fb23a15f0ebbed787ace6f48c277f19e51409d"
+    },
+    {
+      "path": "fab-mini-PTH.drl",
+      "role": "drill",
+      "sha256": "33cadf6dbe152130ba92c40019270c090f5750d53a5669935b493c3e190e63d4"
+    },
+    {
+      "path": "fab-mini-assembly.pdf",
+      "role": "assembly_drawing",
+      "sha256": "7ad212cf2171b868572cdae15e46603a87566ca35c4d1939982d1b4784728ba6"
+    },
+    {
+      "path": "fab-mini-bom.csv",
+      "role": "bom",
+      "sha256": "03042d0a3ff8b59f37059cb07115dec73670d76383c1bfbb92ba663bddd88613"
+    },
+    {
+      "path": "fab-mini-job.gbrjob",
+      "role": "gerber_job",
+      "sha256": "0cbf7e61c31dc9247a3a0df00b8ba12cf4ee89a46860808d7233ea4655253ba1"
+    },
+    {
+      "path": "fab-mini-pos.csv",
+      "role": "placement",
+      "sha256": "4a2717ed00952b92f67dabec979160180842aeb9a9d6a2bc9e7ba7de5ca8cdab"
+    },
+    {
+      "path": "fab-mini-top.png",
+      "role": "picture",
+      "sha256": "948c8ed6b7ed7af0e725e376a59095753cf77efbb68d8a0ea30ee9b9b35e8985"
+    },
+    {
+      "path": "fab-mini.d356",
+      "role": "netlist",
+      "sha256": "f9ff7e6cc1a49b994ca666a487ec52ab496d008b09939a5a32e09498636342fe"
+    },
+    {
+      "path": "fab-mini.step",
+      "role": "step",
+      "sha256": "e690d20aa8cb78525e710ac2cbbf41bdd9d6d2b9897a9943b13cee4d9cf7408c"
+    }
+  ],
+  "exceptions": []
+}

@@ -1,4 +1,6 @@
+#include "finding_state.h"
 #include "index_sort.h"
+#include "net_members.h"
 #include "snapshot_compare.h"
 #include "status.h"
 #include "text.h"
@@ -34,6 +36,18 @@ static int compare_position(const CpSnapItem *left, const CpSnapItem *right)
     return order != 0 ? order : by_coordinate(left->y, right->y);
 }
 
+/* The full texts, because cp_string_compare stops at the length of a path. */
+static int compare_text(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (i < (size_t)CP_SNAP_TEXT_BYTES && left[i] != '\0'
+           && left[i] == right[i]) {
+        i++;
+    }
+    return by_coordinate((int64_t)(unsigned char)left[i],
+                         (int64_t)(unsigned char)right[i]);
+}
+
 /* Items */
 
 typedef struct {
@@ -49,10 +63,13 @@ static int order_item(const void *context, size_t left, size_t right) // NOLINT(
     int order = by_coordinate((int64_t)o->owner[left],
                               (int64_t)o->owner[right]);
     if (order == 0) {
-        order = cp_string_compare(cp_snap_text(o->s, a->uuid),
-                                  cp_snap_text(o->s, b->uuid));
+        order = compare_text(cp_snap_text(o->s, a->uuid),
+                             cp_snap_text(o->s, b->uuid));
     }
     order = order != 0 ? order : compare_position(a, b);
+    order = order != 0 ? order
+        : compare_text(cp_snap_text(o->s, a->text),
+                       cp_snap_text(o->s, b->text));
     return order != 0 ? order : by_coordinate((int64_t)left, (int64_t)right);
 }
 
@@ -81,13 +98,27 @@ static void settle_items(CpSnapshot *s, CpCompareWork *w)
 static int compare_store(const Side *left, CpSnapText a, const Side *right, // NOLINT(bugprone-easily-swappable-parameters)
                          CpSnapText b)
 {
-    return cp_string_compare(cp_snap_text(left->s, a),
-                             cp_snap_text(right->s, b));
+    return compare_text(cp_snap_text(left->s, a), cp_snap_text(right->s, b));
 }
 
 static const CpSnapItem *item_at(const Side *side, size_t index)
 {
     return &side->s->items[side->finding->items.start + index];
+}
+
+/* The texts of the items are only a part of the identity if Copperline wrote them.
+ * They have the type of a pin and the text of a label. */
+static int compare_members(const Side *left, const Side *right)
+{
+    int order = 0;
+    if (!cp_members_has_rule(cp_snap_text(left->s, left->finding->rule))) {
+        return 0;
+    }
+    for (size_t i = 0U; order == 0 && i < left->finding->items.count; ++i) {
+        order = compare_store(left, item_at(left, i)->text, right,
+                              item_at(right, i)->text);
+    }
+    return order;
 }
 
 /* Without the positions, two findings can be equal although an item moved. */
@@ -111,7 +142,9 @@ static int compare_identity(const Side *left, const Side *right)
         order = compare_store(left, item_at(left, i)->uuid, right,
                               item_at(right, i)->uuid);
     }
-    return order;
+    order = order != 0 ? order : compare_members(left, right);
+    return order != 0 ? order : compare_store(left, left->finding->state, right,
+                                              right->finding->state);
 }
 
 static int compare_places(const Side *left, const Side *right)
@@ -129,13 +162,59 @@ static int compare_full(const Side *left, const Side *right)
     return order != 0 ? order : compare_places(left, right);
 }
 
+/* What is written for a finding and is not a part of its identity. */
+static int compare_rest(const Side *left, const Side *right)
+{
+    int order = compare_store(left, left->finding->text, right,
+                              right->finding->text);
+    if (order == 0) {
+        order = by_coordinate((int64_t)left->finding->excluded,
+                              (int64_t)right->finding->excluded);
+    }
+    for (size_t i = 0U; order == 0 && i < left->finding->items.count; ++i) {
+        order = compare_store(left, item_at(left, i)->text, right,
+                              item_at(right, i)->text);
+    }
+    return order;
+}
+
+/* Two findings that differ in a written member have a fixed order. KiCad gives
+ * equal findings at random, so the index must decide only between copies. */
 static int order_finding(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSnapshot *s = context;
     const Side a = {s, &s->findings[left]};
     const Side b = {s, &s->findings[right]};
-    const int order = compare_full(&a, &b);
+    int order = compare_full(&a, &b);
+    order = order != 0 ? order : compare_rest(&a, &b);
     return order != 0 ? order : by_coordinate((int64_t)left, (int64_t)right);
+}
+
+void cp_order_findings(CpSnapshot *snapshot, CpCompareWork *work)
+{
+    if (snapshot == NULL || work == NULL) {
+        return;
+    }
+    settle_items(snapshot, work);
+    cp_index_order(work->left_list, snapshot->finding_count, order_finding,
+                   snapshot);
+    size_t used = 0U;
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+        CpSnapFinding *finding = &work->findings[i];
+        *finding = snapshot->findings[work->left_list[i]];
+        for (size_t k = 0U; k < finding->items.count; ++k) {
+            work->items[used + k] = snapshot->items[finding->items.start + k];
+        }
+        finding->items.start = used;
+        used += finding->items.count;
+    }
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+        snapshot->findings[i] = work->findings[i];
+    }
+    for (size_t i = 0U; i < used; ++i) {
+        snapshot->items[i] = work->items[i];
+    }
+    snapshot->item_count = used;
 }
 
 /* An item without a UUID is known by its position only. */
@@ -149,6 +228,13 @@ static bool has_identity(const Side *side)
         }
     }
     return (bool)(side->finding->items.count > 0U);
+}
+
+/* Nobody knows if a finding with inputs that are not sure is the same one, unless
+ * the state has the digest of the files. */
+static bool is_lost(const Side *side)
+{
+    return cp_finding_is_lost(side->s, side->finding);
 }
 
 /* Find the partners in two sorted lists. The first pass needs equal positions.
@@ -170,7 +256,9 @@ static void match_pass(const Findings *f, bool moved)
         const Side b = {f->right, &f->right->findings[right]};
         const int order = moved ? compare_identity(&a, &b)
                                 : compare_full(&a, &b);
-        if (order == 0 && (!moved || has_identity(&a))) {
+        const bool known = (bool)((!moved || has_identity(&a)) && !is_lost(&a)
+                                  && !is_lost(&b));
+        if (order == 0 && known) {
             w->left_found[left] = true;
             w->right_class[right] = moved ? CP_FINDING_MOVED
                                           : CP_FINDING_UNCHANGED;
@@ -191,6 +279,11 @@ static void add_difference(const Findings *f, CpDiffKind kind,
     cp_text_add(&text, cp_snap_text(side->s, side->finding->severity));
     cp_text_add(&text, ": ");
     cp_text_add(&text, cp_snap_text(side->s, side->finding->text));
+    if (side->finding->state != 0U && !is_lost(side)) {
+        cp_text_add(&text, " (inputs ");
+        cp_text_add(&text, cp_snap_text(side->s, side->finding->state));
+        cp_text_add(&text, ")");
+    }
     for (size_t i = 0U; i < side->finding->items.count; ++i) {
         cp_text_add(&text, i == 0U ? ": " : "; ");
         cp_text_add(&text, cp_snap_text(side->s, item_at(side, i)->text));

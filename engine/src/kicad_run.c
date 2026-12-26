@@ -159,15 +159,23 @@ bool cp_kicad_close(CpKicadRun *run, CpError *error)
         return true;
     }
     cp_platform_set_cleanup(NULL, NULL);
-    bool good = restore_environment(run);
-    good = (bool)(cp_platform_remove_owned_at(&run->parent, run->name,
-                      run->path, &run->root, &run->owned) && good);
-    good = (bool)(cp_platform_dir_close(&run->root) && good);
-    good = (bool)(cp_platform_dir_close(&run->parent) && good);
+    bool closed = restore_environment(run);
+    const bool removed = cp_platform_remove_owned_at(&run->parent, run->name,
+        run->path, &run->root, &run->owned);
+    closed = (bool)(cp_platform_dir_close(&run->root) && closed);
+    closed = (bool)(cp_platform_dir_close(&run->parent) && closed);
     run->open = false;
-    return (bool)(good || set_error(error, CP_STATUS_INTERNAL,
-        "cleanup_failed", "The private temporary directory cannot be removed.",
-        "Remove the directory copperline-check-* in the directory for temporary files after you check who owns it."));
+    if (!removed && error->status == CP_STATUS_OK) {
+        cp_error_cleanup(error, "internal",
+            "The private temporary directory cannot be removed.", run->path, "");
+    } else if (!removed) {
+        cp_error_add_directory(error, run->path);
+    } else if (!closed) {
+        (void)set_error(error, CP_STATUS_INTERNAL, "cleanup_failed",
+            "The private temporary directory is removed, but a directory handle or the environment is not as before.",
+            "Run the command again. If this error occurs again, report it.");
+    }
+    return (bool)(removed && closed);
 }
 
 bool cp_kicad_path(const CpKicadRun *run, const char *name,
@@ -269,6 +277,11 @@ bool cp_kicad_use(CpKicadRun *run, const CpContext *context, CpError *error)
 void cp_kicad_use_symbol(CpKicadRun *run, const char *id)
 {
     use_library(&run->symbols, id);
+}
+
+void cp_kicad_use_footprint(CpKicadRun *run, const char *id)
+{
+    use_library(&run->footprints, id);
 }
 
 /* Configuration */
@@ -381,13 +394,13 @@ static bool exit_error(int code, const char *action, CpError *error)
                       signal ? "kicad_signal" : "kicad_exit", message);
 }
 
-static bool run_command(CpKicadRun *run, const char *const *argv, // NOLINT(bugprone-easily-swappable-parameters)
-                        const char *action, CpError *error)
+static bool run_timed(CpKicadRun *run, const char *const *argv, // NOLINT(bugprone-easily-swappable-parameters)
+                      unsigned timeout_ms, const char *action, CpError *error)
 {
     size_t length = 0U;
     int code = 0;
     /* The texts that KiCad prints are not used. Its result is a file. */
-    switch (cp_platform_spawn_capture(argv, run->timeout_ms, NULL,
+    switch (cp_platform_spawn_capture(argv, timeout_ms, NULL,
         run->tool.library_root, run->text, sizeof run->text, &length, &code)) {
     case CP_SPAWN_OK:
         return true;
@@ -404,6 +417,12 @@ static bool run_command(CpKicadRun *run, const char *const *argv, // NOLINT(bugp
         return tool_error(error, CP_STATUS_TOOL, "kicad_start_failed",
             "KiCad cannot be started or controlled.");
     }
+}
+
+static bool run_command(CpKicadRun *run, const char *const *argv, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *action, CpError *error)
+{
+    return run_timed(run, argv, run->timeout_ms, action, error);
 }
 
 static bool fresh_output(CpKicadRun *run, const char *name, CpError *error)
@@ -456,17 +475,63 @@ bool cp_kicad_rules(CpKicadRun *run, const char *schematic, const char *name, //
                   && read_output(run, text, cap, length, error));
 }
 
-bool cp_kicad_draw(CpKicadRun *run, const char *schematic, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
-                   CpError *error)
+bool cp_kicad_board_rules(CpKicadRun *run, const char *board, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                          bool refill, char *text, size_t cap, size_t *length,
+                          CpError *error)
 {
     if (!fresh_output(run, name, error)) {
         return false;
     }
-    if (cp_platform_dir_make_at(&run->root, name) != CP_DIR_OK) {
-        return io_error(error, "A directory for drawings cannot be made.");
+    /* Without the last two options for a run that does not fill the zones. */
+    const char *const argv[] = {run->tool.launch_path, "pcb", "drc",
+        "--severity-all", "--format=json", "--schematic-parity",
+        "--all-track-errors", "-o", run->output, board,
+        refill ? "--refill-zones" : NULL, "--save-board", NULL};
+    /* With the locale "C", KiCad gives no message and does not use a condition
+     * with a character that is not ASCII. */
+    if (!cp_platform_env_set("LC_ALL", cp_platform_utf8_locale())) {
+        return io_error(error, "The environment for KiCad cannot be set.");
+    }
+    const bool good = (bool)(run_timed(run, argv,
+                      run->timeout_ms * (unsigned)CP_KICAD_BOARD_TIMES,
+                      "The design rules check of KiCad", error)
+                  && read_output(run, text, cap, length, error));
+    return (bool)(cp_platform_env_set("LC_ALL", "C") && good);
+}
+
+static bool make_drawings(CpKicadRun *run, const char *name, CpError *error)
+{
+    return (bool)(fresh_output(run, name, error)
+                  && (cp_platform_dir_make_at(&run->root, name) == CP_DIR_OK
+                      || io_error(error,
+                             "A directory for drawings cannot be made.")));
+}
+
+bool cp_kicad_draw(CpKicadRun *run, const char *schematic, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                   CpError *error)
+{
+    if (!make_drawings(run, name, error)) {
+        return false;
     }
     const char *const argv[] = {run->tool.launch_path, "sch", "export", "svg",
         "-o", run->output, schematic, NULL};
+    return run_command(run, argv, "The drawing export of KiCad", error);
+}
+
+/* One start can have eight arguments, so the short options are together. */
+bool cp_kicad_draw_review(CpKicadRun *run, const char *schematic, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *name, CpError *error)
+{
+    char output[CP_PATH_CAP];
+    if (!make_drawings(run, name, error)) {
+        return false;
+    }
+    if (!cp_copy(output, sizeof output, "--output=")
+        || !cp_append(output, sizeof output, run->output)) {
+        return io_error(error, "A temporary path is too long.");
+    }
+    const char *const argv[] = {run->tool.launch_path, "sch", "export", "svg",
+        "-bn", "--draw-hop-over", output, schematic, NULL};
     return run_command(run, argv, "The drawing export of KiCad", error);
 }
 

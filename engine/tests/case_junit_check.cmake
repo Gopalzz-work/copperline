@@ -2,6 +2,7 @@
 # duplicate, mismatched and failed mandatory case reports, and accepts a valid
 # synthetic hosted report for the platform case list.
 cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
 foreach(required CHECK_SCRIPT REQUIRED_CASES_FILE WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")
@@ -17,6 +18,25 @@ endif()
 set(base "${WORK}/junit-check")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
+
+# required_cases.cmake reads and checks all files of engine/parts, and this needs
+# much more time than a proof. So the list is read here one time. The first proof
+# uses the check at its place, with the complete list. The other proofs use a copy
+# of the same check beside a file with the values of this list.
+get_filename_component(checks "${CHECK_SCRIPT}" DIRECTORY)
+set(copy "${base}/copy")
+file(COPY "${CHECK_SCRIPT}" "${checks}/test-parts.cmake" "${checks}/test-seconds.txt"
+  DESTINATION "${copy}/.github/checks")
+set(values "")
+foreach(name IN ITEMS CP_MANDATORY_CASES_POSIX CP_MANDATORY_CASES_POSIX_SYNTHETIC
+    CP_MANDATORY_CASES_WINDOWS CP_PART_CASES_POSIX CP_PART_CASES_WINDOWS
+    CP_PART_CASES_REAL_KICAD)
+  if("${${name}}" STREQUAL "")
+    message(FATAL_ERROR "The list ${name} is empty")
+  endif()
+  string(APPEND values "set(${name} \"${${name}}\")\n")
+endforeach()
+file(WRITE "${copy}/engine/tests/required_cases.cmake" "${values}")
 
 function(cp_case_tags out_var cases_list skip_name skip_status)
   set(tags "")
@@ -50,6 +70,7 @@ function(cp_expect_check case_name junit_path expected_ok expected_reason)
       -DPLATFORM=posix
       -DSYNTHETIC_ONLY=ON
       "-DRESULT=${result_path}"
+      ${ARGN}
       -P "${CHECK_SCRIPT}"
     RESULT_VARIABLE check_exit
     OUTPUT_VARIABLE check_out
@@ -91,6 +112,9 @@ endfunction()
 cp_case_tags(tags_ok "${cases}" "" "")
 cp_write_report("${base}/valid.xml" "${tags_ok_count}" "${tags_ok}" "")
 cp_expect_check("positive" "${base}/valid.xml" TRUE "")
+get_filename_component(check_name "${CHECK_SCRIPT}" NAME)
+set(CHECK_SCRIPT "${copy}/.github/checks/${check_name}")
+cp_expect_check("positive_copy" "${base}/valid.xml" TRUE "")
 
 cp_write_report("${base}/empty.xml" 0 "" "")
 file(WRITE "${base}/empty.xml" "")
@@ -133,6 +157,178 @@ cp_case_tags(tags_fail_base "${cases}" "" "")
 string(APPEND tags_fail_base "<testcase name=\"${failed_name}\" status=\"fail\"><failure message=\"injected\"/></testcase>")
 cp_write_report("${base}/failed.xml" "${case_count}" "${tags_fail_base}" "")
 cp_expect_check("failed_case" "${base}/failed.xml" FALSE "failed_case")
+
+function(cp_test_list path)
+  set(text "Test project /build\n")
+  foreach(name IN LISTS ARGN)
+    string(APPEND text "  Test   #7: ${name}\n")
+  endforeach()
+  file(WRITE "${path}" "${text}\nTotal Tests: 9\n")
+endfunction()
+
+# The parts of the jobs. Each number of parts must have each test one time, for each
+# column, and a build with other tests is refused, because the other computers would
+# divide other tests.
+include("${checks}/test-parts.cmake")
+set(all ${CP_MANDATORY_CASES_POSIX_SYNTHETIC})
+list(REMOVE_DUPLICATES all)
+set(once ${all})
+list(REMOVE_ITEM once ${CP_TEST_BOTH})
+list(SORT once)
+file(STRINGS "${CP_TEST_SECONDS}" kinds REGEX "^test " LIMIT_COUNT 1)
+separate_arguments(kinds)
+list(REMOVE_AT kinds 0)
+foreach(kind IN ITEMS msvc-Debug msvc-Release macos-Debug macos-Release linux-Debug
+    linux-Release linux-asan linux-tsan linux-coverage production)
+  if(NOT kind IN_LIST kinds)
+    message(FATAL_ERROR "test-seconds.txt has no column ${kind}")
+  endif()
+endforeach()
+foreach(kind IN LISTS kinds)
+  # The last production part starts with the time of the hosted scripts. With more
+  # than five parts, no time is left for its tests.
+  set(most 6)
+  if(kind STREQUAL "production")
+    set(most 5)
+  endif()
+  foreach(count RANGE 1 ${most})
+    set(divided "")
+    foreach(k RANGE 1 ${count})
+      cp_test_part(chosen "${k}/${count}" ${kind} ${all})
+      if(NOT chosen)
+        message(FATAL_ERROR "Part ${k}/${count} for ${kind} has no test")
+      endif()
+      list(APPEND divided ${chosen})
+    endforeach()
+    list(SORT divided)
+    if(NOT divided STREQUAL once)
+      message(FATAL_ERROR "${count} parts for ${kind} do not have each test one time")
+    endif()
+  endforeach()
+endforeach()
+# The order of the list has no effect, because ctest can give another order.
+set(turned ${all})
+list(REVERSE turned)
+cp_test_part(part_1 1/3 msvc-Debug ${all})
+cp_test_part(part_2 2/3 msvc-Debug ${all})
+cp_test_part(turned_1 1/3 msvc-Debug ${turned})
+if(NOT turned_1 STREQUAL part_1)
+  message(FATAL_ERROR "The order of the tests changes the parts")
+endif()
+list(APPEND part_1 ${CP_TEST_BOTH})
+list(APPEND part_2 ${CP_TEST_BOTH})
+function(cp_test_part_check label part kind reason)
+  cp_case_tags(tags "${ARGN}" "" "")
+  cp_write_report("${base}/${label}.xml" "${tags_count}" "${tags}" "")
+  set(ok FALSE)
+  if(reason STREQUAL "")
+    set(ok TRUE)
+  endif()
+  cp_expect_check("${label}" "${base}/${label}.xml" ${ok} "${reason}"
+    "-DPART=${part}" "-DKIND=${kind}" "-DTESTS=${tests}")
+  set(proof_ok "${proof_ok}" PARENT_SCOPE)
+  set(proof_cases "${proof_cases}" PARENT_SCOPE)
+endfunction()
+set(tests "${base}/turned-tests.txt")
+cp_test_list("${tests}" ${turned})
+set(fewer_1 ${part_1})
+list(REMOVE_AT fewer_1 0)
+list(GET part_2 0 other_test)
+cp_test_part_check(test_part_1 1/3 msvc-Debug "" ${part_1})
+cp_test_part_check(test_part_2 2/3 msvc-Debug "" ${part_2})
+cp_test_part_check(test_part_1_for_2 2/3 msvc-Debug wrong_part ${part_1})
+cp_test_part_check(test_part_of_4 1/4 msvc-Debug wrong_part ${part_1})
+cp_test_part_check(test_part_other_kind 1/3 macos-Release wrong_part ${part_1})
+cp_test_part_check(test_part_fewer 1/3 msvc-Debug wrong_part ${fewer_1})
+cp_test_part_check(test_part_more 1/3 msvc-Debug wrong_part ${part_1} ${other_test})
+cp_test_part_check(test_part_all 1/3 msvc-Debug wrong_part ${all})
+cp_test_part_check(test_part_0 0/3 msvc-Debug invalid_evidence ${part_1})
+cp_test_part_check(test_part_4_of_3 4/3 msvc-Debug invalid_evidence ${part_1})
+cp_test_part_check(test_part_no_kind 1/3 msvc invalid_evidence ${part_1})
+cp_test_part_check(test_part_kind_name 1/3 test invalid_evidence ${part_1})
+cp_test_list("${tests}" ${all} unit_new_test)
+cp_test_part_check(test_part_not_mandatory 1/3 msvc-Debug other_tests ${part_1})
+list(REMOVE_ITEM all "${other_test}")
+cp_test_list("${tests}" ${all})
+cp_test_part_check(test_part_not_built 1/3 msvc-Debug other_tests ${part_1})
+set(tests "${base}/no-tests.txt")
+cp_test_part_check(test_part_no_list 1/3 msvc-Debug absent_evidence ${part_1})
+# ctest gets the same tests from the printed expression.
+set(tests "${base}/turned-tests.txt")
+list(APPEND all "${other_test}")
+cp_test_list("${tests}" ${all})
+execute_process(COMMAND "${CMAKE_COMMAND}" -DPART=2/3 -DKIND=msvc-Debug "-DTESTS=${tests}"
+    -P "${checks}/test-parts.cmake"
+  OUTPUT_VARIABLE expression RESULT_VARIABLE code OUTPUT_STRIP_TRAILING_WHITESPACE)
+set(chosen ${all})
+list(FILTER chosen INCLUDE REGEX "${expression}")
+list(SORT chosen)
+set(expected ${part_2})
+list(SORT expected)
+if(NOT code EQUAL 0 OR NOT chosen STREQUAL expected)
+  message(FATAL_ERROR "The expression of part 2/3 does not select its tests: ${expression}")
+endif()
+foreach(part IN ITEMS 0/3 4/3 3 1/0 "")
+  execute_process(COMMAND "${CMAKE_COMMAND}" "-DPART=${part}" -DKIND=msvc-Debug "-DTESTS=${tests}"
+      -P "${checks}/test-parts.cmake"
+    RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
+  if(code EQUAL 0)
+    message(FATAL_ERROR "The part '${part}' is accepted")
+  endif()
+endforeach()
+# A test without a time never stops a job. It counts as 20 seconds, and it is in one
+# part. A line that is not complete, or a test with two lines, is an error.
+file(READ "${CP_TEST_SECONDS}" seconds)
+foreach(proof "no line||1" "no time|${other_test} - - - - - - - - - -\n|1" "no fields|${other_test} 5\n|0"
+    "no number|${other_test} x 1 1 1 1 1 1 1 1 1\n|0"
+    "two lines|${other_test} 1 1 1 1 1 1 1 1 1 1\n${other_test} 1 1 1 1 1 1 1 1 1 1\n|0")
+  string(REGEX MATCH "^([^|]*)[|]([^|]*)[|]([01])$" ignored "${proof}")
+  set(label "${CMAKE_MATCH_1}")
+  set(line "${CMAKE_MATCH_2}")
+  set(accepted "${CMAKE_MATCH_3}")
+  string(REGEX REPLACE "\n${other_test} [^\n]*\n" "\n${line}" changed "${seconds}")
+  if(changed STREQUAL seconds)
+    message(FATAL_ERROR "test-seconds.txt has no time for ${other_test}")
+  endif()
+  file(WRITE "${copy}/.github/checks/test-seconds.txt" "${changed}")
+  set(chosen "")
+  set(good TRUE)
+  foreach(k RANGE 1 3)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DPART=${k}/3 -DKIND=msvc-Debug "-DTESTS=${tests}"
+        -P "${copy}/.github/checks/test-parts.cmake"
+      OUTPUT_VARIABLE expression RESULT_VARIABLE code OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT code EQUAL 0)
+      set(good FALSE)
+    elseif("${other_test}" MATCHES "${expression}")
+      list(APPEND chosen ${k})
+    endif()
+  endforeach()
+  list(LENGTH chosen count)
+  if((accepted AND (NOT good OR NOT count EQUAL 1)) OR (NOT accepted AND good))
+    message(FATAL_ERROR "The times with '${label}' for a test: ${good}, parts ${chosen}")
+  endif()
+  message(STATUS "PASS times proof ${label}")
+endforeach()
+file(WRITE "${copy}/.github/checks/test-seconds.txt" "${seconds}")
+# ctest reads these times. Its last line is "---".
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DCOSTS=${base}/costs/times.txt" -DKIND=msvc-Debug
+    -P "${checks}/test-parts.cmake"
+  RESULT_VARIABLE code)
+file(READ "${base}/costs/times.txt" costs)
+if(NOT code EQUAL 0 OR NOT costs MATCHES "\n${other_test} 1 [0-9]+\n" OR NOT costs MATCHES "\n---\n$")
+  message(FATAL_ERROR "The times for ctest are not correct: ${code}")
+endif()
+# A division that loses a test is refused, also if the report agrees with it.
+file(READ "${copy}/.github/checks/test-parts.cmake" division)
+string(REPLACE "if(least EQUAL wanted)" "if(least EQUAL wanted AND NOT name STREQUAL \"${other_test}\")"
+  changed "${division}")
+if(changed STREQUAL division)
+  message(FATAL_ERROR "Cannot change the division for a proof")
+endif()
+file(WRITE "${copy}/.github/checks/test-parts.cmake" "${changed}")
+set(tests "${base}/turned-tests.txt")
+cp_test_list("${tests}" ${turned})
+cp_test_part_check(test_part_lost_test 1/3 msvc-Debug wrong_division ${part_1})
 
 if(NOT proof_ok)
   message(FATAL_ERROR "JUnit check failure proofs failed; see ${base}")

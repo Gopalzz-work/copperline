@@ -104,6 +104,11 @@ bool cp_view_encode(CpView *view, CpError *error);
  * when KiCad removed the copper from the layer. */
 bool cp_view_shows(const CpViewScene *scene, const CpBoardIndex *index, CpBoardRef ref);
 
+/* True when a part has a pin on a copper layer of the picture, also outside the
+ * area, or has no pin. The other parts have no name on the picture, because
+ * they are on a side that it does not show. */
+bool cp_view_has_pin_layer(const CpViewScene *scene, const CpBoardIndex *index, uint32_t part);
+
 /* The shown copper layers where a zone has no filled copper. */
 CpBoardLayerSet cp_view_unfilled(const CpViewScene *scene, const CpBoardIndex *index,
                                  const CpBoardZone *zone);

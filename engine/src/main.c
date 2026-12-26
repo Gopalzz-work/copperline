@@ -1,13 +1,17 @@
 #include <stdio.h>
+#include "bom.h"
 #include "check_cli.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
+#include "drawings_cli.h"
 #include "eval_cli.h"
+#include "handoff.h"
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
 #include "part_import_cli.h"
+#include "pcb.h"
 #include "platform/platform.h"
 #include "native.h"
 #include "rail.h"
@@ -17,14 +21,17 @@
 #include "requirements_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
+#include "simulate_cli.h"
 #include "status.h"
 #include "stock_cli.h"
+#include "stress.h"
+#include "system_cli.h"
 #include "text.h"
 #include "tx_cli.h"
 #include "upgrade_cli.h"
+#include "vary_cli.h"
 #include "review_cli.h"
 #include "copperline_parts_commands.h"
-#include <string.h>
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -45,78 +52,92 @@ static size_t text_len(const char *text, size_t cap)
     return len;
 }
 
-/* Write the command lines of the help text and add those of engine/parts. Leave
- * the rest of the text for the caller. */
-static bool write_parts_usage(const char **usage, FILE *out)
+static const char usage[] =
+    "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
+    "       copperline inspect --circuit-json <file>\n"
+    "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
+    "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
+    "       copperline check part <record.json> [--reviewed <binding.json>]\n"
+    "       copperline check stock <request.json> [--response <response.json>] [options]\n"
+    "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+    "       copperline check rails <model.json>\n"
+    "       copperline check constraints <model.json>\n"
+    "       copperline check stress <model.json>\n"
+    "       copperline check schematic <project> --expect <expectation.json>\n"
+    "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
+    "       copperline check handoff <directory> [--require approved]\n"
+    "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
+    "       copperline generate schematic <plan.json> --output <new-directory>\n"
+    "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+    "       copperline generate constraints <model.json> --project <directory> --output <new-directory>\n"
+    "       copperline generate bom <project> --output <new-directory>\n"
+    "       copperline generate handoff <name.review.json> --output <new-directory> [--require approved]\n"
+    "       copperline generate review <project> --output <new-directory> [--facts <review-facts.json>]\n"
+    "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
+    "       copperline simulate system <scenario.json> --output <new-directory>\n"
+    "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
+    "       copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory> [--replay <earlier-directory>]\n"
+    "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
+    "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
+    "       copperline lookup <project-dir-or-file> --net <name>\n"
+    "       copperline preview <project-dir-or-file> --sheet <file> --reference <ref>\n"
+    "           (--value <value> | --place)\n"
+    "       copperline mcp --root <directory>\n"
+    "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
+    "       copperline review <name.review.json> [--require approved]\n"
+    "       copperline review <name.review.json> (--approve | --waive | --reject | --reopen | --sign) ..., see 'copperline review --help'\n";
+/* A C11 compiler must accept 4095 bytes in one string, so there are two. */
+static const char notes[] =
+    "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
+    "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
+    "Read-only check of structured requirements with check requirements.\n"
+    "Read-only check of a part record against the installed KiCad libraries with check part.\n"
+    "Read-only comparison of build quantities with one saved stock response with check stock.\n"
+    "Read-only check of reference circuits and their instances with check reference.\n"
+    "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
+    "Read-only calculation of net classes, widths and spacings with check constraints.\n"
+    "Read-only check of derating, tolerances and fault effects with check stress.\n"
+    "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
+    "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
+    "KiCad 10 net classes and custom rules for a generated project with generate constraints.\n"
+    "Review drawings of a schematic with a pin index and findings with generate review.\n"
+    "New layout for one existing sheet, in a copy of the project, with relayout.\n"
+    "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
+    "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
+    "Compare a reviewed Modelica model with the requirements in OpenModelica with simulate system.\n"
+    "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
+    "Sensitivity and random samples of a reviewed variation study with simulate variation.\n"
+    "Preview of a design change and apply of exactly this preview with eval.\n"
+    "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
+    "Pins of a net with lookup, and the result of one edit without a change to a file\n"
+    "with preview. KiCad does not check these answers.\n"
+    "Model Context Protocol server for AI agents with mcp.\n"
+    "Recovery of an interrupted change and undo of a finished change with tx.\n"
+    "Requirements matrix, open decisions and decision records of a design with review.\n"
+    "Parts list and test points of a project with generate bom.\n"
+    "Package of one revision with generate handoff, and its examination with check handoff.\n"
+    "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
+    "       --toolchain-only, --convert.\n"
+    "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS,\n"
+    "       COPPERLINE_NGSPICE, COPPERLINE_OMC, COPPERLINE_SIM_TIMEOUT_MS.\n"
+    "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
+
+/* Write the command lines of engine/parts after those of this file. */
+static bool write_parts_usage(FILE *out)
 {
-    const char *rest = strstr(*usage, "Read-only ");
-    if (rest == NULL) {
-        return false;
-    }
-    size_t len = (size_t)(rest - *usage);
-    if (fwrite(*usage, 1U, len, out) != len) {
-        return false;
-    }
     const size_t count = sizeof cp_parts_usage / sizeof cp_parts_usage[0];
     for (size_t i = 0U; i < count && cp_parts_usage[i] != NULL; i++) {
         if (fputs(cp_parts_usage[i], out) == EOF) {
             return false;
         }
     }
-    *usage = rest;
     return true;
 }
 
 static bool write_usage(FILE *out)
 {
-    const char *usage =
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
-        "       copperline inspect --circuit-json <file>\n"
-        "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
-        "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
-        "       copperline check part <record.json> [--reviewed <binding.json>]\n"
-        "       copperline check stock <request.json> [--response <response.json>] [options]\n"
-        "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
-        "       copperline check rails <model.json>\n"
-        "       copperline check schematic <project> --expect <expectation.json>\n"
-        "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
-        "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
-        "       copperline generate schematic <plan.json> --output <new-directory>\n"
-        "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
-        "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
-        "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
-        "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
-        "       copperline lookup <project-dir-or-file> --net <name>\n"
-        "       copperline preview <project-dir-or-file> --sheet <file> --reference <ref>\n"
-        "           (--value <value> | --place)\n"
-        "       copperline mcp --root <directory>\n"
-        "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
-        "       copperline review <name.review.json> [--require approved]\n"
-        "       copperline review <name.review.json> (--approve | --waive | --reject | --reopen | --sign) ..., see 'copperline review --help'\n"
-        "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
-        "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
-        "Read-only check of structured requirements with check requirements.\n"
-        "Read-only check of a part record against the installed KiCad libraries with check part.\n"
-        "Read-only comparison of build quantities with one saved stock response with check stock.\n"
-        "Read-only check of reference circuits and their instances with check reference.\n"
-        "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
-        "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
-        "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
-        "New layout for one existing sheet, in a copy of the project, with relayout.\n"
-        "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
-        "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
-        "Preview of a design change and apply of exactly this preview with eval.\n"
-        "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
-        "Pins of a net with lookup, and the result of one edit without a change to a file\n"
-        "with preview. KiCad does not check these answers.\n"
-        "Read-only Model Context Protocol server for AI agents with mcp.\n"
-        "Recovery of an interrupted change and undo of a finished change with tx.\n"
-        "Requirements matrix, open decisions and decision records of a design with review.\n"
-        "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
-        "       --toolchain-only, --convert.\n"
-        "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
-        "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
-    if (!write_parts_usage(&usage, out) || fputs(usage, out) == EOF) {
+    if (fputs(usage, out) == EOF || !write_parts_usage(out)
+        || fputs(notes, out) == EOF) {
         return false;
     }
     return true;
@@ -127,8 +148,12 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
     static const char recovery[] =
         "Usage: copperline inspect (<project> | --circuit-json <file>) | "
         "check requirements | check part | check stock | check reference | "
-        "check rails | check schematic | check upgrade | import part | "
-        "generate schematic | generate expectation | relayout | lookup | "
+        "check rails | check constraints | check stress | check schematic | "
+        "check upgrade | check handoff | import part | "
+        "generate schematic | generate expectation | generate constraints | "
+        "generate bom | generate handoff | "
+        "generate review | "
+        "relayout | simulate circuit | simulate system | simulate variation | lookup | "
         "preview | eval | upgrade | review | tx | mcp --root <dir>"
         CP_PARTS_RECOVERY ". Options: --help.";
     /* A text that does not fit in the error would be empty in the report. */
@@ -428,9 +453,18 @@ static int check_cli(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[2], "rails")) {
         return cp_rail_cli_run(argc, argv, stdout);
     }
+    if (argc >= 3 && cp_text_is(argv[2], "constraints")) {
+        return cp_pcb_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "stress")) {
+        return cp_stress_cli_run(argc, argv, stdout);
+    }
     if (argc >= 3 && (cp_text_is(argv[2], "schematic")
                       || cp_text_is(argv[2], "upgrade"))) {
         return cp_check_cli_run(argc, argv, &g_context, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "handoff")) {
+        return cp_handoff_cli_run(argc, argv, stdout);
     }
     return cp_requirements_cli_run(argc, argv, stdout);
 }
@@ -481,12 +515,41 @@ static int new_file_cli(CpContext *context, int argc, char **argv)
     if (cp_text_is(argv[2], "expectation")) {
         return cp_check_cli_run(argc, argv, context, stdout);
     }
+    if (cp_text_is(argv[2], "constraints")) {
+        return cp_pcb_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[2], "bom")) {
+        return cp_bom_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(argv[2], "handoff")) {
+        return cp_handoff_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[2], "review")) {
+        return cp_drawings_cli_run(argc, argv, context, stdout);
+    }
     return -1;
+}
+
+/* Each simulate command. Without a known name, the answer names all of them. */
+static int simulate_cli(int argc, char **argv, CpContext *context)
+{
+    if (argc >= 3 && cp_text_is(argv[2], "circuit")) {
+        return cp_simulate_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "system")) {
+        return cp_system_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "variation")) {
+        return cp_vary_cli_run(argc, argv, context, stdout);
+    }
+    return usage_error(context, "usage",
+        "Use 'copperline simulate circuit', 'copperline simulate system' or 'copperline simulate variation'.");
 }
 
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
+    int status = 0;
     cp_context_init(context);
     if (argc >= 2 && cp_text_is(argv[1], "--version")) {
         if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF
@@ -518,6 +581,9 @@ int copperline_main(int argc, char **argv)
     if (written >= 0) {
         return written;
     }
+    if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
+        return simulate_cli(argc, argv, context);
+    }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);
     }
@@ -534,7 +600,7 @@ int copperline_main(int argc, char **argv)
     if (circuit_json != NULL) {
         return run_circuit_inspect(circuit_json);
     }
-    int status = cp_inspect_run(context, &request);
+    status = cp_inspect_run(context, &request);
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }

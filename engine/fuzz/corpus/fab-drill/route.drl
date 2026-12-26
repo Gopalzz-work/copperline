@@ -1,0 +1,19 @@
+M48
+; #@! TF.FileFunction,Plated,1,4,PTH
+FMAT,2
+METRIC
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill
+T1C1.000
+%
+G90
+G05
+T1
+G00X1.0Y1.0
+M15
+G01X3.0Y1.0
+M16
+G05
+X5.0Y1.0G85X6.0Y1.0
+G05
+X7.0Y1.0
+M30

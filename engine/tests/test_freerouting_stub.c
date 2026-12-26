@@ -106,6 +106,15 @@ static bool memory_ok(void)
                   && strcmp(arenas, "2") == 0);
 }
 
+/* Give the directory of Copperline another name. Some systems refuse this. */
+static int move_away(const char *root)
+{
+    char from[CP_PATH_CAP];
+    char to[CP_PATH_CAP];
+    return join(from, root, "copperline-route.stage") && join(to, root, "moved")
+        && rename(from, to) == 0 ? 0 : 1;
+}
+
 /* The files of Copperline must have the design and the offline settings. */
 static bool inputs_ok(const char *design, const char *data)
 {
@@ -233,6 +242,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "error") == 0) {
         return 1;
+    }
+    if (strcmp(mode, "move") == 0) {
+        return move_away(root);
     }
     if (strcmp(mode, "flood") == 0) {
         return flood();

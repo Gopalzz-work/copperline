@@ -70,7 +70,8 @@ if(NOT "${result}" STREQUAL "0" OR NOT "${text}" MATCHES "formats=29990101")
 endif()
 file(READ "${base}/out/formats.h" header)
 foreach(expected "\"round\", 0U, CP_BOARD_NOT_COUNTED, false" "\"oval\", 0U, CP_BOARD_NOT_COUNTED, true"
-    "\"widget\", 3U, 0U, false" "\"width\", 1U, CP_BOARD_NOT_COUNTED, true")
+    "\"widget\", 3U, 0U, false" "\"width\", 1U, CP_BOARD_NOT_COUNTED, true"
+    "cp_board_counts_0, 1U, true}")
   string(FIND "${header}" "${expected}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "The generated table does not have the row ${expected}\n${header}")
@@ -109,6 +110,15 @@ foreach(count 0 1 2 16)
   endif()
 endforeach()
 
+# A format whose positions the index does not know.
+string(REPLACE "\"root\":" "\"index\": false, \"root\":" content "${valid}")
+cp_load("${content}" result text)
+file(READ "${base}/out/formats.h" header)
+string(FIND "${header}" "cp_board_counts_0, 1U, false}" position)
+if(NOT "${result}" STREQUAL "0" OR position EQUAL -1)
+  message(FATAL_ERROR "The field index was not used (${result}): ${text}\n${header}")
+endif()
+
 # A list without a name, and more than one list with one reported count.
 string(REPLACE "\"lists\": [\"size\"]" "\"lists\": [\"*none:size\", \"size\"]" content "${valid}")
 string(REPLACE "\"version:size\", \"widget\"]" "\"version:size\", \"widget\"], \"legacy_lists\": [\"gadget:widget\"]"
@@ -134,6 +144,7 @@ cp_expect_change(wrong_schema "\"adapter\": \"kicad\"" "\"adapter\": \"other\"")
 cp_expect_change(missing_field "\"root\": \"kicad_pcb\"," "")
 cp_expect_change(wrong_type "\"kicad\": \"99\"" "\"kicad\": 99")
 cp_expect_change(wrong_type "\"words\": [\"round\"]" "\"identity\": 1")
+cp_expect_change(wrong_type "\"root\":" "\"index\": \"no\", \"root\":")
 cp_expect_change(unknown_field "\"root\":" "\"roots\": 1, \"root\":")
 cp_expect_change(unknown_field "\"legacy_words\":" "\"old_words\":")
 cp_expect_change(invalid_profile "synthetic-99" "synthetic 99")

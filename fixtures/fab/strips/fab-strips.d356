@@ -1,0 +1,10 @@
+P  JOB   fab-strips                                                             
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+327GND              U1    -2          A01X+045276Y-043307X0394Y0394R000 S2      
+327ONE              U2    -1          A02X+049963Y-040516X0252Y0252R045 S1      
+327SIG              U1    -1          A01X+043307Y-043307X0118Y0118R000 S2      
+999                                                                             

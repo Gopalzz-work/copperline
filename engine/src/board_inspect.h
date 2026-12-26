@@ -3,9 +3,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include "board_index.h"
 #include "board_report.h"
+#include "sink.h"
 
 /* Questions about one open board. The answers come from the index, so a warm
  * engine needs no new read of the board. */
@@ -45,6 +45,6 @@ bool cp_board_list_name(const char *text);
  * the index. An answer about an object that does not exist is a success with
  * "found": false. Return false if the write failed. */
 bool cp_board_answer(const CpBoardResult *result, const CpBoardIndex *index,
-                     const CpBoardQuestion *question, FILE *out);
+                     const CpBoardQuestion *question, CpSink *out);
 
 #endif

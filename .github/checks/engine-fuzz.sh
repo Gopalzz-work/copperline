@@ -2,9 +2,25 @@
 # Bounded pull-request parser fuzzing for the owned C11 engine with AFL++ and
 # ASan. Every parser mode replays the saved corpus first and requires a bounded
 # run with executions and no crashes or hangs. Logs and stats are retained.
+# Usage: engine-fuzz.sh [--part <k>/<n>]
+# Without a part, all modes run. Part <k>/<n> has the mode number k and then each
+# n-th mode, so each mode is in one part only, also a new mode. The hosted jobs run
+# one part each. The time of each mode is always 30 seconds.
 # Optional environment for tests:
 #   COPPERLINE_CORE_PATTERN_FILE=<path>  Read and update a fake core pattern file.
 set -euo pipefail
+
+part=1
+parts_total=1
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 2 || "$1" != "--part" || ! "$2" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] ||
+     [[ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]]; then
+    echo "usage: engine-fuzz.sh [--part <k>/<n>]" >&2
+    exit 2
+  fi
+  part="${BASH_REMATCH[1]}"
+  parts_total="${BASH_REMATCH[2]}"
+fi
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
@@ -87,7 +103,8 @@ run_logged() {
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=afl-clang-fast \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build" --target copperline-fuzz-parser
 
 modes=(
@@ -122,17 +139,38 @@ modes=(
   rules-json
   expectation
   sheet-marks
+  constraint-model
+  system-scenario
+  system-model
+  system-variables
+  system-series
+  circuit-bench
+  spice-model
+  spice-raw
+  variation-study
+  variation-samples
+  stress-model
   sheet-merge
   review-json
   decision-json
+  drawings-sheet
+  drawings-facts
+  handoff-json
 )
 # The modes of engine/parts have their own number in the result.
 parts_modes="$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake)"
 for mode in $parts_modes; do modes+=("$mode"); done
+modes_total="${#modes[@]}"
+part_modes=()
+for ((i = part - 1; i < modes_total; i += parts_total)); do part_modes+=("${modes[i]}"); done
+[[ "${#part_modes[@]}" -gt 0 ]] || fail "part ${part}/${parts_total} has no fuzz mode"
+modes=("${part_modes[@]}")
+echo "part ${part}/${parts_total}: ${#modes[@]} of ${modes_total} modes" | tee -a "$log"
 : > "$out/replay.log"
-mode_json=""
-completed=0
-for mode in "${modes[@]}"; do
+# Replay and fuzz one mode. This runs in a process of its own, so a failure ends
+# only this process, and the loop below then stops the job.
+fuzz_mode() {
+  local mode="$1" seed_dir seed_count work_dir seed attempt fuzz_rc stats failures execs
   seed_dir="$repo_root/engine/fuzz/corpus/$mode"
   [[ -d "$seed_dir" ]] || fail "missing corpus directory: ${mode}"
   seed_count="$(find "$seed_dir" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
@@ -151,12 +189,24 @@ for mode in "${modes[@]}"; do
     fi
   done < <(find "$seed_dir" -maxdepth 1 -type f | sort)
 
-  set +e
-  afl-fuzz -V 30 -m none -i "$seed_dir" -o "$fuzz_root/$mode" -- \
-    "$build/copperline-fuzz-parser" "$mode" "$work_dir" \
-    > "$out/fuzz-${mode}.log" 2>&1
-  fuzz_rc=$?
-  set -e
+  # AFL++ stops if a saved input needs more than one second before the run
+  # starts. All of them need some milliseconds, so this is a stop of the machine.
+  # Start one time more. If an input is really slow, the second start fails too.
+  for attempt in 1 2; do
+    set +e
+    afl-fuzz -V 30 -m none -i "$seed_dir" -o "$fuzz_root/$mode" -- \
+      "$build/copperline-fuzz-parser" "$mode" "$work_dir" \
+      > "$out/fuzz-${mode}.log" 2>&1
+    fuzz_rc=$?
+    set -e
+    if [[ "$fuzz_rc" -eq 0 || "$attempt" -eq 2 ]] ||
+       ! grep -Eq "Test case 'id:[^']*' results in a timeout" "$out/fuzz-${mode}.log"; then
+      break
+    fi
+    echo "fuzz ${mode}: a saved input needed more than one second; second start" | tee -a "$log"
+    cp "$out/fuzz-${mode}.log" "$out/fuzz-${mode}-first.log"
+    rm -rf -- "${fuzz_root:?}/$mode"
+  done
   if [[ "$fuzz_rc" -ne 0 ]]; then
     fail "afl-fuzz failed for mode ${mode} (exit ${fuzz_rc}); see ${out}/fuzz-${mode}.log"
   fi
@@ -173,19 +223,44 @@ for mode in "${modes[@]}"; do
     fail "fuzzer stats do not prove a bounded zero-crash run for mode ${mode}: ${stats}"
   fi
   execs="$(awk '$1 == "execs_done" {print $3}' "$stats")"
-  if [[ -z "$mode_json" ]]; then
-    mode_json="{\"mode\":\"${mode}\",\"seeds\":${seed_count},\"execs\":${execs},\"crashes\":0,\"hangs\":0}"
-  else
-    mode_json="${mode_json},{\"mode\":\"${mode}\",\"seeds\":${seed_count},\"execs\":${execs},\"crashes\":0,\"hangs\":0}"
-  fi
-  completed=$((completed + 1))
+  printf '{"mode":"%s","starts":%s,"seeds":%s,"execs":%s,"crashes":0,"hangs":0}' \
+    "$mode" "$attempt" "$seed_count" "$execs" > "$out/mode-${mode}.json"
   printf 'fuzz %s: seeds=%s execs=%s\n' "$mode" "$seed_count" "$execs" | tee -a "$log"
+}
+
+# Three modes run at a time, because a hosted runner has four processors. One
+# after the other, 48 modes need more than 24 minutes.
+running=0
+failed=0
+for mode in "${modes[@]}"; do
+  if [[ "$running" -ge 3 ]]; then
+    wait -n || failed=1
+    running=$((running - 1))
+  fi
+  [[ "$failed" -eq 0 ]] || break
+  fuzz_mode "$mode" &
+  running=$((running + 1))
+done
+while [[ "$running" -gt 0 ]]; do
+  wait -n || failed=1
+  running=$((running - 1))
+done
+[[ "$failed" -eq 0 ]] || fail "a fuzz mode failed; see the message above"
+mode_json=""
+completed=0
+for mode in "${modes[@]}"; do
+  [[ -s "$out/mode-${mode}.json" ]] || fail "no result for fuzz mode ${mode}"
+  mode_json="${mode_json}${mode_json:+,}$(cat "$out/mode-${mode}.json")"
+  completed=$((completed + 1))
 done
 
 [[ "$completed" -eq "${#modes[@]}" ]] || fail "not all fuzz modes completed"
-parts_completed="$(wc -w <<< "$parts_modes" | tr -d '[:space:]')"
+parts_completed=0
+for mode in "${modes[@]}"; do
+  if grep -Fxq -- "$mode" <<< "$parts_modes"; then parts_completed=$((parts_completed + 1)); fi
+done
 completed=$((completed - parts_completed))
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"modes_completed":${completed},"parts_modes_completed":${parts_completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
+{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"part":"${part}/${parts_total}","modes_total":${modes_total},"modes_completed":${completed},"parts_modes_completed":${parts_completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
 EOF
 echo "PASS engine fuzz: ${out}/result.json"

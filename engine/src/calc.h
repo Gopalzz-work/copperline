@@ -52,7 +52,8 @@ typedef enum {
     CP_CALC_REASON_OUTSIDE_MODEL_RANGE = 4,
     CP_CALC_REASON_NOTHING_EXAMINED = 5,
     CP_CALC_REASON_NOT_CONVERGED = 6, /* The error is above that of the model. */
-    CP_CALC_REASON_COUNT = 7
+    CP_CALC_REASON_NOT_PROVEN = 7,    /* No proof gives the error of the model. */
+    CP_CALC_REASON_COUNT = 8
 } CpCalcReason;
 
 /* A model has at most this number of limits. */
