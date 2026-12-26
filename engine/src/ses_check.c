@@ -172,8 +172,8 @@ static void sort_tracks(const Check *check)
 }
 
 /* The number of tracks with a smaller net than this one. */
-static uint32_t tracks_below(const Check *check, bool session, const uint32_t *list, // NOLINT(bugprone-easily-swappable-parameters)
-                             uint32_t count, uint64_t net)
+static uint32_t tracks_below(const Check *check, bool session, uint64_t net, // NOLINT(bugprone-easily-swappable-parameters)
+                             const uint32_t *list, uint32_t count)
 {
     uint32_t low = 0U;
     uint32_t high = count;
@@ -194,8 +194,8 @@ static Tracks tracks_of(const Check *check, TrackSource source, uint32_t net) //
     const bool session = (bool)(source == FROM_SESSION);
     const uint32_t *list = &check->work->order[session ? check->job->wire_count : 0U];
     const uint32_t all = track_count(check, source);
-    const uint32_t first = tracks_below(check, session, list, all, net);
-    const uint32_t end = tracks_below(check, session, list, all, (uint64_t)net + 1U);
+    const uint32_t first = tracks_below(check, session, net, list, all);
+    const uint32_t end = tracks_below(check, session, (uint64_t)net + 1U, list, all);
     const bool enough = spend(check, (uint64_t)STEPS_PER_TRACK + end - first);
     const Tracks found = {&list[first], enough ? end - first : 0U};
     return found;

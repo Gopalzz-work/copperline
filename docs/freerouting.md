@@ -301,6 +301,14 @@ On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. These 
 We also routed 54 variants of the test board, for example with locked arcs, T-junctions, two locked tracks to one pad, old narrow tracks, blind vias, layers without routing and an origin 950 mm away. Two of these jobs have an error and were refused before the start, as intended. All 52 sessions were accepted.
 We also routed 24 boards with random locked tracks. All sessions were accepted: 23 complete, and one partial with one missing connection. A separate calculation gave the same number of missing connections. The limit was 30 s. On a busier computer, two of these boards reached it (`router_timeout`).
 We also routed 67 boards with random pad shapes, ovals at each angle, keepouts, holes, zones, power layers and origins, with a limit of 60 s. All sessions were accepted: 63 complete and 4 partial. The test with `real` also routes a board of 40 fine-pitch pads with two net classes, once with normal tracks and once with tracks that are too wide for its pads. One pad is alone in an area without tracks. With the default settings of Freerouting, or with an area without a name, Copperline refused these sessions.
+On 2026-12-27 we routed 600 random boards with 4 layers with the native Linux program, to test [copper that comes back](#copper-that-comes-back). Most pads and some vias had `remove_unused_layers`, and tracks of other nets, with and without a lock, went over their unused copper. KiCad filled the zones and checked each board before and after:
+
+- 269 results were complete. KiCad found no new error on them.
+- 207 results were partial. KiCad found new errors on 87 of them, and each of these had `near_vias` or `near_rings`. On 4 boards `near_rings` was not 0 and KiCad found no new error.
+- 124 sessions were refused with `session_short`. A changed program without this refusal wrote the same boards, and KiCad reported `shorting_items` on each of them. On 5 of them the board had this error before the route.
+
+We also checked 800 such boards without a route. None was refused. `near_rings` was not 0 on 9 of them, and KiCad found no new error there. All 9 have a zone, and 8 of them had an error in KiCad already.
+
 Later changes of the design file were tested again with 24 of the 67 boards, 12 special boards and the test with `real`.
 
 The times of Copperline in the table are from a build with sanitizers. The boards have random nets, which are harder than a real board. Do not use these numbers as a benchmark.

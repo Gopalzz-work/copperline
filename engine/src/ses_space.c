@@ -71,8 +71,8 @@ static bool in_reach(const CpSesSpace *space, const CpSesItem *left, uint32_t ne
 
 /* Does a via or a pad touch the copper of the pad of this ring? sure is false for a
  * possible contact: then the ring itself counts too. */
-static bool touches_pad(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item,
-                        bool sure)
+static bool touches_pad(const CpSesSpace *space, const CpSesItem *ring, // NOLINT(bugprone-easily-swappable-parameters)
+                        const CpSesItem *item, bool sure)
 {
     const CpDsnJob *job = space->job;
     const CpDsnPad *pad = &job->pads[ring->pad];
@@ -104,8 +104,9 @@ static bool touches(const CpSesSpace *space, const CpSesItem *ring, const CpSesI
 static void connect_ring(const CpSesSpace *space, CpSesItem *ring, const CpSesItem *item)
 {
     const uint64_t layers = ring->layers.bits[0] & item->layers.bits[0];
-    if (item->net != ring->net || ring->net == CP_BOARD_NONE || item->pad == ring->pad
-        || layers == 0U || far_away(&ring->box, &item->box, CP_DSN_TOLERANCE_NM)
+    if (!is_ring(ring) || item->net != ring->net || ring->net == CP_BOARD_NONE
+        || item->pad == ring->pad || layers == 0U
+        || far_away(&ring->box, &item->box, CP_DSN_TOLERANCE_NM)
         || (item->kind == CP_SES_PLANE && ring->no_zone) || !touches(space, ring, item, false)) {
         return;
     }
@@ -128,12 +129,8 @@ static void find_rings(const CpSesSpace *space)
         CpSesItem *left = &space->items[space->order[i]];
         for (uint32_t k = i + 1U; in_reach(space, left, k, CP_DSN_TOLERANCE_NM); ++k) {
             CpSesItem *right = &space->items[space->order[k]];
-            if (is_ring(left)) {
-                connect_ring(space, left, right);
-            }
-            if (is_ring(right)) {
-                connect_ring(space, right, left);
-            }
+            connect_ring(space, left, right);
+            connect_ring(space, right, left);
         }
     }
 }
@@ -260,16 +257,21 @@ static bool look_at(const CpSesSpace *space, CpSesItem *ring, const CpSesItem *i
     return contact.shorted;
 }
 
+static void look_at_both(const CpSesSpace *space, CpSesItem *left, CpSesItem *right,
+                         CpSesRings *result)
+{
+    if (!look_at(space, left, right, result)) {
+        (void)look_at(space, right, left, result);
+    }
+}
+
 static void compare_rings(const CpSesSpace *space, CpSesRings *result)
 {
     const int32_t limit = largest_clearance(space->job);
     for (uint32_t i = 0U; i < space->count && !result->shorted; ++i) {
         CpSesItem *left = &space->items[space->order[i]];
         for (uint32_t k = i + 1U; !result->shorted && in_reach(space, left, k, limit); ++k) {
-            CpSesItem *right = &space->items[space->order[k]];
-            if (!look_at(space, left, right, result)) {
-                (void)look_at(space, right, left, result);
-            }
+            look_at_both(space, left, &space->items[space->order[k]], result);
         }
     }
 }
