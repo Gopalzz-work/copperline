@@ -1,13 +1,46 @@
+# KiCad that starts too slowly, and a refusal that a test must not count as a result.
 # The private copies of a proof when KiCad does not end: the time limit of KiCad, and for
 # the tool of the MCP server a cancellation, its time limit and the end of its input.
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 include("${SCRIPTS}/board_proof_helpers.cmake")
+include("${SCRIPTS}/board_proof_answer.cmake")
 
 function(no_private_files label)
   file(GLOB left "${base}/tmp/copperline*")
   cp_assert_eq("${left}" "" "${label}: temporary files")
 endfunction()
+
+# The two answers have the verdict "not_checked". Only the second one is a result.
+function(fault label expected status json)
+  cp_proof_fault(got "${status}" "${json}")
+  cp_assert_eq("${got}" "${expected}" "${label}: ${json}")
+endfunction()
+fresh()
+file(WRITE "${stub}/mode.txt" "slow-start\n")
+start("COPPERLINE_KICAD_TIMEOUT_MS=500" "${CLI}" check board
+  "${base}/project/proof.kicad_pcb" --report full)
+cp_assert_eq("${result}" "6" "slow start: exit (${err}) ${out}")
+cp_json_assert_eq("${out}" "not_checked" "slow start" verdict)
+fault("slow start" "refused: timeout" "${result}" "${out}")
+no_private_files("slow start")
+fresh()
+file(REMOVE "${base}/project/proof.kicad_sch")
+file(READ "${stub}/answers/report.json" report)
+string(JSON report SET "${report}" schematic_parity "[]")
+file(WRITE "${stub}/answers/report.json" "${report}")
+prove("no schematic" 3 not_checked)
+fault("finished proof" "" 3 "${out}")
+fault("other exit code" "exit code with not_checked" 0 "${out}")
+fault("stopped command" "exit code with not_checked" "Process terminated due to timeout" "${out}")
+string(JSON other SET "${out}" verdict "\"pass\"")
+fault("verdict pass" "exit code with pass" 3 "${other}")
+fault("verdict pass with its exit code" "" 0 "${other}")
+string(JSON other SET "${out}" verdict "\"unknown\"")
+fault("verdict without a meaning" "unknown verdict" 3 "${other}")
+string(JSON other REMOVE "${out}" problems)
+fault("no list of problems" "no problems" 3 "${other}")
+fault("no output" "not a proof" 3 "")
 
 fresh()
 file(WRITE "${stub}/mode.txt" "wait\n")
