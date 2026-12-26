@@ -33,8 +33,7 @@ base="$tmp_root/base"
 mkdir -p "$base"
 (
   cd "$repo_root"
-  # "S" is a file that reuse.mjs removed, because it is no input.
-  git ls-files -z -t --cached --others --exclude-standard | sed -z '/^S /d; s/^. //' | tar --null -T - -cf -
+  git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
 ) | tar -xf - -C "$base"
 assert_exists "$base/.github/checks/verify.sh"
 assert_exists "$base/.agents/skills/c-cpp-project/references/c-cpp/clang-tidy.yaml"

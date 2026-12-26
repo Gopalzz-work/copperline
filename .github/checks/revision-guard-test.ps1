@@ -48,10 +48,8 @@ function Expect-GuardThrow {
 try {
   $base = Join-Path $tmpRoot "base"
   New-Item -ItemType Directory -Path $base -Force | Out-Null
-  # "S" is a file that reuse.mjs removed, because it is no input.
-  $files = & git -C $repoRoot ls-files -t --cached --others --exclude-standard
+  $files = & git -C $repoRoot ls-files --cached --others --exclude-standard
   if ($LASTEXITCODE -ne 0) { Fail "cannot list repository files" }
-  $files = $files | Where-Object { $_ -and -not $_.StartsWith("S ") } | ForEach-Object { $_.Substring(2) }
   # One command for each file needed 30 seconds.
   $list = Join-Path $tmpRoot "files.txt"
   $archive = Join-Path $tmpRoot "files.tar"
@@ -94,12 +92,12 @@ try {
   }
 
   $dirtyTracked = New-RepoCopy $base (Join-Path $tmpRoot "dirty-tracked")
-  Add-Content -LiteralPath (Join-Path $dirtyTracked "LICENSE") -Value "# dirty tracked edit"
+  Add-Content -LiteralPath (Join-Path $dirtyTracked "README.md") -Value "# dirty tracked edit"
   Expect-GuardThrow -Label "tracked modification" -Root $dirtyTracked -Needle "dirty working tree"
 
   $dirtyStaged = New-RepoCopy $base (Join-Path $tmpRoot "dirty-staged")
-  Add-Content -LiteralPath (Join-Path $dirtyStaged "LICENSE") -Value "# staged edit"
-  Invoke-Git -Root $dirtyStaged -GitArgs @("add", "LICENSE") | Out-Null
+  Add-Content -LiteralPath (Join-Path $dirtyStaged "README.md") -Value "# staged edit"
+  Invoke-Git -Root $dirtyStaged -GitArgs @("add", "README.md") | Out-Null
   Expect-GuardThrow -Label "staged modification" -Root $dirtyStaged -Needle "dirty working tree"
 
   $dirtyUntracked = New-RepoCopy $base (Join-Path $tmpRoot "dirty-untracked")
@@ -116,7 +114,7 @@ try {
   Write-Host "PASS revision guard accepted ignored outputs"
 
   $dirtyEngine = New-RepoCopy $base (Join-Path $tmpRoot "dirty-engine")
-  Add-Content -LiteralPath (Join-Path $dirtyEngine "LICENSE") -Value "# dirty engine input"
+  Add-Content -LiteralPath (Join-Path $dirtyEngine "README.md") -Value "# dirty engine input"
   $script = Join-Path $dirtyEngine ".github\checks\msvc-engine.ps1"
   $pwsh = (Get-Process -Id $PID).Path
   $PSNativeCommandUseErrorActionPreference = $false

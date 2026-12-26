@@ -21,8 +21,7 @@ base="$tmp_root/base"
 mkdir -p "$base"
 (
   cd "$repo_root"
-  # "S" is a file that reuse.mjs removed, because it is no input.
-  git ls-files -z -t --cached --others --exclude-standard | sed -z '/^S /d; s/^. //' | tar --null -T - -cf -
+  git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
 ) | tar -xf - -C "$base"
 git -C "$base" init -q
 git -C "$base" add -A
@@ -79,14 +78,14 @@ expect_guard_reject() {
 # Tracked modification fails closed.
 dirty_tracked="$tmp_root/dirty-tracked"
 cp -a -- "$base" "$dirty_tracked"
-printf '\n# uncommitted tracked edit\n' >> "$dirty_tracked/LICENSE"
+printf '\n# uncommitted tracked edit\n' >> "$dirty_tracked/README.md"
 expect_guard_reject "tracked modification" "$dirty_tracked"
 
 # Staged modification fails closed.
 dirty_staged="$tmp_root/dirty-staged"
 cp -a -- "$base" "$dirty_staged"
-printf '\n# staged edit\n' >> "$dirty_staged/LICENSE"
-git -C "$dirty_staged" add LICENSE
+printf '\n# staged edit\n' >> "$dirty_staged/README.md"
+git -C "$dirty_staged" add README.md
 expect_guard_reject "staged modification" "$dirty_staged"
 
 # Untracked non-ignored file fails closed.
@@ -110,7 +109,7 @@ printf 'PASS revision guard accepted ignored outputs\n'
 # Every shell evidence runner rejects a dirty worktree before writing results.
 runner_dirty="$tmp_root/runner-dirty"
 cp -a -- "$base" "$runner_dirty"
-printf '\n# dirty input for runner proofs\n' >> "$runner_dirty/LICENSE"
+printf '\n# dirty input for runner proofs\n' >> "$runner_dirty/README.md"
 
 run_runner_expect_dirty() {
   local label="$1" absent="$2"

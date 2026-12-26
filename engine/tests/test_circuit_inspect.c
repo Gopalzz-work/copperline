@@ -1115,7 +1115,7 @@ static int file_error_cases(TestEnv *env, const char *dir)
     CpText escape;
     cp_text_init(&escape, escaped, sizeof escaped);
     cp_text_add(&escape, dir);
-    cp_text_add(&escape, "/../../LICENSE");
+    cp_text_add(&escape, "/../../README.md");
     if (escape.failed) {
         return fail_text("path escape", "generated path too long");
     }
