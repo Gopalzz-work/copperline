@@ -46,29 +46,28 @@ endforeach()
 # from side to side, an edge without area, a missing body of the pad, a slit and
 # a cut in a free shape, and a free shape that is turned.
 set(gerber "${p}/fab-pads-F_Cu.gtl")
-string(CONCAT slits "%AMOther*\n4,1,12,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
+string(CONCAT slits "%AMFreePoly90*\n4,1,12,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
   "0.701022,0.631322,0.857305,-0.255005,0.167940,-0.376558,0.011657,0.509769,-0.185305,0.475039,"
   "-0.029022,-0.411288,-0.718387,-0.532842,-0.874670,0.353485,-1.071632,0.318756,-0.897984,-0.666052,$1*%\n")
-string(CONCAT hole "%AMOther*\n4,1,12,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
+string(CONCAT hole "%AMFreePoly90*\n4,1,12,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
   "-0.086824,0.492404,-0.052094,0.295442,0.440309,0.382266,0.544498,-0.208618,-0.440309,-0.382266,"
   "-0.544498,0.208618,-0.052094,0.295442,-0.086824,0.492404,-1.071632,0.318756,-0.897984,-0.666052,$1*%\n")
-string(CONCAT cut "%AMOther*\n4,1,7,-0.897984,-0.666052,0.086824,-0.492404,0.208404,0.544389,"
+string(CONCAT cut "%AMFreePoly90*\n4,1,7,-0.897984,-0.666052,0.086824,-0.492404,0.208404,0.544389,"
   "0.283785,-0.457675,1.071632,-0.318756,0.897984,0.666052,-1.071632,0.318756,-0.897984,-0.666052,$1*%\n")
-string(CONCAT empty "%AMOther*\n4,1,8,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
+string(CONCAT empty "%AMFreePoly90*\n4,1,8,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
   "-1.071632,0.318756,-0.897984,-0.666052,-1.071632,0.318756,0.897984,0.666052,1.071632,-0.318756,"
   "-0.897984,-0.666052,$1*%\n")
 foreach(name slits hole cut empty)
   cp_fab_pads()
   cp_fab_change("${gerber}" "%AMFreePoly0*" "${${name}}%AMFreePoly0*")
-  cp_fab_change("${gerber}" "%ADD17RotRect,2.000000X1.000000X10.000000*%" "%ADD17Other,0.000000*%")
+  cp_fab_change("${gerber}" "%ADD17RotRect,2.000000X1.000000X10.000000*%" "%ADD17FreePoly90,0.000000*%")
   cp_fab_check(3 "${name}" "${p}" --board "${board}")
   cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin B4" "fab-pads-F_Cu.gtl" "${name}")
 endforeach()
 cp_fab_pads()
 cp_fab_change("${gerber}" "4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*\n" "")
 cp_fab_check(3 "no body" "${p}" --board "${board}")
-# The round corners of C3 cover its middle, so its image is still complete.
-cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin C4" "" "no body")
+cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-pads-F_Cu.gtl" "" "no body")
 cp_fab_pads()
 cp_fab_change("${gerber}" "4,1,38," "4,1,42,")
 cp_fab_change("${gerber}" "0.294528,0.050000,1.400000,0.050000"

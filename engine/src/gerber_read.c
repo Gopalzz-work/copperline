@@ -1,4 +1,5 @@
 #include "gerber_read.h"
+#include "gerber_form.h"
 #include "gerber_macro.h"
 #include "status.h"
 #include "text.h"
@@ -11,7 +12,6 @@ enum {
 typedef struct {
     size_t start;
     size_t len;
-    size_t line;
     bool extended;
 } Statement;
 
@@ -20,23 +20,20 @@ typedef struct {
     size_t len;
     size_t pos;
     size_t line;
-    bool extended;
     uint32_t tag;
     CpGerberTables *tables;
     CpGerberStore *store;
     CpGerberFile *file;
     CpGerberError *error;
     unsigned decimals;
-    bool has_format;
-    bool has_unit;
+    CpGerberPhase phase;
     bool has_polarity;
-    bool inches;
     bool clear;
-    bool region;
+    /* The region has its first line. */
     bool contour;
     bool multi_quadrant;
-    bool ended;
-    int mode;
+    /* G01, G02 or G03. */
+    CpGerberCommand mode;
     CpGerberPoint at;
     const CpGerberAperture *aperture;
     CpGerberFunction function;
@@ -50,7 +47,7 @@ typedef struct {
     CpGerberPoint to;
     double i;
     double j;
-    int code;
+    bool arc;
 } Operation;
 
 static bool fail(Reader *r, CpGerberStatus status, const char *message)
@@ -100,46 +97,46 @@ static bool equals(const char *text, size_t len, const char *expected)
     return (bool)(i == len && expected[i] == '\0');
 }
 
-/* Count the lines and percent signs before the next statement. */
-static void skip_separators(Reader *r)
+/* KiCad starts each statement on a new line. */
+static void skip_lines(Reader *r)
 {
-    while (r->pos < r->len) {
-        char c = r->text[r->pos];
-        if (c == '\n') {
-            r->line++;
-        } else if (c == '%') {
-            r->extended = (bool)!r->extended;
-        } else if (c != '\r' && c != ' ' && c != '\t') {
-            return;
-        }
+    while (r->pos < r->len && (r->text[r->pos] == '\n' || r->text[r->pos] == '\r')) {
+        r->line += r->text[r->pos] == '\n' ? 1U : 0U;
         r->pos++;
     }
 }
 
-/* Read up to the next asterisk. Return false at the end of the file and after
- * an error. */
+/* Read up to the next asterisk. An extended statement is between percent signs, and only
+ * a macro has more than one statement there. Return false at the end of the file and
+ * after an error. */
 static bool next_statement(Reader *r, Statement *out)
 {
-    skip_separators(r);
+    skip_lines(r);
+    out->extended = (bool)(r->pos < r->len && r->text[r->pos] == '%');
+    r->pos += out->extended ? 1U : 0U;
     out->start = r->pos;
-    out->line = r->line;
-    out->extended = r->extended;
     out->len = 0U;
     if (r->pos >= r->len) {
         return false;
     }
     while (r->pos < r->len && r->text[r->pos] != '*') {
         char c = r->text[r->pos];
-        if (c == '%' || c == '\0') {
+        if (c == '%' || c == '\0' || c == '\n') {
             return bad(r, "A statement has no asterisk at its end.");
         }
-        r->line += c == '\n' ? 1U : 0U;
         r->pos++;
     }
     if (r->pos >= r->len) {
         return bad(r, "The file ends in a statement.");
     }
     out->len = r->pos - out->start;
+    r->pos++;
+    if (!out->extended || starts(r->text + out->start, out->len, "AM")) {
+        return true;
+    }
+    if (r->pos >= r->len || r->text[r->pos] != '%') {
+        return bad(r, "An extended command has no percent sign at its end.");
+    }
     r->pos++;
     return true;
 }
@@ -284,35 +281,15 @@ static bool object_attribute(Reader *r, const Statement *s, const char *text)
     return true;
 }
 
-static void delete_attributes(Reader *r, const char *text, size_t len)
+/* TD deletes all attributes, and TD.AperFunction only one. */
+static void delete_attributes(Reader *r, size_t len)
 {
-    bool all = (bool)(len == 2U);
-    if (all || equals(text, len, "TD.AperFunction")) {
-        r->function = CP_GERBER_FUNCTION_NONE;
-    }
-    if (all || equals(text, len, "TD.N")) {
+    r->function = CP_GERBER_FUNCTION_NONE;
+    if (len == 2U) {
         r->net = 0U;
-    }
-    if (all || equals(text, len, "TD.P")) {
         r->pin = 0U;
-    }
-    if (all || equals(text, len, "TD.C")) {
         r->part = 0U;
     }
-}
-
-static bool format(Reader *r, const char *text, size_t len)
-{
-    /* FSLAX46Y46: absolute coordinates without leading zeros. */
-    bool ok = (bool)(len == 10U && starts(text, len, "FSLAX") && text[7] == 'Y'
-        && text[5] == text[8] && text[6] == text[9]);
-    if (!ok || text[6] < '3' || text[6] > '6') {
-        return unknown(r, "The coordinate format must be FSLAX with 3 to 6 decimals.");
-    }
-    r->decimals = (unsigned)(text[6] - '0');
-    r->has_format = true;
-    r->file->decimals = r->decimals;
-    return true;
 }
 
 static CpGerberStatus standard_shape(Reader *r, char name, const CpGerberParams *p,
@@ -321,8 +298,8 @@ static CpGerberStatus standard_shape(Reader *r, char name, const CpGerberParams 
     int32_t size[2] = {0, 0};
     CpGerberPoint corner[4];
     bool ok = (bool)(p->count > 0U
-        && cp_gerber_to_nm((double)p->values[0], r->inches, &size[0])
-        && cp_gerber_to_nm((double)p->values[p->count > 1U ? 1U : 0U], r->inches, &size[1]));
+        && cp_gerber_to_nm((double)p->values[0], false, &size[0])
+        && cp_gerber_to_nm((double)p->values[p->count > 1U ? 1U : 0U], false, &size[1]));
     if (!ok || size[0] < 0 || size[1] < 0) {
         return CP_GERBER_MALFORMED;
     }
@@ -378,7 +355,7 @@ static bool parameters(const char *text, size_t len, CpGerberParams *out)
             continue;
         }
         if (out->count >= (size_t)CP_GERBER_MAX_PARAMS
-            || !cp_gerber_decimal(text + start, i - start, &out->values[out->count])) {
+            || !cp_gerber_number(text + start, i - start, &out->values[out->count])) {
             return false;
         }
         out->count++;
@@ -409,9 +386,7 @@ static bool whole(const char *text, size_t len, size_t *pos, int64_t *value)
 {
     bool negative = (bool)(*pos < len && text[*pos] == '-');
     size_t at = *pos;
-    if (at < len && (text[at] == '-' || text[at] == '+')) {
-        at++;
-    }
+    at += negative ? 1U : 0U;
     size_t first = at;
     int64_t result = 0;
     while (at < len && text[at] >= '0' && text[at] <= '9') {
@@ -432,7 +407,7 @@ static bool add_aperture(Reader *r, const char *text, size_t len)
     int64_t number = 0;
     CpGerberParams params;
     CpGerberTables *t = r->tables;
-    if (!r->has_unit || !whole(text, len, &pos, &number) || number < 10
+    if (!whole(text, len, &pos, &number) || number < 10
         || number > INT32_MAX || find_aperture(r, (uint32_t)number) != NULL) {
         return bad(r, "An aperture definition is not valid.");
     }
@@ -458,8 +433,7 @@ static bool add_aperture(Reader *r, const char *text, size_t len)
     const CpGerberMacro *macro = find_macro(r, text + name, name_len);
     cp_gerber_end_object(r->store);
     if (macro != NULL) {
-        status = cp_gerber_macro_shapes(r->store, r->text + macro->body,
-                                        macro->body_len, &params, r->inches);
+        status = cp_gerber_macro_shapes(r->store, r->text, macro, &params);
     } else if (name_len == 1U && (a->circle || text[name] == 'R' || text[name] == 'O')) {
         status = standard_shape(r, text[name], &params, &a->width);
     }
@@ -485,6 +459,8 @@ static bool add_macro(Reader *r, const Statement *s)
         || find_macro(r, r->text + s->start + 2U, s->len - 2U) != NULL) {
         return bad(r, "An aperture macro is not valid.");
     }
+    size_t end = r->pos;
+    r->pos++;
     if (t->macro_count >= (size_t)CP_GERBER_MAX_MACROS) {
         return fail(r, CP_GERBER_LIMIT, "The file has too many aperture macros.");
     }
@@ -492,61 +468,12 @@ static bool add_macro(Reader *r, const Statement *s)
     macro->name = s->start + 2U;
     macro->name_len = s->len - 2U;
     macro->body = body;
-    macro->body_len = r->pos - body;
+    macro->body_len = end - body;
+    if (!cp_gerber_macro_known(r->text, macro)) {
+        return unknown(r, "An aperture macro is not one of the macros that KiCad writes.");
+    }
     t->macro_count++;
     return true;
-}
-
-static bool set_unit(Reader *r, bool inches)
-{
-    if (r->has_unit && r->inches != inches) {
-        return unknown(r, "The file changes its unit.");
-    }
-    r->inches = inches;
-    r->has_unit = true;
-    return true;
-}
-
-static bool extended(Reader *r, const Statement *s)
-{
-    const char *text = r->text + s->start;
-    if (starts(text, s->len, "FS")) {
-        return format(r, text, s->len);
-    }
-    if (starts(text, s->len, "TF")) {
-        return file_attribute(r, text, s->len);
-    }
-    if (starts(text, s->len, "TA.AperFunction,")) {
-        r->function = function_of(text + 16U, s->len - 16U);
-        return true;
-    }
-    if (starts(text, s->len, "TA")) {
-        return true;
-    }
-    if (starts(text, s->len, "TO")) {
-        return object_attribute(r, s, text);
-    }
-    if (starts(text, s->len, "TD")) {
-        delete_attributes(r, text, s->len);
-        return true;
-    }
-    if (starts(text, s->len, "AM")) {
-        return add_macro(r, s);
-    }
-    if (starts(text, s->len, "ADD")) {
-        return add_aperture(r, text, s->len);
-    }
-    if (equals(text, s->len, "MOMM") || equals(text, s->len, "MOIN")) {
-        return set_unit(r, (bool)(text[2] == 'I'));
-    }
-    if (equals(text, s->len, "LPD") || equals(text, s->len, "LPC")) {
-        r->clear = (bool)(text[2] == 'C');
-        return true;
-    }
-    bool neutral = (bool)(equals(text, s->len, "LMN") || equals(text, s->len, "LR0")
-        || equals(text, s->len, "LR0.0") || equals(text, s->len, "LS1")
-        || equals(text, s->len, "LS1.0") || equals(text, s->len, "IPPOS"));
-    return neutral ? true : unknown(r, "The file has an extended command that is not supported.");
 }
 
 /* Add an object for the current aperture. Clear objects are only counted. */
@@ -601,10 +528,15 @@ static bool flash(Reader *r, CpGerberPoint to)
     return stored(r, ok);
 }
 
+static bool in_region(const Reader *r)
+{
+    return (bool)(r->phase == CP_GERBER_PHASE_REGION || r->phase == CP_GERBER_PHASE_CONTOUR);
+}
+
 /* Add the segment to the last shape. */
 static bool add_segment(Reader *r, const Operation *op)
 {
-    if (r->mode == 1) {
+    if (r->mode == CP_GERBER_CMD_LINEAR) {
         return stored(r, cp_gerber_add_point(r->store, op->to));
     }
     CpGerberArc arc;
@@ -612,7 +544,7 @@ static bool add_segment(Reader *r, const Operation *op)
     arc.end = op->to;
     arc.center_x = (double)r->at.x + op->i;
     arc.center_y = (double)r->at.y + op->j;
-    arc.clockwise = (bool)(r->mode == 2);
+    arc.clockwise = (bool)(r->mode == CP_GERBER_CMD_CLOCKWISE);
     arc.full = (bool)(r->at.x == op->to.x && r->at.y == op->to.y);
     if (!r->multi_quadrant) {
         return unknown(r, "An arc uses the single quadrant mode.");
@@ -625,27 +557,32 @@ static bool add_segment(Reader *r, const Operation *op)
 
 static bool draw(Reader *r, const Operation *op)
 {
+    bool region = in_region(r);
+    bool line = (bool)(r->mode == CP_GERBER_CMD_LINEAR);
+    if (op->arc == line) {
+        return bad(r, "A line has the middle of an arc, or an arc has none.");
+    }
     if (r->clear) {
         r->file->clear_objects++;
         r->at = op->to;
+        r->contour = false;
         return true;
     }
-    if (!r->region && !r->aperture->circle) {
+    if (!region && !r->aperture->circle) {
         return unknown(r, "A line uses an aperture that is not a circle.");
     }
-    if (!r->region || !r->contour) {
-        CpGerberKind kind = r->mode == 1 ? CP_GERBER_LINE : CP_GERBER_ARC;
-        int32_t radius = r->region ? 0 : r->aperture->width / 2;
-        bool ok = (bool)(start_object(r, r->region ? CP_GERBER_REGION : kind, op->to)
-            && stored(r, (bool)(cp_gerber_add_shape(r->store, r->region, radius)
+    if (!region || !r->contour) {
+        CpGerberKind kind = line ? CP_GERBER_LINE : CP_GERBER_ARC;
+        int32_t radius = region ? 0 : r->aperture->width / 2;
+        bool ok = (bool)(start_object(r, region ? CP_GERBER_REGION : kind, op->to)
+            && stored(r, (bool)(cp_gerber_add_shape(r->store, region, radius)
                                 && cp_gerber_add_point(r->store, r->at))));
         if (!ok) {
             return false;
         }
-        r->contour = r->region;
+        r->contour = region;
     }
-    bool dot = (bool)(!r->region && r->mode == 1 && r->at.x == op->to.x
-                      && r->at.y == op->to.y);
+    bool dot = (bool)(!region && line && r->at.x == op->to.x && r->at.y == op->to.y);
     bool added = dot ? true : add_segment(r, op);
     r->at = op->to;
     return added;
@@ -656,7 +593,7 @@ static bool end_contour(Reader *r)
 {
     CpGerberStore *store = r->store;
     if (!r->contour) {
-        return true;
+        return r->clear ? true : bad(r, "The contour of a region has no lines.");
     }
     r->contour = false;
     CpGerberShape *shape = &store->shapes[store->shape_count - 1U];
@@ -669,153 +606,155 @@ static bool end_contour(Reader *r)
     return true;
 }
 
-static bool operate(Reader *r, const Operation *op)
+/* Read one part of an operation, such as X-1200, and convert it to nanometres. */
+static bool coordinate(Reader *r, const Statement *s, size_t *pos, char axis, double *nm)
 {
-    if (op->code == 2) {
-        bool ok = end_contour(r);
-        r->at = op->to;
-        return ok;
-    }
-    if (!r->region && r->aperture == NULL) {
-        return bad(r, "No aperture is selected.");
-    }
-    if (op->code == 1) {
-        return draw(r, op);
-    }
-    return r->region ? bad(r, "A region has a flash.") : flash(r, op->to);
-}
-
-/* Convert a number of a coordinate to nanometres or to 0.000001 inch. */
-static double scaled(const Reader *r, int64_t value)
-{
-    double unit = 1.0;
-    for (unsigned i = r->decimals; i < 6U; ++i) {
-        unit *= 10.0;
-    }
-    return (double)value * unit;
-}
-
-static bool coordinate(Reader *r, const char *text, size_t len, size_t *pos,
-                       Operation *op)
-{
-    char axis = text[*pos];
+    const char *text = r->text + s->start;
     int64_t value = 0;
+    if (*pos >= s->len || text[*pos] != axis) {
+        return bad(r, "An operation has no X, no Y or another word.");
+    }
     (*pos)++;
-    bool ok = whole(text, len, pos, &value);
-    double number = scaled(r, value);
-    if (axis == 'X' || axis == 'Y') {
-        ok = (bool)(ok && cp_gerber_to_nm(number, r->inches, axis == 'X' ? &op->to.x : &op->to.y));
-    } else {
-        /* The middle of an arc that is almost straight is far away. */
-        double offset = round(r->inches ? number * 25.4 : number);
-        ok = (bool)(ok && fabs(offset) <= CP_GERBER_MAX_RADIUS);
-        op->i = axis == 'I' ? offset : op->i;
-        op->j = axis == 'J' ? offset : op->j;
+    if (!whole(text, s->len, pos, &value)) {
+        return bad(r, "A coordinate is not valid.");
     }
-    return ok ? true : bad(r, "A coordinate is not valid or is above 1 m.");
+    *nm = (double)value * (r->decimals == 6U ? 1.0 : 10.0);
+    return true;
 }
 
-static bool select_aperture(Reader *r, int64_t number)
-{
-    if (!search_apertures(r)) {
-        return false;
-    }
-    r->aperture = number <= INT32_MAX ? find_aperture(r, (uint32_t)number) : NULL;
-    return r->aperture != NULL ? true : bad(r, "An aperture is not defined.");
-}
-
-static bool set_mode(Reader *r, int64_t code)
-{
-    switch (code) {
-    case 1:
-    case 2:
-    case 3:
-        r->mode = (int)code;
-        return true;
-    case 36:
-        if (r->region) {
-            return bad(r, "A region starts inside another region.");
-        }
-        r->region = true;
-        r->contour = false;
-        return true;
-    case 37:
-        r->region = false;
-        return end_contour(r);
-    case 74:
-    case 75:
-        r->multi_quadrant = (bool)(code == 75);
-        return true;
-    case 54:
-    case 90:
-        return true;
-    case 70:
-    case 71:
-        return set_unit(r, (bool)(code == 70));
-    default:
-        return unknown(r, "The file has a G code that is not supported.");
-    }
-}
-
-static bool has_coordinates(Reader *r)
-{
-    return r->has_format && r->has_unit
-        ? true : bad(r, "A coordinate comes before the format and the unit.");
-}
-
-/* Read a function code statement such as G01X100Y200D01. */
-static bool function_code(Reader *r, const Statement *s)
+/* Read an operation such as X100Y200D01 or X100Y200I10J0D01. */
+static bool operate(Reader *r, const Statement *s, CpGerberCommand command)
 {
     const char *text = r->text + s->start;
     size_t pos = 0U;
-    Operation op = {r->at, 0.0, 0.0, 0};
-    bool moved = false;
-    while (pos < s->len) {
-        char c = text[pos];
-        int64_t code = 0;
-        bool axis = (bool)(c == 'X' || c == 'Y' || c == 'I' || c == 'J');
-        if (axis && (!has_coordinates(r) || !coordinate(r, text, s->len, &pos, &op))) {
-            return false;
-        }
-        moved = (bool)(moved || axis);
-        if (axis) {
-            continue;
-        }
-        pos++;
-        if ((c != 'G' && c != 'D') || !whole(text, s->len, &pos, &code) || code < 0) {
-            return bad(r, "The file has a word that is not valid.");
-        }
-        if (c == 'G' && code == 4) {
-            return true;
-        }
-        bool operation = (bool)(c == 'D' && code >= 1 && code <= 3);
-        op.code = operation ? (int)code : op.code;
-        if (!operation && !(c == 'G' ? set_mode(r, code) : select_aperture(r, code))) {
-            return false;
-        }
+    double x = 0.0;
+    double y = 0.0;
+    Operation op = {r->at, 0.0, 0.0, false};
+    if (!coordinate(r, s, &pos, 'X', &x) || !coordinate(r, s, &pos, 'Y', &y)) {
+        return false;
     }
-    if (op.code == 0) {
-        return moved ? bad(r, "A coordinate has no operation code.") : true;
+    op.arc = (bool)(pos < s->len && text[pos] == 'I');
+    if (op.arc && (!coordinate(r, s, &pos, 'I', &op.i) || !coordinate(r, s, &pos, 'J', &op.j))) {
+        return false;
     }
-    return operate(r, &op);
+    /* The middle of an arc that is almost straight is far away. */
+    bool ok = (bool)(cp_gerber_to_nm(x, false, &op.to.x) && cp_gerber_to_nm(y, false, &op.to.y)
+                     && fabs(op.i) <= CP_GERBER_MAX_RADIUS && fabs(op.j) <= CP_GERBER_MAX_RADIUS);
+    if (!ok || pos + 3U != s->len || (op.arc && command != CP_GERBER_CMD_DRAW)) {
+        return bad(r, "A coordinate is not valid or is above 1 m.");
+    }
+    if (command == CP_GERBER_CMD_MOVE) {
+        r->at = op.to;
+        return true;
+    }
+    if (!in_region(r) && r->aperture == NULL) {
+        return bad(r, "No aperture is selected.");
+    }
+    return command == CP_GERBER_CMD_DRAW ? draw(r, &op) : flash(r, op.to);
+}
+
+static bool select_aperture(Reader *r, const char *text, size_t len)
+{
+    size_t pos = 1U;
+    int64_t number = 0;
+    if (!search_apertures(r)) {
+        return false;
+    }
+    bool ok = (bool)(whole(text, len, &pos, &number) && pos == len && number >= 0 && number <= INT32_MAX);
+    r->aperture = ok ? find_aperture(r, (uint32_t)number) : NULL;
+    return r->aperture != NULL ? true : bad(r, "An aperture is not defined.");
+}
+
+static bool attribute(Reader *r, const Statement *s, CpGerberCommand command)
+{
+    const char *text = r->text + s->start;
+    if (command == CP_GERBER_CMD_FILE_ATTRIBUTE) {
+        return file_attribute(r, text, s->len);
+    }
+    if (command == CP_GERBER_CMD_OBJECT_ATTRIBUTE) {
+        return object_attribute(r, s, text);
+    }
+    if (command == CP_GERBER_CMD_APERTURE_ATTRIBUTE) {
+        r->function = function_of(text + 16U, s->len - 16U);
+    } else {
+        delete_attributes(r, s->len);
+    }
+    return true;
+}
+
+/* Do a command that is permitted at this place. */
+static bool execute(Reader *r, const Statement *s, CpGerberCommand command)
+{
+    const char *text = r->text + s->start;
+    switch (command) {
+    case CP_GERBER_CMD_FORMAT:
+        r->decimals = (unsigned)(text[6] - '0');
+        r->file->decimals = r->decimals;
+        return true;
+    case CP_GERBER_CMD_DARK:
+    case CP_GERBER_CMD_CLEAR:
+        r->clear = (bool)(command == CP_GERBER_CMD_CLEAR);
+        return true;
+    case CP_GERBER_CMD_MACRO:
+        return add_macro(r, s);
+    case CP_GERBER_CMD_APERTURE:
+        return add_aperture(r, text, s->len);
+    case CP_GERBER_CMD_FILE_ATTRIBUTE:
+    case CP_GERBER_CMD_APERTURE_ATTRIBUTE:
+    case CP_GERBER_CMD_OBJECT_ATTRIBUTE:
+    case CP_GERBER_CMD_DELETE_ATTRIBUTE:
+        return attribute(r, s, command);
+    case CP_GERBER_CMD_SELECT:
+        return select_aperture(r, text, s->len);
+    case CP_GERBER_CMD_LINEAR:
+    case CP_GERBER_CMD_CLOCKWISE:
+    case CP_GERBER_CMD_COUNTER_CLOCKWISE:
+        r->mode = command;
+        return true;
+    case CP_GERBER_CMD_MULTI_QUADRANT:
+        r->multi_quadrant = true;
+        return true;
+    case CP_GERBER_CMD_REGION:
+        r->contour = false;
+        return true;
+    case CP_GERBER_CMD_REGION_END:
+        return end_contour(r);
+    case CP_GERBER_CMD_DRAW:
+    case CP_GERBER_CMD_MOVE:
+    case CP_GERBER_CMD_FLASH:
+        return operate(r, s, command);
+    default:
+        /* The unit, a comment and the end code have no other effect. */
+        return true;
+    }
+}
+
+/* The phase must change before the command: the first line of a region needs it. */
+static bool do_statement(Reader *r, const Statement *s)
+{
+    CpGerberCommand command = cp_gerber_command(r->text + s->start, s->len, s->extended);
+    CpGerberPhase next = cp_gerber_next_phase(r->phase, command);
+    if (command == CP_GERBER_CMD_OTHER) {
+        return unknown(r, "The file has a command that KiCad does not write.");
+    }
+    if (next == CP_GERBER_PHASE_REFUSED) {
+        return bad(r, "The file has a command at a place where KiCad does not write it.");
+    }
+    r->phase = next;
+    return execute(r, s, command);
 }
 
 static void start_reader(Reader *r)
 {
     r->pos = 0U;
     r->line = 1U;
-    r->extended = false;
     r->decimals = 6U;
-    r->has_format = false;
-    r->has_unit = false;
+    r->phase = CP_GERBER_PHASE_START;
     r->has_polarity = false;
-    r->inches = false;
     r->clear = false;
-    r->region = false;
     r->contour = false;
     r->multi_quadrant = false;
-    r->ended = false;
-    r->mode = 1;
+    r->mode = CP_GERBER_CMD_LINEAR;
     r->at.x = 0;
     r->at.y = 0;
     r->aperture = NULL;
@@ -853,25 +792,18 @@ bool cp_gerber_read(const char *text, size_t len, uint32_t tag,
     r.file = file;
     r.error = error;
     start_reader(&r);
-    while (!r.ended && next_statement(&r, &s)) {
-        if (!s.extended && (equals(text + s.start, s.len, "M02")
-                            || equals(text + s.start, s.len, "M00"))) {
-            r.ended = true;
-        } else if (!(s.extended ? extended(&r, &s) : function_code(&r, &s))) {
-            break;
-        }
+    bool ok = true;
+    while (ok && r.phase != CP_GERBER_PHASE_END && next_statement(&r, &s)) {
+        ok = do_statement(&r, &s);
     }
     file->end_object = store->object_count;
     cp_gerber_end_object(store);
-    skip_separators(&r);
-    if (r.ended && r.pos < len) {
+    skip_lines(&r);
+    if (ok && r.phase == CP_GERBER_PHASE_END && r.pos < len) {
         return bad(&r, "The file has data after its end code.");
     }
-    if (error->status == CP_GERBER_OK && (!r.ended || r.region)) {
+    if (r.phase != CP_GERBER_PHASE_END) {
         return bad(&r, "The file has no end code. It can be cut short.");
-    }
-    if (error->status == CP_GERBER_OK && (!r.has_format || !r.has_unit)) {
-        return bad(&r, "The file has no coordinate format or no unit.");
     }
     return (bool)(error->status == CP_GERBER_OK);
 }

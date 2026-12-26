@@ -1,38 +1,47 @@
 #include "gerber_macro.h"
 #include <math.h>
 
+/* The aperture macros of KiCad 10.0.9, from gbr_plotter_aperture_macros.h and
+ * APER_MACRO_FREEPOLY::Format in GERBER_plotter.cpp. Each of them is one filled shape, so
+ * no expression is calculated: another text is another macro, and the reader refuses it. */
+
 enum {
-    STACK_CAP = 16,
-    FIELD_CAP = 4200,
-    VARIABLE_CAP = 64,
-    /* The rounding of a corner to whole nanometres. */
-    CORNER_STEP_NM = 3
+    /* KiCad draws a free shape with more corners as a region. */
+    FREE_CORNERS = 4991,
+    /* The rounding of the corners of a turned rectangle. */
+    SQUARE_STEP_NM = 4
 };
 
 static const double pi = 3.14159265358979323846;
-static const double micro = 1000000.0;
 
 typedef struct {
-    double numbers[STACK_CAP];
-    size_t number_count;
-    char operators[STACK_CAP];
-    size_t operator_count;
-    bool failed;
-} Stack;
+    const char *name;
+    CpGerberMacroKind kind;
+    size_t corners;
+    size_t params;
+    /* The statements without the comments. */
+    const char *body;
+} Form;
 
-typedef struct {
-    CpGerberStore *store;
-    double variables[VARIABLE_CAP + 1];
-    bool inches;
-} Macro;
+static const Form forms[] = {
+    {"RoundRect", CP_GERBER_MACRO_ROUND_RECT, 4U, 10U,
+     "4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*1,1,$1+$1,$2,$3*1,1,$1+$1,$4,$5*1,1,$1+$1,$6,$7*"
+     "1,1,$1+$1,$8,$9*20,1,$1+$1,$2,$3,$4,$5,0*20,1,$1+$1,$4,$5,$6,$7,0*"
+     "20,1,$1+$1,$6,$7,$8,$9,0*20,1,$1+$1,$8,$9,$2,$3,0*"},
+    {"RotRect", CP_GERBER_MACRO_TURNED_RECT, 4U, 3U, "21,1,$1,$2,0,0,$3*"},
+    {"HorizOval", CP_GERBER_MACRO_OVAL, 2U, 6U,
+     "20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*"},
+    {"Outline4P", CP_GERBER_MACRO_OUTLINE, 4U, 9U, "4,1,4,$1,$2,$3,$4,$5,$6,$7,$8,$1,$2,$9*"},
+    {"Outline5P", CP_GERBER_MACRO_OUTLINE, 5U, 11U,
+     "4,1,5,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$1,$2,$11*"},
+    {"Outline6P", CP_GERBER_MACRO_OUTLINE, 6U, 13U,
+     "4,1,6,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$1,$2,$13*"},
+    {"Outline7P", CP_GERBER_MACRO_OUTLINE, 7U, 15U,
+     "4,1,7,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$1,$2,$15*"},
+    {"Outline8P", CP_GERBER_MACRO_OUTLINE, 8U, 17U,
+     "4,1,8,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$1,$2,$17*"}};
 
-/* The fields of one primitive. Only a field that is used is calculated. */
-typedef struct {
-    const char *text;
-    size_t len;
-    size_t pos;
-    bool failed;
-} Fields;
+static const char free_name[] = "FreePoly";
 
 typedef struct {
     double x;
@@ -81,530 +90,254 @@ bool cp_gerber_to_nm(double value, bool inches, int32_t *nm)
     return true;
 }
 
-static int rank(char operator_name)
-{
-    if (operator_name == '(') {
-        return 0;
-    }
-    return operator_name == '+' || operator_name == '-' ? 1 : 2;
-}
-
-static void push_number(Stack *stack, double value)
-{
-    if (stack->number_count >= (size_t)STACK_CAP) {
-        stack->failed = true;
-        return;
-    }
-    stack->numbers[stack->number_count] = value;
-    stack->number_count++;
-}
-
-static void reduce(Stack *stack)
-{
-    if (stack->number_count < 2U || stack->operator_count == 0U) {
-        stack->failed = true;
-        return;
-    }
-    stack->operator_count--;
-    char name = stack->operators[stack->operator_count];
-    double right = stack->numbers[stack->number_count - 1U];
-    double *left = &stack->numbers[stack->number_count - 2U];
-    stack->number_count--;
-    if (name == '+') {
-        *left += right;
-    } else if (name == '-') {
-        *left -= right;
-    } else if (name == 'x' || name == 'X') {
-        *left *= right;
-    } else if (name == '/' && fabs(right) > 0.0) {
-        *left /= right;
-    } else {
-        stack->failed = true;
-    }
-}
-
-static void push_operator(Stack *stack, char name)
-{
-    for (size_t i = 0U; i < (size_t)STACK_CAP && name != '('
-         && stack->operator_count > 0U
-         && rank(stack->operators[stack->operator_count - 1U]) >= rank(name); ++i) {
-        reduce(stack);
-        if (stack->failed) {
-            return;
-        }
-    }
-    if (stack->operator_count >= (size_t)STACK_CAP) {
-        stack->failed = true;
-        return;
-    }
-    stack->operators[stack->operator_count] = name;
-    stack->operator_count++;
-}
-
-static void close_group(Stack *stack)
-{
-    for (size_t i = 0U; i <= (size_t)STACK_CAP && !stack->failed; ++i) {
-        if (stack->operator_count == 0U) {
-            stack->failed = true;
-        } else if (stack->operators[stack->operator_count - 1U] == '(') {
-            stack->operator_count--;
-            return;
-        } else {
-            reduce(stack);
-        }
-    }
-}
-
 static bool is_digit(char c)
 {
     return (bool)(c >= '0' && c <= '9');
 }
 
-/* Read a number or a variable at *pos. */
-static double operand(const Macro *macro, const char *text, size_t len,
-                      size_t *pos, bool *ok)
+bool cp_gerber_number(const char *text, size_t len, int64_t *value)
 {
-    size_t start = *pos;
-    bool variable = (bool)(text[start] == '$');
-    size_t at = variable ? start + 1U : start;
-    size_t first = at;
-    while (at < len && (is_digit(text[at]) || (!variable && text[at] == '.'))) {
-        at++;
-    }
-    *pos = at;
-    int64_t value = 0;
-    if (!cp_gerber_decimal(text + first, at - first, &value)) {
-        *ok = false;
-        return 0.0;
-    }
-    if (!variable) {
-        return (double)value;
-    }
-    value /= 1000000;
-    if (value < 1 || value > VARIABLE_CAP) {
-        *ok = false;
-        return 0.0;
-    }
-    return macro->variables[value];
+    size_t first = len > 0U && text[0] == '-' ? 1U : 0U;
+    bool ends = (bool)(len > first && is_digit(text[first]) && is_digit(text[len - 1U]));
+    return (bool)(ends && cp_gerber_decimal(text, len, value));
 }
 
-/* Calculate one expression. Values are in 10^-6 units, so a product and a
- * quotient need a correction. KiCad writes line breaks between the fields. */
-static bool calculate(const Macro *macro, const char *text, size_t len,
-                      double *value)
+static bool is_break(char c)
 {
-    Stack stack = {{0.0}, 0U, {0}, 0U, false};
-    bool need = true;
-    size_t pos = 0U;
-    bool ok = (bool)(len > 0U);
-    while (pos < len && ok && !stack.failed) {
-        char c = text[pos];
-        bool sign = (bool)(c == '+' || c == '-');
-        bool times = (bool)(c == 'x' || c == 'X' || c == '/');
-        if (c == '\n' || c == '\r') {
-            pos++;
-            continue;
-        }
-        if (need && (c == '$' || c == '.' || is_digit(c))) {
-            push_number(&stack, operand(macro, text, len, &pos, &ok) / micro);
-            need = false;
-            continue;
-        }
-        pos++;
-        if (need && sign) {
-            push_number(&stack, 0.0);
-            push_operator(&stack, c);
-        } else if (need && c == '(') {
-            push_operator(&stack, c);
-        } else if (!need && c == ')') {
-            close_group(&stack);
-        } else if (!need && (sign || times)) {
-            push_operator(&stack, c);
-            need = true;
-        } else {
-            ok = false;
-        }
+    return (bool)(c == '\n' || c == '\r');
+}
+
+/* Compare the statement text[first, end) with the next one of a form, which starts at *at.
+ * end is the place of its star. A comment starts with "0 " and is not in the form. */
+static bool same_statement(const char *text, size_t first, size_t end, const char *form, size_t *at)
+{
+    if (first + 1U < end && text[first] == '0' && text[first + 1U] == ' ') {
+        return true;
     }
-    for (size_t i = 0U; i < (size_t)STACK_CAP && stack.operator_count > 0U
-         && !stack.failed; ++i) {
-        reduce(&stack);
+    for (size_t pos = first; pos <= end; ++pos) {
+        if (form[*at] != text[pos]) {
+            return false;
+        }
+        (*at)++;
     }
-    if (!ok || need || stack.failed || stack.number_count != 1U) {
-        return false;
-    }
-    *value = stack.numbers[0] * micro;
     return true;
 }
 
-/* The next field of a primitive. It is an error if there is none. */
-static double next_field(const Macro *macro, Fields *fields)
+/* Compare the statements with those of a form. */
+static bool same_body(const char *text, size_t len, const char *form)
 {
-    size_t start = fields->pos;
-    double value = 0.0;
-    if (start > fields->len) {
-        fields->failed = true;
-        return 0.0;
+    size_t first = 0U;
+    size_t at = 0U;
+    for (size_t pos = 0U; pos < len; ++pos) {
+        bool skip = (bool)(first == pos && is_break(text[pos]));
+        bool star = (bool)(text[pos] == '*');
+        if (star && !same_statement(text, first, pos, form, &at)) {
+            return false;
+        }
+        first = skip || star ? pos + 1U : first;
     }
-    size_t end = start;
-    while (end < fields->len && fields->text[end] != ',') {
-        end++;
-    }
-    fields->pos = end + 1U;
-    if (!calculate(macro, fields->text + start, end - start, &value)) {
-        fields->failed = true;
-    }
-    return value;
+    return (bool)(first == len && form[at] == '\0');
 }
 
-static Pair next_pair(const Macro *macro, Fields *fields)
+static bool same_name(const char *text, size_t len, const char *name, size_t *end)
 {
-    Pair pair;
-    pair.x = next_field(macro, fields);
-    pair.y = next_field(macro, fields);
-    return pair;
+    size_t i = 0U;
+    while (i < len && name[i] != '\0' && text[i] == name[i]) {
+        i++;
+    }
+    *end = i;
+    return (bool)(name[i] == '\0');
 }
 
-/* Turn a point around the origin and add it. angle is in 10^-6 degrees. */
-static bool add_turned(const Macro *macro, Pair pair, double angle)
+/* The next number of a free shape. KiCad starts a new line after some corners. */
+static bool next_number(const char *text, size_t len, size_t *pos, int64_t *value)
 {
-    double turn = angle / micro * pi / 180.0;
+    while (*pos < len && is_break(text[*pos])) {
+        (*pos)++;
+    }
+    size_t start = *pos;
+    while (*pos < len && text[*pos] != ',') {
+        (*pos)++;
+    }
+    bool ok = (bool)(*pos < len && cp_gerber_number(text + start, *pos - start, value));
+    *pos += ok ? 1U : 0U;
+    return ok;
+}
+
+static bool add_pair(CpGerberStore *store, Pair pair)
+{
     CpGerberPoint point = {0, 0};
-    double x = pair.x;
-    double y = pair.y;
-    if (fabs(angle) > 0.0) {
-        x = pair.x * cos(turn) - pair.y * sin(turn);
-        y = pair.x * sin(turn) + pair.y * cos(turn);
-    }
-    return (bool)(cp_gerber_to_nm(x, macro->inches, &point.x)
-        && cp_gerber_to_nm(y, macro->inches, &point.y)
-        && cp_gerber_add_point(macro->store, point));
+    return (bool)(cp_gerber_to_nm(pair.x, false, &point.x)
+                  && cp_gerber_to_nm(pair.y, false, &point.y)
+                  && cp_gerber_add_point(store, point));
 }
 
-static CpGerberStatus result_of(const Macro *macro, const Fields *fields, bool ok)
+/* Turn a point around the origin. angle is in 10^-6 degrees. */
+static Pair turned(Pair pair, int64_t angle)
 {
-    if (fields->failed) {
-        return CP_GERBER_MALFORMED;
-    }
-    if (macro->store->full) {
-        return CP_GERBER_LIMIT;
-    }
-    return ok ? CP_GERBER_OK : CP_GERBER_MALFORMED;
+    double turn = (double)angle / 1000000.0 * pi / 180.0;
+    Pair result = {pair.x * cos(turn) - pair.y * sin(turn), pair.x * sin(turn) + pair.y * cos(turn)};
+    return angle == 0 ? pair : result;
 }
 
-static CpGerberStatus circle(const Macro *macro, Fields *fields)
+/* The text of a free shape: 4,1,<corners>, then each corner and the first one again, and
+ * then the parameter for the rotation. Without a store the text is only examined. */
+static bool free_shape(const char *text, size_t len, CpGerberStore *store, int64_t angle)
 {
-    int32_t radius = 0;
-    double diameter = next_field(macro, fields);
-    Pair center = next_pair(macro, fields);
-    double angle = fields->pos <= fields->len ? next_field(macro, fields) : 0.0;
-    bool ok = (bool)(!fields->failed && diameter >= 0.0
-        && cp_gerber_to_nm(diameter / 2.0, macro->inches, &radius)
-        && cp_gerber_add_shape(macro->store, false, radius)
-        && add_turned(macro, center, angle));
-    return result_of(macro, fields, ok);
+    int64_t head[3] = {0, 0, 0};
+    int64_t first[2] = {0, 0};
+    int64_t value[2] = {0, 0};
+    size_t pos = 0U;
+    bool ok = true;
+    for (size_t i = 0U; i < 3U && ok; ++i) {
+        ok = next_number(text, len, &pos, &head[i]);
+    }
+    int64_t corners = head[2] / 1000000;
+    ok = (bool)(ok && head[0] == 4000000 && head[1] == 1000000 && head[2] % 1000000 == 0
+                && corners >= 1 && corners <= (int64_t)FREE_CORNERS);
+    for (int64_t i = 0; i <= corners && ok; ++i) {
+        ok = (bool)(next_number(text, len, &pos, &value[0])
+                    && next_number(text, len, &pos, &value[1]));
+        first[0] = i == 0 ? value[0] : first[0];
+        first[1] = i == 0 ? value[1] : first[1];
+        const Pair pair = {(double)value[0], (double)value[1]};
+        if (ok && store != NULL && i < corners) {
+            ok = add_pair(store, turned(pair, angle));
+        }
+    }
+    while (pos < len && is_break(text[pos])) {
+        pos++;
+    }
+    return (bool)(ok && value[0] == first[0] && value[1] == first[1] && len - pos == 3U
+                  && text[pos] == '$' && text[pos + 1U] == '1' && text[pos + 2U] == '*');
 }
 
-/* The rotation is the last field of an outline, so read it first. */
-static CpGerberStatus outline(const Macro *macro, Fields *fields)
+bool cp_gerber_macro_known(const char *text, CpGerberMacro *macro)
 {
-    double steps = next_field(macro, fields) / micro;
-    if (fields->failed || !(steps >= 2.0 && steps <= (double)FIELD_CAP)) {
-        return CP_GERBER_MALFORMED;
+    const char *name = text + macro->name;
+    size_t end = 0U;
+    for (size_t i = 0U; i < sizeof forms / sizeof forms[0]; ++i) {
+        if (same_name(name, macro->name_len, forms[i].name, &end) && end == macro->name_len) {
+            macro->kind = forms[i].kind;
+            macro->corners = forms[i].corners;
+            macro->params = forms[i].params;
+            return same_body(text + macro->body, macro->body_len, forms[i].body);
+        }
     }
-    size_t count = (size_t)steps;
-    size_t start = fields->pos;
-    Pair first = next_pair(macro, fields);
-    Pair last = first;
-    for (size_t i = 0U; i < count; ++i) {
-        last = next_pair(macro, fields);
-    }
-    double angle = next_field(macro, fields);
-    size_t end = fields->pos;
-    /* The last point repeats the first one. */
-    bool closed = (bool)(fabs(last.x - first.x) <= 1.0 && fabs(last.y - first.y) <= 1.0);
-    bool ok = (bool)(!fields->failed && closed && cp_gerber_add_shape(macro->store, true, 0));
-    fields->pos = start;
-    for (size_t i = 0U; i < count && ok; ++i) {
-        ok = add_turned(macro, next_pair(macro, fields), angle);
-    }
-    fields->pos = end;
-    return result_of(macro, fields, ok);
-}
-
-static CpGerberStatus polygon(const Macro *macro, Fields *fields)
-{
-    double corners = next_field(macro, fields) / micro;
-    Pair center = next_pair(macro, fields);
-    double radius = next_field(macro, fields) / 2.0;
-    double angle = next_field(macro, fields);
-    if (fields->failed || !(corners >= 3.0 && corners <= 12.0)) {
-        return CP_GERBER_MALFORMED;
-    }
-    size_t count = (size_t)corners;
-    bool ok = cp_gerber_add_shape(macro->store, true, 0);
-    for (size_t i = 0U; i < count && ok; ++i) {
-        double turn = 2.0 * pi * (double)i / (double)count;
-        Pair corner = {center.x + radius * cos(turn), center.y + radius * sin(turn)};
-        ok = add_turned(macro, corner, angle);
-    }
-    return result_of(macro, fields, ok);
-}
-
-/* A rectangle around the line between two points. */
-static CpGerberStatus rectangle(const Macro *macro, Fields *fields, bool center)
-{
-    double width = next_field(macro, fields);
-    Pair from = {0.0, 0.0};
-    Pair to = {0.0, 0.0};
-    if (center) {
-        double height = next_field(macro, fields);
-        Pair middle = next_pair(macro, fields);
-        from.x = middle.x - width / 2.0;
-        to.x = middle.x + width / 2.0;
-        from.y = middle.y;
-        to.y = middle.y;
-        width = height;
-    } else {
-        from = next_pair(macro, fields);
-        to = next_pair(macro, fields);
-    }
-    double angle = next_field(macro, fields);
-    double length = hypot(to.x - from.x, to.y - from.y);
-    bool ok = (bool)(!fields->failed && width >= 0.0);
-    if (!ok || !(length > 0.0)) {
-        return result_of(macro, fields, ok);
-    }
-    double side_x = -(to.y - from.y) / length * width / 2.0;
-    double side_y = (to.x - from.x) / length * width / 2.0;
-    const Pair corners[4] = {{from.x + side_x, from.y + side_y},
-                             {to.x + side_x, to.y + side_y},
-                             {to.x - side_x, to.y - side_y},
-                             {from.x - side_x, from.y - side_y}};
-    ok = cp_gerber_add_shape(macro->store, true, 0);
-    for (size_t i = 0U; i < 4U && ok; ++i) {
-        ok = add_turned(macro, corners[i], angle);
-    }
-    return result_of(macro, fields, ok);
-}
-
-static CpGerberStatus primitive(const Macro *macro, Fields *fields)
-{
-    double code = next_field(macro, fields) / micro;
-    double exposure = next_field(macro, fields);
-    if (fields->failed) {
-        return CP_GERBER_MALFORMED;
-    }
-    int kind = code >= 1.0 && code <= 30.0 && code == floor(code) ? (int)code : 0;
-    if (!(exposure > 0.0)) {
-        return CP_GERBER_UNSUPPORTED;
-    }
-    switch (kind) {
-    case 1:
-        return circle(macro, fields);
-    case 4:
-        return outline(macro, fields);
-    case 5:
-        return polygon(macro, fields);
-    case 20:
-        return rectangle(macro, fields, false);
-    case 21:
-        return rectangle(macro, fields, true);
-    default:
-        return CP_GERBER_UNSUPPORTED;
-    }
-}
-
-/* Read a definition such as $4=$1x0.75. */
-static CpGerberStatus define(Macro *macro, const char *text, size_t len)
-{
-    size_t split = 0U;
-    int64_t index = 0;
-    double value = 0.0;
-    while (split < len && text[split] != '=') {
-        split++;
-    }
-    if (split >= len || !cp_gerber_decimal(text + 1U, split - 1U, &index)
-        || index < 1000000 || index / 1000000 > VARIABLE_CAP
-        || !calculate(macro, text + split + 1U, len - split - 1U, &value)) {
-        return CP_GERBER_MALFORMED;
-    }
-    macro->variables[index / 1000000] = value;
-    return CP_GERBER_OK;
-}
-
-/* A comment has the code 0. The number 01 is the circle and not a comment. */
-static bool is_comment(const char *text, size_t len)
-{
-    char next = ' ';
-    if (len > 1U) {
-        next = text[1];
-    }
-    bool letter = (bool)((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z'));
-    return (bool)(text[0] == '0' && (letter || next == ' ' || next == ',' || next == '\r'
-                                     || next == '\n'));
-}
-
-static CpGerberStatus statement(Macro *macro, const char *text, size_t len)
-{
-    if (len == 0U || is_comment(text, len)) {
-        return CP_GERBER_OK;
-    }
-    if (text[0] == '$') {
-        return define(macro, text, len);
-    }
-    Fields fields = {text, len, 0U, false};
-    return primitive(macro, &fields);
-}
-
-static double point_gap(CpGerberPoint left, CpGerberPoint right)
-{
-    return hypot((double)left.x - (double)right.x, (double)left.y - (double)right.y);
-}
-
-/* The two ends of a rectangle that is along one edge are at the corners of the
- * edge, and its width is two times the radius. */
-static bool along_edge(const CpGerberStore *store, const CpGerberShape *side,
-                       CpGerberPoint from, CpGerberPoint to, double radius) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    if (!side->area || side->count != 4U) {
+    if (!same_name(name, macro->name_len, free_name, &end) || end == macro->name_len) {
         return false;
     }
-    const CpGerberPoint *p = &store->points[side->first];
-    const CpGerberPoint ends[4] = {from, to, to, from};
-    double off = 0.0;
-    for (size_t i = 0U; i < 4U; ++i) {
-        off = fmax(off, fabs(point_gap(p[i], ends[i]) - radius));
-    }
-    off = fmax(off, fabs(point_gap(p[0], p[3]) - 2.0 * radius));
-    off = fmax(off, fabs(point_gap(p[1], p[2]) - 2.0 * radius));
-    /* Only a rectangle has two diagonals with this length. */
-    double across = hypot(point_gap(from, to), 2.0 * radius);
-    off = fmax(off, fabs(point_gap(p[0], p[2]) - across));
-    off = fmax(off, fabs(point_gap(p[1], p[3]) - across));
-    return (bool)(off <= (double)CORNER_STEP_NM);
-}
-
-static bool one_circle(const CpGerberShape *shape, int32_t radius)
-{
-    return (bool)(!shape->area && shape->count == 1U && shape->radius == radius);
-}
-
-/* The shapes after the outline are one circle for each corner, and then one
- * rectangle for each edge with a length, all in the order of the outline. */
-static bool round_corners(const CpGerberStore *store, size_t first, int32_t radius)
-{
-    const CpGerberShape *body = &store->shapes[first];
-    const CpGerberPoint *corners = &store->points[body->first];
-    size_t next = first + 1U + body->count;
-    bool ok = true;
-    for (uint32_t i = 0U; i < body->count && ok; ++i) {
-        const CpGerberShape *round = &store->shapes[first + 1U + i];
-        ok = (bool)(one_circle(round, radius)
-                    && point_gap(store->points[round->first], corners[i]) <= (double)CORNER_STEP_NM);
-    }
-    for (uint32_t i = 0U; i < body->count && ok; ++i) {
-        CpGerberPoint from = corners[i];
-        CpGerberPoint to = corners[(i + 1U) % body->count];
-        if (point_gap(from, to) > 0.0) {
-            ok = (bool)(next < store->shape_count
-                        && along_edge(store, &store->shapes[next], from, to, (double)radius));
-            next++;
+    for (size_t i = end; i < macro->name_len; ++i) {
+        if (!is_digit(name[i])) {
+            return false;
         }
     }
-    return (bool)(ok && next == store->shape_count);
+    macro->kind = CP_GERBER_MACRO_FREE;
+    macro->corners = 0U;
+    macro->params = 1U;
+    return free_shape(text + macro->body, macro->body_len, NULL, 0);
 }
 
-/* KiCad writes a turned oval as a rectangle and a circle at each end. Together
- * they are one thick line. */
-static void join_oval(CpGerberStore *store, size_t first)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool add_corners(CpGerberStore *store, const Pair *corners, size_t count, int64_t angle)
 {
-    if (store->shape_count - first == 2U) {
-        /* A turned oval that is a circle has no rectangle. */
-        const CpGerberShape *a = &store->shapes[first];
-        const CpGerberShape *b = &store->shapes[first + 1U];
-        if (one_circle(a, a->radius) && one_circle(b, a->radius)
-            && !(point_gap(store->points[a->first], store->points[b->first]) > 0.0)) {
-            store->shape_count--;
-            store->point_count = b->first;
-        }
-        return;
+    bool ok = cp_gerber_add_shape(store, true, 0);
+    for (size_t i = 0U; i < count && ok; ++i) {
+        ok = add_pair(store, turned(corners[i], angle));
     }
-    if (store->shape_count - first != 3U) {
-        return;
-    }
-    CpGerberShape *body = &store->shapes[first];
-    const CpGerberShape *start = &store->shapes[first + 1U];
-    const CpGerberShape *stop = &store->shapes[first + 2U];
-    int32_t radius = start->radius;
-    if (!one_circle(start, radius) || !one_circle(stop, radius)) {
-        return;
-    }
-    CpGerberPoint from = store->points[start->first];
-    CpGerberPoint to = store->points[stop->first];
-    if (!along_edge(store, body, from, to, (double)radius)) {
-        return;
-    }
-    store->shape_count = first;
-    store->point_count = body->first;
-    /* The two points use the place of the rectangle, so there is room. */
-    (void)(cp_gerber_add_shape(store, false, radius) && cp_gerber_add_point(store, from)
-        && cp_gerber_add_point(store, to));
+    return ok;
 }
 
-/* KiCad writes a pad with round corners as an outline, a circle on each corner
- * and a rectangle along each edge. Together they are the outline with a
- * radius. That one shape gives the exact edge of the pad. */
-static void join_round_corners(CpGerberStore *store, size_t first)
+/* The four corners are those of a rectangle: opposite sides are equal, and so are the
+ * two diagonals. */
+static bool is_square(const int64_t v[8])
 {
-    size_t count = store->shape_count - first;
-    const CpGerberShape *body = &store->shapes[first];
-    if (count < 4U || !body->area || count <= (size_t)body->count) {
-        return;
-    }
-    int32_t radius = store->shapes[first + 1U].radius;
-    if (!round_corners(store, first, radius)) {
-        return;
-    }
-    store->shape_count = first + 1U;
-    store->point_count = (size_t)body->first + body->count;
-    store->shapes[first].radius = radius;
+    double skew = fmax(fabs((double)(v[0] + v[4] - v[2] - v[6])), fabs((double)(v[1] + v[5] - v[3] - v[7])));
+    double across = hypot((double)(v[4] - v[0]), (double)(v[5] - v[1]));
+    double other = hypot((double)(v[6] - v[2]), (double)(v[7] - v[3]));
+    return (bool)(skew <= (double)SQUARE_STEP_NM && fabs(across - other) <= (double)SQUARE_STEP_NM);
 }
 
-CpGerberStatus cp_gerber_macro_shapes(CpGerberStore *store, const char *body,
-                                      size_t len, const CpGerberParams *params,
-                                      bool inches)
+/* A rectangle with a radius around it. */
+static bool round_rect(CpGerberStore *store, const CpGerberParams *params)
 {
-    Macro macro;
-    size_t first = store->shape_count;
-    size_t start = 0U;
-    if (len > (size_t)CP_GERBER_MACRO_BYTES - store->macro_bytes) {
+    const int64_t *v = params->values;
+    int32_t radius = 0;
+    bool ok = (bool)(v[0] >= 0 && v[9] == 0 && is_square(&v[1])
+                     && cp_gerber_to_nm((double)v[0], false, &radius)
+                     && cp_gerber_add_shape(store, true, radius));
+    for (size_t i = 0U; i < 4U && ok; ++i) {
+        const Pair pair = {(double)v[2U * i + 1U], (double)v[2U * i + 2U]};
+        ok = add_pair(store, pair);
+    }
+    return ok;
+}
+
+/* A thick line, or a circle when both ends are at one point. */
+static bool oval(CpGerberStore *store, const CpGerberParams *params)
+{
+    const int64_t *v = params->values;
+    const Pair from = {(double)v[1], (double)v[2]};
+    const Pair to = {(double)v[3], (double)v[4]};
+    int32_t radius = 0;
+    bool line = (bool)(v[1] != v[3] || v[2] != v[4]);
+    return (bool)(v[0] >= 0 && v[5] == 0 && cp_gerber_to_nm((double)v[0] / 2.0, false, &radius)
+                  && cp_gerber_add_shape(store, false, radius) && add_pair(store, from)
+                  && (!line || add_pair(store, to)));
+}
+
+static bool turned_rect(CpGerberStore *store, const CpGerberParams *params)
+{
+    double x = (double)params->values[0] / 2.0;
+    double y = (double)params->values[1] / 2.0;
+    const Pair corners[4] = {{-x, -y}, {x, -y}, {x, y}, {-x, y}};
+    return (bool)(x >= 0.0 && y >= 0.0 && add_corners(store, corners, 4U, params->values[2]));
+}
+
+static bool outline(CpGerberStore *store, const CpGerberParams *params, size_t count)
+{
+    Pair corners[8];
+    for (size_t i = 0U; i < count && i < 8U; ++i) {
+        corners[i].x = (double)params->values[2U * i];
+        corners[i].y = (double)params->values[2U * i + 1U];
+    }
+    return add_corners(store, corners, count, params->values[2U * count]);
+}
+
+CpGerberStatus cp_gerber_macro_shapes(CpGerberStore *store, const char *text,
+                                      const CpGerberMacro *macro, const CpGerberParams *params)
+{
+    bool ok = false;
+    if (params->count != macro->params) {
+        return CP_GERBER_MALFORMED;
+    }
+    if (macro->body_len > (size_t)CP_GERBER_MACRO_BYTES - store->macro_bytes) {
         store->full = true;
         return CP_GERBER_LIMIT;
     }
-    store->macro_bytes += len;
-    macro.store = store;
-    macro.inches = inches;
-    for (size_t i = 0U; i <= (size_t)VARIABLE_CAP; ++i) {
-        macro.variables[i] = i > 0U && i <= params->count
-            ? (double)params->values[i - 1U] : 0.0;
+    store->macro_bytes += macro->body_len;
+    switch (macro->kind) {
+    case CP_GERBER_MACRO_ROUND_RECT:
+        ok = round_rect(store, params);
+        break;
+    case CP_GERBER_MACRO_OVAL:
+        ok = oval(store, params);
+        break;
+    case CP_GERBER_MACRO_TURNED_RECT:
+        ok = turned_rect(store, params);
+        break;
+    case CP_GERBER_MACRO_OUTLINE:
+        ok = outline(store, params, macro->corners);
+        break;
+    default:
+        ok = (bool)(cp_gerber_add_shape(store, true, 0)
+                    && free_shape(text + macro->body, macro->body_len, store, params->values[0]));
+        break;
     }
-    for (size_t i = 0U; i <= len; ++i) {
-        if (i < len && body[i] != '*') {
-            continue;
-        }
-        while (start < i && (body[start] == '\n' || body[start] == '\r'
-                             || body[start] == ' ')) {
-            start++;
-        }
-        CpGerberStatus status = statement(&macro, body + start, i - start);
-        if (status != CP_GERBER_OK) {
-            return status;
-        }
-        start = i + 1U;
+    if (store->full) {
+        return CP_GERBER_LIMIT;
     }
-    join_round_corners(store, first);
-    join_oval(store, first);
-    return CP_GERBER_OK;
+    return ok ? CP_GERBER_OK : CP_GERBER_MALFORMED;
 }
 
 bool cp_gerber_add_arc(CpGerberStore *store, const CpGerberArc *arc)

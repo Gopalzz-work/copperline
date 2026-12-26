@@ -857,14 +857,14 @@ static void test_board_origin(void)
 
 /* A pad of rectangles in columns and rows, its opening, and how they are turned. The
  * lengths are along the sides of the pad, from its first corner. */
-enum { SEAM_COLUMNS = 3, SEAM_ROWS = 2, SEAM_PARTS = SEAM_COLUMNS * SEAM_ROWS, SEAM_ROUNDS = 400 };
+enum { SEAM_COLUMNS = 3, SEAM_ROWS = 2, SEAM_ROUNDS = 400, MANY_COLUMNS = 9, MANY_ROWS = 4, SEAM_PARTS = 44 };
 
 typedef struct {
     CpBoardPoint points[4 * SEAM_PARTS];
     CpBoardShape shapes[SEAM_PARTS];
     CpBoardCopper copper;
     double angle;
-    uint32_t windows[2];
+    uint32_t windows[4];
     size_t window_count;
 } SeamPad;
 
@@ -1020,6 +1020,137 @@ static void test_seams(void)
     check(sure * 10U >= (size_t)SEAM_ROUNDS * 9U, "strips with a certain result", detail);
 }
 
+static CpFabFit fit_windows(SeamPad *pad, const Rect *windows, size_t count)
+{
+    const CpFabMargin same = {0, 0};
+    const CpFabExpected expected = {&pad->copper, 0.0, same};
+    cp_gerber_store_init(&work.store);
+    pad->window_count = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        add_window(pad, &windows[i]);
+    }
+    const CpFabImage image = {pad->windows, pad->window_count};
+    work.board.shapes = pad->shapes;
+    work.board.points = pad->points;
+    cp_gerber_grid_init(&work.grid, &work.store);
+    check(cp_gerber_grid_build(&work.grid, &work.store, 0U, work.store.object_count,
+                               (int32_t)CP_GERBER_TOUCH_NM), "copper of the test", "grid");
+    return cp_fab_fit(&work, &expected, &image);
+}
+
+/* A pad with more shapes than the check keeps ready: rectangles that cover one rectangle,
+ * a filled circle in it, a line without a width, and a shape without points. The copper is
+ * four pieces around a window, or a complete rectangle. */
+static void test_many_shapes(void)
+{
+    static SeamPad pad;
+    enum { SIDE = 500000, WIDE = MANY_COLUMNS * SIDE, HIGH = MANY_ROWS * SIDE };
+    char detail[80];
+    size_t sure = 0U;
+    for (size_t round = 0U; round < 60U; ++round) {
+        const Rect anchor = {SIDE / 2, SIDE / 2, SIDE / 2, SIDE / 2};
+        const Rect whole = {0, 0, WIDE, HIGH};
+        (void)memset(&pad, 0, sizeof pad);
+        pad.angle = (double)random_to(36000U) / 18000.0 * 3.14159265358979323846;
+        pad.copper.outline = CP_BOARD_OUTLINE_CUSTOM;
+        pad.copper.anchor = CP_BOARD_OUTLINE_CIRCLE;
+        pad.copper.size.x = 100000;
+        pad.copper.size.y = 100000;
+        pad.copper.center = seam_corner(&pad, &anchor, 0U);
+        for (int32_t i = 0; i < (int32_t)MANY_COLUMNS * (int32_t)MANY_ROWS; ++i) {
+            int32_t x = i % (int32_t)MANY_COLUMNS * SIDE;
+            int32_t y = i / (int32_t)MANY_COLUMNS * SIDE;
+            const Rect part = {x == 0 ? 0 : x - 20000, y == 0 ? 0 : y - 20000, x + SIDE, y + SIDE};
+            add_seam_part(&pad, &part);
+        }
+        const Rect inside = {SIDE, SIDE, SIDE + 100000, SIDE + 100000};
+        for (uint32_t i = 0U; i < 3U; ++i) {
+            add_seam_part(&pad, &inside);
+        }
+        CpBoardShape *shapes = &pad.shapes[pad.copper.primitive_count - 3U];
+        shapes[0].kind = CP_BOARD_SHAPE_CIRCLE;
+        shapes[1].fill = CP_BOARD_FILL_NONE;
+        shapes[2].point_count = 0U;
+        (void)snprintf(detail, sizeof detail, "round %zu", round);
+        check(fit_windows(&pad, &whole, 1U) == CP_FAB_FIT_SAME, "pad with many shapes", detail);
+        int32_t half = 20000 + (int32_t)random_to(300000U);
+        int32_t x = 400000 + (int32_t)random_to((size_t)WIDE - 800000U);
+        int32_t y = 400000 + (int32_t)random_to((size_t)HIGH - 800000U);
+        const Rect pieces[4] = {{0, 0, x - half, HIGH}, {x + half, 0, WIDE, HIGH}, {0, 0, WIDE, y - half},
+                                {0, y + half, WIDE, HIGH}};
+        CpFabFit fit = fit_windows(&pad, pieces, 4U);
+        check(fit != CP_FAB_FIT_SAME, "window in a pad with many shapes", detail);
+        const Rect shorter = {0, 0, WIDE - 2 * half, HIGH};
+        sure += fit_windows(&pad, &shorter, 1U) == CP_FAB_FIT_OTHER ? 1U : 0U;
+    }
+    (void)snprintf(detail, sizeof detail, "%zu of 60", sure);
+    check(sure == 60U, "shorter copper of a pad with many shapes", detail);
+}
+
+/* Add one shape to the last object: a filled contour, or a line with a radius. The points
+ * are in nm around the middle of the pad. */
+static void add_image_shape(const CpGerberPoint *points, size_t count, int32_t radius)
+{
+    bool added = cp_gerber_add_shape(&work.store, count > 2U, radius);
+    for (size_t i = 0U; i < count; ++i) {
+        CpGerberPoint point = {50000000 + points[i].x, -70000000 + points[i].y};
+        added = (bool)(added && cp_gerber_add_point(&work.store, point));
+    }
+    check(added, "image of the test", "too many shapes");
+}
+
+/* The fit of a pad without shapes of its own, whose image is one object. A rectangle has two
+ * halves, and the second one starts at this place. An oval is a line that is wider by this
+ * length. When it is negative, the oval has a second line that goes out of the pad. */
+static CpFabFit two_shapes_fit(CpBoardOutline outline, int32_t second)
+{
+    static const CpGerberPoint left[4] = {{-500000, -250000}, {0, -250000}, {0, 250000}, {-500000, 250000}};
+    static const CpGerberPoint line[2] = {{-250000, 0}, {250000, 0}};
+    static const CpGerberPoint spur[2] = {{0, 0}, {0, 400000}};
+    const CpGerberPoint right[4] = {{second, -250000}, {500000, -250000}, {500000, 250000}, {second, 250000}};
+    CpBoardCopper copper = {0};
+    copper.outline = outline;
+    copper.size.x = 1000000;
+    copper.size.y = 500000;
+    copper.center.x = 50000000;
+    copper.center.y = 70000000;
+    const CpFabMargin none = {0, 0};
+    const CpFabExpected expected = {&copper, 0.0, none};
+    CpGerberObject object = {0};
+    object.kind = CP_GERBER_FLASH;
+    cp_gerber_store_init(&work.store);
+    check(cp_gerber_add_object(&work.store, &object), "image of the test", "object");
+    if (outline == CP_BOARD_OUTLINE_OVAL) {
+        add_image_shape(line, 2U, second > 0 ? 250000 + second : 250000);
+    }
+    if (outline == CP_BOARD_OUTLINE_OVAL && second < 0) {
+        add_image_shape(spur, 2U, -second);
+    }
+    if (outline == CP_BOARD_OUTLINE_RECT) {
+        add_image_shape(left, 4U, 0);
+        add_image_shape(right, 4U, 0);
+    }
+    cp_gerber_end_object(&work.store);
+    const uint32_t index = 0U;
+    const CpFabImage image = {&index, 1U};
+    cp_gerber_grid_init(&work.grid, &work.store);
+    check(cp_gerber_grid_build(&work.grid, &work.store, 0U, 1U, (int32_t)CP_GERBER_TOUCH_NM),
+          "image of the test", "grid");
+    return cp_fab_fit(&work, &expected, &image);
+}
+
+/* Two shapes that join to the pad are the pad, and a gap between them is a difference. */
+static void test_images(void)
+{
+    check(two_shapes_fit(CP_BOARD_OUTLINE_RECT, 0) == CP_FAB_FIT_SAME, "two halves of a pad", "touch");
+    check(two_shapes_fit(CP_BOARD_OUTLINE_RECT, -100000) == CP_FAB_FIT_SAME, "two halves of a pad", "overlap");
+    check(two_shapes_fit(CP_BOARD_OUTLINE_RECT, 1000) != CP_FAB_FIT_SAME, "two halves of a pad", "gap");
+    check(two_shapes_fit(CP_BOARD_OUTLINE_RECT, 100000) == CP_FAB_FIT_OTHER, "two halves of a pad", "wide gap");
+    check(two_shapes_fit(CP_BOARD_OUTLINE_OVAL, 0) == CP_FAB_FIT_SAME, "oval pad", "line");
+    check(two_shapes_fit(CP_BOARD_OUTLINE_OVAL, 20000) == CP_FAB_FIT_OTHER, "oval pad", "wide line");
+    check(two_shapes_fit(CP_BOARD_OUTLINE_OVAL, -10000) == CP_FAB_FIT_OTHER, "oval pad", "second line");
+}
+
 /* One package and the inputs of its check. */
 typedef struct {
     const char *directory;
@@ -1144,9 +1275,9 @@ static int finish(void)
 int main(int argc, char **argv)
 {
     if (argc != 4 || (strcmp(argv[3], "origins") != 0 && strcmp(argv[3], "limits") != 0
-                      && strcmp(argv[3], "seams") != 0)) {
+                      && strcmp(argv[3], "seams") != 0 && strcmp(argv[3], "grid") != 0)) {
         printf("Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory> "
-               "origins|limits|seams\n");
+               "origins|grid|limits|seams\n");
         return 2;
     }
     /* The checks with a limit of the steps need as much time as all other tests. */
@@ -1157,9 +1288,15 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[3], "seams") == 0) {
         test_seams();
+        test_many_shapes();
+        test_images();
         return finish();
     }
-    test_grid_origin();
+    /* The grid of holes at each origin needs half of the time. */
+    if (strcmp(argv[3], "grid") == 0) {
+        test_grid_origin();
+        return finish();
+    }
     test_other_holes();
     test_one_hole();
     test_offset();

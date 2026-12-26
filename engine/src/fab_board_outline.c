@@ -26,11 +26,12 @@ typedef enum {
     ON_BOARD
 } Side;
 
-/* A line, and how far from it a point can be. */
+/* A line with its width, and how far from it a point can be. */
 typedef struct {
     CpGerberPoint a;
     CpGerberPoint b;
     int32_t step;
+    int32_t width;
 } Line;
 
 static CpGerberPoint shape_point(const CpFabWork *work, const CpBoardShape *shape, uint32_t index)
@@ -51,8 +52,8 @@ static bool in_box(const CpGerberBox *box, CpGerberPoint at, int32_t step_nm)
                   && (int64_t)at.y >= box->bottom - step && (int64_t)at.y <= box->top + step);
 }
 
-/* The middle of a line of the file goes through this point. */
-static bool in_file(CpFabWork *work, CpGerberPoint at, int32_t step)
+/* The middle of a line of the file with this width goes through this point. */
+static bool in_file(CpFabWork *work, CpGerberPoint at, int32_t step, int32_t width) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpGerberProbe probe = {at, at, 0};
     for (size_t i = work->outline.first;
@@ -60,7 +61,7 @@ static bool in_file(CpFabWork *work, CpGerberPoint at, int32_t step)
         const CpGerberObject *object = &work->store.objects[i];
         const CpGerberShape *shape = &work->store.shapes[object->shape];
         work->outline_work++;
-        if (object->shapes == 0U || !in_box(&shape->box, at, step)) {
+        if (object->shapes == 0U || object->width != width || !in_box(&shape->box, at, step)) {
             continue;
         }
         work->outline_work += shape->count;
@@ -92,7 +93,7 @@ static bool on_arc(const CpFabWork *work, const CpBoardShape *shape, CpGerberPoi
     CpGerberPoint start = shape_point(work, shape, 0U);
     CpGerberPoint mid = shape_point(work, shape, 1U);
     CpGerberPoint end = shape_point(work, shape, 2U);
-    Line chord = {start, end, OUTLINE_STEP_NM};
+    Line chord = {start, end, OUTLINE_STEP_NM, shape->width};
     double bx = (double)mid.x - (double)start.x;
     double by = (double)mid.y - (double)start.y;
     double cx = (double)end.x - (double)start.x;
@@ -161,7 +162,7 @@ static bool on_shape(const CpFabWork *work, const CpBoardShape *shape, CpGerberP
     bool found = false;
     for (uint32_t i = 0U; i < sides && !found; ++i) {
         Line line = {shape_point(work, shape, i), shape_point(work, shape, i + 1U),
-                     OUTLINE_STEP_NM};
+                     OUTLINE_STEP_NM, shape->width};
         found = on_line(at, &line);
     }
     return found;
@@ -178,7 +179,7 @@ static uint64_t shape_sides(const CpBoardShape *shape)
     return sides;
 }
 
-static bool on_board(CpFabWork *work, CpGerberPoint at)
+static bool on_board(CpFabWork *work, CpGerberPoint at, int32_t width)
 {
     CpBoardPoint origin = work->origin;
     for (size_t i = 0U; i < work->outline_shape_count && work->outline_work <= MAX_WORK; ++i) {
@@ -190,7 +191,7 @@ static bool on_board(CpFabWork *work, CpGerberPoint at)
         CpGerberBox box = {corner.x, corner.y, other.x, other.y};
         int32_t step = straight_sides(shape) == 0U ? bend_step(shape) : (int32_t)OUTLINE_STEP_NM;
         work->outline_work++;
-        if (!in_box(&box, at, step)) {
+        if (shape->width != width || !in_box(&box, at, step)) {
             continue;
         }
         work->outline_work += shape_sides(shape);
@@ -211,7 +212,8 @@ static bool follow(CpFabWork *work, const Line *line, Side side)
         double x = (double)line->a.x + part * ((double)line->b.x - (double)line->a.x);
         double y = (double)line->a.y + part * ((double)line->b.y - (double)line->a.y);
         CpGerberPoint at = {(int32_t)lround(x), (int32_t)lround(y)};
-        bool found = side == IN_FILE ? in_file(work, at, line->step) : on_board(work, at);
+        bool found = side == IN_FILE ? in_file(work, at, line->step, line->width)
+            : on_board(work, at, line->width);
         if (work->outline_work > MAX_WORK) {
             return false;
         }
@@ -231,9 +233,10 @@ static bool follow(CpFabWork *work, const Line *line, Side side)
     return true;
 }
 
-static bool follow_point(CpFabWork *work, CpGerberPoint at, Side side)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool follow_point(CpFabWork *work, CpGerberPoint at, int32_t width, Side side)
 {
-    Line line = {at, at, OUTLINE_STEP_NM};
+    Line line = {at, at, OUTLINE_STEP_NM, width};
     return follow(work, &line, side);
 }
 
@@ -247,7 +250,7 @@ static void follow_circle(CpFabWork *work, const CpBoardShape *shape)
                                      {center.x - radius, center.y}, {center.x, center.y - radius}};
     bool ok = true;
     for (size_t i = 0U; i < 4U && ok; ++i) {
-        ok = follow_point(work, points[i], IN_FILE);
+        ok = follow_point(work, points[i], shape->width, IN_FILE);
     }
 }
 
@@ -265,7 +268,7 @@ static void follow_bend(CpFabWork *work, const CpBoardShape *shape)
             CpBoardPoint from = {cp_fab_nm(lines.from[i].x), cp_fab_nm(lines.from[i].y)};
             CpBoardPoint to = {cp_fab_nm(lines.to[i].x), cp_fab_nm(lines.to[i].y)};
             Line line = {cp_fab_to_gerber(work->origin, from), cp_fab_to_gerber(work->origin, to),
-                         cp_fab_nm((double)OUTLINE_STEP_NM + lines.bend[i])};
+                         cp_fab_nm((double)OUTLINE_STEP_NM + lines.bend[i]), shape->width};
             ok = follow(work, &line, IN_FILE);
         }
         lines.first += lines.count;
@@ -287,11 +290,11 @@ static void compare_shape(CpFabWork *work, const CpBoardShape *shape)
     }
     for (uint32_t i = 0U; i < sides && ok; ++i) {
         Line line = {shape_point(work, shape, i), shape_point(work, shape, i + 1U),
-                     OUTLINE_STEP_NM};
+                     OUTLINE_STEP_NM, shape->width};
         ok = follow(work, &line, IN_FILE);
     }
     for (uint32_t i = 0U; i < shape->point_count && sides == 0U && ok; ++i) {
-        ok = follow_point(work, shape_point(work, shape, i), IN_FILE);
+        ok = follow_point(work, shape_point(work, shape, i), shape->width, IN_FILE);
     }
 }
 
@@ -300,17 +303,18 @@ static void compare_object(CpFabWork *work, const CpGerberObject *object)
     const CpGerberShape *shape = &work->store.shapes[object->shape];
     const CpGerberPoint *points = &work->store.points[shape->first];
     bool ok = object->shapes > 0U;
-    if (ok && (object->kind != CP_GERBER_LINE && object->kind != CP_GERBER_REGION)) {
-        for (uint32_t i = 0U; i < shape->count && ok; ++i) {
-            ok = follow_point(work, points[i], ON_BOARD);
-        }
+    /* The points of an arc are near each other, and its other places are not on them. */
+    for (uint32_t i = 0U; i < shape->count && ok && object->kind == CP_GERBER_ARC; ++i) {
+        ok = follow_point(work, points[i], object->width, ON_BOARD);
+    }
+    if (object->kind == CP_GERBER_ARC) {
         return;
     }
     if (ok && shape->count == 1U) {
-        ok = follow_point(work, points[0], ON_BOARD);
+        ok = follow_point(work, points[0], object->width, ON_BOARD);
     }
     for (uint32_t i = 0U; ok && i + 1U < shape->count; ++i) {
-        Line line = {points[i], points[i + 1U], OUTLINE_STEP_NM};
+        Line line = {points[i], points[i + 1U], OUTLINE_STEP_NM, object->width};
         ok = follow(work, &line, ON_BOARD);
     }
 }

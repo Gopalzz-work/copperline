@@ -377,7 +377,7 @@ static void check_short(CpFabWork *work, uint32_t index)
     }
     if (kind == CP_FAB_PIN_UNKNOWN) {
         cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT,
-                     "names of the nets in the copper files");
+                     cp_fab_pin_input(work));
     }
     if (kind != CP_FAB_PIN_OTHER) {
         /* The points without a net come first. Compare the next points with a net. */

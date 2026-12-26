@@ -70,6 +70,32 @@ static void add_point(CpFabWork *work, uint32_t index)
               (bool)(first->part == point->part && first->pin == point->pin));
 }
 
+/* Count the parts of the board for each name. */
+static void count_parts(CpFabWork *work)
+{
+    char name[CP_FAB_OBJECT_CAP];
+    for (size_t i = 0U; i < work->store.object_count; ++i) {
+        work->part_counts[work->store.objects[i].part] = 0U;
+    }
+    for (size_t i = 0U; i < work->netlist.count; ++i) {
+        work->part_counts[work->netlist.points[i].part] = 0U;
+    }
+    for (uint32_t i = 0U; work->has_board && i < 2U * work->board.counts.footprints; ++i) {
+        uint32_t index = i % work->board.counts.footprints;
+        uint32_t part = cp_fab_reference(work, &work->board.footprints[index], name);
+        uint8_t count = work->part_counts[part];
+        /* The first look also removes the count of a new name. */
+        work->part_counts[part] = i < work->board.counts.footprints ? 0U
+            : (uint8_t)(count < 2U ? count + 1U : count);
+    }
+}
+
+/* The board has one part with this name. */
+static bool one_part(const CpFabWork *work, uint32_t part)
+{
+    return (bool)(work->has_board && work->part_counts[part] == 1U);
+}
+
 /* The copper files give the complete names. Without the nets in them, use the netlist. */
 void cp_fab_find_pins(CpFabWork *work)
 {
@@ -87,6 +113,7 @@ void cp_fab_find_pins(CpFabWork *work)
     for (size_t i = 0U; i < points; ++i) {
         add_point(work, (uint32_t)i);
     }
+    count_parts(work);
 }
 
 /* The net is only for one pin without a connection. */
@@ -105,6 +132,22 @@ bool cp_fab_one_pin(const CpFabWork *work, uint32_t left, uint32_t right)
     }
     return (bool)(a->net == b->net || cp_fab_no_net(work, a->net) || cp_fab_no_net(work, b->net)
                   || (is_open_pin(work, a->net) && is_open_pin(work, b->net)));
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_fab_doubtful_pin(const CpFabWork *work, uint32_t left, uint32_t right)
+{
+    const CpGerberObject *a = &work->store.objects[left];
+    return (bool)(a->net != work->store.objects[right].net && cp_fab_one_pin(work, left, right)
+                  && !one_part(work, a->part));
+}
+
+const char *cp_fab_pin_input(const CpFabWork *work)
+{
+    if (!work->has_nets) {
+        return "names of the nets in the copper files";
+    }
+    return work->has_board ? "one part for each reference on the board" : "--board";
 }
 
 /* The netlist has only the first characters of a part and of a pin. */
@@ -141,7 +184,8 @@ CpFabOnePin cp_fab_one_point(const CpFabWork *work, uint32_t left, uint32_t righ
     if (named && (p->part != q->part || p->pin != q->pin)) {
         return CP_FAB_PIN_OTHER;
     }
-    CpFabOnePin sure = named || is_complete(work, a) ? CP_FAB_PIN_SAME : CP_FAB_PIN_UNKNOWN;
+    bool known = (bool)((named || is_complete(work, a)) && one_part(work, named ? p->part : a->part));
+    CpFabOnePin sure = known ? CP_FAB_PIN_SAME : CP_FAB_PIN_UNKNOWN;
     if (a->net == 0U || b->net == 0U) {
         return sure;
     }

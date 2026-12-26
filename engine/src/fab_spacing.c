@@ -58,14 +58,20 @@ static void layer_clearance(CpFabWork *work, const CpFabLayer *layer)
     while (cp_gerber_pairs_next(&work->grid, &pairs)) {
         uint32_t left = work->store.shapes[work->store.owners[pairs.a]].object;
         uint32_t right = work->store.shapes[work->store.owners[pairs.b]].object;
-        if (cp_fab_one_net(work, left, right)) {
+        bool doubt = cp_fab_doubtful_pin(work, left, right);
+        if (!doubt && cp_fab_one_net(work, left, right)) {
             continue;
         }
         int32_t gap = whole(cp_gerber_pair_gap(&work->grid, &pairs));
-        if (gap <= reach) {
-            keep_near(work, left, right, gap, work->store.points[pairs.a]);
-            keep_near(work, right, left, gap, work->store.points[pairs.a]);
+        if (gap > reach) {
+            continue;
         }
+        if (doubt) {
+            cp_fab_block(&work->results, CP_FAB_CLEARANCE, CP_FAB_MISSING_INPUT, cp_fab_pin_input(work));
+            continue;
+        }
+        keep_near(work, left, right, gap, work->store.points[pairs.a]);
+        keep_near(work, right, left, gap, work->store.points[pairs.a]);
     }
     judge_near(work, layer, CP_FAB_CLEARANCE);
 }

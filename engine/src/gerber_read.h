@@ -54,11 +54,24 @@ typedef struct {
     CpGerberFunction function;
 } CpGerberAperture;
 
+/* The macros of KiCad 10. */
+typedef enum {
+    CP_GERBER_MACRO_ROUND_RECT = 0,
+    CP_GERBER_MACRO_OVAL,
+    CP_GERBER_MACRO_TURNED_RECT,
+    CP_GERBER_MACRO_OUTLINE,
+    CP_GERBER_MACRO_FREE
+} CpGerberMacroKind;
+
+/* The positions of the name and of the body in the file, and the form of the macro. */
 typedef struct {
     size_t name;
     size_t name_len;
     size_t body;
     size_t body_len;
+    CpGerberMacroKind kind;
+    size_t corners;
+    size_t params;
 } CpGerberMacro;
 
 /* The tables of one read. They are too large for the process stack. */

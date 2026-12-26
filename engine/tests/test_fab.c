@@ -11,7 +11,7 @@
 #include "../src/gerber_macro.h"
 #include "../src/gerber_read.h"
 
-enum { TEXT_CAP = 524288, MM = 1000000, ROUNDS = 12, RANDOM_OBJECTS = 60 };
+enum { TEXT_CAP = 1048576, MM = 1000000, ROUNDS = 12, RANDOM_OBJECTS = 60 };
 
 static int failures = 0;
 static CpGerberStore store;
@@ -57,7 +57,7 @@ static bool gerber_body(const char *body)
 /* The same for a body that is longer than scratch. */
 static bool gerber_long(const char *body)
 {
-    static char text[1048576];
+    static char text[2097152];
     int written = snprintf(text, sizeof text,
         "%%FSLAX46Y46*%%\n%%MOMM*%%\n%%LPD*%%\nG01*\n%sM02*\n", body);
     return written > 0 && (size_t)written < sizeof text && gerber(text, (size_t)written);
@@ -99,68 +99,95 @@ static void test_apertures(void)
     check(read == (error.status == CP_GERBER_OK), "a hole in an aperture is read or refused");
 }
 
+/* The bodies of the macros of KiCad 10 without their comments. */
+#define OVAL "%AMHorizOval*\n20,1,$1,$2,$3,$4,$5,0*\n1,1,$1,$2,$3*\n1,1,$1,$4,$5*%\n"
+#define TURNED "%AMRotRect*\n21,1,$1,$2,0,0,$3*%\n"
+#define FOUR "%AMOutline4P*\n4,1,4,$1,$2,$3,$4,$5,$6,$7,$8,$1,$2,$9*%\n"
+#define USED "D10*\nX0Y0D03*\n"
+
 static void test_macros(void)
 {
-    check(gerber_body("%AMM1*1,1,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "macro circle");
-    distance(3, 0, 1, "macro circle");
-    check(gerber_body("%AMM1*1,1,2,1,0,90*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "turned macro circle");
-    distance(0, 3, 1, "turned macro circle");
-    check(gerber_body("%AMM1*20,1,1,0,0,4,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "macro line");
-    distance(5, 0, 1, "macro line");
-    distance(2, 1, 0.5, "side of a macro line");
-    check(gerber_body("%AMM1*21,1,$1,$2,0,0,$3*%\n%ADD10M1,4X2X90*%\nD10*\nX0Y0D03*\n"),
-          "macro rectangle with parameters");
-    distance(2, 0, 1, "turned macro rectangle");
-    distance(0, 3, 1, "top of the turned macro rectangle");
-    check(gerber_body("%AMM1*4,1,3,0,0,2,0,2,2,0,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
-          "macro outline");
-    distance(3, 1, 1, "macro outline");
-    distance(0, 1, sqrt(0.5), "side of a macro outline");
-    check(gerber_body("%AMM1*5,1,4,0,0,2,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "macro polygon");
-    distance(2, 0, 1, "macro polygon");
-    check(gerber_body("%AMM1*0 a comment*$3=$1x2+$2/4-(1)*1,1,$3,0,0*%\n%ADD10M1,1X4*%\nD10*\nX0Y0D03*\n"),
-          "calculation in a macro");
-    distance(2, 0, 1, "calculation in a macro");
-    check(gerber_body("%AMM1*0*0,1,9,0,0*0Text*1,1,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
-          "comments in a macro");
-    distance(3, 0, 1, "comments in a macro");
-    /* The number 01 is a circle and not a comment, so its copper counts. */
-    check(gerber_body("%AMM1*1,1,2,0,0*01,1,6,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
-          "circle with the code 01");
-    distance(5, 0, 2, "circle with the code 01");
-    /* An oval needs a rectangle between its circles. These bodies have the correct
-     * distances to the circles, but no area there. */
-    static const char *const thin[] = {
-        "%AMM1*4,1,4,1,0,5,0,3,0,-1,0,1,0,0*1,1,2,0,0*1,1,2,4,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*4,1,4,0,1,4,-1,4,1,0,-1,0,1,0*1,1,2,0,0*1,1,2,4,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"};
-    for (size_t i = 0U; i < sizeof thin / sizeof thin[0]; ++i) {
-        check(gerber_body(thin[i]), "oval with another body");
-        check(gap_at(2.0, 0.9, 0U) > 0.1, "side of an oval with another body");
-    }
-    check(gerber_body("%AMM1*4,1,4,0,1,4,1,4,-1,0,-1,0,1,0*1,1,2,0,0*1,1,2,4,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
-          "oval");
+    check(gerber_body(OVAL "%ADD10HorizOval,2X0X0X4X0X0*%\n" USED), "oval");
+    distance(6, 0, 1, "end of an oval");
     distance(2, 0.5, -0.5, "side of an oval");
+    check(store.objects[0].shapes == 1U, "an oval is one shape");
+    check(gerber_body("%AMRotRect*\n0 Rectangle, with rotation*\n0 $1 length*\n21,1,$1,$2,0,0,$3*%\n"
+                      "%ADD10RotRect,4X2X90*%\n" USED), "turned rectangle with comments");
+    distance(2, 0, 1, "side of a turned rectangle");
+    distance(0, 3, 1, "top of a turned rectangle");
+    check(gerber_body(FOUR "%ADD10Outline4P,0X0X2X0X2X2X0X2X0*%\n" USED), "outline with 4 corners");
+    distance(3, 1, 1, "outline with 4 corners");
+    check(gerber_body(FOUR "%ADD10Outline4P,0X0X2X0X2X2X0X2X90*%\n" USED), "turned outline");
+    distance(-3, 1, 1, "turned outline");
+    static const char *const many[] = {
+        "%AMOutline5P*4,1,5,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$1,$2,$11*%\n"
+        "%ADD10Outline5P,0X0X2X0X2X2X1X3X0X2X0*%\n" USED,
+        "%AMOutline6P*4,1,6,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$1,$2,$13*%\n"
+        "%ADD10Outline6P,0X0X2X0X2X2X1.5X3X0.5X3X0X2X0*%\n" USED,
+        "%AMOutline7P*4,1,7,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$1,$2,$15*%\n"
+        "%ADD10Outline7P,0X0X1X0X2X0X2X2X1.5X3X0.5X3X0X2X0*%\n" USED,
+        "%AMOutline8P*4,1,8,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$1,$2,$17*%\n"
+        "%ADD10Outline8P,0X0X1X0X2X0X2X1X2X2X1.5X3X0.5X3X0X2X0*%\n" USED};
+    for (size_t i = 0U; i < sizeof many / sizeof many[0]; ++i) {
+        check(gerber_body(many[i]), "outline with more corners");
+        distance(1, 4, 1, "outline with more corners");
+    }
+    /* KiCad starts a new line after some corners of a free shape. */
+    check(gerber_body("%AMFreePoly12*\n4,1,4,0.000000,0.000000,2.000000,0.000000,\n2.000000,2.000000,\r\n"
+                      "0.000000,2.000000,0.000000,0.000000,$1*%\n%ADD10FreePoly12,90.000000*%\n" USED), "free shape");
+    distance(-3, 1, 1, "free shape");
+}
+
+/* Each other text of a macro and of an aperture is refused. */
+static void test_other_macros(void)
+{
     static const char *const refused[] = {
-        "%AMM1*1,0,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*7,0,0,2,1,0.1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*1,1,$9x*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*1,1,((2),0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*1,1,1/0,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*4,1,900,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*4,1,3,0,0,2,0,2,2,0,0.1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*20,1,1,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*1,1,2,0,0*00 text*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*1,1,2,0,0*1.5,1,9,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%AMM1*0 a comment*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
-        "%ADD10M9*%\nD10*\nX0Y0D03*\n"};
+        /* Another body, a missing or an added statement, and other names. */
+        "%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*%\n%ADD10HorizOval,2X0X0X4X0X0*%\n",
+        "%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*1,1,$1,$4,$5*%\n%ADD10HorizOval,2X0X0X4X0X0*%\n",
+        "%AMHorizOval*20,1,$1x1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n%ADD10HorizOval,2X0X0X4X0X0*%\n",
+        "%AMRotRect*21,1,$1,$2,0,0,0*%\n%ADD10RotRect,4X2X90*%\n",
+        "%AMRotRect*21,1,$1,$2,0,0,$3%\n%ADD10RotRect,4X2X90*%\n",
+        "%AMRotRect*00 text*21,1,$1,$2,0,0,$3*%\n%ADD10RotRect,4X2X90*%\n",
+        "%AMRotRect*%\n%ADD10RotRect,4X2X90*%\n", "%AMM1*1,1,2,1,0*%\n%ADD10M1*%\n",
+        "%AMRotRect2*21,1,$1,$2,0,0,$3*%\n%ADD10RotRect2,4X2X90*%\n", "%AM*21,1,$1,$2,0,0,$3*%\n",
+        TURNED TURNED "%ADD10RotRect,4X2X90*%\n", "%AMFreePoly*4,1,3,0,0,2,0,2,2,0,0,$1*%\n",
+        "%AMFreePolyA*4,1,3,0,0,2,0,2,2,0,0,$1*%\n",
+        /* The numbers of a free shape. */
+        "%AMFreePoly0*4,1,3,0,0,2x-1.5,0,2,2,0,0,$1*%\n", "%AMFreePoly0*4,1,3,0,0,+2,0,2,2,0,0,$1*%\n",
+        "%AMFreePoly0*4,1,3,0,0,(2),0,2,2,0,0,$1*%\n", "%AMFreePoly0*4,1,3,0,0,2.,0,2,2,0,0,$1*%\n",
+        "%AMFreePoly0*4,1,3,0,0,2,0,2,2,0,0.1,$1*%\n", "%AMFreePoly0*4,1,3,0,0,2,0,2,2,0,0,$2*%\n",
+        "%AMFreePoly0*4,1,3,0,0,2,0,2,2,0,0,$1,0*%\n", "%AMFreePoly0*4,1,3,0,0,2,0,2,2,0,0,$1*1,1,9,0,0*%\n",
+        "%AMFreePoly0*4,0,3,0,0,2,0,2,2,0,0,$1*%\n", "%AMFreePoly0*5,1,3,0,0,2,0,2,2,0,0,$1*%\n",
+        "%AMFreePoly0*4,1,900,0,0,$1*%\n", "%AMFreePoly0*4,1,0,0,0,$1*%\n", "%AMFreePoly0*4,1,9999,0,0,$1*%\n",
+        "%AMFreePoly0*4,1,3.5,0,0,2,0,2,2,0,0,$1*%\n", "%AMFreePoly0*4,1,3,0,0*%\n",
+        /* The parameters. */
+        TURNED "%ADD10RotRect,4X2*%\n", TURNED "%ADD10RotRect,4X2X90X0*%\n", TURNED "%ADD10RotRect,-4X2X90*%\n",
+        TURNED "%ADD10RotRect,4X+2X90*%\n", OVAL "%ADD10HorizOval,2X0X0X4X0X90*%\n",
+        OVAL "%ADD10HorizOval,-2X0X0X4X0X0*%\n", TURNED "%ADD10RotRect,4X2X90,*%\n",
+        TURNED "%ADD10RotRect,4x2X90*%\n", "%ADD10RotRect,4X2X90*%\n", TURNED "%ADD10RotRect,9999X2X90*%\n"};
     for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
-        check(!gerber_body(refused[i]) && error.status != CP_GERBER_OK, refused[i]);
+        int written = snprintf(input, sizeof input, "%s" USED, refused[i]);
+        check(written > 0 && !gerber_body(input) && error.status != CP_GERBER_OK, refused[i]);
+    }
+    /* A round rectangle needs the corners of a rectangle. */
+    static const char rounded[] =
+        "%AMRoundRect*4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*1,1,$1+$1,$2,$3*1,1,$1+$1,$4,$5*"
+        "1,1,$1+$1,$6,$7*1,1,$1+$1,$8,$9*20,1,$1+$1,$2,$3,$4,$5,0*20,1,$1+$1,$4,$5,$6,$7,0*"
+        "20,1,$1+$1,$6,$7,$8,$9,0*20,1,$1+$1,$8,$9,$2,$3,0*%\n%ADD10RoundRect,";
+    static const struct { const char *values; bool ok; } corners[] = {
+        {"0.5X-1X-1X1X-1X1X1X-1X1X0", true}, {"0.5X-1X-1X1X1X1X-1X-1X1X0", false},
+        {"0.5X-1X-1X1X-1X1X1X-1X1.1X0", false}, {"0.5X-1X-1X1X-1X2X1X0X1X0", false},
+        {"0.5X-1X-1X1X-1X1X1X-1X1X90", false}, {"-0.5X-1X-1X1X-1X1X1X-1X1X0", false}};
+    for (size_t i = 0U; i < sizeof corners / sizeof corners[0]; ++i) {
+        (void)snprintf(input, sizeof input, "%s%s*%%\n" USED, rounded, corners[i].values);
+        check(gerber_body(input) == corners[i].ok, corners[i].values);
     }
 }
 
 static void test_draws(void)
 {
-    check(gerber_body("%ADD10C,0.5*%\nD10*\nX0Y0D02*\nX4000000D01*\n"), "line");
+    check(gerber_body("%ADD10C,0.5*%\nD10*\nX0Y0D02*\nX4000000Y0D01*\n"), "line");
     check(store.objects[0].kind == CP_GERBER_LINE && store.objects[0].width == MM / 2
           && store.objects[0].b.x == 4 * MM, "ends of a line");
     distance(2, 1, 0.75, "line");
@@ -193,7 +220,7 @@ static void test_draws(void)
         check(gerber_body(uneven[i]), "uneven arc");
         distance(2.5 * sqrt(0.5), 2.5 * sqrt(0.5), -0.1, "uneven arc");
     }
-    check(gerber_body("G36*\nX0Y0D02*\nX4000000D01*\nY3000000D01*\nX0D01*\nY0D01*\nG37*\n"), "region");
+    check(gerber_body("G36*\nX0Y0D02*\nX4000000Y0D01*\nX4000000Y3000000D01*\nX0Y3000000D01*\nX0Y0D01*\nG37*\n"), "region");
     check(store.objects[0].kind == CP_GERBER_REGION, "kind of a region");
     distance(2, 1, -1, "inside of a region");
     distance(6, 1, 2, "outside of a region");
@@ -201,8 +228,8 @@ static void test_draws(void)
 
 static void test_state(void)
 {
-    check(gerber_body("%TO.N,VCC*%\n%TO.P,R1,2,x*%\n%TA.AperFunction,SMDPad,CuDef*%\n%ADD10C,1*%\n%TD*%\n"
-                      "D10*\n%TO.N,A\\u0042*%\n%TO.P,R1,2*%\nX0Y0D03*\n%TD*%\nX1Y0D03*\n"), "attributes");
+    check(gerber_body("%TA.AperFunction,SMDPad,CuDef*%\n%ADD10C,1*%\n%TD*%\nD10*\n%TO.N,VCC*%\n%TO.P,R1,2,x*%\n"
+                      "%TO.N,A\\u0042*%\n%TO.P,R1,2*%\nX0Y0D03*\n%TD*%\nX1Y0D03*\n"), "attributes");
     check(store.object_count == 2U, "two flashes");
     check(strcmp(&store.names[store.objects[0].part], "R1") == 0
           && strcmp(&store.names[store.objects[0].pin], "2") == 0, "pin");
@@ -210,9 +237,8 @@ static void test_state(void)
     check(store.objects[1].net == 0U && store.objects[1].part == 0U, "deleted attributes");
     check(strcmp(file.function, "Copper,L1,Top") == 0, "file function");
     check(gerber_body("%ADD10C,1*%\nD10*\n%LPC*%\nX0Y0D03*\n") && file.clear_objects == 1U, "clear object");
-    static const char inches[] = "%FSLAX23Y23*%\n%MOIN*%\n%ADD10C,0.1*%\nD10*\nX1000Y0D03*\nM02*\n";
-    check(gerber(inches, sizeof inches - 1U) && file.decimals == 3U, "inches");
-    check(store.objects[0].a.x == 25400000 && store.objects[0].width == 2540000, "inches to mm");
+    static const char five[] = "%FSLAX45Y45*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.1*%\nD10*\nX-1000Y0D03*\nM02*\n";
+    check(gerber(five, sizeof five - 1U) && file.decimals == 5U && store.objects[0].a.x == -10000, "5 decimals");
 }
 
 static void test_bad_gerber(void)
@@ -221,12 +247,18 @@ static void test_bad_gerber(void)
         "D10*\nX0Y0D03*\n", "%ADD10C,1*%\nX0Y0D03*\n", "%ADD10C,1*%\nD10*\nX0Y0*\n",
         "%ADD10C,-1*%\nD10*\nX0Y0D03*\n", "%ADD10C,x*%\n", "%ADD9C,1*%\n", "%ADD10P,2X4X0*%\nD10*\nX0Y0D03*\n", "%ADD10Q*%\nD10*\nX0Y0D03*\n",
         "%MOIN*%\n", "%SRX2Y2I1J1*%\n", "%LPX*%\n", "%XX*%\n", "%AM*%\n",
-        "%ADD10R,1X1*%\nD10*\nX0Y0D02*\nX1000000D01*\n",
-        "%ADD10C,1*%\nD10*\nG74*\nG02*\nX0Y0D02*\nX1000000I1J0D01*\n",
-        "%ADD10C,1*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX1000000I0J0D01*\n",
-        "G36*\nX0Y0D02*\nX1000000D01*\nY1000000D01*\nG37*\n", "G36*\nX0Y0D03*\nG37*\n", "G36*\n",
-        "G36*\nX0Y0D02*\nX1000000D01*\nY1000000D01*\nG36*\nG37*\n",
+        "%ADD10R,1X1*%\nD10*\nX0Y0D02*\nX1000000Y0D01*\n",
+        "%ADD10C,1*%\nD10*\nG74*\nG02*\nX0Y0D02*\nX1000000Y0I1J0D01*\n",
+        "%ADD10C,1*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX1000000Y0I0J0D01*\n",
+        "G36*\nX0Y0D02*\nX1000000Y0D01*\nX1000000Y1000000D01*\nG37*\n", "G36*\nX0Y0D03*\nG37*\n", "G36*\n",
+        "G36*\nX0Y0D02*\nX1000000Y0D01*\nX1000000Y1000000D01*\nG36*\nG37*\n",
         "%ADD10C,1*%\nD10*\nX9999999999Y0D03*\n", "%ADD10C,1*%\nD10*\nX1.5Y0D03*\n",
+        "%ADD10C,1*%\nD10*\nX5D03*\n", "%ADD10C,1*%\nD10*\nY5D03*\n", "%ADD10C,1*%\nD10*\nD03*\n",
+        "%ADD10C,1*%\nD10*\nX+5Y0D03*\n", "%ADD10C,1*%\nD10*\nX5Y0D3*\n", "%ADD10C,1*%\nD10*\nX5Y0I0J0D03*\n",
+        "%ADD10C,1*%\nD10*\nX0Y0D02*\nX5Y0I5J0D01*\n", "%ADD10C,1*%\nD10*\nX0Y0D02*\nG75*\nG02*\nX5Y0D01*\n",
+        "%ADD10C,1*%\nD10*\nX0Y0D02*\nG02*\nX5Y0I5J0D01*\n", "%ADD10C,1*%\nD10*\nG01X0Y0D03*\n",
+        "G36*\nX0Y0D02*\nG37*\n", "%ADD10C,1*%\nD11*\n", "%ADD10C,1*%\nD10X0Y0D03*\n",
+        "%ADD10C,1**%\n", "%ADD10C,1*\n%\n", "%ADD10C,1*%ADD11C,1*%\n", "%ADD10C,1*ADD11C,1*%\n", "D10\n*\n",
         "G55*\n", "Q1*\n", "%ADD10C,1*%\n%ADD10C,1*%\nD10*\nX0Y0D05*\n", "M02*\nX0Y0D02*\n"};
     for (size_t i = 0U; i < sizeof bodies / sizeof bodies[0]; ++i) {
         check(!gerber_body(bodies[i]) && error.status != CP_GERBER_OK && error.line > 0U, bodies[i]);
@@ -242,6 +274,84 @@ static void test_bad_gerber(void)
     for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
         check(!gerber(files[i], strlen(files[i])), files[i]);
     }
+}
+
+/* One place of a file. ones has a 1 for each command that KiCad writes there. */
+typedef struct {
+    const char *name;
+    const char *start;
+    const char *ones;
+} Spot;
+
+/* Try each command at each place. */
+static void try_places(const Spot *spots, size_t count, const char *const *commands, size_t total,
+                       bool drill)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        check(strlen(spots[i].ones) == total, spots[i].name);
+        for (size_t k = 0U; k < total; ++k) {
+            char label[256];
+            int written = snprintf(input, sizeof input, "%s%s", spots[i].start, commands[k]);
+            drills.count = 0U;
+            bool read = drill ? cp_drill_read(input, (size_t)written, 0U, &drills, &error)
+                : gerber(input, (size_t)written);
+            bool refused = strstr(error.message, "at a place where KiCad does not write it") != NULL
+                || strstr(error.message, "data after its end code") != NULL;
+            (void)snprintf(label, sizeof label, "%s: %s", spots[i].name, commands[k]);
+            check(refused == (spots[i].ones[k] == '.') && !(refused && read), label);
+        }
+    }
+}
+
+/* The commands that KiCad does not write are refused at each place. */
+static void try_others(const Spot *spots, size_t count, const char *const *others, size_t total,
+                       bool drill)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        for (size_t k = 0U; k < total; ++k) {
+            int written = snprintf(input, sizeof input, "%s%s", spots[i].start, others[k]);
+            drills.count = 0U;
+            bool read = drill ? cp_drill_read(input, (size_t)written, 0U, &drills, &error)
+                : gerber(input, (size_t)written);
+            check(!read && (strstr(error.message, "KiCad does not write") != NULL
+                            || strstr(error.message, "data after its end code") != NULL), others[k]);
+        }
+    }
+}
+
+#define UNITS "%FSLAX46Y46*%\n%MOMM*%\n"
+#define LISTS UNITS "%LPD*%\nG01*\n"
+#define IMAGE LISTS "%ADD10C,1*%\nD10*\nX0Y0D03*\n"
+
+static void test_places(void)
+{
+    static const char *const commands[] = {
+        "%TF.GenerationSoftware,KiCad*%\n", "%FSLAX46Y46*%\n", "%MOMM*%\n", "%LPD*%\n", "%LPC*%\n", TURNED,
+        "%ADD11C,1*%\n", "%TA.AperFunction,ViaPad*%\n", "%TO.N,A*%\n", "%TD*%\n", "G04 text*\n", "D10*\n",
+        "G01*\n", "G02*\n", "G03*\n", "G75*\n", "G36*\n", "G37*\n", "X1000Y0D01*\n", "X1000Y0D02*\n",
+        "X1000Y0D03*\n", "M02*\n"};
+    static const Spot spots[] = {
+        {"start", "", "11........1..........."},
+        {"after the format", "%FSLAX46Y46*%\n", "..1.......1..........."},
+        {"after the unit", UNITS, "...1......1..........."},
+        {"after the polarity", UNITS "%LPD*%\n", "..........1.1........."},
+        {"macros", LISTS, "...11111111111111..111"},
+        {"apertures", LISTS "%ADD10C,1*%\n", "...11.11111111111..111"},
+        {"image", IMAGE, "...11..1111111111..111"},
+        {"after a move", IMAGE "X0Y0D02*\n", "...11..1111111111.1111"},
+        {"after a line", IMAGE "X0Y0D02*\nX5Y0D01*\n", "...11..1111111111.1111"},
+        {"after another aperture", IMAGE "X0Y0D02*\nD10*\n", "...11..1111111111..111"},
+        {"start of a region", IMAGE "G36*\n", "............1......1.."},
+        {"contour of a region", IMAGE "G36*\nX0Y0D02*\n", "............1111.11..."},
+        {"end", IMAGE "M02*\n", "......................"}};
+    static const char *const others[] = {
+        "%MOIN*%\n", "%FSLAX36Y36*%\n", "%FSLAX44Y44*%\n", "%FSLAX46Y45*%\n", "%FSLIX46Y46*%\n", "%LMN*%\n",
+        "%LR0.0*%\n", "%LS1.0*%\n", "%IPPOS*%\n", "%SRX1Y1I0J0*%\n", "%ABD12*%\n", "%TF.Part,Single*%\n",
+        "%TA.DrillTolerance,1,1*%\n", "%TO.CRot,90*%\n", "%TD.N*%\n", "%G01*%\n", "G74*\n", "G70*\n", "G71*\n",
+        "G90*\n", "G54D10*\n", "G1*\n", "M00*\n", "M2*\n", "X0Y0*\n", "X0Y0D04*\n", "LPD*\n"};
+    size_t count = sizeof spots / sizeof spots[0];
+    try_places(spots, count, commands, sizeof commands / sizeof commands[0], false);
+    try_others(spots, count, others, sizeof others / sizeof others[0], false);
 }
 
 static size_t load(const char *directory, const char *name)
@@ -300,55 +410,67 @@ static void test_truncation(const char *directory)
 
 static bool drill_body(const char *header, const char *body)
 {
-    int written = snprintf(scratch, sizeof scratch, "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\n%s%%\nG90\nG05\n%sM30\n",
+    int written = snprintf(scratch, sizeof scratch, "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nFMAT,2\n%s%%\nG90\nG05\n%sM30\n",
                            header, body);
     drills.count = 0U;
     return written > 0 && (size_t)written < sizeof scratch
         && cp_drill_read(scratch, (size_t)written, 3U, &drills, &error);
 }
 
+/* The comment that KiCad writes before each tool. */
+#define KIND "; #@! TA.AperFunction,Plated,PTH,ViaDrill\n"
+
 static void test_drill(void)
 {
     check(drill_body("METRIC\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.300\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C1.0\n",
-                     "T1\nX1.5Y-2.0\nY3.0\nT2\nX1.0Y1.0G85X3.0Y1.0\n"), "drill file");
+                     "T1\nX1.5Y-2.0\nX1.5Y3.0\nT2\nX1.0Y1.0G85X3.0Y1.0\nG05\n"), "drill file");
     check(drills.count == 3U && drills.holes[0].via && !drills.holes[2].via
           && drills.holes[0].diameter == 300000 && drills.holes[1].a.x == 1500000
           && drills.holes[1].a.y == 3 * MM && drills.holes[2].b.x == 3 * MM
           && drills.holes[0].from == 1U && drills.holes[0].to == 4U && drills.holes[0].plated,
           "holes and slot");
-    check(drill_body("INCH\nT1C0.0394\n", "T1\nX1.0Y0.0\n") && drills.holes[0].a.x == 25400000
+    check(drill_body("INCH\n" KIND "T1C0.0394\n", "T1\nX1.0Y0.0\n") && drills.holes[0].a.x == 25400000
           && drills.holes[0].diameter == 1000760, "drill file in inches");
     /* A slot as a route has the same ends as with G85. */
-    check(drill_body("METRIC\nT1C1.0\n", "T1\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\nG05\nX5.0Y1.0\n")
+    check(drill_body("METRIC\n" KIND "T1C1.0\n", "T1\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\nG05\nX5.0Y1.0\n")
           && drills.count == 2U && drills.holes[0].a.x == MM && drills.holes[0].b.x == 3 * MM
           && drills.holes[0].diameter == MM && drills.holes[1].a.x == 5 * MM, "slot as a route");
     static const struct { const char *header; const char *body; } bad[] = {
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nM15\n"},
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nM16\n"},
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nX3.0Y1.0\nM16\n"},
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nG01X3.0Y1.0\nM16\n"},
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\n"},
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0Z3\nM15\nG01X3.0Y1.0\nM16\n"},
-        {"METRIC\nT1C0.3\n", "G00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\n"},
-        {"METRIC\nT1C0.3\n", "X1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T2\nX1.0Y1.0\n"},
-        {"T1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nX1Y1\n"},
-        {"METRIC\nT1C0.0\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1\n", "T1\nX1.0Y1.0\n"},
-        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\n"}, {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0G85\n"},
-        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0Z3\n"}, {"METRIC\nT1C0.3\n", "T1\nR5X1.0\n"},
-        {"FURLONG\nT1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nX1.0.0Y1.0\n"},
-        {"METRIC\nT1C0.3\n", "T1\nX9999.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nM30\nX1.0Y1.0\n"},
-        {"; #@! TF.FileFunction,Plated,4,1,PTH\nMETRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
-        {"METRIC\nT1C0.9\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
-        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n; #@! TF.FileFunction,NonPlated,1,4,NPTH\n"},
-        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0\nINCH\nX1.0Y1.0\n"}};
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nM15\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nM16\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nX3.0Y1.0\nM16\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0\nG01X3.0Y1.0\nM16\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0Z3\nM15\nG01X3.0Y1.0\nM16\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "G00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "X1.0Y1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T2\nX1.0Y1.0\n"},
+        {KIND "T1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nX1Y1\n"},
+        {"METRIC\n" KIND "T1C0.0\n", "T1\nX1.0Y1.0\n"}, {"METRIC\n" KIND "T1\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nG00X1.0Y1.0\nM15\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0G85\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0Z3\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nR5X1.0\n"},
+        {"FURLONG\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nX9999.0Y1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nM30\nX1.0Y1.0\n"},
+        {"; #@! TF.FileFunction,Plated,4,1,PTH\nMETRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.9\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0\n; #@! TF.FileFunction,NonPlated,1,4,NPTH\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y1.0\nINCH\nX1.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nY1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y+1.0\n"}, {"METRIC\n" KIND "T1C0.3\n", "T1\nX1.0Y1.\n"},
+        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n; #@! TD\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n; #@! TA.AperFunction,Plated,PTH,Drill\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n", "T1\n; backdrill\nX1.0Y1.0\n"},
+        {"METRIC\n" KIND "T1C0.3\n; Post-machining\n", "T1\nX1.0Y1.0\n"}};
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check(!drill_body(bad[i].header, bad[i].body) && error.status != CP_GERBER_OK, bad[i].body);
     }
     static const struct { const char *text; const char *option; } exports[] = {
         {"M48\n; #@! TF.FileFunction,MixedPlating,1,4\nMETRIC\n", "--excellon-separate-th"},
-        {"M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC,TZ\nT1C0.3\n%\nT1\nX3500Y-3500\nM30\n",
+        {"M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nFMAT,2\nMETRIC,TZ\n" KIND "T1C0.3\n%\nG90\nG05\nT1\nX3500Y-3500\nM30\n",
          "--excellon-zeros-format decimal"},
-        {"M48\nMETRIC\nT1C0.3\n%\nT1\nX3.5Y-3.5\nM30\n", "complete header"}};
+        {"M48\nMETRIC\nT1C0.3\n%\nG90\nG05\nT1\nX3.5Y-3.5\nM30\n", "complete header"},
+        {"M48\nFMAT,2\nMETRIC\n" KIND "T1C0.3\n%\nG90\nG05\nT1\nX3.5Y-3.5\nM30\n", "complete header"}};
     for (size_t i = 0U; i < sizeof exports / sizeof exports[0]; ++i) {
         drills.count = 0U;
         check(!cp_drill_read(exports[i].text, strlen(exports[i].text), 3U, &drills, &error)
@@ -358,6 +480,35 @@ static void test_drill(void)
     check(cp_drill_span("NonPlated,1,2,NPTH", &span) && !span.plated && span.to == 2U, "span");
     check(!cp_drill_span("Plated,1", &span) && !cp_drill_span("Plated,0,2,PTH", &span)
           && !cp_drill_span("Plated,1,65,PTH", &span) && !cp_drill_span("Copper,L1,Top", &span), "bad span");
+}
+
+#define HEADER "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\n"
+#define TOOLS HEADER "FMAT,2\nMETRIC\n" KIND "T1C0.3\n"
+#define HOLES TOOLS "%\nG90\nG05\nT1\n"
+
+static void test_drill_places(void)
+{
+    static const char *const lines[] = {
+        "M48\n", "; DRILL file KiCad\n", KIND, "FMAT,2\n", "METRIC\n", "T2C0.3\n", "%\n", "G90\n", "G05\n",
+        "T1\n", "X1.0Y1.0\n", "X1.0Y1.0G85X2.0Y1.0\n", "G00X1.0Y1.0\n", "M15\n", "G01X2.0Y1.0\n", "M16\n",
+        "M30\n"};
+    static const Spot spots[] = {
+        {"start of a drill file", "", "1................"}, {"header", HEADER, ".1.1............."},
+        {"after FMAT", HEADER "FMAT,2\n", "....1............"}, {"tools", TOOLS, "..1...1.........."},
+        {"kind of a tool", TOOLS KIND, ".....1..........."}, {"after the header", TOOLS "%\n", ".......1........."},
+        {"after G90", TOOLS "%\nG90\n", "........1........"}, {"holes", HOLES, ".........1111...1"},
+        {"after a slot", HOLES "X1.0Y1.0G85X2.0Y1.0\n", "........1........"},
+        {"start of a route", HOLES "G00X1.0Y1.0\n", ".............1..."},
+        {"route", HOLES "G00X1.0Y1.0\nM15\n", "..............1.."},
+        {"end of a route", HOLES "G00X1.0Y1.0\nM15\nG01X2.0Y1.0\n", "...............1."},
+        {"after a route", HOLES "G00X1.0Y1.0\nM15\nG01X2.0Y1.0\nM16\n", "........1........"},
+        {"end of a drill file", HOLES "M30\n", "................."}};
+    static const char *const others[] = {
+        "M00\n", "M71\n", "M72\n", "M95\n", "G91\n", "G93X0Y0\n", "G02X1.0Y1.0A1.0\n", "R5X1.0\n", "ICI\n",
+        "METRIC,TZ,000.000\n", "FMAT,1\n", "; backdrill\n", "; Post-machining front countersink\n"};
+    size_t count = sizeof spots / sizeof spots[0];
+    try_places(spots, count, lines, sizeof lines / sizeof lines[0], true);
+    try_others(spots, count, others, sizeof others / sizeof others[0], true);
 }
 
 static bool netlist_lines(const char *lines)
@@ -468,7 +619,8 @@ static void random_objects(void)
             break;
         default:
             written = snprintf(&input[used], sizeof input - used,
-                "G36*\nX%dY%dD02*\nX%dD01*\nY%dD01*\nX%dY%dD01*\nG37*\n", x, y, x + size, y + size, x, y);
+                "G36*\nX%dY%dD02*\nX%dY%dD01*\nX%dY%dD01*\nX%dY%dD01*\nG37*\n", x, y, x + size, y,
+                x + size, y + size, x, y);
             break;
         }
         used += written > 0 ? (size_t)written : 0U;
@@ -611,12 +763,12 @@ static void test_ring(void)
     static const double tall[3] = {1.1, 1.6, 0.9};
     slot_in_pad(tall, 0.0, 1.0, 0.5);
     /* The copper is narrow in the middle of the slot, not at its ends. */
-    check(gerber_body("%AMM1*4,1,6,-2,-1,0,-0.4,2,-1,2,1,0,0.4,-2,1,-2,-1,0*%\n"
-                      "%ADD10M1*%\nD10*\nX0Y0D03*\n"), "pad with a waist");
+    check(gerber_body("%AMFreePoly0*4,1,6,-2,-1,0,-0.4,2,-1,2,1,0,0.4,-2,1,-2,-1,$1*%\n"
+                      "%ADD10FreePoly0,0*%\n" USED), "pad with a waist");
     CpGerberProbe waist = {{-1200000, 0}, {1200000, 0}, MM / 5};
     check(near(cp_gerber_probe_ring(&grid, &waist, 0U), 200000.0, 1000.0), "ring at a waist");
-    check(gerber_body("%AMM1*4,1,7,-2,-1,2,-1,2,1,0.3,1,0,-0.5,-0.3,1,-2,1,-2,-1,0*%\n"
-                      "%ADD10M1*%\nD10*\nX0Y0D03*\n"), "pad with a cut");
+    check(gerber_body("%AMFreePoly0*4,1,7,-2,-1,2,-1,2,1,0.3,1,0,-0.5,-0.3,1,-2,1,-2,-1,$1*%\n"
+                      "%ADD10FreePoly0,0*%\n" USED), "pad with a cut");
     check(cp_gerber_probe_ring(&grid, &waist, 0U) < -200000.0, "slot across a cut");
     /* KiCad writes a turned oval as a line and two circles. */
     check(gerber_body("%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n"
@@ -634,7 +786,7 @@ static void test_ring(void)
 static void test_many_hits(void)
 {
     static const char start[] = "%ADD10C,1*%\nD10*\nX0Y0D03*\n";
-    static const char flash[] = "D03*\n";
+    static const char flash[] = "X0Y0D03*\n";
     size_t used = sizeof start - 1U;
     memcpy(input, start, used);
     for (int i = 0; i < (int)CP_GERBER_MAX_HITS; ++i) {
@@ -653,16 +805,16 @@ static void test_many_hits(void)
 /* A macro is calculated for each aperture, so the text of all of them counts. */
 static void test_macro_budget(void)
 {
-    static const char body[] = "%AMM1*1,1,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n";
-    check(gerber_body(body) && store.macro_bytes == sizeof "1,1,2,1,0*" - 1U, "bytes of a macro");
+    static const char body[] = "%AMRotRect*21,1,$1,$2,0,0,$3*%\n%ADD10RotRect,4X2X90*%\n" USED;
+    check(gerber_body(body) && store.macro_bytes == sizeof "21,1,$1,$2,0,0,$3*" - 1U, "bytes of a macro");
     int written = snprintf(input, sizeof input,
         "%%TF.FileFunction,Copper,L1,Top*%%\n%%FSLAX46Y46*%%\n%%MOMM*%%\n%%LPD*%%\nG01*\n%sM02*\n", body);
     size_t len = written > 0 ? (size_t)written : 0U;
     cp_gerber_store_init(&store);
-    store.macro_bytes = (size_t)CP_GERBER_MACRO_BYTES - 10U;
+    store.macro_bytes = (size_t)CP_GERBER_MACRO_BYTES - 18U;
     check(cp_gerber_read(input, len, 7U, &tables, &store, &file, &error), "last bytes of the macros");
     cp_gerber_store_init(&store);
-    store.macro_bytes = (size_t)CP_GERBER_MACRO_BYTES - 9U;
+    store.macro_bytes = (size_t)CP_GERBER_MACRO_BYTES - 17U;
     check(!cp_gerber_read(input, len, 7U, &tables, &store, &file, &error)
           && error.status == CP_GERBER_LIMIT, "too many bytes of macros");
 }
@@ -701,7 +853,7 @@ static void test_measured_steps(void)
         used += snprintf(&input[used], sizeof input - (size_t)used, "X%d00000Y%dD01*\n", 2 * i + 1, 1000000);
     }
     (void)snprintf(&input[used], sizeof input - (size_t)used,
-                   "X50000000D01*\nY-10000000D01*\nX0D01*\nG37*\n");
+                   "X50000000Y0D01*\nX50000000Y-10000000D01*\nX0Y-10000000D01*\nG37*\n");
     bool read = gerber_body(input);
     check(read && store.shapes[0].count >= (uint32_t)POINTS - 2U, "area with teeth");
     uint64_t points = store.shapes[0].count;
@@ -758,7 +910,7 @@ static void test_large_area(void)
                          lround(40.0 * MM + radius * cos(angle)),
                          lround(40.0 * MM + radius * sin(angle)), i == 0 ? 2 : 1);
     }
-    (void)snprintf(&input[used], sizeof input - (size_t)used, "G37*\nG36*\nX0Y0D02*\nX90000000D01*\nY90000000D01*\nX0Y0D01*\nG37*\n");
+    (void)snprintf(&input[used], sizeof input - (size_t)used, "G37*\nG36*\nX0Y0D02*\nX90000000Y0D01*\nX90000000Y90000000D01*\nX0Y0D01*\nG37*\n");
     check(gerber_long(input) && store.shapes[0].count >= (uint32_t)CORNERS, "large area");
     cp_gerber_grid_init(&grid, &store);
     check(cp_gerber_grid_build(&grid, &store, 0U, store.object_count, MM), "grid of a large area");
@@ -769,7 +921,8 @@ static void test_large_area(void)
         used += snprintf(&input[used], sizeof input - (size_t)used, "X0Y%dD01*\nX100000000Y%dD01*\n",
                          i * 20000, i * 20000 + 10000);
     }
-    (void)snprintf(&input[used], sizeof input - (size_t)used, "X-1000000D01*\nY0D01*\nG37*\n");
+    (void)snprintf(&input[used], sizeof input - (size_t)used, "X-1000000Y%dD01*\nX-1000000Y0D01*\nG37*\n",
+                   (int)TEETH * 20000 - 10000);
     check(gerber_long(input), "area with long teeth");
     cp_gerber_grid_init(&grid, &store);
     check(cp_gerber_grid_build(&grid, &store, 0U, 1U, MM), "grid with larger cells");
@@ -781,13 +934,16 @@ static void test_large_area(void)
         int x = i % (int)NOTCHES * 2 * MM;
         int y = i / (int)NOTCHES * 2 * MM;
         used += snprintf(&input[used], sizeof input - (size_t)used,
-                         "X%dY%dD01*\nY%dD01*\nX%dD01*\nY%dD01*\n", x + MM, y, y + 500000, x + 1500000, y);
+                         "X%dY%dD01*\nX%dY%dD01*\nX%dY%dD01*\nX%dY%dD01*\n", x + MM, y, x + MM, y + 500000,
+                         x + 1500000, y + 500000, x + 1500000, y);
         if ((i + 1) % (int)NOTCHES == 0) {
             used += snprintf(&input[used], sizeof input - (size_t)used,
-                             "X100000000D01*\nY%dD01*\nX0D01*\nY%dD01*\n", y + MM, y + (2 * MM));
+                             "X100000000Y%dD01*\nX100000000Y%dD01*\nX0Y%dD01*\nX0Y%dD01*\n", y, y + MM, y + MM,
+                             y + (2 * MM));
         }
     }
-    (void)snprintf(&input[used], sizeof input - (size_t)used, "X-1000000D01*\nY0D01*\nG37*\n");
+    (void)snprintf(&input[used], sizeof input - (size_t)used, "X-1000000Y%dD01*\nX-1000000Y0D01*\nG37*\n",
+                   (int)BARS * 2 * MM);
     check(gerber_long(input), "area with notches");
     cp_gerber_grid_init(&grid, &store);
     check(cp_gerber_grid_build(&grid, &store, 0U, 1U, MM), "grid of an area with notches");
@@ -814,11 +970,12 @@ static void test_reader_limits(void)
     for (int extra = 0; extra < 2; ++extra) {
         int size = 0;
         for (int i = 0; i < (int)CP_GERBER_MAX_MACROS + extra; ++i) {
-            size += snprintf(&input[size], sizeof input - (size_t)size, "%%AMP%d*1,1,1,0,0*%%\n", i);
+            size += snprintf(&input[size], sizeof input - (size_t)size, "%%AMFreePoly%d*4,1,1,0,0,0,0,$1*%%\n", i);
         }
         check(gerber_long(input) == (extra == 0), "largest number of macros");
     }
-    static const char drill[] = "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC\nT1C0.3\n%\n";
+    static const char drill[] = "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nFMAT,2\nMETRIC\n"
+        "; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.3\n%\nG90\nG05\n";
     size_t used = sizeof drill - 1U;
     memcpy(input, drill, used);
     for (int i = 0; i <= (int)CP_DRILL_MAX_HOLES; ++i) {
@@ -828,6 +985,29 @@ static void test_reader_limits(void)
     drills.count = 0U;
     check(!cp_drill_read(input, used, 3U, &drills, &error) && error.status == CP_GERBER_LIMIT,
           "too many tool selections");
+    /* The number of the holes is for all files, so the list can be almost full. */
+    for (size_t i = 0U; i < 2U; ++i) {
+        check(drill_body("METRIC\n" KIND "T1C0.3\n", i == 0U ? "T1\nX1.0Y1.0\n" : "T1\nX1.0Y1.0\nX2.0Y1.0\n"),
+              "one hole or two holes");
+        drills.count = (size_t)CP_DRILL_MAX_HOLES - 1U;
+        bool ok = cp_drill_read(scratch, strlen(scratch), 3U, &drills, &error);
+        check(ok == (i == 0U) && (ok || error.status == CP_GERBER_LIMIT), "largest number of holes");
+    }
+    for (int extra = 0; extra < 2; ++extra) {
+        int size = snprintf(input, sizeof input, "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nFMAT,2\nMETRIC\n");
+        for (int i = 1; i <= (int)CP_DRILL_MAX_TOOLS + extra; ++i) {
+            size += snprintf(&input[size], sizeof input - (size_t)size, KIND "T%dC0.3\n", i);
+        }
+        size += snprintf(&input[size], sizeof input - (size_t)size, "%%\nG90\nG05\nT1\nX1.0Y1.0\nM30\n");
+        drills.count = 0U;
+        bool ok = cp_drill_read(input, (size_t)size, 3U, &drills, &error);
+        check(ok == (extra == 0) && (ok || error.status == CP_GERBER_LIMIT), "largest number of tools");
+    }
+    /* A search before the grid is built finds nothing. */
+    cp_gerber_grid_init(&grid, &store);
+    const CpGerberProbe probe = {{0, 0}, {0, 0}, 0};
+    cp_gerber_find(&grid, &probe, MM, &hits);
+    check(hits.count == 0U, "search without a grid");
 }
 
 int main(int argc, char **argv)
@@ -839,6 +1019,9 @@ int main(int argc, char **argv)
     cp_gerber_grid_init(&grid, &store);
     test_apertures();
     test_macros();
+    test_other_macros();
+    test_places();
+    test_drill_places();
     test_draws();
     test_state();
     test_bad_gerber();

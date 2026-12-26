@@ -73,7 +73,7 @@ foreach(names "SWITCH1,57|SWITCH2,57|SWITCH-57  " "U1,1057A|U1,1057B|U1    -1057
   endforeach()
   file(COPY "${base}/fault/" DESTINATION "${base}/equal")
   cp_fab_check(3 "long names of ${first}" "${base}/fault")
-  cp_fab_expect_state("${report}" "connections" "pass" "long names of ${first}")
+  cp_fab_expect_reason("${report}" "connections" "missing_input" "--board" "long names of ${first}")
   foreach(file "${top}" "${bottom}")
     cp_fab_change_first("${file}" "${via}"
       "%TO.P,${second}*%\nX10700000Y-11100000D03*\n%TO.P,${first}*%\n")
@@ -120,7 +120,7 @@ endforeach()
 cp_fab_fresh("${package}")
 cp_fab_change_first("${top}" "X15500000Y-32000000D03[*]\n"
   "X15500000Y-32000000D03*\nX15500000Y-32000000D03*\nX15500000Y-32000000D03*\nX15500000Y-32000000D03*\n")
-cp_fab_check(3 "more pieces" "${base}/fault")
+cp_fab_check(3 "more pieces" "${base}/fault" --board "${board}")
 cp_fab_expect_state("${report}" "connections" "pass" "more pieces")
 
 # A netlist can name the last layer with a larger number.
@@ -131,7 +131,7 @@ cp_fab_expect_contacts("larger number of the last layer" "${base}/fault" "${boar
 cp_fab_fresh("${package}")
 cp_fab_change("${top}" "G04 APERTURE END LIST*" "%ADD40C,0.000000*%\nG04 APERTURE END LIST*")
 cp_fab_draw("${top}" "D40*\nX20000000Y-20000000D03*\n")
-cp_fab_check(3 "flash without a size" "${base}/fault")
+cp_fab_check(3 "flash without a size" "${base}/fault" --board "${board}")
 cp_fab_expect_state("${report}" "connections" "pass" "flash without a size")
 
 # Without the names, nothing shows which copper is a net tie.

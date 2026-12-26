@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the shape of each pad and of its openings in the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. Pads of one pin without a connection, such as a thermal pad and its vias, can touch each other. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
+- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the shape of each pad and of its openings in the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. It accepts only the forms of a file that KiCad 10 writes: see [Accepted forms](../fabrication-check.md#accepted-forms). Pads of one pin without a connection, such as a thermal pad and its vias, can touch each other. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
 - Added the profile `profiles/fab-jlcpcb.json` for JLCPCB FR-4 boards, and custom profiles for other fabricators. A limit without a value is NOT CHECKED. No value comes from another profile.
 - Added rotation records with a review by a person, and `copperline export placement`, which corrects only the parts with a reviewed record.
 - Added `copperline check same-package`, `check fab-profile` and `check rotations`.
@@ -25,7 +25,7 @@ The export of the package with its record, and the proof of the ERC, DRC, unrout
 
 Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the Power of Ten rules and the CERT C and MISRA C guidance of the project. It is a review by an agent and does not establish compliance.
 
-### One object of 230 MiB in the shared storage
+### One object of 250 MiB in the shared storage
 
 - **Rule:** no dynamic memory (Power of Ten rule 3).
 - **Decision:** `CpFabWork` is a member of the shared storage in `command_storage.h`. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.
@@ -34,15 +34,29 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 ### One rule for each shape
 
 - **Reason:** separate rules for boxes, edges and corners gave false failures for correct packages with free, turned or moved pads.
-- **Decision:** `cp_fab_fit` compares each image with one rule and one tolerance. One function for each pad shape gives only its body. The origin of the netlist needs a hole or the board before it can support a failure.
+- **Decision:** `cp_fab_fit` compares each image with one rule and one tolerance. One function for each pad shape gives only its body. Points on the edges only find a difference: a pass needs equal parameters or the exact comparison below. The origin of the netlist needs a hole or the board before it can support a failure.
 - **Evidence:** the real KiCad 10.0.9 exported 2,394 random packages with all pad shapes, also with equal pad numbers, with pads of one pin that cover each other, and with free pads of several parts. The check with and without the board gave no false failure.
 - **Risk:** a difference of less than 0.006 mm is not found. A new KiCad version can draw other lines. `installed_fab_random_kicad` finds this.
+
+### Only the forms of KiCad
+
+- **Reason:** the second review changed files by hand and got a wrong pass from an area in the outline, a window between overlapping pieces, an aperture in an area and a calculation in a macro. More test points would find only these examples.
+- **Decision:** the readers have a list of the commands and of the place of each one, and refuse all other files. The text of a macro must be the one of KiCad 10.0.9, so there is no expression. The outline is only lines and arcs, with their width. The code that read other forms is removed.
+- **Evidence:** `test_places` and `test_drill_places` try each command at each place. `installed_fab_forms` has the examples of the review. In `installed_fab_mutations`, a program with its own reader and its own raster image makes random changes in correct packages. In a longer run with 24,000 changes, 16,234 files differed from the board and none of them passed. The previous code passed 600 of 8,000 changes: new flashes, lines and widths, overlapping pieces, apertures in an area and changed attributes.
+- **Risk:** a new KiCad version can write another form. Then the check refuses a correct file and never passes a wrong one. `installed_fab_random_kicad` finds this.
+
+### The exact comparison of two shapes
+
+- **Reason:** a pass from tested points can miss a window between them.
+- **Decision:** `fab_sweep.c` moves a line over the edges of all pieces and stops at each end and each crossing. Between two stops, the edges have one order, so each place is tested. The direction of the line is not the direction of an edge. If it is, the check uses another direction. Each table has a fixed size, and the steps count in the limit of all searches. A first movement finds the edge of the shape of the board. The comparison then uses only this edge, because the pieces of a free pad can have thousands of edges.
+- **Risk:** the positions are `double` values, and gaps of up to 3 nm count as rounding. A circle has at most 0.00025 mm difference from its straight lines. When a table is full, or when a contour covers a place two times, the result is NOT CHECKED.
+- **Evidence:** `unit_fab_sweep` compares 400 random windows and notches with their depth from plain arithmetic, a slit of 0.00001 mm in 90 directions, and each limit. The 12 largest demo boards of KiCad give the same results as before, and the largest one uses 54 percent of the steps in place of 66 percent.
 
 ### Pads of one pin
 
 - **Reason:** a correct demo board of KiCad failed, because KiCad gives each pad of a pin without a connection a net of its own.
-- **Decision:** two such nets are one pin only when the part and the number are the same, both names are generated by KiCad, and no pad of another pin has these nets. All other contacts of two nets are short circuits. A name that the netlist cuts gives NOT CHECKED.
-- **Evidence:** `installed_fab_pins_kicad` compares eight variants of one board with the DRC of KiCad 10.0.9. They agree except in two cases. KiCad does not report a generated name that another pin uses too: the check gives a failure. KiCad reports a pad with a net and a pad of the same pin without one in only one order of the pads: the check accepts both, because there is no second net.
+- **Decision:** two such nets are one pin only when the part and the number are the same, both names are generated by KiCad, and no pad of another pin has these nets. All other contacts of two nets are short circuits. A name that the netlist cuts gives NOT CHECKED. Without the board, or when two parts of the board have one reference, a contact gives NOT CHECKED.
+- **Evidence:** `installed_fab_pins_kicad` compares nine variants of one board with the DRC of KiCad 10.0.9. They agree except in two cases. KiCad does not report a generated name that another pin uses too: the check gives a failure. KiCad reports a pad with a net and a pad of the same pin without one in only one order of the pads: the check accepts both, because there is no second net.
 - **Risk:** a new KiCad version can generate other names. Then the check gives a false failure and not a false pass.
 
 ### The edge of a free pad with several shapes
@@ -55,7 +69,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 | Subject | Review result |
 | --- | --- |
-| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. Each measurement of a shape or of two edges counts its own steps, and a search stops when the limit is reached. The searches for names and apertures in the files have a second limit of the same size. When there is no place for a name, all checks that use names give `limit_reached`. The text of the macros has a limit of 512 MiB, because each aperture reads its macro again. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
+| Recursion and loops | No recursion. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. Each measurement of a shape or of two edges counts its own steps, and a search stops when the limit is reached. The searches for names and apertures in the files have a second limit of the same size. When there is no place for a name, all checks that use names give `limit_reached`. The text of the macros has a limit of 512 MiB, because each aperture reads its macro again. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
 | Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and the middle of an arc is at most 1 km away. All differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |

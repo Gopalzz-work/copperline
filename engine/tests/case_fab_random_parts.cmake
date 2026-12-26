@@ -9,7 +9,10 @@ cp_fab_begin("fab-random-parts")
 cp_fab_random_saved("seams" "${base}/seams")
 cp_fab_random_correct("seams" "${base}/seams" "${fab_fixture}/random/seams.kicad_pcb")
 cp_fab_check(3 "seams alone" "${base}/seams")
-cp_fab_expect_state("${report}" "clearance" "pass" "seams alone")
+# Without the board, nothing says that pads of one name are on one part.
+foreach(check connections clearance)
+  cp_fab_expect_reason("${report}" "${check}" "missing_input" "--board" "seams alone")
+endforeach()
 # KiCad can remove the unused copper of a hole also from the outer layers.
 file(READ "${fab_fixture}/random/seams.kicad_pcb" text)
 string(REPLACE "(keep_end_layers yes)" "(keep_end_layers no)" text "${text}")

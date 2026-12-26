@@ -32,8 +32,10 @@ copperline_part(fab
     engine/src/fab_rotation.c
     engine/src/fab_same.c
     engine/src/fab_spacing.c
+    engine/src/fab_sweep.c
     engine/src/fab_table.c
     engine/src/fab_ties.c
+    engine/src/gerber_form.c
     engine/src/gerber_grid.c
     engine/src/gerber_macro.c
     engine/src/gerber_read.c
@@ -73,8 +75,12 @@ copperline_part(fab
     FILES engine/tests/test_fab.c
   PROGRAM copperline-fab-check-tests
     FILES engine/tests/test_fab_check.c
+  PROGRAM copperline-fab-sweep-tests
+    FILES engine/tests/test_fab_sweep.c
   PROGRAM copperline-fab-random
     FILES engine/tests/fab_random_board.c
+  PROGRAM copperline-fab-mutate
+    FILES engine/tests/fab_mutate.c
 
   CASE unit_fab
     RUN copperline-fab-tests
@@ -84,6 +90,10 @@ copperline_part(fab
     RUN copperline-fab-check-tests
     ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "origins"
     TIMEOUT 120
+  CASE unit_fab_check_grid
+    RUN copperline-fab-check-tests
+    ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "grid"
+    TIMEOUT 120
   CASE unit_fab_check_limits
     RUN copperline-fab-check-tests
     ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "limits"
@@ -92,6 +102,9 @@ copperline_part(fab
     RUN copperline-fab-check-tests
     ARGS "@SOURCE_DIR@/fixtures/fab" "@SOURCE_DIR@/profiles" "seams"
     TIMEOUT 120
+  CASE unit_fab_sweep
+    RUN copperline-fab-sweep-tests
+    TIMEOUT 60
   CASE installed_fab_package
     SCRIPT engine/tests/case_fab_package.cmake
     TIMEOUT 120
@@ -152,6 +165,17 @@ copperline_part(fab
   CASE installed_fab_random_parts
     SCRIPT engine/tests/case_fab_random_parts.cmake
     TIMEOUT 60
+  CASE installed_fab_forms
+    SCRIPT engine/tests/case_fab_forms.cmake
+    TIMEOUT 60
+  CASE installed_fab_mutations
+    SCRIPT engine/tests/case_fab_mutations.cmake
+    DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=draws"
+    TIMEOUT 120
+  CASE installed_fab_mutations_shapes
+    SCRIPT engine/tests/case_fab_mutations.cmake
+    DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=shapes"
+    TIMEOUT 120
   CASE installed_fab_random_kicad
     SCRIPT engine/tests/case_fab_random_kicad.cmake
     DEFINES "FAB_RANDOM=$<TARGET_FILE:copperline-fab-random>"

@@ -41,7 +41,9 @@ enum {
     /* The tolerances at a sharp turn of a curve. KiCad 10.0.9 cut off 0.027 mm there. */
     SHARP_STEPS = 8,
     /* The time of one kept line, in steps of a search. */
-    KEPT_STEPS = 4
+    KEPT_STEPS = 4,
+    /* The most points of a pad with a simple form. */
+    FORM_POINTS = 8
 };
 
 #define PI 3.14159265358979323846
@@ -734,6 +736,201 @@ static CpFabFit fit_with(Compare *compare, double step)
     return compare->fit;
 }
 
+/* Add an outline to the exact comparison: a contour with a radius, or a thick line. */
+static void sweep_points(Compare *compare, CpFabSet set, const Body *body, double radius)
+{
+    CpFabSweep *sweep = &compare->work->sweep;
+    size_t count = body->count;
+    if (count == 1U) {
+        cp_fab_sweep_ring(sweep, set, body->points[0], radius, 0.0);
+        return;
+    }
+    if (count > 2U) {
+        cp_fab_sweep_outline(sweep, set, true, 0.0);
+        for (size_t i = 0U; i < count; ++i) {
+            cp_fab_sweep_side(sweep, body->points[i], body->points[(i + 1U) % count]);
+        }
+        cp_fab_sweep_end(sweep);
+    }
+    if (radius > 0.0 && count > 0U) {
+        cp_fab_sweep_outline(sweep, set, false, radius);
+        for (size_t i = 0U; i < (count > 2U ? count : 1U); ++i) {
+            cp_fab_sweep_side(sweep, body->points[i], body->points[(i + 1U) % count]);
+        }
+        cp_fab_sweep_end(sweep);
+    }
+}
+
+/* The contour of an area, or the points of a thick line, of the image. */
+static void sweep_image_sides(Compare *compare, const CpGerberShape *shape, bool filled)
+{
+    const CpFabWork *work = compare->work;
+    CpFabSweep *sweep = &compare->work->sweep;
+    const CpGerberPoint *points = &work->store.points[shape->first];
+    uint32_t sides = shape->area ? shape->count : shape->count - 1U;
+    cp_fab_sweep_outline(sweep, CP_FAB_SET_IMAGE, filled, (double)shape->radius);
+    for (uint32_t i = 0U; i < sides; ++i) {
+        cp_fab_sweep_side(sweep, board_point(work, points[i]),
+                          board_point(work, points[(i + 1U) % shape->count]));
+    }
+    cp_fab_sweep_end(sweep);
+}
+
+static void sweep_image_shape(Compare *compare, const CpGerberShape *shape)
+{
+    CpFabWork *work = compare->work;
+    if (shape->count == 1U) {
+        cp_fab_sweep_ring(&work->sweep, CP_FAB_SET_IMAGE, board_point(work, work->store.points[shape->first]),
+                          (double)shape->radius, 0.0);
+        return;
+    }
+    if (shape->area) {
+        sweep_image_sides(compare, shape, true);
+    }
+    if (shape->radius > 0) {
+        sweep_image_sides(compare, shape, false);
+    }
+}
+
+static void sweep_image(Compare *compare)
+{
+    const CpGerberStore *store = &compare->work->store;
+    for (size_t i = 0U; i < compare->image.count; ++i) {
+        const CpGerberObject *object = &store->objects[compare->image.objects[i]];
+        for (uint32_t s = 0U; s < object->shapes; ++s) {
+            sweep_image_shape(compare, &store->shapes[object->shape + s]);
+        }
+    }
+}
+
+static void sweep_lines(Compare *compare, const CpBoardShape *shape, bool filled, double radius)
+{
+    CpFabSweep *sweep = &compare->work->sweep;
+    Point zero = {0.0, 0.0};
+    CpFabLines lines;
+    lines.first = 0U;
+    lines.count = (uint32_t)CP_FAB_LINES_PART;
+    cp_fab_sweep_outline(sweep, CP_FAB_SET_BOARD, filled, radius);
+    while (lines.count == (uint32_t)CP_FAB_LINES_PART
+           && cp_gerber_step(&compare->work->grid, compare->steps)) {
+        (void)cp_fab_shape_lines(&compare->work->board, shape, zero, &lines);
+        for (uint32_t i = 0U; i < lines.count; ++i) {
+            cp_fab_sweep_side(sweep, lines.from[i], lines.to[i]);
+        }
+        lines.first += lines.count;
+    }
+    cp_fab_sweep_end(sweep);
+}
+
+/* One shape of a custom pad. grow is not negative. */
+static void sweep_primitive(Compare *compare, const CpBoardShape *shape, double grow)
+{
+    const CpBoardIndex *board = &compare->work->board;
+    double radius = (double)shape->width / 2.0 + grow - compare->slack;
+    bool filled = (bool)(shape->fill != CP_BOARD_FILL_NONE);
+    if (shape->point_count == 0U) {
+        return;
+    }
+    if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+        CpBoardPoint middle = board->points[shape->first_point];
+        CpBoardPoint edge = board->points[shape->first_point + 1U % shape->point_count];
+        Point at = {(double)middle.x, (double)middle.y};
+        double reach = hypot((double)edge.x - at.x, (double)edge.y - at.y);
+        if (filled || radius > 0.0) {
+            cp_fab_sweep_ring(&compare->work->sweep, CP_FAB_SET_BOARD, at, reach + radius,
+                              filled ? 0.0 : reach - radius);
+        }
+        return;
+    }
+    if (filled && (shape->kind == CP_BOARD_SHAPE_POLYGON || shape->kind == CP_BOARD_SHAPE_RECT)) {
+        sweep_lines(compare, shape, true, 0.0);
+    }
+    if (radius > 0.0) {
+        sweep_lines(compare, shape, false, radius);
+    }
+}
+
+/* The exact comparison of the image and the shape of the board. */
+static CpFabSwept sweep_once(Compare *compare, unsigned kinds, double step)
+{
+    CpFabWork *work = compare->work;
+    const CpBoardCopper *copper = compare->copper;
+    const Point middle = {(double)copper->center.x, (double)copper->center.y};
+    double grow = fmax(compare->grow, 0.0);
+    CpFabSwept result = CP_FAB_SWEEP_FLAT;
+    for (int way = 0; way < (int)CP_FAB_SWEEP_WAYS && result == CP_FAB_SWEEP_FLAT; ++way) {
+        cp_fab_sweep_start(&work->sweep, &work->grid, middle, way);
+        sweep_image(compare);
+        sweep_points(compare, CP_FAB_SET_BOARD, &compare->body, compare->body.radius + grow - compare->slack);
+        for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+            sweep_primitive(compare, &work->board.shapes[copper->first_primitive + i], grow);
+        }
+        result = cp_fab_sweep_compare(&work->sweep, kinds, fmax(-compare->grow, 0.0),
+                                      step + (double)LOOK_NM);
+    }
+    return result;
+}
+
+/* The round shapes of KiCad are a little smaller. Where two of them cross with a small
+ * angle, the edge of the union moves by more than that. So a place without copper counts
+ * only when it is also in the union of the smaller shapes. When KiCad moved the edge, this
+ * is also correct for other copper: it counts only outside a shape with a larger margin. */
+static bool sweep_all(Compare *compare, double step, double least_step) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const double grow = compare->grow;
+    if (sweep_once(compare, CP_FAB_SWEEP_EXTRA | CP_FAB_SWEEP_MISSING, step) == CP_FAB_SWEEP_SAME) {
+        return true;
+    }
+    if (compare->copper->primitive_count == 0U) {
+        return false;
+    }
+    if (fabs(grow) > 0.0) {
+        double larger = grow + (double)CP_FAB_SHAPE_NM;
+        compare->grow = grow < 0.0 ? fmin(larger, 0.0) : larger;
+    }
+    bool extra = (bool)(sweep_once(compare, CP_FAB_SWEEP_EXTRA, least_step) != CP_FAB_SWEEP_SAME);
+    compare->grow = grow;
+    if (extra) {
+        return false;
+    }
+    compare->slack = (double)CP_FAB_SHAPE_NM;
+    bool same = (bool)(sweep_once(compare, CP_FAB_SWEEP_MISSING, least_step) == CP_FAB_SWEEP_SAME);
+    compare->slack = 0.0;
+    return same;
+}
+
+/* The image is one shape with the same points in the same order and the same radius. A
+ * place that is farther from the edge than the largest difference is then in both of them
+ * or in none. */
+static bool same_form(const Compare *compare)
+{
+    const CpFabWork *work = compare->work;
+    const Body *body = &compare->body;
+    double radius = body->radius + compare->grow;
+    if (compare->copper->primitive_count > 0U || compare->image.count != 1U || radius < 0.0
+        || (compare->grow < 0.0 && !(body->radius > 0.0)) || body->count > (size_t)FORM_POINTS) {
+        return false;
+    }
+    const CpGerberObject *object = &work->store.objects[compare->image.objects[0]];
+    const CpGerberShape *shape = &work->store.shapes[object->shape];
+    if (object->shapes != 1U || shape->count != body->count) {
+        return false;
+    }
+    const CpGerberPoint *points = &work->store.points[shape->first];
+    double best = INFINITY;
+    for (size_t start = 0U; start < 2U * body->count; ++start) {
+        double most = 0.0;
+        for (size_t i = 0U; i < body->count; ++i) {
+            /* The first half has the same direction, and the second half the other one. */
+            size_t at = start < body->count ? start + i : start + body->count - i;
+            Point other = board_point(work, points[at % body->count]);
+            most = fmax(most, hypot(other.x - body->points[i].x, other.y - body->points[i].y));
+        }
+        best = fmin(best, most);
+    }
+    return (bool)(best + fabs(radius - (double)shape->radius) <= (double)CP_FAB_SHAPE_NM);
+}
+
 CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabImage *image)
 {
     Compare compare;
@@ -752,11 +949,17 @@ CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabI
      * Such a shape has two errors. */
     bool curve = has_curve(&work->board, copper);
     bool moved_edge = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM && fabs(compare.grow) > 0.0);
-    CpFabFit fit = fit_with(&compare, curve || moved_edge ? 2.0 * step : step);
+    double wide = curve || moved_edge ? 2.0 * step : step;
+    if (same_form(&compare) || sweep_all(&compare, wide, curve ? wide : step)) {
+        return CP_FAB_FIT_SAME;
+    }
+    /* Only the exact comparison can say that the image is correct. The tested points find
+     * out if it is another one, or if nothing says it. */
+    CpFabFit fit = fit_with(&compare, wide);
     /* The lines for a very narrow curve can be farther from it. */
     double most = curve && has_sharp_turn(&work->board, copper) ? (double)SHARP_STEPS : 4.0;
     if (fit == CP_FAB_FIT_OTHER && curve && fit_with(&compare, most * step) == CP_FAB_FIT_SAME) {
         return CP_FAB_FIT_UNKNOWN;
     }
-    return fit;
+    return fit == CP_FAB_FIT_SAME ? CP_FAB_FIT_UNKNOWN : fit;
 }

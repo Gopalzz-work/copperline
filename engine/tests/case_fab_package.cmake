@@ -377,9 +377,9 @@ foreach(change "F_Mask.gts;openings" "F_Paste.gtp;openings" "F_Silkscreen.gto;si
   cp_fab_expect_reason("${report}" "${limit}" "clear_image" "fab-mini-${name}" "clear ${name}")
 endforeach()
 
-# A circle with a zero before its code is copper.
+# KiCad writes each macro with one text. A macro with another text can be other copper.
 cp_fab_package("${p}")
 cp_fab_change("${p}/fab-mini-F_Cu.gtl" "%AMRoundRect*\n" "%AMRoundRect*\n01,1,1.6,0,0*\n")
 cp_fab_check(3 "circle in a macro" "${p}" --board "${fab_board}")
-cp_fab_expect_failure("${report}" "copper" "pad_differs" "R1 pin 1" "" "circle in a macro")
+cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-mini-F_Cu.gtl" "" "circle in a macro")
 message(STATUS "PASS installed_fab_package")

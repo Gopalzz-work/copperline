@@ -27,11 +27,13 @@ static bool same_end(CpGerberPoint left, CpGerberPoint right)
     return (bool)(close_to(left.x, right.x) && close_to(left.y, right.y));
 }
 
+/* The kind of a hole counts too: other limits and other checks apply to a via. */
 static bool same_hole(const CpDrillHole *left, const CpDrillHole *right)
 {
     bool ends = (bool)((same_end(left->a, right->a) && same_end(left->b, right->b))
                        || (same_end(left->a, right->b) && same_end(left->b, right->a)));
-    return (bool)(ends && left->plated == right->plated && close_to(left->diameter, right->diameter)
+    return (bool)(ends && left->plated == right->plated && left->via == right->via
+                  && close_to(left->diameter, right->diameter)
                   && left->from == right->from && left->to == right->to);
 }
 

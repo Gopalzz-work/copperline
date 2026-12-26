@@ -1,48 +1,130 @@
 #include "drill_read.h"
 #include "gerber_macro.h"
 
+/* The Excellon files of KiCad 10.0.9, from gendrill_excellon_writer.cpp (createDrillFile,
+ * writeEXCELLONHeader and writeHoleAttribute). docs/fabrication-check.md has the same
+ * list. The reader refuses each other line, and each of these lines at a place where
+ * KiCad does not write it. */
+
+/* The lines that KiCad writes. */
+typedef enum {
+    LINE_OTHER = 0,
+    /* M48 */
+    LINE_START,
+    /* The comments of the header, with the file function. */
+    LINE_FILE_COMMENT,
+    /* The comment with the kind of the holes of the next tool. */
+    LINE_KIND,
+    /* FMAT,2 */
+    LINE_FORMAT,
+    /* METRIC or INCH */
+    LINE_UNIT,
+    /* T1C0.400 */
+    LINE_TOOL,
+    /* % */
+    LINE_BODY,
+    /* G90 */
+    LINE_ABSOLUTE,
+    /* G05 */
+    LINE_DRILL,
+    /* T1 */
+    LINE_SELECT,
+    /* X1.0Y2.0, and with G85X1.0Y3.0 for a slot */
+    LINE_HOLE,
+    LINE_SLOT,
+    /* G00X1.0Y2.0, M15, G01X1.0Y3.0 and M16 for a slot */
+    LINE_ROUTE,
+    LINE_DOWN,
+    LINE_CUT,
+    LINE_UP,
+    /* M30 */
+    LINE_END
+} LineKind;
+
+typedef enum {
+    PHASE_REFUSED = 0,
+    PHASE_START,
+    PHASE_HEADER,
+    PHASE_FORMAT,
+    PHASE_TOOLS,
+    PHASE_KIND,
+    PHASE_BODY,
+    PHASE_ABSOLUTE,
+    PHASE_HOLES,
+    PHASE_SLOT,
+    PHASE_ROUTE,
+    PHASE_DOWN,
+    PHASE_CUT,
+    PHASE_END
+} Phase;
+
+/* Each permitted line in each phase. All other pairs are refused. */
+static const struct {
+    Phase phase;
+    LineKind line;
+    Phase next;
+} permitted[] = {
+    {PHASE_START, LINE_START, PHASE_HEADER},
+    {PHASE_HEADER, LINE_FILE_COMMENT, PHASE_HEADER},
+    {PHASE_HEADER, LINE_FORMAT, PHASE_FORMAT},
+    {PHASE_FORMAT, LINE_UNIT, PHASE_TOOLS},
+    {PHASE_TOOLS, LINE_KIND, PHASE_KIND},
+    {PHASE_KIND, LINE_TOOL, PHASE_TOOLS},
+    {PHASE_TOOLS, LINE_BODY, PHASE_BODY},
+    {PHASE_BODY, LINE_ABSOLUTE, PHASE_ABSOLUTE},
+    {PHASE_ABSOLUTE, LINE_DRILL, PHASE_HOLES},
+    {PHASE_HOLES, LINE_SELECT, PHASE_HOLES},
+    {PHASE_HOLES, LINE_HOLE, PHASE_HOLES},
+    {PHASE_HOLES, LINE_SLOT, PHASE_SLOT},
+    {PHASE_HOLES, LINE_ROUTE, PHASE_ROUTE},
+    {PHASE_ROUTE, LINE_DOWN, PHASE_DOWN},
+    {PHASE_DOWN, LINE_CUT, PHASE_CUT},
+    {PHASE_CUT, LINE_UP, PHASE_SLOT},
+    {PHASE_SLOT, LINE_DRILL, PHASE_HOLES},
+    {PHASE_HOLES, LINE_END, PHASE_END}};
+
+/* The kinds of holes. The second member is the plating. */
+static const struct {
+    const char *text;
+    bool plated;
+    bool via;
+} kinds[] = {{"Plated,PTH,ViaDrill", true, true},
+             {"Plated,Buried,ViaDrill", true, true},
+             {"Plated,PTH,ComponentDrill", true, false},
+             {"Plated,PTH,ComponentDrill,PressFit", true, false},
+             {"Plated,PTH,CastelletedDrill", true, false},
+             {"NonPlated,NPTH,ComponentDrill", false, false}};
+
 typedef struct {
     uint32_t number;
     int32_t diameter;
     bool via;
 } Tool;
 
-/* A slot as a route: a move to its start, the tool goes down, one or more lines,
- * and the tool goes up. */
-typedef enum {
-    ROUTE_NONE = 0,
-    ROUTE_START,
-    ROUTE_DOWN,
-    ROUTE_DRAWN
-} Route;
-
 typedef struct {
-    const char *text;
-    size_t len;
-    size_t line;
     CpDrillList *list;
     CpGerberError *error;
+    size_t line;
     Tool tools[CP_DRILL_MAX_TOOLS];
     size_t tool_count;
     const Tool *tool;
     CpDrillSpan span;
     bool has_span;
-    bool has_unit;
     bool inches;
-    bool header;
-    bool body;
-    bool ended;
+    /* The kind of the holes of the next tool. */
     bool via;
+    Phase phase;
     CpGerberPoint at;
-    Route route;
     size_t selections;
 } Reader;
 
 static bool fail(Reader *r, CpGerberStatus status, const char *message)
 {
-    r->error->status = status;
-    r->error->line = r->line;
-    r->error->message = message;
+    if (r->error->status == CP_GERBER_OK) {
+        r->error->status = status;
+        r->error->line = r->line;
+        r->error->message = message;
+    }
     return false;
 }
 
@@ -112,38 +194,49 @@ bool cp_drill_span(const char *function, CpDrillSpan *span)
     return ok;
 }
 
-/* KiCad writes the X2 attributes as comments. */
-static bool comment(Reader *r, const char *text, size_t len)
+/* A comment of the header. KiCad writes the X2 attributes as comments. */
+static bool file_comment(Reader *r, const char *text, size_t len)
 {
     size_t pos = 0U;
-    if (take(text, len, &pos, "; #@! TF.FileFunction,")) {
-        if (r->has_span) {
-            return bad(r, "The drill file defines its function two times.");
-        }
-        char function[CP_GERBER_FUNCTION_CAP];
-        size_t used = 0U;
-        while (pos < len && used + 1U < sizeof function) {
-            function[used] = text[pos];
-            used++;
-            pos++;
-        }
-        function[used] = '\0';
-        r->has_span = cp_drill_span(function, &r->span);
-        size_t mixed = 0U;
-        if (take(function, used, &mixed, "MixedPlating")) {
-            return fail(r, CP_GERBER_UNSUPPORTED,
-                "The file has holes with and without plating. Export one drill file for each, with --excellon-separate-th.");
-        }
-        return r->has_span ? true : bad(r, "The file function of the drill file is not valid.");
+    if (!take(text, len, &pos, "; #@! TF.FileFunction,")) {
+        return true;
     }
-    if (take(text, len, &pos, "; #@! TA.AperFunction,")) {
-        r->via = false;
-        for (size_t i = pos; i < len; ++i) {
-            size_t at = i;
-            r->via = (bool)(r->via || take(text, len, &at, "ViaDrill"));
+    if (r->has_span) {
+        return bad(r, "The drill file defines its function two times.");
+    }
+    char function[CP_GERBER_FUNCTION_CAP];
+    size_t used = 0U;
+    while (pos < len && used + 1U < sizeof function) {
+        function[used] = text[pos];
+        used++;
+        pos++;
+    }
+    function[used] = '\0';
+    r->has_span = cp_drill_span(function, &r->span);
+    size_t mixed = 0U;
+    if (take(function, used, &mixed, "MixedPlating")) {
+        return fail(r, CP_GERBER_UNSUPPORTED,
+            "The file has holes with and without plating. Export one drill file for each, with --excellon-separate-th.");
+    }
+    return r->has_span ? true : bad(r, "The file function of the drill file is not valid.");
+}
+
+/* The kind of the holes of the next tool. It must agree with the plating of the file. */
+static bool hole_kind(Reader *r, const char *text, size_t len)
+{
+    size_t start = 0U;
+    (void)take(text, len, &start, "; #@! TA.AperFunction,");
+    if (!r->has_span) {
+        return bad(r, "A hole comes before the file function. Export the drill file with its complete header.");
+    }
+    for (size_t i = 0U; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        if (is_line(text + start, len - start, kinds[i].text)) {
+            r->via = kinds[i].via;
+            return kinds[i].plated == r->span.plated ? true
+                : bad(r, "The holes of a tool do not have the plating of the drill file.");
         }
     }
-    return true;
+    return fail(r, CP_GERBER_UNSUPPORTED, "The drill file has a kind of holes that is not supported.");
 }
 
 /* Read a decimal coordinate or diameter at *pos. A number without a decimal
@@ -154,8 +247,7 @@ static bool length_at(Reader *r, const char *text, size_t len, size_t *pos,
     size_t start = *pos;
     bool point = false;
     int64_t value = 0;
-    while (*pos < len && (digit(text[*pos]) || text[*pos] == '.' || text[*pos] == '-'
-                          || text[*pos] == '+')) {
+    while (*pos < len && (digit(text[*pos]) || text[*pos] == '.' || text[*pos] == '-')) {
         point = (bool)(point || text[*pos] == '.');
         (*pos)++;
     }
@@ -163,7 +255,7 @@ static bool length_at(Reader *r, const char *text, size_t len, size_t *pos,
         return fail(r, CP_GERBER_UNSUPPORTED,
             "A drill coordinate has no decimal point. Export the drill file with --excellon-zeros-format decimal.");
     }
-    return cp_gerber_decimal(text + start, *pos - start, &value)
+    return cp_gerber_number(text + start, *pos - start, &value)
         && cp_gerber_to_nm((double)value, r->inches, nm)
         ? true : bad(r, "A drill coordinate is not valid.");
 }
@@ -182,8 +274,7 @@ static bool define_tool(Reader *r, const char *text, size_t len)
 {
     size_t pos = 1U;
     Tool tool = {0U, 0, r->via};
-    if (!small_number(text, len, &pos, &tool.number) || !take(text, len, &pos, "C")
-        || !r->has_unit) {
+    if (!small_number(text, len, &pos, &tool.number) || !take(text, len, &pos, "C")) {
         return bad(r, "A drill tool is not valid.");
     }
     if (!length_at(r, text, len, &pos, &tool.diameter)) {
@@ -216,26 +307,19 @@ static bool select_tool(Reader *r, const char *text, size_t len)
     }
     r->selections++;
     r->tool = find_tool(r, number);
-    return r->tool != NULL || number == 0U ? true
+    return r->tool != NULL ? true
         : bad(r, "The drill file selects a tool that it does not define.");
 }
 
 static bool point_at(Reader *r, const char *text, size_t len, size_t *pos)
 {
-    bool moved = false;
-    if (take(text, len, pos, "X")) {
-        moved = true;
-        if (!length_at(r, text, len, pos, &r->at.x)) {
-            return false;
-        }
+    if (!take(text, len, pos, "X") || !length_at(r, text, len, pos, &r->at.x)) {
+        return bad(r, "A drill position is not valid.");
     }
-    if (take(text, len, pos, "Y")) {
-        moved = true;
-        if (!length_at(r, text, len, pos, &r->at.y)) {
-            return false;
-        }
+    if (!take(text, len, pos, "Y") || !length_at(r, text, len, pos, &r->at.y)) {
+        return bad(r, "A drill position is not valid.");
     }
-    return moved ? true : bad(r, "A drill position is not valid.");
+    return true;
 }
 
 /* Add a hole or a slot that ends at the position of the reader. */
@@ -258,106 +342,127 @@ static bool keep_hole(Reader *r, CpGerberPoint start)
     return true;
 }
 
-static bool can_drill(Reader *r)
-{
-    if (!r->has_span) {
-        return bad(r, "A hole comes before the file function. Export the drill file with its complete header.");
-    }
-    return r->tool != NULL ? true : bad(r, "A hole comes before its tool.");
-}
-
-static bool add_hole(Reader *r, const char *text, size_t len)
-{
-    size_t pos = 0U;
-    if (!can_drill(r) || !point_at(r, text, len, &pos)) {
-        return false;
-    }
-    CpGerberPoint start = r->at;
-    if (take(text, len, &pos, "G85") && !point_at(r, text, len, &pos)) {
-        return false;
-    }
-    return pos == len ? keep_hole(r, start)
-        : fail(r, CP_GERBER_UNSUPPORTED, "A drill command is not supported.");
-}
-
-/* One line of a route. *known is false for a line that is another command. */
-static bool route(Reader *r, const char *text, size_t len, bool *known)
+/* A hole, a slot or one end of a route. */
+static bool operate(Reader *r, const char *text, size_t len, LineKind kind)
 {
     size_t pos = 0U;
     CpGerberPoint start = r->at;
-    bool move = take(text, len, &pos, "G00");
-    bool line = (bool)(!move && take(text, len, &pos, "G01"));
-    bool down = is_line(text, len, "M15");
-    bool up = is_line(text, len, "M16");
-    *known = (bool)(move || line || down || up);
-    bool order = (bool)((move && r->route == ROUTE_NONE) || (down && r->route == ROUTE_START)
-        || (line && r->route >= ROUTE_DOWN) || (up && r->route == ROUTE_DRAWN)
-        || (!*known && r->route == ROUTE_NONE));
-    if (!order) {
-        return bad(r, "A slot of the drill file is not complete.");
+    bool route = (bool)(kind == LINE_ROUTE || kind == LINE_CUT);
+    if (r->tool == NULL) {
+        return bad(r, "A hole comes before its tool.");
     }
-    if (!*known) {
-        return true;
+    if (route) {
+        (void)take(text, len, &pos, kind == LINE_ROUTE ? "G00" : "G01");
     }
-    if (!can_drill(r) || ((move || line) && !point_at(r, text, len, &pos))) {
+    if (!point_at(r, text, len, &pos)) {
         return false;
     }
-    if ((move || line) && pos != len) {
+    start = kind == LINE_CUT ? start : r->at;
+    if (kind == LINE_SLOT && (!take(text, len, &pos, "G85") || !point_at(r, text, len, &pos))) {
+        return bad(r, "A drill position is not valid.");
+    }
+    if (pos != len) {
         return fail(r, CP_GERBER_UNSUPPORTED, "A drill command is not supported.");
     }
-    r->route = move ? ROUTE_START : (down ? ROUTE_DOWN : (line ? ROUTE_DRAWN : ROUTE_NONE));
-    return line ? keep_hole(r, start) : true;
+    return kind == LINE_ROUTE ? true : keep_hole(r, start);
 }
 
-static bool set_unit(Reader *r, bool inches)
+/* The lines with one text. */
+static const struct {
+    const char *text;
+    LineKind line;
+} exact[] = {{"M48", LINE_START},      {"FMAT,2", LINE_FORMAT},    {"METRIC", LINE_UNIT},
+             {"METRIC,TZ", LINE_UNIT}, {"METRIC,LZ", LINE_UNIT},   {"INCH", LINE_UNIT},
+             {"INCH,TZ", LINE_UNIT},   {"INCH,LZ", LINE_UNIT},     {"%", LINE_BODY},
+             {"G90", LINE_ABSOLUTE},   {"G05", LINE_DRILL},        {"M15", LINE_DOWN},
+             {"M16", LINE_UP},         {"M30", LINE_END},          {"; #@! TD", LINE_KIND}};
+
+/* The lines that start with this text. */
+static const struct {
+    const char *text;
+    LineKind line;
+} prefixes[] = {{"; DRILL file ", LINE_FILE_COMMENT},
+                {"; FORMAT={", LINE_FILE_COMMENT},
+                {"; #@! TF.CreationDate,", LINE_FILE_COMMENT},
+                {"; #@! TF.GenerationSoftware,", LINE_FILE_COMMENT},
+                {"; #@! TF.FileFunction,", LINE_FILE_COMMENT},
+                {"; #@! TA.AperFunction,", LINE_KIND},
+                {"G00X", LINE_ROUTE},
+                {"G01X", LINE_CUT}};
+
+static bool contains(const char *text, size_t len, char wanted) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    if (r->has_unit && r->inches != inches) {
-        return bad(r, "The drill file has two units.");
+    bool found = false;
+    for (size_t i = 0U; i < len && !found; ++i) {
+        found = (bool)(text[i] == wanted);
     }
-    r->has_unit = true;
-    r->inches = inches;
-    return true;
+    return found;
+}
+
+static LineKind kind_of(const char *text, size_t len)
+{
+    for (size_t i = 0U; i < sizeof exact / sizeof exact[0]; ++i) {
+        if (is_line(text, len, exact[i].text)) {
+            return exact[i].line;
+        }
+    }
+    for (size_t i = 0U; i < sizeof prefixes / sizeof prefixes[0]; ++i) {
+        size_t pos = 0U;
+        if (take(text, len, &pos, prefixes[i].text)) {
+            return prefixes[i].line;
+        }
+    }
+    if (text[0] == 'T') {
+        return contains(text, len, 'C') ? LINE_TOOL : LINE_SELECT;
+    }
+    if (text[0] == 'X') {
+        return contains(text, len, 'G') ? LINE_SLOT : LINE_HOLE;
+    }
+    return LINE_OTHER;
+}
+
+static Phase next_phase(Phase phase, LineKind line)
+{
+    for (size_t i = 0U; i < sizeof permitted / sizeof permitted[0]; ++i) {
+        if (permitted[i].phase == phase && permitted[i].line == line) {
+            return permitted[i].next;
+        }
+    }
+    return PHASE_REFUSED;
 }
 
 static bool command(Reader *r, const char *text, size_t len)
 {
-    size_t pos = 0U;
-    if (text[0] == ';') {
-        return comment(r, text, len);
+    LineKind kind = kind_of(text, len);
+    Phase next = next_phase(r->phase, kind);
+    if (kind == LINE_OTHER) {
+        return fail(r, CP_GERBER_UNSUPPORTED, "The drill file has a line that KiCad does not write.");
     }
-    bool routed = false;
-    if (!route(r, text, len, &routed) || routed) {
-        return r->error->status == CP_GERBER_OK;
+    if (next == PHASE_REFUSED) {
+        return bad(r, "The drill file has a line at a place where KiCad does not write it. Export it with its complete header.");
     }
-    if (is_line(text, len, "M48")) {
-        r->header = true;
+    r->phase = next;
+    switch (kind) {
+    case LINE_FILE_COMMENT:
+        return file_comment(r, text, len);
+    case LINE_KIND:
+        return hole_kind(r, text, len);
+    case LINE_UNIT:
+        r->inches = (bool)(text[0] == 'I');
+        return true;
+    case LINE_TOOL:
+        return define_tool(r, text, len);
+    case LINE_SELECT:
+        return select_tool(r, text, len);
+    case LINE_HOLE:
+    case LINE_SLOT:
+    case LINE_ROUTE:
+    case LINE_CUT:
+        return operate(r, text, len, kind);
+    default:
+        /* The other lines only change the phase. */
         return true;
     }
-    if (is_line(text, len, "%") || is_line(text, len, "M95")) {
-        r->body = true;
-        return true;
-    }
-    if (is_line(text, len, "M30") || is_line(text, len, "M00")) {
-        r->ended = true;
-        return true;
-    }
-    if (take(text, len, &pos, "METRIC") || is_line(text, len, "M71")) {
-        return set_unit(r, false);
-    }
-    if (take(text, len, &pos, "INCH") || is_line(text, len, "M72")) {
-        return set_unit(r, true);
-    }
-    if (is_line(text, len, "FMAT,2") || is_line(text, len, "G90")
-        || is_line(text, len, "G05")) {
-        return true;
-    }
-    if (text[0] == 'T') {
-        return r->body ? select_tool(r, text, len) : define_tool(r, text, len);
-    }
-    if (r->body && (text[0] == 'X' || text[0] == 'Y')) {
-        return add_hole(r, text, len);
-    }
-    return fail(r, CP_GERBER_UNSUPPORTED, "A drill command is not supported.");
 }
 
 static void start_reader(Reader *r)
@@ -369,15 +474,11 @@ static void start_reader(Reader *r)
     r->span.from = 0U;
     r->span.to = 0U;
     r->has_span = false;
-    r->has_unit = false;
     r->inches = false;
-    r->header = false;
-    r->body = false;
-    r->ended = false;
     r->via = false;
+    r->phase = PHASE_START;
     r->at.x = 0;
     r->at.y = 0;
-    r->route = ROUTE_NONE;
     r->selections = 0U;
     r->error->status = CP_GERBER_OK;
     r->error->line = 0U;
@@ -391,8 +492,6 @@ bool cp_drill_read(const char *text, size_t len, uint32_t tag, CpDrillList *list
     Reader r;
     size_t start = 0U;
     size_t first = list->count;
-    r.text = text;
-    r.len = len;
     r.list = list;
     r.error = error;
     start_reader(&r);
@@ -402,7 +501,7 @@ bool cp_drill_read(const char *text, size_t len, uint32_t tag, CpDrillList *list
         }
         size_t end = i > start && text[i - 1U] == '\r' ? i - 1U : i;
         r.line++;
-        if (end > start && r.ended) {
+        if (end > start && r.phase == PHASE_END) {
             return bad(&r, "The drill file has data after its end code.");
         }
         if (end > start && !command(&r, text + start, end - start)) {
@@ -413,8 +512,8 @@ bool cp_drill_read(const char *text, size_t len, uint32_t tag, CpDrillList *list
     for (size_t i = first; i < list->count; ++i) {
         list->holes[i].file = tag;
     }
-    if (!r.header || !r.ended) {
-        return bad(&r, "The drill file has no start or no end code. It can be cut short.");
+    if (r.phase != PHASE_END) {
+        return bad(&r, "The drill file has no end code. It can be cut short.");
     }
     return true;
 }

@@ -1,0 +1,137 @@
+%TF.FileFunction,Copper,L1,Top*%
+%FSLAX46Y46*%
+%MOMM*%
+%LPD*%
+G01*
+%AMOutline5P*
+0 Free polygon, 5 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 5*
+0 $1 to $10 corner X, Y*
+0 $11 Rotation angle, in degrees counterclockwise*
+0 create outline with 5 corners*
+4,1,5,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$1,$2,$11*%
+%AMOutline6P*
+0 Free polygon, 6 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 6*
+0 $1 to $12 corner X, Y*
+0 $13 Rotation angle, in degrees counterclockwise*
+0 create outline with 6 corners*
+4,1,6,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$1,$2,$13*%
+%AMOutline7P*
+0 Free polygon, 7 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 7*
+0 $1 to $14 corner X, Y*
+0 $15 Rotation angle, in degrees counterclockwise*
+0 create outline with 7 corners*
+4,1,7,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$1,$2,$15*%
+%AMOutline8P*
+0 Free polygon, 8 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 8*
+0 $1 to $16 corner X, Y*
+0 $17 Rotation angle, in degrees counterclockwise*
+0 create outline with 8 corners*
+4,1,8,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$1,$2,$17*%
+%AMFreePoly0*
+4,1,4,0.646895,-0.487470,-0.469457,-0.199273,0.155993,1.270459,0.646895,-0.487470,0.646895,-0.487470,$1*%
+%AMRoundRect*
+0 Rectangle with rounded corners*
+0 $1 Rounding radius*
+0 $2 $3 $4 $5 $6 $7 $8 $9 X,Y pos of 4 corners*
+0 Add a 4 corners polygon primitive as box body*
+4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*
+0 Add four circle primitives for the rounded corners*
+1,1,$1+$1,$2,$3*
+1,1,$1+$1,$4,$5*
+1,1,$1+$1,$6,$7*
+1,1,$1+$1,$8,$9*
+0 Add four rect primitives between the rounded corners*
+20,1,$1+$1,$2,$3,$4,$5,0*
+20,1,$1+$1,$4,$5,$6,$7,0*
+20,1,$1+$1,$6,$7,$8,$9,0*
+20,1,$1+$1,$8,$9,$2,$3,0*%
+%AMOutline4P*
+0 Free polygon, 4 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 4*
+0 $1 to $8 corner X, Y*
+0 $9 Rotation angle, in degrees counterclockwise*
+0 create outline with 4 corners*
+4,1,4,$1,$2,$3,$4,$5,$6,$7,$8,$1,$2,$9*%
+%AMHorizOval*
+0 Thick line with rounded ends*
+0 $1 width*
+0 $2 $3 position (X,Y) of the first rounded end (center of the circle)*
+0 $4 $5 position (X,Y) of the second rounded end (center of the circle)*
+0 Add line between two ends*
+20,1,$1,$2,$3,$4,$5,0*
+0 Add two circle primitives to create the rounded ends*
+1,1,$1,$2,$3*
+1,1,$1,$4,$5*%
+%AMRotRect*
+0 Rectangle, with rotation*
+0 The origin of the aperture is its center*
+0 $1 length*
+0 $2 width*
+0 $3 Rotation angle, in degrees counterclockwise*
+0 Add horizontal line*
+21,1,$1,$2,0,0,$3*%
+%TA.AperFunction,SMDPad,CuDef*%
+%ADD10C,0.25*%
+%TD*%
+%ADD11Outline8P,-1.200000X0.160000X-0.560000X0.800000X0.560000X0.800000X1.200000X0.160000X1.200000X-0.160000X0.560000X-0.800000X-0.560000X-0.800000X-1.200000X-0.160000X30.000000*%
+%ADD12RoundRect,0.020000X-1.000000X-1.000000X1.000000X-1.000000X1.000000X1.000000X-1.000000X1.000000X0*%
+%ADD13Outline4P,-0.500000X-1.150000X0.500000X-0.850000X0.500000X0.850000X-0.500000X1.150000X0.000000*%
+%ADD14Outline5P,-1.000000X0.700000X0.580000X0.700000X1.000000X0.280000X1.000000X-0.700000X-1.000000X-0.700000X0.000000*%
+%ADD15HorizOval,1.000000X0.469846X0.171010X-0.469846X-0.171010X0*%
+%ADD16RotRect,2.000000X1.000000X10.000000*%
+%ADD17Outline7P,-0.965000X0.290400X-0.815400X0.440000X0.815400X0.440000X0.965000X0.290400X0.965000X-0.440000X-0.815400X-0.440000X-0.965000X-0.290400X214.900000*%
+%ADD18Outline6P,-1.070000X0.058500X-0.543500X0.585000X1.070000X0.585000X1.070000X-0.058500X0.543500X-0.585000X-1.070000X-0.585000X188.400000*%
+%ADD19FreePoly0,30.000000*%
+%ADD20O,1.0X2.0*%
+%ADD21R,1.0X2.0*%
+D11*
+X11000000Y-1000000D03*
+D12*
+X12000000Y-1000000D03*
+D13*
+X13000000Y-1000000D03*
+D14*
+X14000000Y-1000000D03*
+D15*
+X15000000Y-1000000D03*
+D16*
+X16000000Y-1000000D03*
+D17*
+X17000000Y-1000000D03*
+D18*
+X18000000Y-1000000D03*
+D19*
+X19000000Y-1000000D03*
+D20*
+X20000000Y-1000000D03*
+D21*
+X21000000Y-1000000D03*
+D10*
+%TO.P,U1,1*%
+%TO.N,GND*%
+X0Y0D02*
+G75*
+G03*
+X1000000Y1000000I0J1000000D01*
+G01*
+X2000000Y1000000D01*
+%TD*%
+G36*
+X0Y0D02*
+X1000000Y0D01*
+X1000000Y1000000D01*
+X0Y0D01*
+G37*
+%LPC*%
+D10*
+X500000Y200000D03*
+M02*

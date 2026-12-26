@@ -6,6 +6,7 @@
 #include "fab_files.h"
 #include "fab_netlist.h"
 #include "fab_profile.h"
+#include "fab_sweep.h"
 #include "fab_table.h"
 #include "gerber_grid.h"
 
@@ -153,11 +154,6 @@ typedef struct {
     bool joined;
 } CpFabMargins;
 
-/* A position in the coordinates of the board. */
-typedef struct {
-    double x;
-    double y;
-} CpFabLocal;
 /* The lines of the free shapes of one custom pad, so that the comparison does not
  * calculate them again for each point. */
 enum { CP_FAB_EDGES = 4096 };
@@ -231,8 +227,11 @@ typedef struct {
     CpFabLayer pastes[2];
     CpFabMargins margins;
     CpFabEdges edges;
+    CpFabSweep sweep;
     /* For each name of a net, its first pad, if the net has no pad of another pin. */
     uint32_t net_pads[CP_GERBER_NAME_BYTES];
+    /* For each name of a part, 1 if one part of the board has it, and 2 for more parts. */
+    uint8_t part_counts[CP_GERBER_NAME_BYTES];
     CpFabTie ties[CP_FAB_MAX_TIES];
     size_t tie_count;
     /* The names of the net ties of the board, and the objects of these parts. */
@@ -352,6 +351,11 @@ bool cp_fab_no_net(const CpFabWork *work, uint32_t net);
 /* Two objects are pads of one pin of one part, and their nets do not differ: they have
  * one net, a pad has no net, or KiCad gave a pin without a connection two nets. */
 bool cp_fab_one_pin(const CpFabWork *work, uint32_t left, uint32_t right);
+/* The nets of these pads of one pin differ, and nothing says that they are on one part:
+ * there is no board, or more than one of its parts has this name. */
+bool cp_fab_doubtful_pin(const CpFabWork *work, uint32_t left, uint32_t right);
+/* The input that is missing for a doubtful pin. */
+const char *cp_fab_pin_input(const CpFabWork *work);
 /* The same for two points of the netlist that have copper. */
 CpFabOnePin cp_fab_one_point(const CpFabWork *work, uint32_t left, uint32_t right);
 /* Compare the parts of the board with the BOM. */

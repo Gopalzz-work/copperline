@@ -27,6 +27,12 @@ static bool drawn_point(const CpGerberObject *object)
                   && object->a.y == object->b.y);
 }
 
+/* KiCad writes no area and no flash for an outline. */
+static bool other_form(const CpGerberObject *object)
+{
+    return (bool)(object->kind != CP_GERBER_ARC && object->kind != CP_GERBER_LINE);
+}
+
 static bool drawn(const CpGerberObject *object)
 {
     return (bool)(object->kind == CP_GERBER_ARC
@@ -121,6 +127,10 @@ void cp_fab_read_outline(CpFabWork *work)
     }
     bool lines = false;
     for (size_t i = outline->first; i < outline->end; ++i) {
+        if (other_form(&work->store.objects[i])) {
+            block_outline(work, CP_FAB_OUTLINE_FORM, work->files.files[outline->file].name);
+            return;
+        }
         lines = (bool)(lines || drawn(&work->store.objects[i]));
     }
     outline->complete = true;
@@ -160,7 +170,7 @@ void cp_fab_block_layer(CpFabWork *work, CpFabCheckId check, const CpFabLayer *l
                         const char *name)
 {
     cp_fab_block(&work->results, check, layer->reason,
-                 layer->reason == CP_FAB_CLEAR_IMAGE ? work->files.files[layer->file].name : name);
+                 layer->reason == CP_FAB_CLEAR_IMAGE || layer->reason == CP_FAB_OUTLINE_FORM ? work->files.files[layer->file].name : name);
 }
 
 void cp_fab_read_sides(CpFabWork *work)
