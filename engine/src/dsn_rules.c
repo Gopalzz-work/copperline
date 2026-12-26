@@ -462,7 +462,7 @@ static bool finish(const Reader *reader)
         || reader->version > (int32_t)LAST_VERSION) {
         return refuse(reader->error, "unsupported_project_file",
                       "The net classes in the project file are from another KiCad version.",
-                      "Open the project in KiCad 10 and save it.");
+                      "Open the project in the selected KiCad and save it.");
     }
     for (uint32_t i = 0U; reader->version < (int32_t)PRIORITY_VERSION
                           && i < rules->class_count; ++i) {
