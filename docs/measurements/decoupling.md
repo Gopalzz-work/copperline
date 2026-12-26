@@ -8,6 +8,14 @@ The subjects are the capacitors or their pads. More than one pad of a part is on
 | Own ground via (`decoupling.own_ground_via`) | The shortest way along the copper of one layer from the ground pad to the via of this pad. Each via belongs to one pad only: the engine compares all ground pads and all vias of the net, the shortest way first. A via in a pad belongs to the part of this pad. It is 0 for a pad that is on the ground plane itself. | About 10 µm, or more for a large pad | Absent if a capacitor gets no via. Incomplete without a ground net in the obligation, without an edge of the board, or if a zone of it has no fill. | Adds one via and one track beside each pad that needs it |
 | Thin connections (`decoupling.thin_connection`) | For each pad of the capacitor: compares the narrowest copper on the way to the nearest via with the smaller side of the pad. It counts the pads with narrower copper. The spokes of a thermal relief count together. | One for each pad where the two widths are equal in the error of the copper, which is some µm | None found if no pad has a via. A pad without a net is skipped. | Gives the narrow tracks the width of the pad, or adds a via that is nearer. No correction if another pad would then have a thin connection |
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Distance to the pin | Each capacitor is fitted and has a pad on the net of the pin. Only pads count, so other copper has no effect. |
+| Own ground via | The obligation names the ground net, the board has an edge, and each ground zone has a fill. The engine compares all ground pads with all vias of the net. |
+| Thin connections | Known copper connects each pad with a via. All widths on this way are tracks, arcs, pads or filled areas. |
+
 **Known limits**
 
 - Own ground via: the engine needs the ways of the pads and vias in the neighbourhood too, because another part can have the nearer via. So an edit near them starts this check again. On one ground area with 2,000 pads and 1,000 vias, the first check needs about 0.6 s of processor time.

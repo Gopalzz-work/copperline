@@ -4,7 +4,7 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 
 | Rule | How it measures | Error | Incomplete |
 |---|---|---|---|
-| Thermal vias (`heat.pad_vias`) | Vias and plated holes with their center in the thermal pad that connect to the area of the next rule. The note gives the vias that reach only other copper, and names the vias beside the pad. | 0 | Two or more different largest pads: name the pin. A zone without a fill |
+| Thermal vias (`heat.pad_vias`) | Vias and plated holes with their center in the thermal pad that connect to the area of the next rule. The note gives the vias that reach only other copper, and names the vias beside the pad. | 0. If two areas can both be the largest one, a half of the difference between their numbers of vias | Two or more different largest pads: name the pin. A zone without a fill. No value if the pad reaches more than 64 areas |
 | Contact with a plane (`heat.plane_contact`) | The largest area of filled copper on another layer that such a via reaches. If two areas can both be the largest one with their errors, for example two equal pours, the number of thermal vias is a range over both of them. The note gives the vias that connect only through spokes, and the copper behind a neck. | Below 1 mm² with straight edges. More with many curves, or if the neck is not at one clear place | The same |
 | Copper area (`heat.copper_area`) | The pad and the filled copper that connects to it on its layer. A plated pin uses the layer with the largest area. Of several largest pads, the one with the smallest area counts. | The same | A zone without a fill |
 | Distance to sensitive parts (`heat.sensitive_distance`) | The smallest distance between the courtyards of the hot part and of each listed part. Without a courtyard, the shapes of the part count. | 2 µm | A part without a courtyard and without shapes |
@@ -19,6 +19,15 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 - Move through vias of the net from beside the pad into it, if they are not locked and connect nothing at their old place: no track, no pad, and no zone that needs this via to reach the zones on the other layers. Then add new vias with the size of a via of this net. They are in a grid of 1.2 mm, 1.0 mm or via size + 0.2 mm, with the nearest to the center first.
 - Each via must be completely in the pad and in the area, and 0.2 mm from other copper on all layers. A fix has at most 8 edits.
 - The new value is measured again with the edits, and it must meet the limit. There is no fix for the copper area, the distance and the temperature.
+
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Thermal vias, contact with a plane | The part has one clear thermal pad. Each zone of its net has a fill, and all areas that its vias reach fit into the memory of the check. |
+| Copper area | The part has one clear thermal pad, and each zone of its net has a fill. |
+| Distance to sensitive parts | Each part has a closed courtyard, or shapes. Copper has no effect. |
+| Temperature | Never for a `pass`. A `fail` is proven if the ambient temperature is above the limit. |
 
 **Known limits**
 

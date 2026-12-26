@@ -35,6 +35,14 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 - Each fix has at most 8 edits. The new value is measured again with the edits, and it must meet the limit. There is no fix for a neck in a pour, for locked tracks, for more than one branch in the density rule, for the voltage drop and for the temperature.
 - The filled copper stays as it is in the prediction. KiCad fills the zones again later.
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Copper width, number of vias | Known copper connects all pads of the path. No counterbore cuts it, and each zone of the net has a fill. |
+| Current density | The same, on one layer and with the copper thickness in the stackup. Both limits of the current agree. |
+| Voltage drop, temperature | Never for a `pass`. A `fail` is proven if the lower limit is above the limit. |
+
 **Known limits**
 
 - A step between two tracks that is smaller than 2.1 µm does not show.

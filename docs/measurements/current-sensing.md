@@ -20,6 +20,12 @@ No rule has a fix, because another way for a line is a decision of the engineer.
 - Objects between the lines: a trace counts one time for each net and layer, a filled area one time, and a pad or a via one time for all layers. A trace counts with its middle line, a round pad or via with its middle, and each other object with its outline. An object without a net does not count.
 - Objects between the lines: if two pins are on one part, only such two pins are compared. The value is that of the two lines with the most objects.
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| All three rules | The pins of each line are on one net, or behind a resistor in series. Known copper connects each pin to the sense resistor. For the last two rules, this copper is only tracks, arcs, vias and pads. All copper in the area between the lines has a known shape. |
+
 **Known limits**
 
 - The copper of a line that is less than half of its width from the pad belongs to the pad. If the trace of the load touches the line only there, the check does not find it.

@@ -6,7 +6,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 
 The reference is always copper of another net. A plane of the net of the trace itself does not count as its reference.
 
-**Pairs.** Two subject nets are a pair. With more nets, the rank gives the lines of a pair, or without ranks the names: one name has a "+" or "P" where the other one has a "-" or "N", and only digits follow. The clearance holes of the vias or adjacent pins of one pair are no slot for this pair.
+**Pairs.** Two subject nets are a pair. With more nets, the rank gives the lines of a pair, or without ranks the names: one name has a "+" or "P" where the other one has a "-" or "N", and only digits follow. The common clearance hole of two vias or adjacent pins of one pair is no slot for this pair, if it is not larger than the limit below.
 
 | Rule | How it measures | Error | Incomplete, absent or none found | Fix |
 |---|---|---|---|---|
@@ -18,13 +18,22 @@ The reference is always copper of another net. A plane of the net of the trace i
 
 **The fix for a ground via.** The engine looks on 40 circles around the layer change, each 0.1 mm larger, at 24 angles. A place is free if the new via has 0.2 mm to all other copper and holes and 0.5 mm to the board edge, and if it is completely on both areas. Two new vias of one correction also keep 0.2 mm from each other. The new via is as large as a through via of the trace, or 0.6 mm with a hole of 0.3 mm. The prediction uses the same functions as the measurement. Fill the zones again after the edit.
 
-**Clearance holes.** The hole around one via or drilled pin is no opening of the plane, but only if it is at most 4 mm long and 4 mm wide. Each larger hole counts as an opening, and the pad in it is not above the plane. The largest usual hole gives this limit: the pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A pad without a drilled hole in a plane, such as an SMD pad, a thermal pad or a drawn shape, is always an opening, because the return current must go around it. The definition of the rule has neither of these two limits, so the check is stricter than the definition.
+**Clearance holes.** The hole around one via or one pad is no opening of the plane if no two points of it are more than 4 mm from each other. The kind and the angle of the pad have no effect. Each larger hole counts as an opening, and the pad in it is not above the plane. The opening around a pad of the net of the plane itself, such as a thermal relief, is no opening. The largest usual hole gives the limit: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of this size has a larger hole, and thus an opening. The definition of the rule has no limit for the size, so the check is stricter than the definition. See "Clearance hole" in [layout measurements](../layout-measurements.md#words) for the shape of such a hole.
+
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Plane crossings | The net is completely routed. Each track and arc has a known reference plane. The engine compares the outline of the plane with the complete middle line, and not only at samples. A zone or a drawn shape of the net is not compared, so there is no `pass` with one. |
+| Layer change, distance to the ground via | On each side of each layer change, all tracks that go away from it come to one and the same plane area, not farther than 4 mm along tracks, pads and vias. The net does not go on in a zone or a drawn shape before this area. |
+| Copper without a connection | Each zone of the net has a fill. A text on copper is not compared, because the definition does not count it. |
+| Ground splits | The board has an edge, and each zone of the ground net has a fill. |
 
 **Known limits**
 
 - Plane crossings: only the middle line of a track counts, not its edges. A gap shorter than 0.025 mm along the line does not count, because the outline of a round hole has an error of this size there.
 - Plane crossings: a part of the trace without a plane from its start to its end gives one place at its start.
-- Ground via: at a layer change, the reference is the area at the via. If the via is not above the plane there, it is the area at the first point of the trace that is above it, not farther than 4 mm along the copper. The engine follows the trace over each joint of two tracks, through each pad and into each branch, so it makes no difference if a trace is one track or many. If two branches come to different areas, or if the trace has no plane for more than 4 mm, the reference is not known. This layer change does not count, and the check is incomplete. It is a `fail` only if other layer changes prove it.
+- Ground via: at a layer change, the reference is the area at the via. If the via is not above the plane there, it is the area at the first point of the trace that is above it, not farther than 4 mm along the copper. The engine follows the trace over each joint of two tracks, through each pad and into each branch, so it makes no difference if a trace is one track or many. If two branches come to different areas, if the trace has no plane for more than 4 mm, or if the net goes on in a zone or a drawn shape before the first area, the reference is not known. This layer change does not count, and the check is incomplete. It is a `fail` only if other layer changes prove it.
 - Ground splits, ground via: a plane needs filled copper of a zone. The ring of a via or a trace of the ground net on this layer is no plane.
 - Ground via: a via that connects only islands, and not the main area of a ground plane, is no ground via.
 - Ground via: if the trace ends on a layer without a plane on its way, and this way is not longer than 4 mm, the layer change does not count here. The note gives the number and refers to the plane crossings.

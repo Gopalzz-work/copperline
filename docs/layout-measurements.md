@@ -8,6 +8,7 @@ No command uses the measurements yet. This page is for people who write tools on
 | --- | --- |
 | Which rules are measured, and how? | [Rules](#rules) |
 | How do I use it? | [Use](#use) |
+| When is a value proven? | [Proven values](#proven-values) |
 | When is a result not checked? | [Incomplete measurements](#incomplete-measurements) |
 | What does a correction contain? | [Corrections](#corrections) |
 | What happens after an edit? | [After an edit](#after-an-edit) |
@@ -45,7 +46,7 @@ Some rules cannot give a `pass` with the information of today:
 ### Words
 
 - **Plane layer.** A copper layer that is mostly filled. The definition is in `layout_obligation.h`.
-- **Clearance hole.** The opening that a filled zone has around a via or pin of another net. The hole around one via or drilled pin is no gap in a plane if it is at most 4 mm long and 4 mm wide. A larger hole is a gap, and so is the hole around a pad without a drilled hole, such as an SMD pad. A slot from two or more holes that overlap is a gap too. The limit comes from the largest usual hole: the pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. The definitions in `layout_obligation.h` have no limit for the size and no difference between pads, so this is stricter.
+- **Clearance hole.** The opening that a filled zone has around one via or one pad of another net. It is no gap in a plane if no two points of it are more than 4 mm from each other, and if it has about the same width on all sides: the smallest width is at least 0.6 times the largest one. The kind of the pad (with or without a drilled hole) and its angle have no effect. A larger hole is a gap, and so is a slot from two or more holes that overlap. The limit comes from the largest usual hole: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of 3 mm with the same clearance has a hole with a diagonal of 5.2 mm, so it is a gap. The opening around a pad of the net of the plane itself, such as a thermal relief with spokes, is no gap at any size, if its width is about the same on all sides and at most 1.5 mm. The definitions in `layout_obligation.h` have no limit for the size, so this is stricter.
 - **Fan-out.** The part of a trace at a part with both nets, where the two traces must be near each other. It does not count for a distance between them.
 
 ## Use
@@ -71,6 +72,24 @@ cp_measure_judge(&measure, &set, item, profile, &result);
 
 `CpMeasure.flow` is the memory for the voltage drop, about 150 MB. If it is not there, `current.voltage_drop` stays `not_checked`, and all other rules work.
 
+## Proven values
+
+The engine gives a result only if it can prove the value. Each page of a family has the section "Proven values" with one line for each rule: the copper, the objects and the texts for which the value is proven. All other cases are `not_checked`, also a case that nobody thought of. This is true for a `pass` and for a `fail`.
+
+These conditions apply to all rules, and the pages do not say them again:
+
+1. **All copper with an effect has a known shape.** Each measurement keeps a list of all nets, parts and areas that it read. `measure_proof.c` compares this list with the objects of the board that have copper without a known shape:
+
+   | Object | Effect |
+   | --- | --- |
+   | A counterbore or a countersink | The copper of all nets on all layers of this hole is not known up to 3 mm from its pad. The check has no value. |
+   | A zone without a fill, or a hatched drawing | The check is incomplete |
+   | A text, a barcode, a table, a dimension or an image on copper | The check is incomplete |
+
+   One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. A rule without a row has no result.
+2. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step says that it is complete only after its last object. If one of them did not do so, the check is incomplete.
+3. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. An array that is too small, or an object that is not clear, gives no count and no `fail`.
+
 ## Incomplete measurements
 
 `examined` is the number of objects that a check compared, and `skipped` the number that it could not compare. Each object that the obligation names must be in one of the two numbers. If a rule does not use an object, the engine counts it as skipped after the rule, and the note names it. An object that only gives context, such as the ground net, does not count.
@@ -82,7 +101,7 @@ A check never gives `pass` in these cases:
 - A net that it needs is not completely routed, and the rule is about the route.
 - An object of the obligation is not on the board, or a role that the rule needs has another kind of object.
 - A part of a circuit is marked as not fitted. An IC or a connector is an exception, because somebody can fit it later. But no current flows through it in the loop of a converter.
-- The copper has a part that the index cannot measure, such as a text on copper, at a place where it can have an effect.
+- The copper has a part that the index cannot measure, such as a text on copper or a counterbore, at a place where it can have an effect. See [Proven values](#proven-values).
 - An array is too small for the board. The note says so.
 - The file has data that the engine does not know, for example a layer of an unknown type in the stackup, a tolerance in a height or more than one part in a value.
 
@@ -141,7 +160,7 @@ Measured on the test board with 500 parts and two planes, on a cloud computer. T
 | 47 rules | 0.35 s | 20 ms |
 | The same and 150 loops | 1.05 s | 42 to 53 ms |
 
-A second computer (Intel Core i9-10850K, Linux in WSL, with other programs on it) needs 0.39 s to 0.62 s for the first row, and 19 ms to 24 ms after a move. The last corrections did not change the speed: the version before them needs the same time there.
+SPEEDTEXT
 
 The loop inductance reads only the copper near its pads, so a move makes only the loops near the changed copper old. A new fill of a zone counts as a change only at the places where the copper is different.
 

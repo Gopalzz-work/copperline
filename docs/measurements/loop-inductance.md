@@ -7,12 +7,30 @@ Rule: `decoupling.loop_inductance`. The subject is one or more capacitors or the
 **How it measures.** The engine calculates two bounds. The value is the middle, and the error is a half of the difference. So a check passes only if the upper bound is in the limit, and fails only if the lower bound is above it. Else it is not checked.
 
 - *Upper bound.* The current in a loop takes the ways with the smallest magnetic energy. Each other possible current has more energy, so its inductance is an upper bound. The engine uses two possible ways for each net: the shortest way along the copper, and the way through the nearest vias to a plane. The current of a pad or a via gets wider by 45 degrees on each side, up to the edge of the copper. A plane of one of the two nets is a mirror for the field. The mutual inductance of all pieces counts, also that with their images in the plane. The way in a plane is only on its copper. The smallest result counts.
-- *Openings of the plane.* An opening or an edge of the plane below the way adds to the upper bound. The engine finds each place where the way crosses the outline of the plane, so also a gap of 0.05 mm counts. If the current goes through vias from one plane to another one, it also flows in both planes between these vias. The openings of the two planes on this line add to the upper bound too, for each two vias with opposite currents. An opening counts as the rectangle around its part that is less than 3 mm from the way. The current goes around it on the better side, or between two openings. A plane is no mirror for a way that crosses a gap which goes farther than 3 mm on both sides, or that goes from one piece of the plane to another one.
+- *Openings of the plane.* An opening or an edge of the plane below the way adds to the upper bound. The engine finds each place where the way crosses the outline of the plane, so also a gap of 0.05 mm counts. If the current goes through vias from one plane to another one, it also flows in both planes between these vias. The openings of the two planes on this line add to the upper bound too, for each two vias with opposite currents. This model needs wide planes: see "Vias between two planes". An opening counts as the rectangle around its part that is less than 3 mm from the way. The current goes around it on the better side, or between two openings. A plane is no mirror for a way that crosses a gap which goes farther than 3 mm on both sides, or that goes from one piece of the plane to another one.
 - *Lower bound.* All current must go through some pieces of the copper: the trace from a pad to its only via, this via, and the two parts. The bound is the energy of the field in a thin slice around each of these pieces. A layer with copper of the two nets less than 3 mm to the side counts there as a complete plane. So an opening of the plane that is smaller does not make the lower bound larger.
 
 Only the copper of the two nets counts. Other copper can only make the inductance smaller.
 
-**The copper it reads.** The engine first reads only the copper of the two nets in a rectangle around the pads and their nearest vias, with 5.5 mm more on each side. A way that can leave this area, or that comes near its edge, does not count there. Then the engine tries again with 11 mm, and at last with the complete nets. So the lower bound is never larger than with the complete nets. The upper bound can be larger or smaller than with the complete nets, but it is always the energy of a possible current.
+**The copper it reads.** The engine first reads only the copper of the two nets in a rectangle around the pads and their nearest vias, with 5.5 mm more on each side. A way that can leave this area, or that comes near its edge, does not count there. Then the engine tries again with 11 mm, and at last with the complete nets. So the lower bound is never larger than with the complete nets. The upper bound can be larger or smaller than with the complete nets. For vias between two planes, the edge of the area that it reads counts as an edge of the planes, unless the planes go on there.
+
+**Vias between two planes.** The current between vias that connect to two planes has a closed formula only if the planes are large. So the engine uses it only if both planes satisfy these conditions. Else the upper bound has only the copper of the planes up to 3 mm on each side of the straight way. This bound is much higher, so the check then often is not checked:
+
+- The nearest edge, split or opening with a radius of more than 2 mm is at least as far from each via as the largest distance D between two of these vias. This edge adds up to 0.85 (D / distance)² to the factor 2 ln(D / radius) of each two vias.
+- Each smaller opening adds 1.5 r² D² / ((a − r)² (b − r)² (1 − 1/t²)) to this factor. r is the radius of the circle around the opening, and a and b are the distances of its middle from the two vias. t is the distance to the next opening divided by the sum of both radii, or the distance to the next via divided by r. It must be at least 1.05. The own holes of the vias up to 1 mm are part of the formula.
+
+The lower bound does not use the planes in this way. It can still give a `fail`.
+
+| Distance of the edge / D | Exact calculation adds | The engine adds |
+|---|---|---|
+| 0.5 | 2.607 | no value |
+| 0.75 | 1.297 | no value |
+| 1 | 0.767 | 0.850 |
+| 1.5 | 0.356 | 0.378 |
+| 2 | 0.204 | 0.213 |
+| 3 | 0.092 | 0.094 |
+
+The exact calculation is a separate Python program with the images of the two vias in the edges of a rectangle. For the openings, a second Python program solved the field of a sheet with random round openings, 30 sheets with up to 59 openings. Its result was at most 0.68 of the value that the engine adds. Two planes with a width of 7 mm and vias at a distance of 50 mm show why the condition is necessary. The formula for large planes gives 2.5 nH. The calculation with the images gives 10.4 nH, and a third one with a sheet of elements of 1 mm gives 8.5 nH. The upper bound of the engine is 12.5 nH there.
 
 **A board without a stackup.** Without a stackup in the board file, KiCad and the engine know only the thickness of the board, and not the heights of the copper layers. Then the lower bound is for the smallest possible heights (0.05 mm between two layers, copper of 70 µm), and the upper bound is for the largest ones (all other sheets 0.05 mm, copper of 17.5 µm). On a board with two layers, the thickness of the board gives the height with an error of 0.1 mm. The note says that the stackup is missing. With more than two layers the bounds are often far apart, and the check is then not checked. Put the stackup into the board to get a better result.
 
@@ -99,10 +117,12 @@ A slot across a trace, 0.2 mm above the plane:
 | Trace 0.4 mm outside the edge | 1.40 nH | 3.21 nH | 4.94 nH |
 | No plane, ground trace on the top | 3.47 nH | 4.56 nH | 4.82 nH |
 | Plane and ground trace on the top | 1.20 nH | 1.98 nH | 2.17 nH |
-| Supply only through a plane | 0.69 nH | 2.06 nH | 2.34 nH |
+| Supply only through a plane | 0.69 nH | 2.06 nH | 2.37 nH |
 | Supply through a plane and a trace | 0.37 nH | 1.43 nH | 2.20 nH |
 
 In all 13 layouts the Python result is between the two bounds. On 2400 random boards (traces of 1.5 mm to 40 mm, up to two planes, holes) the upper bound was always at least 1.11 times the lower one.
+
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition, for `decoupling.loop_inductance`: known copper of the two nets makes one closed loop, each zone of the two nets in the area that it reads has a fill, and the two bounds agree. For a `pass`, each piece of the upper bound is in its model: a trace above a plane or without one, a gap with its two sides, or vias between two planes that satisfy the conditions above.
 
 **Known limits**
 

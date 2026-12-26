@@ -21,6 +21,15 @@ The subjects are the pins of one protection part, such as a TVS diode or a varis
 
 **The fix "moves the part to the line".** It is only for a part with one pad on the line, and with all other pads on ground. The engine looks at 64 places on the line, each 0.25 mm farther from the connector, up to the first pad of the circuit. The middle of the pad goes to the middle of the trace. The place must be free on the side of the part, and the ground pad must get its own via on a ground plane. There is no fix if the line is in two pieces without this pad, for example if two tracks end at its two sides. The result has the value that the rule gives after these edits, for each angle of the part. The old branch then stays without a function: a person can delete it. Fill the zones again after the edit.
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Distance to the connector, width of the copper | Known copper connects each pin of the connector to the protection part, also through parts in series with two nets. No unknown copper is near the route. |
+| Order of the path, side branch | The line is completely routed, and all of its copper is known. |
+| Distance to the ground via | The ground net is known, the board has an edge, and each ground zone on another layer or near the way has a fill. |
+| Coupling in a filter | The pins of the two sides are in two halves of the part and on different nets. All copper in the area is known and fits into the memory of the check: if not, there is no count and no `fail`. |
+
 **Known limits**
 
 - A pin that reaches the circuit before the branch to the protection part fails two rules: the side branch is then long too.

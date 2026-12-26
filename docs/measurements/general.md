@@ -8,6 +8,13 @@ These rules measure one net or two objects. They have no fix, because no single 
 | Number of vias (`general.via_count`) | The smallest and the largest number of vias of these nets. As in KiCad, a pin with a plated hole is no via, also if the net changes its layer there. | 0 | A net is not completely routed |
 | Distance (`general.distance`) | The smallest and the largest distance from copper to copper between the subject and each other object, in the plane of the board. The shapes and zones on copper of a footprint, such as an antenna, are copper of the part. They are also copper of each pin and net whose pads they touch. | 2 nm, or 1 µm at a curve | An object has no copper, or a zone has no fill. A text on copper of a part can be nearer than the result. |
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Trace length, number of vias | The net is completely routed. For the length, the project says if the height of the vias counts, or this does not change the value. |
+| Distance | Both objects have only copper with a known shape: no zone without a fill, no text on copper and no counterbore. |
+
 **Known limits**
 
 - A part or a pin as the subject of the first two rules gives all its nets.

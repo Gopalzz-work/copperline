@@ -11,6 +11,13 @@ Both rules need no subject. They read the stackup in the board file, the filled 
 
 **A stackup that is not known.** The engine reads the stackup only if it knows each layer in it. Between two copper layers there must be a "core" or a "prepreg", each copper layer must have the type "copper", and each of these layers needs a thickness. Else all rules work as without a stackup, because a wrong distance to a plane can hide a fault.
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Distance to a plane | The stackup is known, the board has an edge, and no zone without a fill can be a plane. A text on copper is no plane. |
+| Asymmetry | The same |
+
 **Known limits**
 
 - Distance to a plane: a board with two layers and without a stackup uses the thickness of the board. The error is then 0.1 mm, for copper of 17.5 to 70 µm and solder mask of 0 to 25 µm.

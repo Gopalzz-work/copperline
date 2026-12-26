@@ -10,7 +10,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 
 **The cross-section.** It comes from the copper of the board, and not only from the stackup:
 
-- The nearest plane layer is the reference. On each side of the trace, the plane must be complete for one height of the trace above it. An edge farther away can still increase the impedance, so the range includes this: about 5 % for one edge at one height, 13 % for two edges at one height, and 0.5 % for two edges at 10 heights. The clearance hole of one via or drilled pin is no edge if it is at most 4 mm long and 4 mm wide. This is the largest usual hole: the pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A larger hole, and each pad without a drilled hole in the plane, is an opening. The definition has neither of these two limits, so the check is stricter.
+- The nearest plane layer is the reference. On each side of the trace, the plane must be complete for one height of the trace above it. An edge farther away can still increase the impedance, so the range includes this: about 5 % for one edge at one height, 13 % for two edges at one height, and 0.5 % for two edges at 10 heights. The hole around one via or one pad is no edge if no two points of it are more than 4 mm apart: see "Clearance hole" in [layout measurements](../layout-measurements.md#words). A larger hole is an opening. The definition has no limit for the size, so the check is stricter.
 - Copper between the trace and its plane removes the cross-section. This can also be another part of the same trace, on another layer.
 - An inner trace also has the layers on its other side, to the next plane. If the plane there has an opening, or if other copper is on a layer before it, the engine calculates both possible impedances.
 - Copper of other nets on the layer of the trace counts to five heights, also that of another net of the obligation (but not the other trace of the pair for the differential impedance). It has the ground potential only if a via connects it to the reference plane, not farther from its edge than three heights of the trace, and 3 mm at most. A via in an opening of the plane is not sufficient. For all other copper, such as another trace, the engine calculates with it and without it. The value is the middle, and the error includes both.
@@ -21,15 +21,23 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 
 **What has no effect.** Copper beside the trace, or an opening of the plane, that is shorter than about 1 mm along the trace does not count: this is 1/30 of a wavelength at 5 GHz. The length continues at the joint of two tracks, in a pad or via, and into a branch. This is only correct for some short parts. If all short parts of a trace together are longer than 1 mm, they all count, also if each of them is short. So a plane with a grid of holes, or a row of short copper beside the trace, is not hidden.
 
-**Openings beneath the middle of the trace.** The engine does not only look at the cross-sections. It calculates the exact length of each opening beneath the middle line of the trace. If these are together longer than 1 mm, each cross-section with a part of them has no plane, and the check is then usually incomplete.
+**Openings beneath the middle of the trace.** The engine does not only look at the cross-sections. It calculates the exact length of each opening beneath the middle line of the trace. The clearance holes of other nets count here too, also if each of them is small. If all openings are together longer than 1 mm, each cross-section with a part of them has no plane, and the check is then usually incomplete.
 
 **Parts without a value.** A cross-section can be outside the range of the calculator, for example with a gap of the pair of more than 10 mm, or with other copper less than about 0.02 mm from the trace. Then only this part has no value, and the result is that of the other parts. If more than 1 mm of a net has no valid cross-section, the check is incomplete, and the note gives the length and the reason. If the check is not decided, the note gives the smallest and the largest impedance, each with its place.
 
 **The fix for the width.** Up to eight tracks outside the limit get the width of the first track inside it. With more, there is no fix. A narrower track needs no space, but it must keep its connections: there is no fix if other copper of the net only touches the part that goes away. A wider track needs 0.2 mm to all other copper, holes and vias, also to the other tracks of the fix, and 0.5 mm to the board edge. If no track has a good width, there is no fix, because the trace needs a new route. The prediction is for the end of the range that was outside the limit, and for the smallest width if both were.
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Impedance of a trace | The stackup has each dielectric with its permittivity. The parts of the trace without a valid cross-section are together not longer than 1 mm. All copper of the board near the trace is in the cross-section, or its two possible effects are in the range. The openings beneath the middle line, also small ones, are together not longer than 1 mm, or the cross-sections include them. |
+| Differential impedance | The same, and each part of one line that is near the other line has a measured distance: that of the cross-section for parallel parts, and for all other parts a distance that is the same with an error of 2 %. |
+| Trace width | All copper of the net is tracks, arcs, vias and pads. A zone or a drawn shape is not compared, so there is no `pass` with one. |
+
 **Known limits**
 
-- An arc of the one line beside straight tracks of the other line has no cross-section. If this is longer than 1 mm, the check of the differential impedance is incomplete, and the note says so.
+- An arc of the one line beside straight tracks of the other line has no cross-section. The check then measures the real distance there: see "Parts that are not parallel" in [differential pairs](pairs.md). If this is not the distance of the parallel parts, the check is incomplete, and the note gives the place.
 - A pair counts where `pair.gap` counts: the parallel part from two pads or vias to the first bend counts only if there is no other one between the same nets. With parts in series, this is a separate decision for each section. The rest of the pair belongs to its uncoupled length.
 - The index has no outline for a text on copper. If a text or a drawing without an outline is possibly near the trace on a layer that the cross-section uses, the check is incomplete. A text in the plane has no effect on this, because the fill of the plane goes around it.
 - A narrow or wide part of the trace counts at any length, also a short one at a pin.

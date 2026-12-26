@@ -8,20 +8,29 @@ The three checks give no value if a part that is no subject connects the two sid
 
 | Rule | How it measures | Error | Incomplete, absent or none found | Fix |
 |---|---|---|---|---|
-| Clearance (`isolation.clearance`) | The smallest straight distance between the copper of the two sides, seen from above, on the same layer or on two different ones. A plated hole has copper at its wall on each layer, also where the pad or the via has no ring. It is 0 if they overlap. | 2 nm, or 1 µm at a curve | Incomplete if one side has a zone without a fill or a text on copper | Moves the part with the nearest pad away from the other side. Only if it is no subject and all other copper of its side is good. No fix if a hole of the part without a ring is then too near. |
-| Creepage (`isolation.creepage`) | The shortest way along the surface of the board: on the top face, on the bottom face, and over the edge of the board or the wall of a hole from one face to the other one. It goes around each slot, cutout and hole without a plating. As in KiCad, a via has its largest ring on each face that it comes to, and a pad without a ring has its hole. | 2 nm for a straight way, some µm around curves, up to 60 µm over the edge | See below | None. A person must decide about a slot or another placement. |
-| Copper without a side (`isolation.bridges`) | Counts the pieces of copper without a side between the two sides, on all layers. Such a piece is nearer to each side than the other side is there. All copper that touches is one piece, also through vias and plated holes. Different parts of one piece can be nearer to the two sides. | 0 | Incomplete if a side has no copper, if a text on copper is possibly between the sides, and with more than 512 pieces | None |
+| Clearance (`isolation.clearance`) | The smallest straight distance between the copper of the two sides, seen from above, on the same layer or on two different ones. A plated hole has copper at its wall on each layer, also where the pad or the via has no ring. It is 0 if they overlap. | 2 nm if all copper near the result has straight edges, or 1 µm with a curve. A round pad and a via have curves. | Incomplete if one side has a zone without a fill or a text on copper | Moves the part with the nearest pad away from the other side. Only if it is no subject and all other copper of its side is good. No fix if a hole of the part without a ring is then too near. |
+| Creepage (`isolation.creepage`) | The shortest way along the surface of the board: on the top face, on the bottom face, and over the edge of the board or the wall of a hole from one face to the other one. It goes around each slot, cutout and hole without a plating. As in KiCad, a via has its largest ring on each face that it comes to, and a pad without a ring has its hole. | 2 nm for a straight way between straight edges, 1 µm from a round pad or a via, some µm around curves, up to 60 µm over the edge | See below | None. A person must decide about a slot or another placement. |
+| Copper without a side (`isolation.bridges`) | Counts the pieces of copper without a side between the two sides, on all layers. Such a piece is nearer to each side than the other side is there. All copper that touches is one piece, also through vias, plated holes and the copper of a net tie. Different parts of one piece can be nearer to the two sides. | 0 | Incomplete if a side has no copper, if a text on copper is possibly between the sides, and if there is too much copper to count: the check then has no value and no `fail` | None |
 
 **Slots and the groove width.** The project has a smallest groove width ("Minimum groove width" in KiCad). Dirt can fill a slot that is narrower, so the way goes straight across it. The note gives this width and the width of the narrowest slot.
 
 - If the width is 0 in the project and the way goes around a slot, the check is incomplete. The value is then the longest possible one: a FAIL is sure, and a PASS is not.
 - A slot in the edge with more than one width, such as a wedge, can be narrow at one end only. The way then crosses it only where it is narrow. The value is the longest possible one, and the error goes down to the length straight across the slot. So the check is often not decided. Give the slot parallel walls.
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Clearance | Each net of the subjects has a side, and no other part connects the two sides. All copper of the two sides has a known shape. No text or hatched drawing is near the result. |
+| Creepage | The same. The lines of the edge and of the cutouts are closed and do not cross, no copper goes over them, and the project gives the groove width if the way goes around a slot. |
+| Copper without a side | The same as for the clearance. All pieces of copper between the sides fit into the memory of the check, and no text is between the sides. |
+
 **Known limits**
 
 - KiCad has its own check for the creepage. It compares each layer alone, and never goes over the edge. Without a hidden setting ("EnableCreepageSlot") KiCad 10 does not use the groove width: it goes around each slot. The engine gives the same value as KiCad for boards with a groove width of 0, with copper on one face only, without tracks that are arcs, and with holes that are 2 mm or more apart. Around two holes that overlap or are nearer, KiCad can give a value that is too small: 9.91 mm and 11.74 mm in two tests. The engine gave 10.33 mm and 12.55 mm, and a separate calculation the same. At an arc, KiCad can give a value that is much too small: in one test it gave 21.4 mm, and the correct value was 31.2 mm.
 - Only the two outer faces have a creepage distance. Copper on inner layers has a clearance, and the insulation between the layers is not a part of these checks.
 - The solder mask does not make the creepage distance longer or shorter.
+- Copper without a side: a part that connects two pieces, such as a resistor of 0 ohm, does not make them one piece. Only copper does.
 - Copper without a side does not make the creepage distance shorter. Use the rule "copper without a side" together with the creepage.
 - If copper of a side goes over the edge or over a hole, the creepage check is incomplete.
 - If a cutout separates the two sides completely, there is no way along the surface. The creepage check is then incomplete and has no value.

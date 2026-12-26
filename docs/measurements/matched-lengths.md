@@ -9,6 +9,13 @@ The members of a group are the nets of the obligation, and the nets of its part 
 | Difference of vias (`matching.via_difference`) | The largest minus the smallest number of vias. As in KiCad, a pin with a plated hole is no via, also if the net changes its layer there. | 0 | A net is not completely routed |
 | Layers (`matching.layers`) | The copper layers with a track, a zone or a shape of the nets. Vias and pads alone do not count. | 0 | The same. The value is that of the complete nets, so more layers are possible. |
 
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
+
+| Rule | The value is proven if |
+|---|---|
+| Spread, skew | At least two nets are completely routed. Each length is one that KiCad calculates correctly, and the project says if the height of the vias counts, or this does not change the value. |
+| Difference of vias, layers | All nets are completely routed. For the layers, each zone of them has a fill. |
+
 ### The routed length
 
 The length is the one that KiCad 10.0.9 compares with its rule `length`: the middle lines of all tracks and arcs of the net, plus the height of each via between the layers that it connects, plus the length to the chip that a pad gives. In a via, and in a pad with its middle at the end of the trace, a straight line from the middle to the edge replaces the trace. KiCad counts a net with branches as the sum of all branches, and does not count zones and shapes. The note says if the net has them.
