@@ -60,7 +60,11 @@ copperline_part(freerouting
     TIMEOUT 60
   CASE unit_ses_changes
     RUN copperline-ses-changes
-    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 20000
+    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 20000 router
+    TIMEOUT 120
+  CASE unit_dsn_changes
+    RUN copperline-ses-changes
+    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 10000 board
     TIMEOUT 120
   CASE unit_freerouting
     SCRIPT engine/tests/case_freerouting.cmake
