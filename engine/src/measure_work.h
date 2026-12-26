@@ -753,6 +753,14 @@ typedef struct {
 bool cp_measure_loop_more(CpMeasure *m, CpMeasureLoopMirror *mirror, const CpLoopPiece *piece,
                           double *more);
 
+/* The edges and the openings of two planes with vias between them (measure_loop_planes.c). Return false
+ * if the formula for large planes is not valid for these vias. The formula is
+ * high * 0.2 nH/mm * (2 log(distance / radius) + more) for each two vias with opposite currents.
+ * cp_measure_loop_pair gives more. */
+bool cp_measure_loop_planes(CpMeasure *m, const CpGeomMesh *const planes[2],
+                            const CpLoopVias *vias);
+double cp_measure_loop_pair(const CpMeasureLoop *loop, const double one[2], const double two[2]);
+
 /* The bounds of a loop (measure_loop_most.c and measure_loop_least.c). A loop has a way for the
  * supply, one for the ground, and the parts. shares has the part of each in the upper bound. */
 typedef struct {

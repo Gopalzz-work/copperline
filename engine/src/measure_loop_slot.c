@@ -489,10 +489,14 @@ typedef struct {
 static Added section_more(const Line *line, const Section *section)
 {
     Added added = {0.0, 0.0, 0.0};
-    for (int i = 0; section->count > 0U && i < (int)ACROSS; ++i) {
+    for (int i = 0; i < (int)ACROSS; ++i) {
         const double at = (((double)i + 0.5) / (double)ACROSS - 0.5) * line->piece->width;
+        /* The mirror can end behind the reach, so the current uses only the copper up to there. */
+        const CpLoopSlot known = {-REACH - at, REACH - at, line->height};
         double sum = 0.0;
-        added.more += line_more(line, section, at, &sum) / (double)ACROSS;
+        added.more += cp_loop_neck(&known) / (double)ACROSS;
+        added.more += section->count > 0U
+            ? line_more(line, section, at, &sum) / (double)ACROSS : 0.0;
         added.turn += sum / (double)ACROSS;
     }
     for (uint32_t i = 0U; i < section->count; ++i) {

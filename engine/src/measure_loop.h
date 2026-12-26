@@ -73,6 +73,8 @@ enum {
     CP_LOOP_PLACES = 160,
     CP_LOOP_WIRES = 3 * CP_LOOP_PIECES,
     CP_LOOP_WAYS = 5,
+    CP_LOOP_VIAS = 16, /* Between two planes. */
+    CP_LOOP_ROUNDS = 4096,
     CP_LOOP_OPENINGS = 32,
     CP_LOOP_TRIANGLES = 1024,
     CP_LOOP_SEEN = 2048, /* A power of two, above CP_LOOP_TRIANGLES. */
@@ -125,6 +127,27 @@ typedef struct {
     uint32_t mirrors[2];
     int32_t copper[2];
 } CpLoopWay;
+
+/* The vias that go through the space between two planes, in mm from the middle of the capacitor. way is
+ * their way. */
+typedef struct {
+    double at[CP_LOOP_VIAS][2];
+    double radius[CP_LOOP_VIAS];
+    double current[CP_LOOP_VIAS];
+    uint32_t way[CP_LOOP_VIAS];
+    uint32_t count;
+} CpLoopVias;
+
+/* A circle around an opening of a plane, in mm from the middle of the capacitor. low and high are the
+ * corners of the box of the opening. factor is for the distance to the nearest other opening: see
+ * measure_loop_planes.c. */
+typedef struct {
+    double low[2];
+    double high[2];
+    double at[2];
+    double radius;
+    double factor;
+} CpLoopRound;
 
 /* The triangles of one opening of a mirror. seen has the number + 1 of each of them. */
 typedef struct {

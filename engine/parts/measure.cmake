@@ -54,6 +54,7 @@ copperline_part(measure
     engine/src/measure_loop_fix.c
     engine/src/measure_loop_least.c
     engine/src/measure_loop_most.c
+    engine/src/measure_loop_planes.c
     engine/src/measure_loop_slot.c
     engine/src/measure_loop_way.c
     engine/src/measure_loose.c

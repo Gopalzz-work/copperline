@@ -475,6 +475,10 @@ typedef struct {
     bool cut; /* Both nets have only their copper in area. */
     CpBoardBox area;
     bool outside; /* A way is too near to the edge of area. */
+    CpLoopRound rounds[CP_LOOP_ROUNDS]; /* The openings of two planes. */
+    uint32_t round_count;
+    double edge; /* From the vias to the nearest edge of the two planes in mm. */
+    uint8_t closed[CP_LOOP_ROUNDS]; /* The small openings of one plane. */
 } CpMeasureLoop;
 
 /* The vias and plated holes with their center in a thermal pad. A new via of a fix has no

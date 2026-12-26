@@ -177,7 +177,8 @@ static void test_hole_behind_edge(uint32_t item)
         CHECK(mt_open(), "open the board with a hole behind the edge");
         compare(item, 2000U + i, &used);
     }
-    CHECK(used == 6U, "both areas have all of the way");
+    /* The edge of the first area is nearer than the distance of the vias, so only the second one counts. */
+    CHECK(used == 3U, "the second area has all of the way");
 }
 
 static void test_random_areas(void)

@@ -235,10 +235,51 @@ static void test_slots(void)
         printf("     slot to %.0f: %.2f, %.2f, %.2f, %.2f nH\n", ends[i], most[0], most[1],
                most[2], most[3]);
         CHECK(most[1] >= most[0] && most[2] >= most[0], "a slot does not make the loop better");
-        /* With one slot, the bound is for a current below the slot, and with two slots for a current
-         * around both of them. So the numbers for one slot can be larger. */
-        CHECK(most[3] >= (ends[i] > 42.0 ? 1.5 : 1.1) * most[0], "slots in both planes add much");
+        /* An edge of these planes is nearer than the distance of the vias. So the bound never is that of
+         * two large planes, also without a slot. */
+        CHECK(most[3] >= most[0], "slots in both planes do not make it better");
         CHECK(ends[i] < 57.0 || most[3] > 4.92, "the separate calculation");
+    }
+}
+
+/* The plane of the supply, or both planes, get narrower. The numbers are from a separate calculation of
+ * the two planes alone, with a sheet of elements of 1 mm. Vias, traces and parts add to this, so a limit
+ * at this number can never pass, and a limit that is a little smaller can never pass on a wider plane
+ * that is not better. */
+static void test_narrow_planes(void)
+{
+    static const struct {
+        double length;
+        double width[2]; /* Of the ground and of the supply. */
+        double known;    /* In nH, or 0. */
+    } rows[] = {{20, {60, 60}, 1.75}, {20, {60, 7}, 3.30}, {20, {7, 7}, 3.71}, {50, {60, 60}, 0},
+                {50, {60, 20}, 0},    {50, {60, 7}, 7.48}, {50, {7, 7}, 8.49}, {50, {5, 5}, 8.49}};
+    mt_board();
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        const double end = 20.0 + rows[i].length;
+        const double x[4] = {19.2, 20.8, end - 0.8, end + 0.8};
+        const double halves[2] = {rows[i].width[0] / 2.0, rows[i].width[1] / 2.0};
+        mt_again();
+        mt_two_pads("C1", "100n", at(20, 40), 0, "VDD", "GND");
+        mt_two_pads("U1", "Chip", at(end, 40), 0, "VDD", "GND");
+        mt_plane("GND", "In1.Cu", (CpBoardBox){at(5, 41 - halves[0]), at(95, 41 + halves[0])},
+                 NULL, 0U);
+        mt_plane("VDD", "In2.Cu", (CpBoardBox){at(5, 41 - halves[1]), at(95, 41 + halves[1])},
+                 NULL, 0U);
+        for (int k = 0; k < 4; ++k) {
+            char name[TEXT];
+            (void)snprintf(name, sizeof name, "V%d", k);
+            mt_via(name, at(x[k], 41), k % 2 == 0 ? "VDD" : "GND");
+            mt_track("F.Cu", at(x[k], 40), at(x[k], 41), 300 * UM, k % 2 == 0 ? "VDD" : "GND");
+        }
+        CHECK(mt_open(), "two planes that are narrow");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
+                                            "S:C1 V:U1.1 R:=GND", -1, 100 * MM);
+        const CpOblMeasurement *value = &mt_judge_only(item)->measured;
+        const double most = (double)(value->high + value->error) / 1e6;
+        printf("     %.0f mm, planes of %.0f and %.0f mm: up to %.2f nH\n", rows[i].length,
+               rows[i].width[0], rows[i].width[1], most);
+        CHECK(!value->has_value || most > rows[i].known, "the upper bound is not too low");
     }
 }
 
@@ -398,6 +439,7 @@ void test_measure_less(void)
     test_growing();
     test_without();
     test_slots();
+    test_narrow_planes();
     test_pads();
     test_oscillator();
     test_ring();

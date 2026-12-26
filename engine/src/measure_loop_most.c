@@ -11,20 +11,12 @@
  * upper bound, so the smallest one counts. Each result includes what the openings of its mirrors
  * add, also those between two mirrors. */
 
-enum {
-    MIDDLE_VIAS = 16
-};
-
 static const double NM = 1e-6;
 static const double UNIT = 0.2; /* The magnetic constant divided by 2 pi, in nH for each mm. */
 /* The errors of the model, from the comparison in docs/layout-measurements.md: for pieces
  * above a plane, and for vias between two planes. measure_loop_slot.c has that for openings. */
 static const double CORE_MORE = 1.05;
 static const double MIDDLE_MORE = 1.15;
-/* In mm: a shorter line has no opening, the clearance hole of a via, and the error of a corner. */
-static const double SHORT_LINE = 0.05;
-static const double OWN_HOLE = 1.0;
-static const double TOUCH = 0.005;
 
 /* ---- Pieces above a mirror ----------------------------------------------------------------- */
 
@@ -186,17 +178,9 @@ static bool add_more(CpMeasure *m, const CpMeasureLoopSum *sum, const Region *re
 
 /* ---- Vias between two mirrors ------------------------------------------------------------- */
 
-/* The current of the vias that go through the space between two planes. way is their way. */
-typedef struct {
-    double at[MIDDLE_VIAS][2];
-    double radius[MIDDLE_VIAS];
-    double current[MIDDLE_VIAS];
-    uint32_t way[MIDDLE_VIAS];
-    uint32_t count;
-} Vias;
-
 /* Add the vias of a way that go through the space between two planes. */
-static bool add_vias(Vias *vias, const CpLoopWay *way, const uint32_t planes[2], uint32_t place)
+static bool add_vias(CpLoopVias *vias, const CpLoopWay *way, const uint32_t planes[2],
+                     uint32_t place)
 {
     for (uint32_t i = 0U; i < way->count; ++i) {
         const CpLoopPiece *piece = &way->pieces[i];
@@ -206,7 +190,7 @@ static bool add_vias(Vias *vias, const CpLoopWay *way, const uint32_t planes[2],
         if (piece->width > 0.0 || top > planes[0] || end < planes[1]) {
             continue;
         }
-        if (vias->count >= (uint32_t)MIDDLE_VIAS) {
+        if (vias->count >= (uint32_t)CP_LOOP_VIAS) {
             return false;
         }
         vias->at[vias->count][0] = piece->from[0];
@@ -219,83 +203,48 @@ static bool add_vias(Vias *vias, const CpLoopWay *way, const uint32_t planes[2],
     return true;
 }
 
-/* The line between two vias in mm. Return false if it is too short for a current. The clearance hole
- * of a via itself is no opening, so the line starts behind it. */
-static bool shorten(const CpMeasure *m, const CpGeomMesh *mesh, CpLoopPiece *line)
+/* The two nearest vias with opposite currents that are not used. Return false without one. */
+static bool next_pair(const CpLoopVias *vias, uint32_t used, uint32_t pair[2])
 {
-    CpGeomOpening list[CP_LOOP_OPENINGS] = {{.part = 0}};
-    CpGeomCover cover = {.openings = list, .capacity = (uint32_t)CP_LOOP_OPENINGS};
-    const CpBoardPoint ends[2] = {
-        cp_measure_loop_point(&m->loop, line->from[0], line->from[1]),
-        cp_measure_loop_point(&m->loop, line->to[0], line->to[1])};
-    const double length = hypot(line->to[0] - line->from[0], line->to[1] - line->from[1]);
-    if (length < SHORT_LINE || cp_geom_cover(mesh, ends, 2U, &cover) != CP_GEOM_OK
-        || cover.count == 0U) {
-        return (bool)(length >= SHORT_LINE);
-    }
-    const CpGeomOpening *last = &list[cover.count - 1U];
-    const double own = (double)list[0].length * NM;
-    const double other = (double)last->length * NM;
-    const double x = (line->to[0] - line->from[0]) / length;
-    const double y = (line->to[1] - line->from[1]) / length;
-    const CpGeomSide start = {list[0].from, ends[0]};
-    const CpGeomSide end = {last->to, ends[1]};
-    if (cp_geom_span(start) * NM < TOUCH && own <= OWN_HOLE) {
-        line->from[0] += x * own;
-        line->from[1] += y * own;
-    }
-    if (cp_geom_span(end) * NM < TOUCH && other <= OWN_HOLE) {
-        line->to[0] -= x * other;
-        line->to[1] -= y * other;
-    }
-    return (bool)((line->to[0] - line->from[0]) * x + (line->to[1] - line->from[1]) * y
-                  >= SHORT_LINE);
-}
-
-/* The current between two vias goes through both planes. What the openings of one plane add is that
- * for a line above the plane at the distance of the other plane. In the planes, the current is wider
- * than below a line, so the part of it that goes around an opening is smaller. */
-static bool add_between(CpMeasure *m, const uint32_t planes[2], const CpLoopPiece *pair,
-                        double *more)
-{
-    const double high = (double)cp_measure_stack_between(&m->stack, planes[0], planes[1]) * NM;
-    for (int i = 0; i < 2; ++i) {
-        const CpLoopSide side = (m->loop.planes[CP_LOOP_GROUND] & (1U << planes[i])) != 0U
-            ? CP_LOOP_GROUND : CP_LOOP_SUPPLY;
-        const CpGeomMesh *mesh = cp_measure_loop_mesh(cp_measure_loop_net(m, side), planes[i]);
-        CpMeasureLoopMirror state = {mesh, high, 0.0, -1.0, 0};
-        CpLoopPiece line = *pair;
-        double next = 0.0;
-        if (mesh == NULL) {
-            return false;
-        }
-        if (shorten(m, mesh, &line) && !cp_measure_loop_more(m, &state, &line, &next)) {
-            return false;
-        }
-        *more += next;
-    }
-    return true;
-}
-
-/* Add what the openings of the two planes add for each pair of vias with opposite currents. */
-static bool add_pairs(CpMeasure *m, const Vias *vias, const uint32_t planes[2], double shares[3])
-{
+    double least = INFINITY;
     for (uint32_t i = 0U; i < vias->count * vias->count; ++i) {
         const uint32_t one = i / vias->count;
         const uint32_t two = i % vias->count;
-        if (one >= two || vias->current[one] * vias->current[two] > 0.0) {
-            continue;
+        const double far = hypot(vias->at[one][0] - vias->at[two][0],
+                                 vias->at[one][1] - vias->at[two][1]);
+        if (((used >> one) & 1U) == 0U && ((used >> two) & 1U) == 0U
+            && vias->current[one] * vias->current[two] < 0.0 && far < least) {
+            least = far;
+            pair[0] = one;
+            pair[1] = two;
         }
-        const CpLoopPiece pair = {.from = {vias->at[one][0], vias->at[one][1]},
-                                  .to = {vias->at[two][0], vias->at[two][1]},
-                                  .width = 2.0 * fmin(vias->radius[one], vias->radius[two]),
-                                  .first = planes[0], .last = planes[0]};
-        double more = 0.0;
-        if (!add_between(m, planes, &pair, &more)) {
-            return false;
-        }
-        shares[vias->way[one]] += more / 2.0;
-        shares[vias->way[two]] += more / 2.0;
+    }
+    return isfinite(least);
+}
+
+/* Add what the edges and the openings of the two planes add. The current is the sum of the currents of
+ * pairs of vias, so its energy is not larger than the number of pairs times the energies of all pairs.
+ * Return false if the formula for two large planes is not valid. */
+static bool add_pairs(CpMeasure *m, const CpLoopVias *vias, const uint32_t planes[2], double high,
+                      double shares[3])
+{
+    const CpGeomMesh *meshes[2] = {NULL, NULL};
+    uint32_t pair[2] = {0U, 0U};
+    uint32_t used = 0U;
+    for (int i = 0; i < 2; ++i) {
+        const CpLoopSide side = (m->loop.planes[CP_LOOP_GROUND] & (1U << planes[i])) != 0U
+            ? CP_LOOP_GROUND : CP_LOOP_SUPPLY;
+        meshes[i] = cp_measure_loop_mesh(cp_measure_loop_net(m, side), planes[i]);
+    }
+    if (vias->count > 0U && !cp_measure_loop_planes(m, meshes, vias)) {
+        return false;
+    }
+    while (next_pair(vias, used, pair)) {
+        const double more = UNIT * high * (double)vias->count / 2.0
+            * cp_measure_loop_pair(&m->loop, vias->at[pair[0]], vias->at[pair[1]]);
+        shares[vias->way[pair[0]]] += more / 2.0;
+        shares[vias->way[pair[1]]] += more / 2.0;
+        used |= (1U << pair[0]) | (1U << pair[1]);
     }
     return true;
 }
@@ -308,7 +257,7 @@ static bool add_middle(CpMeasure *m, const CpMeasureLoopSum *sum, const uint32_t
 {
     const double high = (double)cp_measure_stack_between(&m->stack, planes[0], planes[1]) * NM;
     double total = 0.0;
-    Vias vias = {.count = 0U};
+    CpLoopVias vias = {.count = 0U};
     for (uint32_t i = 0U; i < 3U; ++i) {
         if (!add_vias(&vias, sum->ways[i], planes, i)) {
             return false;
@@ -324,7 +273,7 @@ static bool add_middle(CpMeasure *m, const CpMeasureLoopSum *sum, const uint32_t
                 * vias.current[k] * log(far);
         }
     }
-    return (bool)(fabs(total) < 0.5 && add_pairs(m, &vias, planes, shares));
+    return (bool)(fabs(total) < 0.5 && add_pairs(m, &vias, planes, high, shares));
 }
 
 /* ---- The upper bound ----------------------------------------------------------------------- */
