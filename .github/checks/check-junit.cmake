@@ -2,7 +2,8 @@
 # with status "run", no failures, no errors and no skipped tests.
 # Usage:
 #   cmake -DJUNIT=<file> -DPLATFORM=posix|windows [-DSYNTHETIC_ONLY=ON]
-#         [-DPART=1|2 -DTESTS=<file>] [-DRESULT=<json>]
+#         [-DPART=1|2 -DTESTS=<file>] [-DPART=<k>/<n> -DKIND=asan|tsan -DTESTS=<file>]
+#         [-DRESULT=<json>]
 #         -P .github/checks/check-junit.cmake
 # PART: the report has the tests of one part of sanitizer-parts.cmake, and no other
 # test. TESTS is the list of all tests of the build (ctest --show-only).
@@ -104,8 +105,8 @@ if(NOT "${reported_tests}" STREQUAL "${case_count}")
     "Test report tests attribute (${reported_tests}) does not match testcase count (${case_count}).")
 endif()
 if(DEFINED PART)
-  if(NOT PART MATCHES "^[12]$")
-    cp_fail("invalid_evidence" "PART must be 1 or 2")
+  if(NOT PART MATCHES "^([12]|[1-9][0-9]?/[1-9][0-9]?)$")
+    cp_fail("invalid_evidence" "PART must be 1, 2 or <k>/<n>")
   endif()
   include("${CMAKE_CURRENT_LIST_DIR}/sanitizer-parts.cmake")
   if("${TESTS}" STREQUAL "" OR NOT EXISTS "${TESTS}")
@@ -118,13 +119,24 @@ if(DEFINED PART)
       cp_fail("missing_mandatory_case" "The build does not have the test: ${name}")
     endif()
   endforeach()
-  set(mode INCLUDE)
-  if(PART EQUAL 2)
-    set(mode EXCLUDE)
-  endif()
-  list(FILTER required_cases ${mode} REGEX "${CP_SANITIZER_PART_1}")
   list(REMOVE_ITEM all_tests ${CP_SANITIZER_BOTH})
-  list(FILTER all_tests ${mode} REGEX "${CP_SANITIZER_PART_1}")
+  if(PART MATCHES "/")
+    cp_sanitizer_part(all_tests "${PART}" "${KIND}" ${all_tests})
+    set(of_other_parts ${required_cases})
+    if(all_tests)
+      list(REMOVE_ITEM of_other_parts ${all_tests})
+    endif()
+    if(of_other_parts)
+      list(REMOVE_ITEM required_cases ${of_other_parts})
+    endif()
+  else()
+    set(mode INCLUDE)
+    if(PART EQUAL 2)
+      set(mode EXCLUDE)
+    endif()
+    list(FILTER required_cases ${mode} REGEX "${CP_SANITIZER_PART_1}")
+    list(FILTER all_tests ${mode} REGEX "${CP_SANITIZER_PART_1}")
+  endif()
   set(expected_tests ${all_tests} ${CP_SANITIZER_BOTH})
   set(reported ${case_tags})
   list(TRANSFORM reported REPLACE "^.* name=\"([^\"]*)\".*$" "\\1")
