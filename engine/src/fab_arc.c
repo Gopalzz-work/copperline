@@ -1,3 +1,4 @@
+#include "board_index_build.h"
 #include "fab.h"
 #include <float.h>
 #include <math.h>
@@ -138,11 +139,11 @@ bool cp_fab_straight_arc(CpBoardPoint start, CpBoardPoint mid, CpBoardPoint end)
 }
 
 /* The middle of the circle as KiCad keeps it: whole numbers in its range. */
-static Point kept_middle(const CpBoardSegment *track)
+static Point kept_middle(CpBoardPoint start, CpBoardPoint mid, CpBoardPoint end) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const Point a = {(double)track->start.x, (double)track->start.y};
-    const Point b = {(double)track->mid.x, (double)track->mid.y};
-    const Point c = {(double)track->end.x, (double)track->end.y};
+    const Point a = {(double)start.x, (double)start.y};
+    const Point b = {(double)mid.x, (double)mid.y};
+    const Point c = {(double)end.x, (double)end.y};
     Point middle = arc_middle(a, b, c);
     middle.x = round(fmin(fmax(middle.x, reserve - largest - 1.0), largest - reserve));
     middle.y = round(fmin(fmax(middle.y, reserve - largest - 1.0), largest - reserve));
@@ -161,7 +162,7 @@ static bool straight_track(const CpBoardSegment *track)
     if (cp_fab_straight_arc(track->start, track->mid, track->end)) {
         return true;
     }
-    Point middle = kept_middle(track);
+    Point middle = kept_middle(track->start, track->mid, track->end);
     double radius = hypot((double)track->start.x - middle.x, (double)track->start.y - middle.y);
     return (bool)(radius >= largest / 2.0
         || (span(track->mid, track->start) < (double)SMALL_NM
@@ -183,7 +184,7 @@ bool cp_fab_short_arc(const CpBoardSegment *track)
     /* GERBER_PLOTTER::Arc draws a straight line for less than 0.1 degrees or 100 nm. */
     const double least_angle = 0.1 * pi / 180.0;
     const double least_length = 100.0;
-    Point middle = kept_middle(track);
+    Point middle = kept_middle(track->start, track->mid, track->end);
     double radius = hypot((double)track->start.x - middle.x, (double)track->start.y - middle.y);
     double angle = fabs(angle_of(middle, track->start, track->mid)
                         + angle_of(middle, track->mid, track->end));
@@ -248,6 +249,69 @@ static void change_shape(CpFabWork *work, CpBoardShape *shape, const CpBoardSour
     }
 }
 
+static int32_t to_number(double value)
+{
+    return (int32_t)round(fmin(fmax(value, -largest), largest));
+}
+
+/* Put the mid point of an arc of a pad in the middle of the arc that KiCad draws. This is
+ * another arc when the mid point of the board is not in the middle.
+ *
+ * KiCad goes from the start to the end with a positive angle. If the middle of this arc is
+ * farther from the mid point than the radius, it takes the arc on the other side of the
+ * circle (EDA_SHAPE::SetArcGeometry). If not, it draws the arc only from the two ends and from
+ * the distance of the mid point to the line between them (ARC_CHORD_PARAMS). */
+static void center_arc(CpBoardIndex *board, CpBoardShape *shape)
+{
+    const CpBoardPoint start = board->points[shape->first_point];
+    CpBoardPoint *mid = &board->points[shape->first_point + 1U];
+    const CpBoardPoint end = board->points[shape->first_point + 2U];
+    double x = (double)end.x - (double)start.x;
+    double y = (double)end.y - (double)start.y;
+    double chord = hypot(x, y);
+    if (!(chord > 0.0)) {
+        /* KiCad draws no circle here, but only the end of the line. */
+        *mid = end;
+        shape->kind = CP_BOARD_SHAPE_LINE;
+        shape->point_count = 2U;
+        return;
+    }
+    const Point middle = kept_middle(start, *mid, end);
+    double turn = angle_of(middle, start, end);
+    turn = (turn > 0.0 ? turn : turn + 2.0 * pi) / 2.0;
+    double from_x = (double)start.x - middle.x;
+    double from_y = (double)start.y - middle.y;
+    /* From the middle of the circle to the middle of the arc. */
+    const Point half = {from_x * cos(turn) - from_y * sin(turn), from_x * sin(turn) + from_y * cos(turn)};
+    double away = hypot(middle.x + half.x - (double)mid->x, middle.y + half.y - (double)mid->y);
+    if (away > hypot(half.x, half.y)) {
+        mid->x = to_number(middle.x - half.x);
+        mid->y = to_number(middle.y - half.y);
+        return;
+    }
+    double height = (x * ((double)mid->y - (double)start.y) - y * ((double)mid->x - (double)start.x)) / chord;
+    mid->x = to_number((double)start.x + x / 2.0 - y / chord * height);
+    mid->y = to_number((double)start.y + y / 2.0 + x / chord * height);
+}
+
+/* The box of the pad must contain the arc of KiCad. */
+static void read_pad_arc(CpBoardIndex *board, uint32_t index)
+{
+    CpBoardShape *shape = &board->shapes[index];
+    const CpBoardPad *pad = &board->pads[shape->parent.index];
+    if (shape->kind != CP_BOARD_SHAPE_ARC || shape->point_count < 3U) {
+        return;
+    }
+    center_arc(board, shape);
+    cp_board_shape_box(board, shape);
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        CpBoardCopper *copper = &board->copper[pad->first_copper + i];
+        if (index >= copper->first_primitive && index - copper->first_primitive < copper->primitive_count) {
+            cp_board_box_merge(&copper->box, shape->box);
+        }
+    }
+}
+
 /* The next arc in the text of a pad. The index has no source for it. */
 static bool next_arc(const CpFabWork *work, CpBoardSource *source)
 {
@@ -302,5 +366,6 @@ void cp_fab_read_arcs(CpFabWork *work)
             change_shape(work, shape, &inner);
             inner.start++;
         }
+        read_pad_arc(board, i);
     }
 }
