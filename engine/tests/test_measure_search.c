@@ -1051,8 +1051,9 @@ static CpBoardBox box_of(const Item *item, size_t word)
 static const char *layer_of(const Item *item, size_t word)
 {
     static const char *const names[] = {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"};
-    const char *const at = strchr("F12B", item->words[word][0]);
-    return at != NULL ? names[at - strchr("F12B", 'F')] : names[0];
+    static const char letters[] = "F12B"; /* One array: equal texts can have two addresses. */
+    const char *const at = strchr(letters, item->words[word][0]);
+    return at != NULL && *at != '\0' ? names[at - letters] : names[0];
 }
 
 /* Read the next item of the list into words. Return the text after it. */

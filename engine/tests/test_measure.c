@@ -43,6 +43,10 @@ static bool run_family(const char *group)
         test_measure_own();
     } else if (strcmp(group, "switching") == 0) {
         test_measure_switching();
+    } else if (strcmp(group, "feedback") == 0) {
+        test_measure_feedback();
+    } else if (strcmp(group, "feedback_more") == 0) {
+        test_measure_feedback_more();
     } else if (strcmp(group, "oscillator") == 0) {
         test_measure_oscillator();
     } else if (strcmp(group, "matching") == 0) {
@@ -136,6 +140,8 @@ static bool run_property(const char *group)
         test_measure_worst();
     } else if (strcmp(group, "samples") == 0) {
         test_measure_samples();
+    } else if (strcmp(group, "samples_more") == 0) {
+        test_measure_samples_more();
     } else if (strcmp(group, "less") == 0) {
         test_measure_less();
     } else if (strcmp(group, "same") == 0) {

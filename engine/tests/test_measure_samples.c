@@ -263,6 +263,10 @@ static void test_much_copper(void)
 void test_measure_samples(void)
 {
     test_all_rules();
+}
+
+void test_measure_samples_more(void)
+{
     test_feedback();
     test_far_pair();
     test_many_openings();

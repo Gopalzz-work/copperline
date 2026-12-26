@@ -457,7 +457,6 @@ static void test_plane(void)
 {
     const CpBoardBox beneath = {{63 * MM, 41 * MM}, {65 * MM, 43 * MM}};
     const CpBoardBox beside = {{60 * MM, 40 * MM}, {62 * MM, 44 * MM}};
-    const CpBoardBox other_side = {{66 * MM, 40 * MM}, {67500 * UM, 44 * MM}};
     mt_board();
     below(NULL, NULL, false);
     CHECK(mt_open(), "a plane without an opening");
@@ -478,10 +477,18 @@ static void test_plane(void)
               && mt_judge(item)->measured.low + mt_judge(item)->measured.error >= 1775 * UM,
           "the range has the exact value");
     CHECK(mt_place_near(item, (CpBoardPoint){63875 * UM, 42 * MM}, 2100 * UM), "the place on FB");
-    /* The second plane is complete, or has the same opening, or one at another place. */
-    mt_again();
+}
+
+/* The second plane is complete, or has the same opening, or one at another place. */
+static void test_two_planes(void)
+{
+    const CpBoardBox beneath = {{63 * MM, 41 * MM}, {65 * MM, 43 * MM}};
+    const CpBoardBox beside = {{60 * MM, 40 * MM}, {62 * MM, 44 * MM}};
+    const CpBoardBox other_side = {{66 * MM, 40 * MM}, {67500 * UM, 44 * MM}};
+    mt_board();
     below(&beneath, NULL, true);
     CHECK(mt_open(), "the second plane is complete");
+    const uint32_t item = distance_of(feedback_text, 5 * MM);
     mt_expect(item, CP_OBL_PASS, above_plane, 2);
     mt_again();
     below(&beneath, &beneath, true);
@@ -625,8 +632,18 @@ void test_measure_switching(void)
     test_no_loop();
     test_area();
     test_area_limits();
+}
+
+/* The search for an opening of a plane needs the most time of this family. */
+void test_measure_feedback(void)
+{
     test_fan_out();
     test_plane();
+}
+
+void test_measure_feedback_more(void)
+{
+    test_two_planes();
     test_plane_details();
     test_bottom();
     test_nothing_counts();

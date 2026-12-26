@@ -282,6 +282,14 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "switching" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_feedback
+    RUN copperline-measure-tests
+    ARGS "feedback" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_feedback_more
+    RUN copperline-measure-tests
+    ARGS "feedback_more" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_oscillator
     RUN copperline-measure-tests
     ARGS "oscillator" "@WORK@/board.kicad_pcb"
@@ -333,6 +341,10 @@ copperline_part(measure
   CASE unit_measure_samples
     RUN copperline-measure-tests
     ARGS "samples" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_samples_more
+    RUN copperline-measure-tests
+    ARGS "samples_more" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_less
     RUN copperline-measure-tests
