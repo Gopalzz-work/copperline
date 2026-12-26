@@ -584,15 +584,15 @@ static bool has_no_effect(CpOblRuleId rule)
     return false;
 }
 
-/* The boards for one rule, until each kind of result was there. Each second board has the kind that is still
- * missing. Return the number of the boards. */
+/* The boards for one rule, until each kind of result was there. After the first ones, each board has the kind that is
+ * still missing. Return the number of the boards. */
 static uint32_t run_rule(CpOblRuleId rule)
 {
     uint32_t i = 0U;
     Kind wanted = KINDS;
     bool more = true;
     for (; i < (uint32_t)LEAST || (i < (uint32_t)MOST && more); ++i) {
-        run(i * (uint32_t)CP_OBL_RULE_COUNT + (uint32_t)rule, i % 2U == 0U ? KINDS : wanted);
+        run(i * (uint32_t)CP_OBL_RULE_COUNT + (uint32_t)rule, i < (uint32_t)LEAST ? KINDS : wanted);
         const bool missing = (bool)(missing_result(rule, &wanted) != NULL);
         wanted = missing ? wanted : KINDS;
         more = (bool)(missing || (counts.effects[rule] == 0U && !has_no_effect(rule)));

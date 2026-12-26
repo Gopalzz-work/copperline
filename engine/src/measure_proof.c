@@ -214,12 +214,12 @@ typedef enum {
     /* The rule itself looks for zones without a fill and for texts, at the place that has an effect and
      * not in all of the area that it reads. */
     LOOKS = PLANES,
-    /* Only the layers that are planes. The rule itself compares the size of each zone without a fill and of all
-     * counterbores, so a small one has no effect, also when its net has a name in the answer. */
-    LAYERS_ONLY = PLANES | CUT | 8,
     /* No copper: values, marks, and the bodies and the sides of parts. Or the rule itself looks at each
      * object of each kind: see measure_isolation_known.c. */
     TAKES_ALL = TEXT | OPEN | CUT,
+    /* Only the layers that are planes. The rule itself compares the size of each zone without a fill and of all
+     * counterbores, so a small one has no effect, also when its net has a name in the answer. */
+    LAYERS_ONLY = TAKES_ALL | 8,
     /* Only the vias of a net that is completely routed. Other copper is no via, also when it has the same net.
      * But a counterbore can divide the net. */
     COUNTS = PLANES | 16
@@ -384,7 +384,7 @@ void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox b
  * always has an effect. In the areas that it read, the rule can take some kinds. */
 static bool has_effect(const CpMeasure *m, const CpMeasureStrange *strange, Takes takes)
 {
-    if ((takes & TAKES_ALL) == TAKES_ALL || (takes == COUNTS && strange->kind != (unsigned)CUT)) {
+    if (((unsigned)takes & (unsigned)TAKES_ALL) == (unsigned)TAKES_ALL || (takes == COUNTS && strange->kind != (unsigned)CUT)) {
         return false;
     }
     return (bool)(cp_measure_in_reach(m, strange)
