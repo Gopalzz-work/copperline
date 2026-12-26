@@ -1,9 +1,10 @@
 # The files that are no input of the checks in verify.yml. Each job removes them from its
 # checkout before it starts (reuse.mjs). A check that reads one of them fails. A check
 # that lists the files in a directory does not fail: it finds fewer files. So before you
-# add a line, look for such a check. The only one compares the names, and reuse.mjs does
-# the same for all files. A directory has "/" at the end. A file that is not here is an
-# input. If a check needs one of these files, delete its line.
+# add a line, look for such a check. Two are known, unit_script_policy and git status. They
+# show names that are one name on Windows or macOS, and reuse.mjs compares all names. A
+# directory has "/" at the end. A file that is not here is an input. If a check needs one of
+# these files, delete its line.
 CHANGELOG.md
 CLAUDE.md
 GLOSSARY.md

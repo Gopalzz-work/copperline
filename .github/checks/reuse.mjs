@@ -59,17 +59,24 @@ export function readList(text) {
 const isInput = (path, list) =>
   !list.some(entry => entry.endsWith('/') ? path.startsWith(entry) : path === entry);
 
-// Windows and macOS give two names that differ only in capital letters one file.
-// unit_script_policy lists the files to find such names, but it cannot see the files that
-// are not in the checkout. So this compares all names of the commit.
+// Windows and macOS give two names that differ only in capital letters one file. macOS does
+// the same with the Unicode forms of a letter. A list of the files shows such names, for
+// example in unit_script_policy and in git status, but not the files that are not in the
+// checkout. So this compares all names of the commit, also the name of each directory.
 function refuseEqualNames(paths) {
   const names = new Map();
   for (const path of paths) {
-    const name = path.toLowerCase();
-    if (names.has(name)) {
-      throw new Error(`two names differ only in capital letters: ${names.get(name)} ${path}`);
+    const parts = path.split('/');
+    for (let count = 1; count <= parts.length; count += 1) {
+      const name = parts.slice(0, count).join('/');
+      // The capital letters at the end find two small letters with one capital letter.
+      const key = name.normalize('NFC').toLowerCase().toUpperCase();
+      const other = names.get(key) ?? name;
+      if (other !== name) {
+        throw new Error(`two names differ only in capital letters or Unicode form: ${other} ${name}`);
+      }
+      names.set(key, name);
     }
-    names.set(name, path);
   }
 }
 

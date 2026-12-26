@@ -167,6 +167,11 @@ async function twoNames(label, ...paths) {
 await twoNames('two document names that differ only in capital letters', 'docs/adr/probe.md', 'docs/adr/PROBE.md');
 await twoNames('a new name of an old document in capital letters', 'docs/Handoff.md');
 await twoNames('a document and an input that differ only in capital letters', 'changelog.md');
+// Each directory of a path is also a name. On Windows, git status shows a fault here.
+await twoNames('a file and a directory that differ only in capital letters', 'docs/adr/x', 'docs/adr/X/q.md');
+await twoNames('two spellings of a directory', 'docs/adr/one.md', 'docs/ADR/two.md');
+await twoNames('one letter as one and as two Unicode characters', 'docs/adr/\u00e9.md', 'docs/adr/e\u0301.md');
+await twoNames('two small letters with one capital letter', 'docs/adr/s.md', 'docs/adr/\u017f.md');
 if (process.platform !== 'win32') {
   await changed('another file mode', false, () => chmodSync(join(work, '.github/checks/verify.sh'), 0o755));
   await changed('a link', false, () => {
@@ -332,7 +337,7 @@ for (const directory of ['.github/checks', 'engine/tests', 'engine/cmake', 'engi
   }
 }
 assert.deepEqual(lists, ['case_script_policy.cmake']);
-pass('only one check lists the files in a directory with documents');
+pass('only one CMake list has the files of a directory with documents');
 
 // No check can read a file that is no input, and the checkout stays clean.
 git(work, 'reset', '-q', '--hard', base);
