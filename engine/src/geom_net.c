@@ -88,6 +88,24 @@ CpGeomStatus cp_geom_net_init(CpGeomNet *net)
     return CP_GEOM_OK;
 }
 
+/* The triangles still have the places of the links of the net. A search does not use them,
+ * because joints is 0. */
+CpGeomStatus cp_geom_net_layer(const CpGeomNet *net, uint32_t layer, CpGeomNet *single)
+{
+    const CpGeomNet empty = {.status = net->status};
+    *single = empty;
+    if (net->status == CP_GEOM_OK && layer >= net->layer_count) {
+        single->status = CP_GEOM_BAD_INPUT;
+    }
+    if (single->status == CP_GEOM_OK) {
+        single->layers = &net->layers[layer];
+        single->depth = &net->depth[layer];
+        single->layer_count = 1U;
+        single->stamp = net->stamp;
+    }
+    return single->status;
+}
+
 /* ---- Ports --------------------------------------------------------------- */
 
 typedef struct {

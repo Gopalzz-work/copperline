@@ -15,17 +15,6 @@
 static const double thin_nm = 3.0;
 static const double fill_nm = 12.0;
 
-typedef struct {
-    double x;
-    double y;
-} Vector;
-
-/* The points of a circle with radius 1. */
-typedef struct {
-    Vector points[CP_GEOM_ROUND_MAX];
-    uint32_t count;
-} Round;
-
 /* Draw one closed line. */
 typedef struct {
     CpGeomMesh *mesh;
@@ -261,9 +250,9 @@ static bool add_polygon(CpGeomMesh *mesh, const CpGeomShape *shape)
 }
 
 /* radius is that of the shape without the distance that the mesh adds. */
-static void make_round(Round *round, int32_t radius)
+static void make_round(CpGeomRound *round, int32_t radius)
 {
-    Vector point = {1.0, 0.0};
+    CpGeomVector point = {1.0, 0.0};
     round->count = cp_geom_round_sides((double)radius);
     const CpGeomTurn turn = cp_geom_turn_step(round->count);
     for (uint32_t i = 0U; i < round->count; ++i) {
@@ -273,12 +262,12 @@ static void make_round(Round *round, int32_t radius)
     }
 }
 
-static double cross_of(Vector first, Vector second)
+static double cross_of(CpGeomVector first, CpGeomVector second)
 {
     return first.x * second.y - first.y * second.x;
 }
 
-static CpBoardPoint offset(CpBoardPoint point, Vector direction, int32_t radius)
+static CpBoardPoint offset(CpBoardPoint point, CpGeomVector direction, int32_t radius)
 {
     CpBoardPoint moved = {
         (int32_t)(point.x + cp_geom_round(direction.x * (double)radius)),
@@ -288,10 +277,10 @@ static CpBoardPoint offset(CpBoardPoint point, Vector direction, int32_t radius)
 }
 
 /* The direction to the right of a side, with length 1. */
-static Vector outward(CpGeomSide side)
+static CpGeomVector outward(CpGeomSide side)
 {
     double length = cp_geom_span(side);
-    Vector normal = {
+    CpGeomVector normal = {
         (double)((int64_t)side.to.y - side.from.y) / length,
         (double)((int64_t)side.from.x - side.to.x) / length
     };
@@ -301,13 +290,13 @@ static Vector outward(CpGeomSide side)
 typedef struct {
     CpBoardPoint at;
     int32_t radius;
-    Vector start;
-    Vector end;
+    CpGeomVector start;
+    CpGeomVector end;
 } Bend;
 
 /* The direction is after start and before end, for a bend of up to half a
  * circle counterclockwise. */
-static bool in_bend(const Bend *bend, Vector direction)
+static bool in_bend(const Bend *bend, CpGeomVector direction)
 {
     static const double same = 1e-9;
     bool half = (bool)(bend->start.x * bend->end.x + bend->start.y * bend->end.y < 0.0
@@ -316,7 +305,7 @@ static bool in_bend(const Bend *bend, Vector direction)
         && (half || cross_of(direction, bend->end) > same));
 }
 
-static bool draw_bend(Pen *pen, const Bend *bend, const Round *round)
+static bool draw_bend(Pen *pen, const Bend *bend, const CpGeomRound *round)
 {
     uint32_t first = 0U;
     bool done = pen_to(pen, offset(bend->at, bend->start, bend->radius));
@@ -327,7 +316,7 @@ static bool draw_bend(Pen *pen, const Bend *bend, const Round *round)
         }
     }
     for (uint32_t i = 0U; done && i < round->count; ++i) {
-        Vector direction = round->points[(first + i) % round->count];
+        CpGeomVector direction = round->points[(first + i) % round->count];
         if (!in_bend(bend, direction)) {
             break;
         }
@@ -336,7 +325,7 @@ static bool draw_bend(Pen *pen, const Bend *bend, const Round *round)
     return (bool)(done && pen_to(pen, offset(bend->at, bend->end, bend->radius)));
 }
 
-static bool add_circle(CpGeomMesh *mesh, const CpGeomShape *shape, const Round *round)
+static bool add_circle(CpGeomMesh *mesh, const CpGeomShape *shape, const CpGeomRound *round)
 {
     Pen pen = {.mesh = mesh, .started = false};
     bool done = true;
@@ -354,7 +343,7 @@ static bool add_circle(CpGeomMesh *mesh, const CpGeomShape *shape, const Round *
 /* The outline around corners without a bend to the inside. Two points are the
  * outline of a track. direction is the direction of the points. */
 static bool add_hull(CpGeomMesh *mesh, const CpGeomShape *shape, int direction,
-                     const Round *round)
+                     const CpGeomRound *round)
 {
     Pen pen = {.mesh = mesh, .started = false};
     bool done = true;
@@ -394,14 +383,14 @@ static bool is_hull(const CpGeomShape *shape, int direction)
 
 static bool add_round_shape(CpGeomMesh *mesh, const CpGeomShape *shape)
 {
-    Round round;
-    make_round(&round, shape->radius - mesh->larger);
+    CpGeomRound *round = &mesh->memory->round;
+    make_round(round, shape->radius - mesh->larger);
     if (shape->count == 1U) {
-        return add_circle(mesh, shape, &round);
+        return add_circle(mesh, shape, round);
     }
     int direction = cp_geom_direction(shape->points, shape->count);
     if (shape->filled && is_hull(shape, direction)) {
-        return add_hull(mesh, shape, direction, &round);
+        return add_hull(mesh, shape, direction, round);
     }
     bool done = !shape->filled || add_polygon(mesh, shape);
     uint32_t sides = cp_geom_side_count(shape);
@@ -409,8 +398,8 @@ static bool add_round_shape(CpGeomMesh *mesh, const CpGeomShape *shape)
         CpGeomSide side = cp_geom_shape_side(shape, i);
         const CpBoardPoint points[2] = {side.from, side.to};
         CpGeomShape part = {points, cp_geom_is_point(side) ? 1U : 2U, shape->radius, false};
-        done = part.count == 1U ? add_circle(mesh, &part, &round)
-                                : add_hull(mesh, &part, 1, &round);
+        done = part.count == 1U ? add_circle(mesh, &part, round)
+                                : add_hull(mesh, &part, 1, round);
     }
     return done;
 }

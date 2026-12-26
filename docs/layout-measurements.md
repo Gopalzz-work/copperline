@@ -1,0 +1,255 @@
+# Layout measurements
+
+Copperline measures each [layout obligation](layout-obligations.md) on the real copper of a board: the filled zones, tracks, vias, pads and copper shapes. A result has the value, its error, the limit with its source, the places on the board and a note. If the value is outside of the limit and one or more simple edits correct it, the result also has these edits.
+
+No command uses the measurements yet. This page is for people who write tools on the engine and for reviewers.
+
+| Question | Section |
+| --- | --- |
+| Which rules are measured, and how? | [Rules](#rules) |
+| How do I use it? | [Use](#use) |
+| When is a value proven? | [Proven values](#proven-values) |
+| When is a result not checked? | [Incomplete measurements](#incomplete-measurements) |
+| What does a correction contain? | [Corrections](#corrections) |
+| What happens after an edit? | [After an edit](#after-an-edit) |
+| How fast is it? | [Speed](#speed) |
+| When does KiCad decide? | [KiCad decides](#kicad-decides) |
+
+## Rules
+
+Each page says how a rule measures, how large its error is, what makes it incomplete, what a correction does, and its known limits. The comments in `engine/src/layout_obligation.h` are the definitions.
+
+| Family | Pages |
+| --- | --- |
+| `decoupling` | [Decoupling capacitors](measurements/decoupling.md), [loop inductance](measurements/loop-inductance.md), [capacitor values](measurements/capacitor-values.md) |
+| `switching` | [Switching converters](measurements/converters.md) |
+| `oscillator` | [Oscillators](measurements/oscillators.md) |
+| `matching` | [Nets with the same length](measurements/matched-lengths.md) |
+| `pair` | [Differential pairs](measurements/pairs.md) |
+| `impedance` | [Impedance of traces](measurements/impedance.md) |
+| `return` | [Path of the return current](measurements/return-paths.md) |
+| `stackup` | [Stackup](measurements/stackup.md) |
+| `critical` | [Clocks, resets and sensitive inputs](measurements/critical-traces.md) |
+| `current` | [Traces and vias with a large current](measurements/current.md) |
+| `heat` | [Heat](measurements/heat.md) |
+| `protection` | [Protection parts and filters](measurements/protection.md) |
+| `isolation` | [Isolation](measurements/isolation.md) |
+| `sense` | [Traces that measure a current](measurements/current-sensing.md) |
+| `mechanics` | [Mechanics and test](measurements/mechanics-and-test.md) |
+| `general` | [General rules](measurements/general.md) |
+
+Some rules cannot give a `pass` with the information of today:
+
+- `current.voltage_drop`, `current.temperature` and `heat.temperature` need the cooling of the board and the plating of the vias. Neither the board file nor the obligation has them. These rules only find a certain `fail`, and are else `not_checked`.
+- `general.person_check` is for a person. No checker measures it.
+
+### Words
+
+- **Plane layer.** A copper layer that is mostly filled. The definition is in `layout_obligation.h`.
+- **Clearance hole.** The opening that a filled zone has around one via or one pad of another net. It is no gap in a plane if no two points of it are more than 4 mm from each other, and if it has about the same width on all sides: the smallest width is at least 0.6 times the largest one. The kind of the pad (with or without a drilled hole) and its angle have no effect. A larger hole is a gap, and so is a slot from two or more holes that overlap. The limit comes from the largest usual hole: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of 3 mm with the same clearance has a hole with a diagonal of 5.2 mm, so it is a gap. The opening around one pad of the net of the plane itself, such as a thermal relief with spokes, is no gap at any size, if its width is about the same on all sides and at most 1.5 mm. Reliefs that touch each other are a gap. For the impedance, the openings of a relief count in the sum of the openings beneath the trace. The definitions in `layout_obligation.h` have no limit for the size, so this is stricter.
+- **Copper of a plane.** Only copper that is connected to a filled zone on the same layer. The ring of a via in a slot is no plane.
+- **Not fitted.** A part with the attribute `dnp`. See [Parts that are not fitted](#parts-that-are-not-fitted).
+- **Fan-out.** The part of a trace at a part with both nets, where the two traces must be near each other. It does not count for a distance between them.
+
+## Use
+
+`engine/src/measure.h` has the interface.
+
+```c
+cp_measure_init(&measure);
+/* After the first opening of the board and after each change: */
+ok = cp_measure_board(&measure, &index, &revision, &error);
+/* For each active obligation of the set: */
+cp_measure_judge(&measure, &set, item, profile, &result);
+```
+
+`CpMeasure` needs about 580 MiB, so it must be in the storage that the commands share. `CpMeasureRevision` has values that are not in the board file:
+
+| Field | Meaning |
+| --- | --- |
+| `hash` | `cp_obl_board_hash` for the board and its settings. A result belongs to this hash. |
+| `fills_old` | An edit changed something since KiCad filled the zones. Each measurement that reads filled copper is then incomplete. |
+| `groove` | The smallest groove width of the project (`rules.min_groove_width`), for the creepage. |
+| `heights` | The project setting for the height of the vias in a length (`use_height_for_length_calcs`). |
+
+`CpMeasure.flow` is the memory for the voltage drop, about 150 MB. If it is not there, `current.voltage_drop` stays `not_checked`, and all other rules work.
+
+## Proven values
+
+The engine gives a result only if its conditions for the value are true. Each page of a family has the section "Proven values" with one line for each rule: the copper, the objects and the texts for which the value is proven. If a condition is not true, the check is `not_checked`. This is true for a `pass` and for a `fail`. The section [Tests](#tests-of-the-conditions) says how this was tested. A test on some boards does not prove it for each possible board.
+
+These conditions apply to all rules, and the pages do not say them again:
+
+1. **The result is the same for each possible form of the unknown copper.** Each measurement keeps a list of all nets, parts and areas that it read. `measure_proof.c` compares this list with the objects of the board that have copper without a known shape:
+
+   | Object | What can be different |
+   | --- | --- |
+   | A counterbore or a countersink | Up to 3 mm from its pad, the copper of all nets on all layers of this hole can be less. |
+   | A zone without a fill, or a hatched drawing | There can be more copper of this net. |
+   | A text, a barcode, a table, a dimension or an image on copper | There can be more copper without a net. |
+
+   One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. It also says in which direction more copper and less copper can change the value. If such an object has an effect, there is no `pass`. If it can move the value from outside of the limit to inside, there is also no value and no `fail`. If it can only make the value worse, a `fail` stays. An old fill (`fills_old`) can have more copper and less copper than the real one. A rule without a row has no result.
+2. **The copper is near enough to have an effect.** Some rules look at a plane or at a ground net only near their objects. For them, an unknown object of this net counts only near the objects of the obligation. The distance is in the same table: 5 mm to 20 mm for the oscillators, the converters, the ground vias of capacitors and of protection parts, and ten times the thickness of the board for `impedance.single`, `impedance.differential` and `return.plane_crossings`. If the value itself is larger than this distance, all of the net counts. **The other rules use their nets on the complete board.** For them, an unknown object of such a net also counts far away. The note says this.
+3. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step is complete only after its last object, and only if each object gave a result. If a step is not complete, the check is incomplete.
+4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. An array that is too small, or an object that is not clear, gives no count and no `fail`.
+5. **The board has an edge.** If the lines on `Edge.Cuts` are not closed, or if most of the pads are outside of them, the board has no edge. A board on which only a cutout is drawn is an example. Distances to the edge then have no value.
+
+### Parts that are not fitted
+
+All families use one rule for a part with the attribute `dnp`:
+
+- A way through the part does not exist: a resistor in series, a capacitor, a protection part or a part of the loop of a converter.
+- The body, the courtyard and the height of the part do not count. It covers no test pad.
+- Its pads stay on the board. They are copper, so they count for a distance, for the copper of a net and for a target of the test equipment.
+- A part that the obligation names and that is not fitted is not checked, or it is absent. An IC or a connector is an exception, because somebody can fit it later. But no current flows through it in the loop of a converter.
+- The fan-out at its pads stays for `critical.spacing`, `pair.spacing`, `oscillator.signal_distance` and `switching.feedback_distance`. The traces go to these pads in the same way.
+
+### Tests of the conditions
+
+The tests compare each of the 72 rules on random boards. The page of the [regression properties](agents/regression-properties/measure.md) has the details:
+
+- The fill of one zone goes away, or a counterbore, a text or a hatched drawing comes to a random place, or a track goes away. The result must be equal to that of the known board, or `not_checked`.
+- The objects of the file have another order. The result must be equal.
+- Copper comes to a place far from the objects. The result must be equal.
+- A part is not fitted. The result must be equal to that of the board without the part, with the exceptions above.
+- Net ties of the KiCad library, and parts in series at random places.
+- About 230 boards with a result that a person calculated from the definition, at least eleven for each family.
+
+For some rules, a change can have no effect on the true value. The tests have a list of these rules with the reason. The test fails if another rule never had an effect.
+
+## Incomplete measurements
+
+`examined` is the number of objects that a check compared, and `skipped` the number that it could not compare. Each object that the obligation names must be in one of the two numbers. If a rule does not use an object, the engine counts it as skipped after the rule, and the note names it. An object that a rule finds itself and cannot use, such as a chip that is one too many for its list, also counts as skipped. An object that only gives context, such as the ground net, does not count.
+
+A check never gives `pass` in these cases:
+
+- It compared nothing, or it skipped something.
+- A zone of a net that it needs has no fill, or `fills_old` is set. KiCad fills all layers of a zone together. So a zone with a fill on only some of its layers is complete: other copper takes all its space on the other layers.
+- A net that it needs is not completely routed, and the rule is about the route.
+- An object of the obligation is not on the board, or a role that the rule needs has another kind of object.
+- A part of the circuit that the rule needs is not fitted. See [Parts that are not fitted](#parts-that-are-not-fitted).
+- The copper has a part that the index cannot measure, such as a text on copper or a counterbore, at a place where it can have an effect. See [Proven values](#proven-values).
+- An array is too small for the board. The note says so.
+- The file has data that the engine does not know, for example a layer of an unknown type in the stackup, a tolerance in a height or more than one part in a value.
+
+If a value has an error, the limit is compared with both ends of its range. With more objects, the range contains the worst value of each of them, and not only that of the object that looks worst.
+
+The note names the reason in short sentences, for a person and for an AI agent.
+
+A valid KiCad board is never refused. The copper of net ties, plated and unplated holes, teardrops, custom pads, arcs, blind vias and pads without a net is measured or named as not compared.
+
+## Corrections
+
+The search for a correction runs only if a value is outside of its limit. The text of a correction is JSON:
+
+```json
+{"edits":[{"edit":"move","uuid":"…","x_nm":102000000,"y_nm":98500000}]}
+```
+
+| Edit | Members |
+| --- | --- |
+| `move`: a part or a via to a point | `uuid`, `x_nm`, `y_nm` |
+| `create` with `"type":"via"`: a via through the board | `net`, `x_nm`, `y_nm`, `size_nm`, `drill_nm` |
+| `create` with `"type":"track"` | `net`, `layer`, `x_nm`, `y_nm`, `end_x_nm`, `end_y_nm`, `width_nm` |
+| `set_width`: the width of a track | `uuid`, `width_nm` |
+| `delete`: a track or a via | `uuid` |
+
+- A correction has at most eight edits. Send them together and in this order, as one [batch](board-edits.md).
+- The result has the value that the rule gives after these edits. The prediction uses the zone fill of now. Fill the zones again after the edits, and measure again.
+- New copper and moved parts keep 0.2 mm to other copper and holes, and 0.5 mm to the board edge. They do not go into a rule area that does not permit them. A hole in a rule area counts as a part of the area. The rules of the project can need more space, so run the design rules check of KiCad after the edits.
+- This is also true between the edits of one correction. Before the engine gives a correction, it compares all its new copper with the board after the edits and with the other edits. This check is the same for all rules. If it fails, there is no correction.
+- A part does not go over the hole of a pad, also not over a pin of a part on the other side. A part with a zone of its own or with a text on copper does not move, because the new place of this copper is not known.
+- The outline of a text on copper is not known. New copper and moved parts keep away from a square that contains the letters at each angle. Also the place of a table, a dimension or an image on copper is not known. Then nothing new goes to its layer.
+- A locked part, via or track does not change.
+- A move does not move the traces of a part. Route them again.
+- A correction meets the limit, also with the error of the new value. If this is not possible, five rules give a correction that is a part of the way:
+  - loop inductance: the upper bound gets at least 10 % smaller, but not always the value;
+  - missing ground via: fewer layer changes are without one;
+  - order of the values: fewer capacitors are in the wrong order;
+  - overlapping courtyards: one part moves, and the other pairs stay;
+  - height: the highest part moves out of the area, and the next one stays.
+- If the engine finds no such correction, the result has none.
+
+## After an edit
+
+`cp_measure_board` compares the objects of the new board with those of the last one. Each measurement has a list of what it read: nets, parts, areas of the board and settings. If nothing of this list changed, its answer stays valid. The caller does not need to say what an edit did.
+
+An answer after an edit is equal to the answer of a complete new measurement. The tests compare both after each edit, and also after many edits: the state, the value, the error, the counts, the places, the note and the correction. There is one exception. If two objects are equally near and an edit only changes their order in the file, the old answer can name the other object.
+
+The order of the objects in the board file, and the order of the objects with the same role in the obligation, change no state, value, error or count. Two calculations of an impedance or of a voltage can differ by some nanounits. If two places are equally bad, the answer can name the one or the other.
+
+## Speed
+
+Measured on the test board with 500 parts and two planes, on a cloud computer. The first row has 50 obligations of most rules, 1,861 together. The second row also has the loop inductance of 150 decoupling capacitors.
+
+| Obligations | Full check, limit 1 s | After a move of one part, 95 % of the moves, limit 50 ms |
+| --- | --- | --- |
+| 47 rules | 0.35 s | 20 ms |
+| The same and 150 loops | 1.05 s | 42 to 53 ms |
+
+A second computer (Intel Core i9-10850K, Linux in WSL, with other programs on it) needs 0.36 s to 0.62 s for the first row, and 14 ms to 24 ms after a move. The search for unknown copper and the comparison of all parts of a feedback net do not change this. The speed test has no limit in a build with a sanitizer, because the time says nothing there. It still compares the results with those of a new measurement.
+
+The loop inductance reads only the copper near its pads, so a move makes only the loops near the changed copper old. A new fill of a zone counts as a change only at the places where the copper is different.
+
+The rules below need more time for each answer. Most of them need the complete ground or supply net, so a move of a part with a pad on this net makes nearly all of their answers old. A board with many of these obligations does not meet the limits.
+
+| Rule | Time for each answer | Why |
+| --- | --- | --- |
+| `protection.trace_width` | 60 to 70 ms | The width of the copper at each of up to 256 vias of the ground plane |
+| `heat.copper_area` | 24 ms | A new mesh of the filled copper for each pad |
+| `switching.feedback_distance` | 17 ms | The distance to each edge of the plane |
+| `oscillator.plane_edge_distance` | 9 ms | The distance to each edge of the plane |
+| `protection.side_branch` | 7 ms | A way from each of up to 256 positions |
+| `return.unconnected_copper` | 6 to 8 ms, one for each board | It reads the complete board |
+| `decoupling.loop_inductance` | 5 ms | The shortest ways through the ground and the supply, and the magnetic field of the loop |
+| `oscillator.signal_distance` | 4 ms | All copper of other nets near the oscillator |
+
+The other rules of this kind need at most 2 ms for each answer: `critical.guard_ring_gaps`, `switching.loop_length`, `switching.loop_layers`, `return.ground_via_distance`, `return.missing_ground_via`, `return.ground_splits`, `pair.spacing`, the rules of `isolation`, and the other rules of `oscillator` that use the ground plane. But the first answer after each move joins the copper of the ground net again, which needs about 50 ms on this board. The first impedance of a cross-section needs 45 ms for one trace and 0.35 s for a pair, and the others use this result. `current.voltage_drop` needs 0.15 to 0.25 s for each net.
+
+A larger board needs more time. The first measurement joins the copper of the ground net, and this takes some seconds on a board with ten layers and more than 1,000 parts.
+
+## KiCad decides
+
+If Copperline and KiCad measure the same thing, the result of KiCad is valid. A difference is a defect of Copperline. These rules need a [proof of KiCad](board-proof.md) before an approval, and they measure as KiCad 10.0.9 does:
+
+| Rule | Check of KiCad |
+| --- | --- |
+| `matching.group_spread`, `matching.pair_skew` | `skew` |
+| `general.trace_length` | `length` |
+| `general.via_count`, `matching.via_difference` | `via_count` |
+| `pair.gap` | `diff_pair_gap` |
+| `pair.uncoupled_length` | `diff_pair_uncoupled` |
+| `impedance.trace_width` | `track_width` |
+| `critical.spacing`, `isolation.clearance` | `clearance` |
+| `current.copper_width` | `connection_width` |
+| `isolation.creepage` | `creepage` |
+| `mechanics.courtyard_overlaps` | `courtyard_clearance` |
+
+The paired runs compare both programs: `ctest -R installed_measure_kicad`. They measure random boards and the boards in `fixtures/`, and give KiCad limits just above and just below each value. A difference without a known cause is a failure.
+
+### Known differences
+
+The definition of a rule, or a limit of KiCad 10.0.9, permits these differences. The name is the one in the results of the paired runs. The runs check the cause of each difference that has a name. For the names `zones`, `two-layers`, `arc`, `over-edge` and `track`, a separate calculation must also give the value of Copperline. The differences of `pair.gap` and `pair.uncoupled_length` are in the [page of the pairs](measurements/pairs.md).
+
+| Rule | Name | Difference | Stricter |
+| --- | --- | --- | --- |
+| `critical.spacing`, `isolation.clearance` | | KiCad accepts a distance that is up to 0.5 µm smaller than the limit. This does not apply to two zones. | Copperline |
+| `critical.spacing` | `fan-out` | Copperline does not count the pads of a part that has both nets, and the traces from them. KiCad does. | KiCad |
+| `critical.spacing`, `isolation.clearance` | `zones` | KiCad compares two zones only if the boxes around their copper touch. It finds nothing for two zones beside each other. | Copperline |
+| `isolation.clearance` | `two-layers` | KiCad compares only copper on the same layer. | Copperline |
+| `critical.spacing`, `isolation.clearance` | `arc` | From an arc to a via, a round pad or another arc, the distance of KiCad is sometimes not the smallest one. It can lose the end of the arc through a rounding error, or keep a larger distance of two arcs. | Copperline |
+| `critical.spacing`, `isolation.clearance` | | KiCad ignores the width of the line of a circle on copper. Example: a circle with a line of 0.4 mm is 0.7 mm from a track, and KiCad gives 0.9 mm. | Copperline |
+| `critical.spacing`, `isolation.clearance` | | For a pad with cut and round corners, the distance of KiCad is 1 to 4 µm larger. | Copperline |
+| `current.copper_width` | | KiCad accepts a connection that is up to 12 µm narrower than the limit. | Copperline |
+| `current.copper_width` | `track` | KiCad finds a narrow place only between two corners of the copper, and not in a track. | Copperline |
+| `current.copper_width` | `branch` | KiCad measures all copper of the net. Copperline measures the widest path, and the note gives the width of the other ones. | KiCad |
+| `current.copper_width` | `touch` | KiCad also measures where two objects only just touch, or almost, and wider copper connects them too. For KiCad, two round objects are connected if they are less than 10 µm from each other. | KiCad |
+| `current.copper_width` | `small-pad` | KiCad finds a narrow place only between two pieces of copper that are both larger than the limit. It finds nothing at a pad that is smaller than the limit. | Copperline |
+| `current.copper_width` | `round-edge` | The lines of KiCad for a round edge are outside of the copper by up to 5 µm. Where two round edges meet, the copper is then much wider. | Copperline |
+| `isolation.creepage` | `over-edge` | KiCad never goes over the edge of the board. | Copperline |
+| `isolation.creepage` | | KiCad also measures on the inner layers. | KiCad |
+| `isolation.creepage` | | KiCad does not use the smallest groove width, and goes around each slot. | Copperline |
+| `isolation.creepage` | | KiCad can give a value that is too small around two holes that overlap or are less than 2 mm apart. | KiCad |
+| `isolation.creepage` | | KiCad can give a value that is too small if an arc of copper is near a round hole: it takes the arc as a full circle. | KiCad |
+| `mechanics.courtyard_overlaps` | | KiCad does not count a part without a courtyard. Copperline is then incomplete. | Copperline |
+| `general.via_count`, `matching.via_difference` | | KiCad counts no vias if the project does not use the stackup height for lengths. Each maximum then passes. | Copperline |

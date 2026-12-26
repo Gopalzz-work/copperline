@@ -33,7 +33,7 @@ status = cp_geom_net_init(&geom);
 - For a path, take the ports of both pads from `cp_geom_board_ports`. They are in the middle of the pads.
 - For a neck, take them from `cp_geom_board_exits`. They are directly outside the edge of the pad, so a small pad does not limit the result. All shapes of a custom pad together are one pad. Each position also has the width of the contact there. Thus the result shows a track that touches the pad with only the end of its round part. A gap between straight edges of up to 50 nm is no gap, and one of more than 250 nm is always a gap. Each curved edge can make both limits wrong by 1,000 nm. So with one curved edge, only a gap of more than 1,250 nm is always a gap.
 - Only `CP_GEOM_OK`, `CP_GEOM_OFF_COPPER` and `CP_GEOM_NOT_CONNECTED` are results. After any other status nothing was measured. This is never a pass.
-- Before a pass, read `hatched` and `unfilled` of each mesh, and `cp_board_unmeasured`. If one of them is not 0, the measurement does not have all copper. Fill the zones in KiCad first.
+- Before a pass, read `hatched` and `unfilled` of each mesh, and `cp_board_unmeasured`. If one of them is not 0, the measurement does not have all copper. Fill the zones in KiCad first. `unfilled` counts zones without a fill on any layer. KiCad fills all layers of a zone together, so a zone that has filled copper on another layer is complete.
 
 ## What counts as copper
 
