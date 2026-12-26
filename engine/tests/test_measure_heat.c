@@ -540,6 +540,21 @@ static void test_not_measured(void)
     }
 }
 
+/* A hole without copper beside the thermal pad is no pad that can be the largest one. */
+static void test_hole_beside(void)
+{
+    mt_board();
+    mt_plane("GND", "In1.Cu", full, NULL, 0U);
+    part_start("U1", middle);
+    small_pads("U1");
+    mt_add("(pad \"\" np_thru_hole circle (at 0 6) (size 5 5) (drill 5) (layers \"*.Cu\" \"*.Mask\")"
+           " (uuid U1_h))\n(pad \"9\" smd rect (at 0 0) (size 4 4) (layers \"F.Cu\" \"F.Mask\")"
+           " (net \"GND\") (uuid U1_9)))\n");
+    four_vias(1.2);
+    CHECK(mt_open(), "open the board with a hole in the part");
+    mt_expect(mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1", 4 * MM, -1), CP_OBL_PASS, 4 * MM, 0);
+}
+
 /* ---- Sensitive parts ---------------------------------------------------------------------- */
 
 /* The courtyards are 3 mm x 1.5 mm. */
@@ -572,6 +587,19 @@ static void test_sensitive(void)
           && mt_judge(item)->measured.skipped == 1U
           && mt_judge(item)->measured.examined == 1U, "one part has no area");
     CHECK(mt_note_has(item, "C2 has neither a courtyard nor shapes"), "the note");
+    /* The area without a courtyard is that of the drawings, with the width of their lines. */
+    mt_again();
+    mt_two_pads("Q1", "Q", ct_at(30.0, 30.0), 0, "VIN", "OUT");
+    mt_two_pads("C1", "10u", ct_at(39.0, 30.0), 0, "VIN", "OUT");
+    part_start("C2", ct_at(30.0, 35.0));
+    for (int side = -1; side <= 1; side += 2) {
+        mt_add("(fp_line (start -2 %d) (end 2 %d) (stroke (width 0.2) (type solid))"
+               " (layer \"F.SilkS\") (uuid C2_s%d))\n", side, side, side + 1);
+    }
+    mt_add(")\n");
+    CHECK(mt_open(), "open the board with a part that has only drawings");
+    mt_expect(item, CP_OBL_FAIL, 3150 * UM, 0);
+    CHECK(mt_judge(item)->measured.examined == 2U, "both parts have an area");
 }
 
 /* A pin, a net and the hot part itself in the list of the sensitive parts. */
@@ -643,6 +671,7 @@ static void test_temperature(void)
 void test_measure_heat(void)
 {
     test_temperature();
+    test_hole_beside();
     test_doors();
     test_spokes();
     test_not_connected();
