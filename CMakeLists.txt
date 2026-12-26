@@ -1292,15 +1292,17 @@ if(BUILD_TESTING)
   set_tests_properties(production_cleanup PROPERTIES
     FIXTURES_CLEANUP installed_cli TIMEOUT 30 LABELS "production;installed")
 
-  copperline_add_case(unit_cmake_config
-      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake"
-      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
-      "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
-      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_cmake_config.cmake")
-  set_tests_properties(unit_cmake_config PROPERTIES
-    FIXTURES_REQUIRED installed_cli TIMEOUT 360
-    LABELS "production;installed;mandatory")
+  foreach(_cmake_case IN ITEMS config multi roots programs)
+    copperline_add_case(unit_cmake_${_cmake_case}
+        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_cmake_${_cmake_case}.cmake")
+    set_tests_properties(unit_cmake_${_cmake_case} PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 360
+      LABELS "production;installed;mandatory")
+  endforeach()
 
   # A case that is registered here does not see a KiCad of the host. A case that
   # needs the real KiCad uses add_test and gets REAL_KICAD_CLI instead.
@@ -1751,7 +1753,8 @@ if(BUILD_TESTING)
   # The long cases start first, so that no processor waits for one of them at
   # the end. This changes only the order.
   foreach(_long_case IN ITEMS installed_schematic_real_numbers
-      unit_cmake_config installed_qualification installed_real_part_evidence
+      unit_cmake_config unit_cmake_multi unit_cmake_roots
+      installed_qualification installed_real_part_evidence
       installed_schematic_real_local installed_schematic_real_check
       installed_schematic_real_detail installed_relayout_real_kicad
       installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic

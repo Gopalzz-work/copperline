@@ -212,7 +212,8 @@ jobs:
             installed_unicode_texts \
             installed_roundtrip_line_endings \
             installed_roundtrip_integrity installed_posix_descriptors \
-            unit_cmake_config unit_posix_faults \
+            unit_cmake_config unit_cmake_multi unit_cmake_roots \
+            unit_cmake_programs unit_posix_faults \
             installed_requirements_cli unit_json_scan unit_requirements \
             unit_requirements_json unit_requirements_operation \
             unit_requirements_cli unit_requirements_fixtures \
