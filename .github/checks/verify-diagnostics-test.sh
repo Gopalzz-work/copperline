@@ -598,6 +598,25 @@ scenario_scopes() {
   run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
     VERIFY_PROPERTY_LOST_CASE=unit_path_join
   [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "scope local: a lost case passes"
+  # Each job of the workflow runs one part. Together the jobs require each case.
+  local lost total=0 count
+  for lost in other:unit_path_join real-kicad:installed_real_kicad \
+      real-schematic:installed_schematic_real_kicad; do
+    verify_scope="local-${lost%%:*}"
+    rm -rf -- "$copy/evidence" "$copy/build"
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
+    [[ "$(cat "$logdir/verify.exit")" -eq 0 ]] || fail "scope $verify_scope: exit status"
+    [[ "$(cd "$copy/evidence" && echo local-*.json)" = "$verify_scope.json" ]] ||
+      fail "scope $verify_scope: other parts"
+    count="$(sed -nE 's/^c-cpp local: ([0-9]+) of [0-9]+ mandatory.*/\1/p' "$logdir/verify.stdout")"
+    total=$((total + count - 2))
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+      VERIFY_PROPERTY_LOST_CASE="${lost#*:}"
+    [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "scope $verify_scope: a lost case passes"
+  done
+  # The two fixture cases are in each part.
+  [[ "$((total + 2))" -eq "$(wc -l < "$verify_cases")" ]] ||
+    fail "the parts check $((total + 2)) mandatory cases"
   printf 'PASS verify diagnostics: scopes local and production\n'
 }
 
