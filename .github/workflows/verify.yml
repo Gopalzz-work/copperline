@@ -758,7 +758,7 @@ jobs:
       - if: matrix.check == 'engine-sanitize-4-tsan-4'
         run: bash .github/checks/engine-tsan.sh --force --part 4/4
       # This test uses copies of the AFL++ programs, so it can run in each job.
-      - if: matrix.check == 'verify'
+      - if: matrix.check == 'engine-static-2'
         run: bash .github/checks/engine-fuzz-test.sh
       - if: matrix.check == 'engine-fuzz-1'
         run: |

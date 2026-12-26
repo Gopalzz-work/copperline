@@ -336,7 +336,7 @@ set(workflow_checks
   "engineering~matrix.check == 'engine-sanitize-4-tsan-4'~bash .github/checks/engine-tsan.sh --force --part 4/4"
   "measurement~~bash .github/checks/engine-coverage.sh --part \${{ matrix.part }}/2"
   "coverage~~bash .github/checks/engine-coverage.sh --merge evidence/coverage-parts"
-  "engineering~matrix.check == 'verify'~bash .github/checks/engine-fuzz-test.sh"
+  "engineering~matrix.check == 'engine-static-2'~bash .github/checks/engine-fuzz-test.sh"
   "engineering~matrix.check == 'engine-fuzz-1'~bash .github/checks/engine-fuzz.sh --part 1/3"
   "engineering~matrix.check == 'engine-fuzz-2'~bash .github/checks/engine-fuzz.sh --part 2/3"
   "engineering~matrix.check == 'engine-fuzz-3'~bash .github/checks/engine-fuzz.sh --part 3/3"
