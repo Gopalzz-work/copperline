@@ -493,23 +493,48 @@ static void test_zone_and_vias(void)
 /* A zone without a fill, a hatched drawing or a counterbore is near the objects of a rule. On another board it is
  * far away or it is not there, and the result is definite. */
 
-/* The ground plane has a large opening beneath a crystal. A hatched ground drawing can close it. */
+/* The ground plane has a large opening beneath a crystal. A hatched ground drawing can close it. A filled drawing in
+ * the opening is no plane, also if all of the crystal is above it. */
 static void test_drawing_in_opening(void)
 {
-    const CpBoardBox hole = around(at(50, 40), 6);
+    static const char *const fills[] = {NULL, "hatch", "yes"};
+    const CpBoardBox hole = around(at(50, 40), 8000);
     mt_board();
-    for (int hatch = 0; hatch < 2; ++hatch) {
+    for (int i = 0; i < 3; ++i) {
         mt_again();
         mt_two_pads("Y1", "16MHz", at(50, 40), 0, "XI", "XO");
         mt_plane("GND", "B.Cu", FULL, &hole, 1U);
-        if (hatch == 1) {
-            mt_add("(gr_rect (start 45 35) (end 55 45) (stroke (width 0.1) (type solid)) (fill hatch)"
-                   " (layer \"B.Cu\") (net \"GND\") (uuid hatched))\n");
+        if (fills[i] != NULL) {
+            mt_add("(gr_rect (start 45 35) (end 55 45) (stroke (width 0.1) (type solid)) (fill %s)"
+                   " (layer \"B.Cu\") (net \"GND\") (uuid drawn))\n", fills[i]);
         }
         CHECK(mt_open(), "a drawing in an opening of the ground");
-        const CpOblState state = hatch == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL;
+        const CpOblState state = i == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL;
         expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0), state, "gaps", 0);
         expect(mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1), state, "the edge", 0);
+    }
+}
+
+/* A long crystal with a counterbore of the ground near its second pin. The rule measures the complete part, also if
+ * the obligation names only the first pin. */
+static void test_pin_of_crystal(void)
+{
+    static const char *const names[] = {"S:Y1 R:=GND", "S:Y1.1 R:=GND"};
+    mt_board();
+    for (int bored = 0; bored < 2; ++bored) {
+        mt_again();
+        mt_add("(footprint \"T:Y\" (layer \"F.Cu\") (uuid Y1) (at 40 40)\n"
+               "(property \"Reference\" \"Y1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"XI\") (uuid Y1_1))\n"
+               "(pad \"2\" smd rect (at 12 0) (size 1 1) (layers \"F.Cu\") (net \"XO\") (uuid Y1_2)))\n");
+        mt_add("(via (at 58 40) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") %s (net \"GND\") (uuid bored))\n",
+               bored == 1 ? "(front_post_machining counterbore (size 1) (depth 0.2))" : "");
+        mt_plane("GND", "B.Cu", FULL, NULL, 0U);
+        CHECK(mt_open(), "a counterbore near a crystal");
+        for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+            expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, names[i], -1, 0),
+                   bored == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS, names[i], 0);
+        }
     }
 }
 
@@ -535,6 +560,27 @@ static void test_open_layer(void)
         static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_NOT_CHECKED, CP_OBL_PASS};
         expect(mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1), states[kind],
                "the feedback net above the switch net", 0);
+    }
+}
+
+/* The plane layers are not known without an edge of the board. Then the ground possibly hides the switch net on the
+ * other side, but not the copper on the same side. */
+static void test_feedback_without_edge(void)
+{
+    mt_board();
+    for (int beside = 0; beside < 2; ++beside) {
+        mt_again_without_edge();
+        mt_two_pads("R1", "1k", at(29.2, 40), 0, "A", "FB");
+        mt_track("F.Cu", at(30, 40), at(40, 40), 200 * UM, "FB");
+        mt_add("(footprint \"T:B\" (layer \"B.Cu\") (uuid L1) (at 35 41)\n"
+               "(property \"Reference\" \"L1\" (at 0 0) (layer \"B.SilkS\"))\n"
+               "(pad \"1\" smd rect (at %d 0) (size 1 1) (layers \"%s\") (net \"SW\") (uuid L1_1)))\n",
+               beside == 1 ? 6 : 0, beside == 1 ? "F.Cu" : "B.Cu");
+        mt_plane("GND", "In1.Cu", FULL, NULL, 0U);
+        CHECK(mt_open(), "a feedback net on a board without an edge");
+        expect(mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1),
+               beside == 1 ? CP_OBL_FAIL : CP_OBL_NOT_CHECKED,
+               beside == 1 ? "the switch net on the same side" : "the switch net on the other side", 0);
     }
 }
 
@@ -628,7 +674,9 @@ void test_measure_boards(void)
     test_ground_and_line();
     test_zone_and_vias();
     test_drawing_in_opening();
+    test_pin_of_crystal();
     test_open_layer();
+    test_feedback_without_edge();
     test_zone_at_branch();
     test_field_of_trace();
     test_parked_parts();

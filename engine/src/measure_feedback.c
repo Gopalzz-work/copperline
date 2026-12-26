@@ -641,6 +641,9 @@ static uint32_t ground_planes(CpMeasure *m, uint32_t ground, bool *good)
 {
     uint32_t planes = cp_measure_plane_layers(m);
     *good = cp_measure_planes_known(m);
+    /* If the plane layers are not known, each layer can hide the switch net where it has ground copper. A pair
+     * that is open then is open for each possible set of planes, so the distance is not larger. */
+    planes = *good ? planes : cp_measure_all_layers(m);
     for (uint32_t i = 0U; ground != CP_BOARD_NONE && i < m->index->copper_count; ++i) {
         const CpGeomMesh *mesh = (planes & (1U << i)) != 0U
             ? cp_measure_mesh(m, ground, (CpBoardLayer)i) : NULL;
