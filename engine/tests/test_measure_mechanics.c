@@ -318,6 +318,8 @@ static void test_height_texts(void)
         {"60 mil (1.0 mm)", 1524 * UM}, {"max 1.5 mm", 1500 * UM}, {"0.5 - 1.5 mm", 1500 * UM},
         {"1.5 mm - 0.5 mm", 1500 * UM}, {"0.5 mm - 1.5", -1},   {"1.5 mm typ", -1},
         {"1.5 mm max.", 1500 * UM},  {"1.0 mm (1.5", -1},       {"1.0 mm - 1.5 mm - 2 mm", -1},
+        {"maximum 1.5 mm", 1500 * UM}, {"max1.5 mm", -1},      {"0.5 -1.5 mm", -1},
+        {"1. mm", -1},              {"1.2 mm~", -1},          {"1.2 mm typ. 1 mm", -1},
         {"0", 0},                    {"~", -1},                 {"", -1},
         {"1,2 mm", -1},              {"1.2.3", -1},             {"12 apples", -1},
         {"-1 mm", -1},               {"2000 mm", -1},           {"99999999999999999999 mm", -1}
@@ -349,6 +351,19 @@ static void test_height_unknown(void)
     CHECK(mt_open(), "open the board");
     const uint32_t item = height_rule();
     mt_expect(item, CP_OBL_PASS, 2500 * UM, 0);
+    /* The larger field is the second one. A field with a name that does not fit can be a height too. */
+    for (int i = 0; i < 2; ++i) {
+        char fields[400];
+        (void)snprintf(fields, sizeof fields,
+                       "(property \"Height\" \"2.3mm\" (at 0 0) (layer \"F.Fab\"))\n"
+                       "(property \"%*s HEIGHT\" \"2.5mm\" (at 0 0) (layer \"F.Fab\"))\n", i == 0 ? 4 : 120,
+                       "MAX");
+        mt_again();
+        area("\"F.Cu\"");
+        small_part("U1", 45.0, 40.0, fields);
+        CHECK(mt_open(), "open the board");
+        mt_expect(item, i == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, i == 0 ? 2500 * UM : 0, 0);
+    }
     /* Two parts without a height, and one outside the area. */
     mt_again();
     area("\"F.Cu\"");

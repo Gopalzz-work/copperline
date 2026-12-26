@@ -243,6 +243,49 @@ static void test_slots(void)
     }
 }
 
+/* Two planes that are much larger than the loop, with openings of other vias in both of them. The formula
+ * for large planes is valid without openings, and with small ones that are not near each other. An opening
+ * never makes the bound smaller, and without the formula it is much higher. */
+static void test_holes_in_planes(void)
+{
+    static const struct {
+        CpBoardBox holes[2];
+        size_t count;
+        bool formula;
+    } rows[] = {{{{{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}}, 0U, true},
+                {{{{47650 * UM, 44650 * UM}, {48350 * UM, 45350 * UM}}, {{0, 0}, {0, 0}}}, 1U, true},
+                {{{{47650 * UM, 69 * MM}, {52 * MM, 74 * MM}}, {{0, 0}, {0, 0}}}, 1U, true},
+                {{{{47650 * UM, 44650 * UM}, {48350 * UM, 45350 * UM}},
+                  {{48660 * UM, 44650 * UM}, {49360 * UM, 45350 * UM}}}, 2U, false},
+                {{{{45 * MM, 44 * MM}, {50 * MM, 49 * MM}}, {{0, 0}, {0, 0}}}, 1U, false}};
+    static const double x[4] = {44.2, 45.8, 50.2, 51.8};
+    const CpBoardBox full = {at(1, 1), at(99, 79)};
+    double first = 0.0;
+    mt_board();
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        mt_again();
+        mt_two_pads("C1", "100n", at(45, 40), 0, "VDD", "GND");
+        mt_two_pads("U1", "Chip", at(51, 40), 0, "VDD", "GND");
+        mt_plane("GND", "In1.Cu", full, rows[i].holes, rows[i].count);
+        mt_plane("VDD", "In2.Cu", full, rows[i].holes, rows[i].count);
+        for (int k = 0; k < 4; ++k) {
+            char name[TEXT];
+            (void)snprintf(name, sizeof name, "V%d", k);
+            mt_via(name, at(x[k], 41), k % 2 == 0 ? "VDD" : "GND");
+            mt_track("F.Cu", at(x[k], 40), at(x[k], 41), 300 * UM, k % 2 == 0 ? "VDD" : "GND");
+        }
+        CHECK(mt_open(), "two large planes");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
+                                            "S:C1 V:U1.1 R:=GND", -1, 100 * MM);
+        const CpOblMeasurement *value = &mt_judge_only(item)->measured;
+        const double most = (double)(value->high + value->error) / 1e6;
+        printf("     openings %zu: up to %.3f nH\n", i, most);
+        first = i == 0U ? most : first;
+        CHECK(value->has_value && most >= first, "an opening does not make the loop better");
+        CHECK((most < 1.1 * first) == rows[i].formula, "the formula for large planes");
+    }
+}
+
 /* The plane of the supply, or both planes, get narrower. The numbers are from a separate calculation of
  * the two planes alone, with a sheet of elements of 1 mm. Vias, traces and parts add to this, so a limit
  * at this number can never pass, and a limit that is a little smaller can never pass on a wider plane
@@ -440,6 +483,7 @@ void test_measure_less(void)
     test_growing();
     test_without();
     test_slots();
+    test_holes_in_planes();
     test_narrow_planes();
     test_pads();
     test_oscillator();

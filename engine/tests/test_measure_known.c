@@ -84,6 +84,15 @@ static void test_other_copper(void)
 {
     static const char *const others[] = {
         SEGMENT("50", "90"),
+        /* The box of this drawing is on the trace, but not its copper. */
+        SEGMENT("50", "90")
+        "(gr_poly (pts (xy 40 10) (xy 91.3 10) (xy 91.3 30) (xy 90.3 30) (xy 90.3 11) (xy 40 11))"
+        " (stroke (width 0) (type solid)) (fill solid) (layer \"B.Cu\") (net \"SIG\") (uuid drawn))\n",
+        /* The trace starts more than 4 mm from the via, in a large pad with the via. */
+        "(footprint \"T:L\" (layer \"B.Cu\") (uuid L1) (at 55 20)\n"
+        "(property \"Reference\" \"L1\" (at 0 0) (layer \"B.SilkS\"))\n"
+        "(pad \"1\" smd rect (at 0 0) (size 12 2) (layers \"B.Cu\") (net \"SIG\") (uuid L1_1)))\n"
+        SEGMENT("60", "90"),
         "(gr_line (start 50 20) (end 90 20) (stroke (width 0.3) (type solid)) (layer \"B.Cu\")"
         " (net \"SIG\") (uuid drawn))\n",
         "(gr_poly (pts (xy 49 19) (xy 91 19) (xy 91 21) (xy 49 21)) (stroke (width 0) (type solid))"
@@ -100,8 +109,8 @@ static void test_other_copper(void)
                      NULL, 0U);
         }
         CHECK(mt_open(), "a net that goes on in other copper");
-        expect(missing_via(), i == 0U ? CP_OBL_FAIL : CP_OBL_NOT_CHECKED,
-               i == 0U ? "a track" : "a zone or a drawing");
+        expect(missing_via(), i < 3U ? CP_OBL_FAIL : CP_OBL_NOT_CHECKED,
+               i < 3U ? "a track" : "a zone or a drawing");
     }
 }
 
@@ -109,11 +118,16 @@ static void test_other_copper(void)
  * ground via, so the layer change never passes. */
 static void test_island(void)
 {
+    /* A straight trace, or an arc and a trace behind it. */
+    static const char *const ways[2] = {SEGMENT("50", "90"),
+        "(arc (start 50 20) (mid 57.071068 22.928932) (end 60 30) (width 0.2) (layer \"B.Cu\")"
+        " (net \"SIG\") (uuid bent))\n"
+        "(segment (start 60 30) (end 90 20) (width 0.2) (layer \"B.Cu\") (net \"SIG\") (uuid s60))\n"};
     mt_board();
-    for (int i = 0; i < 24; ++i) {
-        const double left = 50.35 + 0.07 * i;
+    for (int i = 0; i < 48; ++i) {
+        const double left = 50.35 + 0.07 * (i / 2);
         const CpBoardBox island = {at(left, 19), at(left + 0.8, 21)};
-        layer_change(SEGMENT("50", "90"), &island);
+        layer_change(ways[i % 2], &island);
         CHECK(mt_open(), "an island in an opening");
         expect(missing_via(), CP_OBL_FAIL, "the island is the reference");
     }

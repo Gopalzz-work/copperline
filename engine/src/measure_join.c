@@ -149,9 +149,6 @@ bool cp_measure_nodes_touch(CpMeasure *m, const CpMeasureNode *one, const CpMeas
 {
     const uint32_t common = one->layers & two->layers;
     bool touch = false;
-    if (common == 0U || !cp_measure_boxes_near(one->box, two->box, 0)) {
-        return false;
-    }
     for (uint32_t i = 0U; !touch && i < m->index->copper_count; ++i) {
         touch = (bool)((common & (1U << i)) != 0U && touch_on(m, one, two, (CpBoardLayer)i));
     }

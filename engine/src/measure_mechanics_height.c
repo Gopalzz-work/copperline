@@ -253,7 +253,8 @@ bool cp_mech_part_height(const CpMeasure *m, uint32_t part, int64_t *height)
         /* A name or a text that does not fit can be a height too. */
         const bool named = cp_board_text_copy(m->index, label->name, name, sizeof name);
         const bool whole = cp_board_text_copy(m->index, label->text, text, sizeof text);
-        if (!names_height(name) || (named && whole && strpbrk(text, "0123456789") == NULL)) {
+        if ((named && !names_height(name))
+            || (whole && strpbrk(text, "0123456789") == NULL)) {
             continue;
         }
         const bool read = (bool)(named && whole && read_height(text, &next));
