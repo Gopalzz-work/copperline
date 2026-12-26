@@ -203,7 +203,7 @@ static void check_mesh(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer
         return;
     }
     m->answer->fills = (bool)(m->answer->fills || has_zone(m, &m->index->nets[copper->net], layer));
-    if ((copper->broken & (1U << layer)) != 0U) {
+    if ((copper->broken & (1U << layer)) != 0U && cp_measure_net_in_reach(m, copper->net, cp_measure_layer_set(1U << layer))) {
         /* The place of the other copper is not known. */
         const bool bored = (bool)((copper->bored & (1U << layer)) != 0U);
         const CpGeomMesh *mesh = &m->meshes[copper->first_mesh + layer];
@@ -487,7 +487,7 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
         unknown |= inside && is_unknown(m, ref, layers) ? (unsigned)CP_MEASURE_STRANGE_OPEN : 0U;
     }
     cp_measure_step(m, CP_MEASURE_STEP_COPPER, true);
-    if (unknown != 0U) {
+    if (unknown != 0U && (box != NULL || cp_measure_net_in_reach(m, net, layers))) {
         say_unknown(m, net, unknown);
     }
 }

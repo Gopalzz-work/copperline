@@ -109,6 +109,14 @@ static bool run_boards(const char *group)
         test_measure_known();
     } else if (strcmp(group, "dropped") == 0) {
         test_measure_dropped();
+    } else if (strncmp(group, "hide_", 5U) == 0) {
+        test_measure_hide((unsigned)(group[5] - '1'));
+    } else if (strncmp(group, "fitted_", 7U) == 0) {
+        test_measure_fitted((unsigned)(group[7] - '1'));
+    } else if (strcmp(group, "far") == 0) {
+        test_measure_far();
+    } else if (strcmp(group, "library") == 0) {
+        test_measure_library();
     } else if (strcmp(group, "shapes") == 0) {
         test_measure_shapes();
     } else {

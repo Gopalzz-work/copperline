@@ -368,7 +368,7 @@ static void many_areas(int inner)
         mt_via(name, ct_at(x, 30.0), "GND");
         for (int layer = 1; layer <= inner; ++layer) {
             const CpBoardBox area = {ct_at(x - 1.4, 20.0), ct_at(x + 1.4, 40.0)};
-            char place[12];
+            char place[24];
             (void)snprintf(place, sizeof place, "In%d.Cu", layer);
             mt_plane("GND", place, area, NULL, 0U);
         }

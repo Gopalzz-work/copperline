@@ -215,6 +215,9 @@ static void column(const Pour *pour, size_t first, size_t end)
 
 static void write_pour(const Pour *pour, unsigned number)
 {
+    if (now->gone_zone == number) {
+        return;
+    }
     const double x[2] = {mm(pour->min_x), mm(pour->max_x)};
     const double y[2] = {mm(pour->min_y), mm(pour->max_y)};
     mt_add("(zone (net \"%s\") (layer \"%s\") (uuid zone%u) (hatch edge 0.5)\n"

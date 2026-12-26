@@ -255,6 +255,62 @@ static size_t count_pieces(CpMeasure *m, const Barrier *barrier, bool say)
     return pieces;
 }
 
+/* A counterbore cuts copper of a side. The bits of a shape can only change if this is the copper that is
+ * nearest to the shape, or copper of the other side that is as near to this place as the barrier is wide. */
+static bool changes_bits(const CpMeasure *m, const Barrier *barrier, const CpIsoOutline *shape,
+                         const CpMeasureStrange *cut)
+{
+    static const unsigned both[2] = {(unsigned)CP_ISO_FIRST, (unsigned)CP_ISO_SECOND};
+    const unsigned own = cp_iso_side(m, cut->net);
+    bool found = false;
+    for (int i = 0; !found && i < 2; ++i) {
+        CpGeomGap gap = {0, {0, 0}, {0, 0}};
+        CpGeomGap width = {0, {0, 0}, {0, 0}};
+        if (!nearest(m, barrier, shape, both[i], &gap)) {
+            continue; /* read_sides found copper of both sides. */
+        }
+        const CpBoardBox place = {gap.to, gap.to};
+        const CpGeomShape point = {&gap.to, 1U, 0, false};
+        const CpIsoOutline outline = {&point, place, CP_BOARD_NONE};
+        const bool has_width = nearest(m, barrier, &outline, both[1 - i], &width);
+        const int64_t far = own == both[i] || !has_width ? 0 : width.distance;
+        found = cp_measure_boxes_touch(cp_measure_larger_box(place, far), cut->box);
+    }
+    return found;
+}
+
+static bool changes_object(CpMeasure *m, const Barrier *barrier, CpBoardRef ref,
+                           const CpMeasureStrange *cut)
+{
+    bool found = false;
+    cp_geom_shapes_clear(&m->shapes);
+    if (!cp_iso_shapes(m, ref, cp_measure_all_layers(m), &m->shapes, NULL)) {
+        return true;
+    }
+    for (uint32_t i = 0U; !found && i < m->shapes.shape_count; ++i) {
+        CpBoardBox box = {{0, 0}, {0, 0}};
+        if (cp_geom_box(&m->shapes.shapes[i], &box) == CP_GEOM_OK) {
+            const CpIsoOutline outline = cp_iso_outline(m, &m->shapes.shapes[i], box);
+            found = changes_bits(m, barrier, &outline, cut);
+        }
+    }
+    return found;
+}
+
+/* Look at each counterbore that cuts copper of a side, also for objects that are not between the sides. */
+static void check_cuts(CpMeasure *m, const Barrier *barrier)
+{
+    for (uint32_t i = 0U; i < m->stranges.count; ++i) {
+        const CpMeasureStrange *cut = &m->stranges.list[i];
+        CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+        const bool wanted = (bool)(cut->kind == (unsigned)CP_MEASURE_STRANGE_CUT
+                                   && cp_iso_side(m, cut->net) != 0U);
+        while (wanted && (m->unknown & (unsigned)CP_MEASURE_STRANGE_CUT) == 0U && object_next(m, &ref)) {
+            m->unknown |= changes_object(m, barrier, ref, cut) ? (unsigned)CP_MEASURE_STRANGE_CUT : 0U;
+        }
+    }
+}
+
 /* A text, a hatched drawing or a zone without a fill can have copper anywhere in its box. If the number of
  * pieces is then different, it is not known. */
 static void check_strange(CpMeasure *m, const Barrier *barrier, size_t pieces)
@@ -270,6 +326,7 @@ static void check_strange(CpMeasure *m, const Barrier *barrier, size_t pieces)
 void cp_iso_bridges(CpMeasure *m)
 {
     Barrier barrier = {0U, 0U};
+    m->quiet = true; /* See check_strange. */
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ALL);
     if (!cp_iso_read_sides(m) || !read_sides(m, &barrier)) {
         return;
@@ -282,6 +339,7 @@ void cp_iso_bridges(CpMeasure *m)
     cp_measure_examined(m, barrier.compared + 1U);
     const size_t pieces = count_pieces(m, &barrier, true);
     cp_measure_count(m, pieces);
+    check_cuts(m, &barrier);
     check_strange(m, &barrier, pieces);
     if (pieces == 0U && !m->answer->value.incomplete) {
         cp_measure_say(m, "No copper without a side is between the two sides.");

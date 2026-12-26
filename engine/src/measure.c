@@ -305,6 +305,7 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     cp_measure_load_objects(measure);
     cp_measure_account_start(measure);
     if (cp_measure_all_fitted(measure)) {
+        cp_measure_prove_area(measure, rule->id);
         run_family(measure, rule);
         cp_measure_account(measure);
         cp_measure_prove(measure, rule->id);

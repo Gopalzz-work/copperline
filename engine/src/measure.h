@@ -521,6 +521,14 @@ typedef struct {
     uint64_t hash;
 } CpMeasureStranges;
 
+/* The area around the objects of the obligation in which a plane or a ground net has an effect on the value.
+ * Without it, their copper on the complete board has an effect. */
+typedef struct {
+    bool set;
+    int64_t near;
+    CpBoardBox box;
+} CpMeasureReach;
+
 /* Everything that the measurements share: about 580 MiB, so keep it in the static
  * storage that the commands share. All fields belong to the measurements. */
 typedef struct {
@@ -531,6 +539,7 @@ typedef struct {
     unsigned shown;   /* CP_MEASURE_STEP_ bits of the current measurement: a step that was complete. */
     unsigned missed;  /* The same: a step that was not complete one time or more. */
     unsigned unknown; /* CP_MEASURE_STRANGE_ bits of the copper that the rule found without a shape. */
+    CpMeasureReach reach;
     CpMeasureStack stack;
     CpMeasureOutline outline;
     uint32_t stack_round;

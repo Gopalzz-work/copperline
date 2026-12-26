@@ -163,8 +163,7 @@ static void two_capacitors(void)
 
 /* Copper that is not known has an effect only near the way to the via. The answers of the two
  * capacitors come from one search, and each of them says so, in each order. After an edit, far
- * copper that is not known stays without an effect. Only a counterbore also changes the ground
- * plane, and an own ground via needs a plane that is known. */
+ * copper that is not known stays without an effect. */
 static void test_unknown_copper_near_vias(void)
 {
     static const Unknown kinds[3] = {EMPTY_ZONE, HATCHED_SHAPE, COUNTERBORE};
@@ -185,8 +184,7 @@ static void test_unknown_copper_near_vias(void)
         CHECK(mt_open(), "open the board");
         for (int k = 0; k < 4; ++k) {
             const CpOblResult *result = mt_judge(items[k]);
-            const bool known = (bool)(!near && (kind != COUNTERBORE || k >= 2));
-            const bool same = (bool)(result->state == (known ? CP_OBL_PASS : CP_OBL_NOT_CHECKED));
+            const bool same = (bool)(result->state == (near ? CP_OBL_NOT_CHECKED : CP_OBL_PASS));
             CHECK(same, "only near copper that is not known has an effect");
             if (!same) {
                 printf("     board %d, obligation %d: %s\n", i, k, mt_answer(items[k])->note);

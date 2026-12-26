@@ -194,6 +194,23 @@ static void write_marks(const Part *part)
     }
 }
 
+/* Only the copper of the part: each pad is in a footprint of its own. */
+static void write_only_pads(const Part *part, CpBoardPoint at)
+{
+    unsigned number = 0U;
+    for (size_t i = 0U; i < sizeof pads / sizeof pads[0]; ++i) {
+        if (strcmp(pads[i].part, part->name) == 0) {
+            number++;
+            mt_add("(footprint \"T:Pad\" (layer \"F.Cu\") (uuid X%s_%u) (at %.6f %.6f %d)\n"
+                   "(property \"Reference\" \"X%s_%u\" (at 0 0) (layer \"F.Fab\") (uuid X%s_%ur))\n",
+                   part->name, number, at.x / 1e6, at.y / 1e6, (int)part->angle, part->name, number,
+                   part->name, number);
+            write_pad(part, &pads[i]);
+            mt_add(")\n");
+        }
+    }
+}
+
 static void write_part(const Part *part)
 {
     CpBoardPoint at = {part->x * UM, part->y * UM};
@@ -201,6 +218,10 @@ static void write_part(const Part *part)
     if (now->moved != NULL && strcmp(now->moved, part->name) == 0) {
         at.x += now->by.x;
         at.y += now->by.y;
+    }
+    if (now->only_pads != NULL && strcmp(now->only_pads, part->name) == 0) {
+        write_only_pads(part, at);
+        return;
     }
     mt_add("(footprint \"T:%s\" (layer \"F.Cu\") (uuid %s) (at %.6f %.6f %d)\n", part->name,
            part->name, at.x / 1e6, at.y / 1e6, (int)part->angle);
@@ -468,7 +489,8 @@ void ma_board(const MaBoard *wanted)
         write_stackup();
     }
     for (size_t i = 0U; i < sizeof parts / sizeof parts[0] && !now->no_parts; ++i) {
-        if (is_here(parts[i].when)) {
+        const bool gone = (bool)(now->gone_part != NULL && strcmp(now->gone_part, parts[i].name) == 0);
+        if (is_here(parts[i].when) && !gone) {
             write_part(&parts[i]);
         }
     }

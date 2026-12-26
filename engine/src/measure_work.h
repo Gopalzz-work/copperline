@@ -53,6 +53,17 @@ void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox b
 /* A zone without a fill, or a hatched shape, is on the layer and its box touches this box. */
 bool cp_measure_open_near(const CpMeasure *m, uint32_t layer, CpBoardBox box);
 void cp_measure_prove(CpMeasure *m, CpOblRuleId rule);
+/* Before the rule starts: the area in which other copper can change its value. */
+void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule);
+/* Set the area to the objects of the obligation and this distance around them (measure_reach.c). A number
+ * below 0 is the complete board. */
+void cp_measure_reach_start(CpMeasure *m, int64_t near);
+/* A rule found a way or a distance of this length. If it is longer than the distance around the objects,
+ * the complete board has an effect. */
+void cp_measure_reach_to(CpMeasure *m, int64_t distance);
+bool cp_measure_in_reach(const CpMeasure *m, const CpMeasureStrange *strange);
+/* The net has copper without a known shape in this area on one of the layers. */
+bool cp_measure_net_in_reach(const CpMeasure *m, uint32_t net, CpBoardLayerSet layers);
 /* A new fill of the zones can bring the value into the limits. */
 bool cp_measure_old_fill_repairs(CpOblRuleId rule);
 /* Items that were compared, and items that were not. */

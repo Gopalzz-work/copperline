@@ -217,7 +217,8 @@ typedef enum {
     /* Only the layers that are planes. The rule itself compares the size of each zone without a fill, so a
      * small one has no effect, also when its net has a name in the answer. */
     LAYERS_ONLY = PLANES | 8,
-    /* No copper: values, marks, and the bodies and the sides of parts. */
+    /* No copper: values, marks, and the bodies and the sides of parts. Or the rule itself looks at each
+     * object of each kind: see measure_isolation_known.c. */
     TAKES_ALL = TEXT | OPEN | CUT
 } Takes;
 
@@ -229,99 +230,111 @@ typedef enum {
     ANY = UP | DOWN
 } Change;
 
+enum {
+    WHOLE = -1,
+    FIELD = -2,  /* Ten times the thickness of the board: see edge_reach in measure_levels.c. */
+    HEIGHTS = 10
+};
+
 /* The condition for one rule. more is the effect of copper that is there and that the reader does not know:
  * a zone without a fill, a hatched drawing or a text. less is the effect of copper that is not there, near
  * a counterbore. steps are the shared steps that must be complete for a value. A rule with 0 has only
- * steps of its own, and its file gives no value without them. */
+ * steps of its own, and its file gives no value without them.
+ *
+ * near is the distance around the objects of the obligation in which a plane or a ground net has an effect.
+ * A longer way or a farther copper than the value has no effect on a value in millimetres that this
+ * distance has space for. The other rules look only beneath or beside the objects. With WHOLE, copper of the
+ * same net has an effect anywhere on the board: the rule follows it, or its definition has all of it. */
 typedef struct {
     CpOblRuleId rule;
     Takes takes;
     Change more;
     Change less;
     unsigned steps;
+    int32_t near;
 } Condition;
 
 static const Condition conditions[] = {
-    {CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)ROUTED | (unsigned)EDGE},
-    {CP_OBL_CRITICAL_GUARD_RING_GAPS, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_CRITICAL_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED},
-    {CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)ROUTED | (unsigned)EDGE},
-    {CP_OBL_CRITICAL_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR},
-    {CP_OBL_CURRENT_COPPER_WIDTH, NETS, UP, DOWN, (unsigned)COPPER},
-    {CP_OBL_CURRENT_DENSITY, NETS, ANY, ANY, (unsigned)COPPER},
-    {CP_OBL_CURRENT_TEMPERATURE, NETS, ANY, ANY, (unsigned)COPPER},
-    {CP_OBL_CURRENT_VOLTAGE_DROP, NETS, DOWN, UP, (unsigned)COPPER},
-    {CP_OBL_CURRENT_VIA_COUNT, NETS, ANY, ANY, (unsigned)COPPER},
-    {CP_OBL_DECOUPLING_LOOP_INDUCTANCE, PLANES, ANY, ANY, (unsigned)LOOP | (unsigned)COPPER},
-    {CP_OBL_DECOUPLING_OWN_GROUND_VIA, PLANES, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER},
-    {CP_OBL_DECOUPLING_PIN_DISTANCE, NETS, DOWN, UP, (unsigned)NEAR},
-    {CP_OBL_DECOUPLING_THIN_CONNECTION, NETS, ANY, ANY, 0U},
-    {CP_OBL_DECOUPLING_VALUE_ORDER, TAKES_ALL, NO, NO, (unsigned)NEAR},
-    {CP_OBL_DECOUPLING_VALUE_RATIO, TAKES_ALL, NO, NO, 0U},
-    {CP_OBL_GENERAL_DISTANCE, NETS, NO, UP, 0U},
-    {CP_OBL_GENERAL_TRACE_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_GENERAL_VIA_COUNT, NETS, NO, NO, (unsigned)ROUTED},
-    {CP_OBL_HEAT_COPPER_AREA, NETS, UP, DOWN, 0U},
-    {CP_OBL_HEAT_PAD_VIAS, NETS, UP, DOWN, 0U},
-    {CP_OBL_HEAT_PLANE_CONTACT, NETS, UP, ANY, 0U},
-    {CP_OBL_HEAT_SENSITIVE_DISTANCE, TAKES_ALL, NO, NO, (unsigned)PART},
-    {CP_OBL_HEAT_TEMPERATURE, NETS, DOWN, UP, 0U},
+    {CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)ROUTED | (unsigned)EDGE, WHOLE},
+    {CP_OBL_CRITICAL_GUARD_RING_GAPS, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_CRITICAL_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)ROUTED | (unsigned)EDGE, WHOLE},
+    {CP_OBL_CRITICAL_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
+    {CP_OBL_CURRENT_COPPER_WIDTH, NETS, UP, DOWN, (unsigned)COPPER, WHOLE},
+    {CP_OBL_CURRENT_DENSITY, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
+    {CP_OBL_CURRENT_TEMPERATURE, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
+    {CP_OBL_CURRENT_VOLTAGE_DROP, NETS, DOWN, UP, (unsigned)COPPER, WHOLE},
+    {CP_OBL_CURRENT_VIA_COUNT, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
+    {CP_OBL_DECOUPLING_LOOP_INDUCTANCE, PLANES, ANY, ANY, (unsigned)LOOP | (unsigned)COPPER, WHOLE},
+    {CP_OBL_DECOUPLING_OWN_GROUND_VIA, PLANES, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
+    {CP_OBL_DECOUPLING_PIN_DISTANCE, NETS, DOWN, UP, (unsigned)NEAR, WHOLE},
+    {CP_OBL_DECOUPLING_THIN_CONNECTION, NETS, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_DECOUPLING_VALUE_ORDER, TAKES_ALL, NO, NO, (unsigned)NEAR, WHOLE},
+    {CP_OBL_DECOUPLING_VALUE_RATIO, TAKES_ALL, NO, NO, 0U, WHOLE},
+    {CP_OBL_GENERAL_DISTANCE, NETS, NO, UP, 0U, WHOLE},
+    {CP_OBL_GENERAL_TRACE_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_GENERAL_VIA_COUNT, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_HEAT_COPPER_AREA, NETS, UP, DOWN, 0U, WHOLE},
+    {CP_OBL_HEAT_PAD_VIAS, NETS, UP, DOWN, 0U, WHOLE},
+    {CP_OBL_HEAT_PLANE_CONTACT, NETS, UP, ANY, 0U, WHOLE},
+    {CP_OBL_HEAT_SENSITIVE_DISTANCE, TAKES_ALL, NO, NO, (unsigned)PART, WHOLE},
+    {CP_OBL_HEAT_TEMPERATURE, NETS, DOWN, UP, 0U, WHOLE},
     {CP_OBL_IMPEDANCE_DIFFERENTIAL, LOOKS, ANY, ANY,
-     (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS | (unsigned)PAIR},
+     (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS | (unsigned)PAIR, FIELD},
     {CP_OBL_IMPEDANCE_SINGLE, LOOKS, ANY, ANY,
-     (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS},
-    {CP_OBL_IMPEDANCE_TRACE_WIDTH, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_ISOLATION_BRIDGES, LOOKS, ANY, ANY, 0U},
-    {CP_OBL_ISOLATION_CLEARANCE, TAKES_NONE, DOWN, UP, 0U},
-    {CP_OBL_ISOLATION_CREEPAGE, TAKES_NONE, DOWN, ANY, (unsigned)EDGE},
-    {CP_OBL_MATCHING_GROUP_SPREAD, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_MATCHING_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED},
-    {CP_OBL_MATCHING_PAIR_SKEW, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_MATCHING_VIA_DIFFERENCE, NETS, NO, NO, (unsigned)ROUTED},
-    {CP_OBL_MECHANICS_COURTYARD_OVERLAPS, TAKES_ALL, NO, NO, 0U},
-    {CP_OBL_MECHANICS_HEIGHT, TAKES_ALL, NO, NO, 0U},
-    {CP_OBL_MECHANICS_LOCK_OFFSET, TAKES_ALL, NO, NO, 0U},
-    {CP_OBL_MECHANICS_POLARITY, TAKES_ALL, NO, NO, 0U},
-    {CP_OBL_MECHANICS_TEST_ACCESS, NETS, DOWN, UP, 0U},
-    {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)EDGE},
-    {CP_OBL_OSCILLATOR_CHIP_DISTANCE, NETS, DOWN, UP, (unsigned)NEAR},
-    {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, NETS, DOWN, UP, 0U},
-    {CP_OBL_OSCILLATOR_GROUND_GAPS, PLANES, ANY, ANY, (unsigned)COPPER},
-    {CP_OBL_OSCILLATOR_OTHER_SIDE, TAKES_ALL, NO, NO, 0U},
-    {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, PLANES, ANY, ANY, (unsigned)PLANE | (unsigned)COPPER},
-    {CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, NETS, ANY, ANY, 0U},
-    {CP_OBL_OSCILLATOR_SIGNALS_BENEATH, NETS, ANY, ANY, 0U},
-    {CP_OBL_PAIR_GAP, NETS, ANY, ANY, (unsigned)ROUTED | (unsigned)PAIR},
-    {CP_OBL_PAIR_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR},
-    {CP_OBL_PAIR_UNCOUPLED_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_PAIR_UNPAIRED_VIAS, NETS, NO, NO, (unsigned)ROUTED},
-    {CP_OBL_PAIR_WIDTH, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, NETS, NO, UP, 0U},
-    {CP_OBL_PROTECTION_FILTER_COUPLING, LOOKS, ANY, ANY, (unsigned)PART},
-    {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER},
-    {CP_OBL_PROTECTION_PATH_ORDER, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_PROTECTION_SIDE_BRANCH, NETS, ANY, ANY, (unsigned)ROUTED},
-    {CP_OBL_PROTECTION_TRACE_WIDTH, NETS, UP, DOWN, (unsigned)COPPER},
-    {CP_OBL_RETURN_GROUND_SPLITS, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER},
-    {CP_OBL_RETURN_GROUND_VIA_DISTANCE, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS},
-    {CP_OBL_RETURN_MISSING_GROUND_VIA, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS},
+     (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS, FIELD},
+    {CP_OBL_IMPEDANCE_TRACE_WIDTH, NETS, ANY, ANY, (unsigned)ROUTED, FIELD},
+    {CP_OBL_ISOLATION_BRIDGES, TAKES_ALL, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_ISOLATION_CLEARANCE, TAKES_ALL, DOWN, UP, 0U, WHOLE},
+    {CP_OBL_ISOLATION_CREEPAGE, TAKES_ALL, DOWN, ANY, (unsigned)EDGE, WHOLE},
+    {CP_OBL_MATCHING_GROUP_SPREAD, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MATCHING_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MATCHING_PAIR_SKEW, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MATCHING_VIA_DIFFERENCE, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MECHANICS_COURTYARD_OVERLAPS, TAKES_ALL, NO, NO, 0U, WHOLE},
+    {CP_OBL_MECHANICS_HEIGHT, TAKES_ALL, NO, NO, 0U, WHOLE},
+    {CP_OBL_MECHANICS_LOCK_OFFSET, TAKES_ALL, NO, NO, 0U, WHOLE},
+    {CP_OBL_MECHANICS_POLARITY, TAKES_ALL, NO, NO, 0U, WHOLE},
+    {CP_OBL_MECHANICS_TEST_ACCESS, NETS, DOWN, UP, 0U, WHOLE},
+    {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)EDGE, 0},
+    {CP_OBL_OSCILLATOR_CHIP_DISTANCE, NETS, DOWN, UP, (unsigned)NEAR, WHOLE},
+    {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, NETS, DOWN, UP, 0U, 0},
+    {CP_OBL_OSCILLATOR_GROUND_GAPS, PLANES, ANY, ANY, (unsigned)COPPER, 5},
+    {CP_OBL_OSCILLATOR_OTHER_SIDE, TAKES_ALL, NO, NO, 0U, WHOLE},
+    {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, PLANES, ANY, ANY, (unsigned)PLANE | (unsigned)COPPER, 10},
+    {CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, NETS, ANY, ANY, 0U, 0},
+    {CP_OBL_OSCILLATOR_SIGNALS_BENEATH, NETS, ANY, ANY, 0U, 5},
+    {CP_OBL_PAIR_GAP, NETS, ANY, ANY, (unsigned)ROUTED | (unsigned)PAIR, WHOLE},
+    {CP_OBL_PAIR_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
+    {CP_OBL_PAIR_UNCOUPLED_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PAIR_UNPAIRED_VIAS, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PAIR_WIDTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, NETS, NO, UP, 0U, WHOLE},
+    {CP_OBL_PROTECTION_FILTER_COUPLING, LOOKS, ANY, ANY, (unsigned)PART, WHOLE},
+    {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
+    {CP_OBL_PROTECTION_PATH_ORDER, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PROTECTION_SIDE_BRANCH, PLANES, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PROTECTION_TRACE_WIDTH, NETS, UP, DOWN, (unsigned)COPPER, WHOLE},
+    {CP_OBL_RETURN_GROUND_SPLITS, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, WHOLE},
+    {CP_OBL_RETURN_GROUND_VIA_DISTANCE, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS, WHOLE},
+    {CP_OBL_RETURN_MISSING_GROUND_VIA, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS, WHOLE},
     {CP_OBL_RETURN_PLANE_CROSSINGS, PLANES, ANY, ANY,
-     (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS},
-    {CP_OBL_RETURN_UNCONNECTED_COPPER, NETS, UP, ANY, 0U},
-    {CP_OBL_SENSE_OFF_PAD_STARTS, NETS, ANY, ANY, 0U},
-    {CP_OBL_SENSE_PARTS_BETWEEN, NETS, ANY, ANY, 0U},
-    {CP_OBL_SENSE_UNPAIRED_LENGTH, NETS, ANY, ANY, 0U},
-    {CP_OBL_STACKUP_ASYMMETRY, LAYERS_ONLY, ANY, ANY, 0U},
-    {CP_OBL_STACKUP_PLANE_DISTANCE, LAYERS_ONLY, ANY, ANY, (unsigned)LAYERS},
-    {CP_OBL_SWITCHING_FEEDBACK_DISTANCE, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)PLANE},
-    {CP_OBL_SWITCHING_LOOP_LAYERS, NETS, ANY, ANY, (unsigned)COPPER},
-    {CP_OBL_SWITCHING_LOOP_LENGTH, NETS, ANY, ANY, (unsigned)COPPER},
-    {CP_OBL_SWITCHING_NODE_AREA, NETS, UP, DOWN, (unsigned)ROUTED}};
+     (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS, FIELD},
+    {CP_OBL_RETURN_UNCONNECTED_COPPER, NETS, UP, ANY, 0U, WHOLE},
+    {CP_OBL_SENSE_OFF_PAD_STARTS, NETS, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_SENSE_PARTS_BETWEEN, NETS, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_SENSE_UNPAIRED_LENGTH, NETS, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_STACKUP_ASYMMETRY, LAYERS_ONLY, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_STACKUP_PLANE_DISTANCE, LAYERS_ONLY, ANY, ANY, (unsigned)LAYERS, WHOLE},
+    {CP_OBL_SWITCHING_FEEDBACK_DISTANCE, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)PLANE, 10},
+    {CP_OBL_SWITCHING_LOOP_LAYERS, NETS, ANY, ANY, (unsigned)COPPER, 20},
+    {CP_OBL_SWITCHING_LOOP_LENGTH, NETS, ANY, ANY, (unsigned)COPPER, 20},
+    {CP_OBL_SWITCHING_NODE_AREA, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE}};
 
 /* The condition of a rule. A rule that is not in the list can take nothing and has no result. */
 static Condition condition_of(CpOblRuleId rule)
 {
-    Condition found = {rule, TAKES_NONE, ANY, ANY, UINT32_MAX};
+    Condition found = {rule, TAKES_NONE, ANY, ANY, UINT32_MAX, WHOLE};
     for (size_t i = 0U; i < sizeof conditions / sizeof conditions[0]; ++i) {
         found = conditions[i].rule == rule ? conditions[i] : found;
     }
@@ -369,8 +382,8 @@ static bool has_effect(const CpMeasure *m, const CpMeasureStrange *strange, Take
     if (takes == TAKES_ALL || (takes == LAYERS_ONLY && strange->kind == (unsigned)OPEN)) {
         return false;
     }
-    return (bool)((strange->read && (strange->kind & (unsigned)takes) == 0U)
-                  || has_name(m, strange));
+    return (bool)(cp_measure_in_reach(m, strange)
+                  && ((strange->read && (strange->kind & (unsigned)takes) == 0U) || has_name(m, strange)));
 }
 
 bool cp_measure_open_near(const CpMeasure *m, uint32_t layer, CpBoardBox box)
@@ -434,9 +447,35 @@ static bool has_steps(const CpMeasure *m, const Condition *condition)
     return (bool)((condition->steps & ~(m->shown & ~m->missed)) == 0U);
 }
 
+void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule)
+{
+    const int32_t near = condition_of(rule).near;
+    const uint32_t count = m->stack.copper_count;
+    int64_t distance = near >= 0 ? (int64_t)near * CP_OBL_SCALE : -1;
+    if (near == (int32_t)FIELD && count > 1U) {
+        distance = (int64_t)HEIGHTS * cp_measure_stack_between(&m->stack, 0U, count - 1U);
+    }
+    cp_measure_reach_start(m, distance);
+}
+
+/* A value in millimetres shows how far away copper can have an effect. Without a value, this is not known. */
+static void check_area(CpMeasure *m, const Condition *condition)
+{
+    const CpOblMeasurement *value = &m->answer->value;
+    const bool length = (bool)(cp_obl_rule(condition->rule)->quantity == CP_OBL_LENGTH);
+    if (value->absent || (condition->near > 0 && !value->has_value)) {
+        m->reach.set = false;
+    } else if (condition->near > 0 && length) {
+        cp_measure_reach_to(m, value->high + value->error);
+    } else {
+        /* The rule looks only beneath or beside its objects, or it knows the length itself. */
+    }
+}
+
 void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
 {
     const Condition condition = condition_of(rule);
+    check_area(m, &condition);
     const CpOblMeasurement *value = &m->answer->value;
     const unsigned kinds = kinds_of_answer(m, condition.takes);
     const bool said = value->incomplete;

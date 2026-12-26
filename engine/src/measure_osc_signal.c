@@ -126,6 +126,9 @@ static void add_chip(CpMeasure *m, uint32_t part)
     if (!known && fan->count < (uint32_t)CP_MEASURE_FAN_PARTS) {
         fan->parts[fan->count] = part;
         fan->count++;
+    } else if (!known) {
+        cp_measure_skipped(m, 1U);
+        cp_measure_incomplete(m, "The nets of the oscillator have too many parts for this check.");
     }
 }
 

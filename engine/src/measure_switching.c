@@ -571,6 +571,8 @@ static void loop_layers(CpMeasure *m)
     }
     cp_measure_say(m, ".");
     cp_measure_count(m, count);
+    /* Copper that is farther away than the length of the loop makes no way shorter. */
+    cp_measure_reach_to(m, (int64_t)loop.length + loop.error);
 }
 
 /* ---- The area of the switch node ------------------------------------------------------ */

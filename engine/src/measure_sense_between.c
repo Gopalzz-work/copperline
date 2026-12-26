@@ -276,6 +276,7 @@ static void count_objects(CpMeasure *m, Count *count)
 
 typedef struct {
     uint32_t count;
+    uint32_t missed; /* Pairs without a place in the list. */
     uint32_t pairs[PAIRS][2];
 } Pairs;
 
@@ -283,16 +284,19 @@ typedef struct {
 static void find_pairs(const CpMeasureSenseLines *lines, bool same_part, Pairs *pairs)
 {
     pairs->count = 0U;
+    pairs->missed = 0U;
     for (uint32_t i = 0U; i < lines->count * lines->count; ++i) {
         const uint32_t one = i / lines->count;
         const uint32_t two = i % lines->count;
-        if (one < two && pairs->count < (uint32_t)PAIRS
-            && cp_measure_sense_net(&lines->lines[one])
-                   != cp_measure_sense_net(&lines->lines[two])
-            && (!same_part || lines->lines[one].pin->part == lines->lines[two].pin->part)) {
+        const bool wanted = (bool)(one < two
+            && cp_measure_sense_net(&lines->lines[one]) != cp_measure_sense_net(&lines->lines[two])
+            && (!same_part || lines->lines[one].pin->part == lines->lines[two].pin->part));
+        if (wanted && pairs->count < (uint32_t)PAIRS) {
             pairs->pairs[pairs->count][0] = one;
             pairs->pairs[pairs->count][1] = two;
             pairs->count++;
+        } else if (wanted) {
+            pairs->missed++;
         }
     }
 }
@@ -336,7 +340,7 @@ static void say_pair(CpMeasure *m, const CpMeasureSenseLines *lines, const uint3
 void cp_measure_sense_between(CpMeasure *m)
 {
     CpMeasureSenseLines lines;
-    Pairs pairs = {0U, {{0U, 0U}}};
+    Pairs pairs = {.count = 0U};
     Count worst = {0U, 0U, 0U, true};
     uint32_t number = 0U;
     if (!cp_measure_sense_two_lines(m, &lines)) {
@@ -346,6 +350,11 @@ void cp_measure_sense_between(CpMeasure *m)
     find_pairs(&lines, true, &pairs);
     if (pairs.count == 0U) {
         find_pairs(&lines, false, &pairs);
+    }
+    if (pairs.missed > 0U) {
+        cp_measure_skipped(m, pairs.missed);
+        cp_measure_say_count(m, pairs.missed, "pair");
+        cp_measure_say(m, " of lines more than the check can compare.");
     }
     for (uint32_t i = 0U; i < pairs.count; ++i) {
         Count next = {0U, 0U, 0U, false};

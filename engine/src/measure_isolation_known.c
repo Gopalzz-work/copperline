@@ -40,15 +40,13 @@ static bool can_be_nearer(CpMeasure *m, const CpMeasureStrange *strange, const C
 
 void cp_iso_check_known(CpMeasure *m, const CpIsoResult *result)
 {
+    m->unknown |= m->stranges.full & ((unsigned)CUT | (unsigned)OPEN);
     for (uint32_t i = 0U; i < m->stranges.count; ++i) {
-        CpMeasureStrange *strange = &m->stranges.list[i];
-        if (strange->kind == (unsigned)CUT) {
-            strange->read = cuts(strange, result);
-        } else if (strange->kind == (unsigned)OPEN) {
-            strange->read = can_be_nearer(m, strange, result);
-        } else {
-            strange->read = false; /* A text has no net, and thus no side. */
-        }
+        const CpMeasureStrange *strange = &m->stranges.list[i];
+        /* A text has no net, and thus no side. */
+        const bool cut = (bool)(strange->kind == (unsigned)CUT && cuts(strange, result));
+        const bool near = (bool)(strange->kind == (unsigned)OPEN && can_be_nearer(m, strange, result));
+        m->unknown |= cut || near ? strange->kind : 0U;
     }
 }
 
@@ -78,11 +76,11 @@ static bool add_box(CpMeasure *m, const CpMeasureStrange *strange)
     return good;
 }
 
-/* A counterbore cuts a piece, or copper of a side beside a piece. */
+/* A counterbore cuts a piece. For the copper of a side, see cp_iso_bridges. */
 static bool cuts_piece(const CpMeasure *m, const CpMeasureStrange *strange)
 {
     const CpMeasureCounted *kept = &m->counted[0];
-    bool found = (bool)(kept->list.shape_count > 0U && cp_iso_side(m, strange->net) != 0U);
+    bool found = false;
     for (uint32_t i = 0U; !found && i < kept->list.shape_count; ++i) {
         found = cp_measure_boxes_touch(kept->boxes[i], strange->box);
     }
@@ -105,6 +103,6 @@ unsigned cp_iso_add_strange(CpMeasure *m, bool *full)
             kinds |= strange->kind;
         }
     }
-    m->unknown |= cut;
+    m->unknown |= cut | m->stranges.full;
     return kinds;
 }

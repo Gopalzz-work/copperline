@@ -155,6 +155,21 @@ uint32_t cp_measure_via_count(CpMeasure *m, uint32_t net)
 
 /* ---- Layers and places --------------------------------------------------------------------- */
 
+/* The layers with copper of this object. A zone has a layer without a fill only in its outline. */
+static uint32_t copper_of(const CpBoardIndex *index, CpBoardRef ref)
+{
+    CpBoardFacts facts;
+    uint32_t layers = 0U;
+    if (ref.kind != CP_BOARD_KIND_ZONE) {
+        return cp_board_facts(index, ref, &facts) ? (uint32_t)facts.layers.bits[0] : 0U;
+    }
+    const CpBoardZone *zone = &index->zones[ref.index];
+    for (uint32_t i = 0U; i < zone->fill_count; ++i) {
+        layers |= 1U << index->polygons[zone->first_polygon + zone->outline_count + i].layer;
+    }
+    return layers;
+}
+
 uint32_t cp_measure_used_layers(CpMeasure *m, uint32_t net)
 {
     uint32_t layers = 0U;
@@ -165,10 +180,7 @@ uint32_t cp_measure_used_layers(CpMeasure *m, uint32_t net)
     cp_measure_reads_net(m, net);
     for (uint32_t i = record->pad_count; i < record->item_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + i];
-        CpBoardFacts facts;
-        if (ref.kind != CP_BOARD_KIND_VIA && cp_board_facts(m->index, ref, &facts)) {
-            layers |= (uint32_t)facts.layers.bits[0];
-        }
+        layers |= ref.kind != CP_BOARD_KIND_VIA ? copper_of(m->index, ref) : 0U;
     }
     return m->index->copper_count >= 32U ? layers : layers & ((1U << m->index->copper_count) - 1U);
 }

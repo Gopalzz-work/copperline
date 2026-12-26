@@ -106,3 +106,116 @@ size_t mc_divide_tracks(double millimetres)
     }
     return count;
 }
+
+static bool is_at(double x, double y, CpBoardPoint at)
+{
+    return (bool)(hypot(x * 1e6 - (double)at.x, y * 1e6 - (double)at.y) < 100.0);
+}
+
+bool mc_drop_track(CpBoardPoint from, CpBoardPoint to)
+{
+    bool found = false;
+    for (const char *text = take(); text[0] != '\0'; text += line_length(text)) {
+        Line line = {{0.0, 0.0}, {0.0, 0.0}};
+        const bool track = (bool)(starts_with(text, "(segment ")
+            && sscanf(text, "(segment (start %lf %lf) (end %lf %lf)", &line.x[0], &line.y[0], &line.x[1],
+                      &line.y[1]) == 4);
+        if (track && is_at(line.x[0], line.y[0], from) && is_at(line.x[1], line.y[1], to)) {
+            found = true;
+        } else {
+            mt_add("%.*s", (int)line_length(text), text);
+        }
+    }
+    return found;
+}
+
+/* ---- Counterbores ------------------------------------------------------------------------------ */
+
+static double hole[2];
+
+/* The parts of a track outside of the circle, from 0 to 1 along it. Return the number of them. */
+static int parts_outside(const Line *line, double radius, double parts[2][2])
+{
+    const double x = line->x[1] - line->x[0];
+    const double y = line->y[1] - line->y[0];
+    const double length = hypot(x, y);
+    const double along = ((hole[0] - line->x[0]) * x + (hole[1] - line->y[0]) * y) / length;
+    const double beside = ((hole[0] - line->x[0]) * y - (hole[1] - line->y[0]) * x) / length;
+    const double half = fabs(beside) < radius ? sqrt(radius * radius - beside * beside) : -1.0;
+    const double ends[2] = {(along - half) / length, (along + half) / length};
+    int count = 0;
+    if (half < 0.0 || ends[0] >= 1.0 || ends[1] <= 0.0) {
+        parts[0][0] = 0.0;
+        parts[0][1] = 1.0;
+        return 1;
+    }
+    if (ends[0] > 0.0) {
+        parts[count][0] = 0.0;
+        parts[count][1] = ends[0];
+        count++;
+    }
+    if (ends[1] < 1.0) {
+        parts[count][0] = ends[1];
+        parts[count][1] = 1.0;
+        count++;
+    }
+    return count;
+}
+
+static void write_line(const char *text, size_t len, const char *layer, double radius)
+{
+    Line line = {{0.0, 0.0}, {0.0, 0.0}};
+    double width = 0.0;
+    int used = 0;
+    const char *place = strstr(text, layer);
+    const bool track = (bool)(starts_with(text, "(segment ") && place != NULL && place < text + len
+        && sscanf(text, "(segment (start %lf %lf) (end %lf %lf)%n (width %lf)", &line.x[0], &line.y[0],
+                  &line.x[1], &line.y[1], &used, &width) == 5 && used > 0);
+    if (!track) {
+        mt_add("%.*s", (int)len, text);
+        return;
+    }
+    double parts[2][2];
+    const int count = parts_outside(&line, radius + width / 2.0, parts);
+    for (int i = 0; i < count; ++i) {
+        write_part(&line, parts[i], text + used, i);
+    }
+}
+
+/* Find the line of the via, and read its place. */
+static const char *find_via(const char *from, const char *via)
+{
+    char name[32];
+    (void)snprintf(name, sizeof name, "(uuid %s))", via);
+    for (const char *line = from; line[0] != '\0'; line += line_length(line)) {
+        const char *at = strstr(line, name);
+        if (at != NULL && at < line + line_length(line) && starts_with(line, "(via ")
+            && sscanf(line, "(via (at %lf %lf)", &hole[0], &hole[1]) == 2) {
+            return line;
+        }
+    }
+    return NULL;
+}
+
+bool mc_bored_via(const char *via, bool bottom, int32_t radius)
+{
+    static const char *const all = "(layers \"F.Cu\" \"B.Cu\")";
+    const char *from = take();
+    const char *found = find_via(from, via);
+    for (const char *line = from; line[0] != '\0'; line += line_length(line)) {
+        const size_t len = line_length(line);
+        const char *layers = line == found ? strstr(line, all) : NULL;
+        if (layers == NULL) {
+            write_line(line, len, bottom ? "\"B.Cu\"" : "\"F.Cu\"", (double)radius / 1e3);
+            continue;
+        }
+        const char *rest = layers + strlen(all);
+        const char *known = bottom ? "(layers \"F.Cu\" \"In2.Cu\")" : "(layers \"In1.Cu\" \"B.Cu\")";
+        mt_add("%.*s%s", (int)(layers - line), line, radius > 0 ? known : all);
+        if (radius == 0) {
+            mt_add(" (%s_post_machining counterbore (size 1) (depth 0.2))", bottom ? "back" : "front");
+        }
+        mt_add("%.*s", (int)((size_t)(line - rest) + len), rest);
+    }
+    return (bool)(found != NULL);
+}

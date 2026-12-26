@@ -148,7 +148,7 @@ static void test_counterbore_on_other_layers(void)
         mt_track("B.Cu", at_um(10000, 40000), at_um(40000, 40000), 200 * UM, "SIG");
         mt_track("F.Cu", at_um(10000, 40000), at_um(40000, 40000), 200 * UM, "D0");
         if (bored) {
-            mt_add("(via blind (at 60 60) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"In1.Cu\")"
+            mt_add("(via blind (at 30 45) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"In1.Cu\")"
                    " (front_post_machining counterbore (size 0.5) (depth 0.1)) (net \"%s\")"
                    " (uuid bored))\n", i == 0 ? "VDD" : "GND");
         }
