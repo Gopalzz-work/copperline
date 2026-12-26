@@ -145,10 +145,12 @@ elseif(PART STREQUAL "fixtures")
     "mechanics.courtyard_overlaps: 3 objects, 2 compared, 2 limits, 1 not checked"
     "general.trace_length: 2 objects, 1 compared, 3 limits, 1 not checked"
     "general.via_count: 2 objects, 2 compared, 4 limits, 0 not checked")
+  # The zone without a fill has an effect on the width and the length, but it is no via.
+  # So only the number of vias also has a limit that passes.
   compare_board(legacy-items boards/kicad-10/legacy/legacy-items.kicad_pcb
     "impedance.trace_width: 1 objects, 1 compared, 2 limits, 0 not checked"
     "general.trace_length: 1 objects, 1 compared, 2 limits, 0 not checked"
-    "general.via_count: 1 objects, 1 compared, 2 limits, 0 not checked")
+    "general.via_count: 1 objects, 1 compared, 3 limits, 0 not checked")
   compare_board(proof board-proof/proof.kicad_pcb
     "impedance.trace_width: 1 objects, 1 compared, 3 limits, 0 not checked"
     "critical.spacing: 1 objects, 0 compared, 0 limits, 1 not checked"

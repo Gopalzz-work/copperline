@@ -360,6 +360,7 @@ bool mk_make_board(const char *name, const char *path, uint32_t seed)
 {
     mk_start_random(seed);
     mt_start(path);
+    mt_keep_file();
     if (strcmp(name, "routes") == 0) {
         make_routes();
     } else if (strcmp(name, "walls") == 0) {

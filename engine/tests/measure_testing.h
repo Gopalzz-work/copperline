@@ -98,6 +98,8 @@ void mt_shuffle(uint32_t seed);
 /* The text of the board up to here. A function in measure_changes.h writes it again with a change. */
 const char *mt_text(void);
 
+/* Before mt_open: also write each board into its file. Else a board can be only in the memory. */
+void mt_keep_file(void);
 /* Write and open the board, and give it to the measurements. */
 bool mt_open(void);
 /* The same with a complete board file, which does not change. */

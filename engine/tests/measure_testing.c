@@ -497,7 +497,6 @@ static void close_board(void)
     in_memory = false;
 }
 
-#if !defined(MT_SANITIZER)
 /* Put the board into one memory for all boards. A file for each board needs 60 ms on a computer with a virus
  * scanner, thus as much time as the measurements. A sanitizer needs a new memory for each board, so that it
  * finds a pointer to the board before, and uses a file. test_measure_valid.c opens files in each build. */
@@ -520,7 +519,19 @@ static bool keep_board(const char *data, size_t len)
     in_memory = true;
     return true;
 }
+
+/* Each board goes into its file, and the engine reads the file. */
+static bool wants_file =
+#if defined(MT_SANITIZER)
+    true;
+#else
+    false;
 #endif
+
+void mt_keep_file(void)
+{
+    wants_file = true;
+}
 
 bool mt_open(void)
 {
@@ -528,11 +539,9 @@ bool mt_open(void)
     close_board();
     mt_add(")\n");
     const size_t len = expand_names(expanded, sizeof expanded);
-#if !defined(MT_SANITIZER)
-    if (!text_full && keep_board(expanded, len)) {
+    if (!text_full && !wants_file && keep_board(expanded, len)) {
         return read_board();
     }
-#endif
     if (text_full || !file_write(work_path, expanded, len)) {
         CHECK(false, "write the board");
         return false;
