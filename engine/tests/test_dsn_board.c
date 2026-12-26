@@ -1327,8 +1327,10 @@ static void test_near_work(void)
           "the row of vias");
     check(lock_row(enough, &left), "sufficient work for the row");
     const uint64_t used = enough - left;
-    /* Four vias are compared with each of the three new areas. */
-    check((bool)(used > 3U * 4U && used < enough), "the work for the row");
+    /* Each of the four vias is compared with the lines of the first area, and then with each
+     * of the three new areas. A comparison has four steps. */
+    const uint64_t lines = 1U + (uint64_t)board.job.keepouts[0].shape.point_count;
+    check((bool)(lines > 3U && used == 4U * 4U * (lines + 3U)), "the work for the row");
     for (uint64_t steps = 1U; steps <= used; ++steps) {
         error = (CpError){0};
         if (lock_row(steps, &left) || left != 0U || !cp_text_is(error.reason, "limit_exceeded")) {
