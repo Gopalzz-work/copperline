@@ -4,14 +4,11 @@
 
 enum {
     ARC_STEP_NM = 1000,
-    STRAIGHT_NM = 50000,
+    /* The ends of the line for a very short arc are rounded two times. */
+    END_NM = 2,
     /* The parts of one pad. */
     MAX_PARTS = 64
 };
-
-/* Eight times a radius of 1 m. The height of an arc is about its chord times its
- * chord, divided by eight times its radius. */
-#define LARGE_RADIUS_8 8.0e9
 
 /* The comparison of one layer. */
 typedef struct {
@@ -170,20 +167,6 @@ static void check_net(const Compare *c, uint32_t object, CpBoardText net, CpBoar
     }
 }
 
-/* KiCad writes an arc with a radius of more than 1.07 m, or an angle of less than
- * 0.1 degrees, as a straight line. A line that is far from the arc is a difference. */
-static bool almost_straight(const CpBoardSegment *track)
-{
-    double ax = (double)track->mid.x - (double)track->start.x;
-    double ay = (double)track->mid.y - (double)track->start.y;
-    double bx = (double)track->end.x - (double)track->start.x;
-    double by = (double)track->end.y - (double)track->start.y;
-    double chord = hypot(bx, by);
-    double height = fmin(chord * chord / LARGE_RADIUS_8, (double)STRAIGHT_NM);
-    height = fmax(height, (double)ARC_STEP_NM);
-    return (bool)(hypot(ax, ay) < chord && fabs(ax * by - ay * bx) <= height * chord);
-}
-
 static bool same_track(const Compare *c, const CpBoardSegment *track, uint32_t object)
 {
     const CpGerberObject *drawn = &c->work->store.objects[object];
@@ -215,15 +198,31 @@ static bool find_track(const Compare *c, const CpBoardSegment *track, const Key 
     return found;
 }
 
+/* KiCad draws a very short arc as a line from its start to an end that it calculated. */
+static bool find_short_arc(const Compare *c, const CpBoardSegment *track)
+{
+    CpGerberPoint start = to_gerber(c, track->start);
+    CpGerberPoint end = to_gerber(c, track->end);
+    bool found = false;
+    for (int32_t x = -END_NM; x <= END_NM && !found; ++x) {
+        for (int32_t y = -END_NM; y <= END_NM && !found; ++y) {
+            const CpGerberPoint at = {end.x + x, end.y + y};
+            Key key = line_key(start, at, track->width);
+            found = find_track(c, track, &key);
+        }
+    }
+    return found;
+}
+
 static bool track_in_file(const Compare *c, const CpBoardSegment *track)
 {
     CpGerberPoint start = to_gerber(c, track->start);
     Key line = line_key(start, to_gerber(c, track->end), track->width);
     Key arc = arc_key(start, track->width);
-    if (track->arc && find_track(c, track, &arc)) {
-        return true;
+    if (!track->arc) {
+        return find_track(c, track, &line);
     }
-    return (bool)((!track->arc || almost_straight(track)) && find_track(c, track, &line));
+    return (bool)(find_track(c, track, &arc) || (cp_fab_short_arc(track) && find_short_arc(c, track)));
 }
 
 static void compare_tracks(const Compare *c)
@@ -418,7 +417,7 @@ static void compare_pad(const Compare *c, const Pad *pad)
     if (state == CP_BOARD_COPPER_NONE || copper == NULL || drilled_away(work, pad->ref, copper)) {
         return;
     }
-    const CpFabExpected expected = {copper, pad->angle, {0, 0}};
+    const CpFabExpected expected = {copper, pad->angle, {0, 0, true}};
     CpGerberPoint at = to_gerber(c, copper->center);
     Key key = {{at.x, at.y, 0, 0, -1}};
     size_t slot = hash_key(&key);

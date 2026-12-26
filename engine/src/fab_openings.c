@@ -162,6 +162,19 @@ static Found find_as_pieces(const Side *side, const CpFabExpected *expected)
     return match_image(work, &image) ? found : OPENING_OTHER_SIZE;
 }
 
+/* Nothing says which size the opening must have. Its flashes are not other openings. */
+static void unknown_size(const Side *side, const CpBoardCopper *copper, const char *name)
+{
+    CpFabWork *work = side->work;
+    CpGerberPoint point = cp_fab_to_gerber(work->origin, copper->center);
+    for (size_t i = side->layer->first; i < side->layer->end; ++i) {
+        const CpGerberObject *object = &work->store.objects[i];
+        work->matched[i] = (bool)(work->matched[i]
+            || (object->kind == CP_GERBER_FLASH && same_place(object->a, point)));
+    }
+    cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_OPENING_SIZE, name);
+}
+
 static void compare_pad(const Side *side, uint32_t pad)
 {
     CpFabWork *work = side->work;
@@ -175,6 +188,11 @@ static void compare_pad(const Side *side, uint32_t pad)
         return;
     }
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
+    cp_fab_pad_name(work, pad, name);
+    if (!margin.known) {
+        unknown_size(side, copper, name);
+        return;
+    }
     bool free = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM
                        || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
     bool smaller = (bool)(free && margin.x < 0);
@@ -185,7 +203,6 @@ static void compare_pad(const Side *side, uint32_t pad)
     /* find_as_pieces also finds an opening of which nothing is left. */
     bool open = (bool)(smaller || ((int64_t)copper->size.x + 2 * (int64_t)margin.x > 0
                                    && (int64_t)copper->size.y + 2 * (int64_t)margin.y > 0));
-    cp_fab_pad_name(work, pad, name);
     if (open && found == OPENING_NONE) {
         opening_finding(side, CP_FAB_OPENING_MISSING, copper->center, name);
     }
@@ -203,19 +220,21 @@ static void compare_via(const Side *side, uint32_t index)
     CpBoardRef ref = {CP_BOARD_KIND_VIA, index};
     const CpBoardCopper *copper = cp_board_copper_at(&work->board, ref, row);
     CpFabViaMask mask = cp_fab_via_mask(work, index, (bool)!side->bottom);
-    int32_t value = (int32_t)work->margins.board[0];
-    CpFabMargin margin = {value, value};
     char net[CP_FAB_OBJECT_CAP];
-    const CpFabExpected expected = {copper, 0.0, margin};
     if (copper == NULL || mask == CP_FAB_VIA_COVERED) {
         return;
     }
+    const CpFabExpected expected = {copper, 0.0, cp_fab_via_margin(work, copper)};
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
-    Found found = find_opening(side, &expected);
     cp_fab_board_name(work, via->net_name, net);
     const char *name = net[0] == '\0' ? "via" : net;
+    if (!expected.margin.known) {
+        unknown_size(side, copper, name);
+        return;
+    }
+    Found found = find_opening(side, &expected);
     if (found == OPENING_NONE && mask == CP_FAB_VIA_OPEN
-        && (int64_t)copper->size.x + 2 * (int64_t)value > 0) {
+        && (int64_t)copper->size.x + 2 * (int64_t)expected.margin.x > 0) {
         opening_finding(side, CP_FAB_OPENING_MISSING, via->position, name);
     }
     if (found == OPENING_OTHER_SIZE) {

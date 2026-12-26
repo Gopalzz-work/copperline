@@ -94,6 +94,8 @@ typedef struct {
     double gap;
     uint32_t nearest;
     bool pad;
+    /* Nothing says if near copper is a pad of the same part. */
+    bool doubt;
 } Around;
 
 /* The pad of a hole is the copper that it is connected to. For a hole without
@@ -101,7 +103,7 @@ typedef struct {
 static Around look_around(CpFabWork *work, const CpGerberProbe *probe, uint32_t own)
 {
     Around around = {-(double)CP_GERBER_MAX_NM, (double)CP_GERBER_MAX_NM,
-                     CP_GERBER_NO_OBJECT, false};
+                     CP_GERBER_NO_OBJECT, false, false};
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t object = work->hits.objects[i];
         double gap = cp_gerber_probe_gap(&work->grid, probe, object);
@@ -110,7 +112,9 @@ static Around look_around(CpFabWork *work, const CpGerberProbe *probe, uint32_t 
                            && work->store.objects[object].net == 0U);
         bool mine = own == CP_GERBER_NO_OBJECT ? (bool)(bare && ring >= 0.0)
             : cp_fab_one_net(work, object, own);
-        if (mine && gap <= (double)CP_GERBER_TOUCH_NM) {
+        if (own != CP_GERBER_NO_OBJECT && cp_fab_doubtful_pin(work, object, own)) {
+            around.doubt = true;
+        } else if (mine && gap <= (double)CP_GERBER_TOUCH_NM) {
             around.pad = true;
             around.ring = fmax(around.ring, ring);
         } else if (!mine && gap < around.gap) {
@@ -151,6 +155,9 @@ static void layer_hole(CpFabWork *work, size_t index, size_t layer, int32_t reac
                             hole->plated ? cp_fab_net_name(work, own) : "hole without plating",
                             cp_fab_net_name(work, around.nearest)};
     cp_fab_count(work, measure.check, 1U);
+    if (around.doubt) {
+        cp_fab_block(&work->results, measure.check, CP_FAB_MISSING_INPUT, cp_fab_pin_input(work));
+    }
     if (around.nearest != CP_GERBER_NO_OBJECT) {
         cp_fab_judge(work, &measure);
     } else if (cp_fab_check_limit(&work->profile, measure.check) == NULL) {

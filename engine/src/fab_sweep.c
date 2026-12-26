@@ -569,6 +569,56 @@ static bool compare_places(CpFabSweep *sweep, double low, double high, double st
     return same;
 }
 
+/* The part of the line from one edge to the next one where the shape changes. An edge is
+ * NULL at the end of the line. */
+static CpFabRun run_between(const CpFabCrossed *from, const CpFabCrossed *to, bool inside) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpFabRun run = {{-INFINITY, -INFINITY}, {INFINITY, INFINITY}, 0U, inside};
+    if (from != NULL) {
+        run.left[0] = from->low;
+        run.left[1] = from->high;
+    }
+    if (to != NULL) {
+        run.right[0] = to->low;
+        run.right[1] = to->high;
+    }
+    return run;
+}
+
+/* Keep the parts of the line for one of the two shapes. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void keep_runs(CpFabSweep *sweep, CpFabForm form, double low, double high)
+{
+    Place place = {{0U, 0U, 0U}, 0U};
+    const CpFabCrossed *from = NULL;
+    bool inside = false;
+    for (size_t i = 0U; i < sweep->active_count; ++i) {
+        const CpFabCrossed *at = &sweep->active[i];
+        pass_edge(sweep, &place, at->edge);
+        bool next = form == CP_FAB_FORM_IMAGE ? (bool)(place.inside[CP_FAB_SET_IMAGE] > 0U) : in_shape(&place);
+        if (next == inside) {
+            continue;
+        }
+        const CpFabRun run = run_between(from, at, inside);
+        bool narrow = (bool)(from != NULL && is_thin(sweep, from, at, low, high));
+        cp_fab_pieces_run(&sweep->pieces_of, form, &run, narrow);
+        from = at;
+        inside = next;
+    }
+    const CpFabRun last = run_between(from, NULL, false);
+    cp_fab_pieces_run(&sweep->pieces_of, form, &last, false);
+}
+
+/* Keep the pieces and the holes of both shapes between two events. */
+static void keep_pieces(CpFabSweep *sweep, double low, double high) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    cp_fab_pieces_begin(&sweep->pieces_of, low);
+    keep_runs(sweep, CP_FAB_FORM_IMAGE, low, high);
+    keep_runs(sweep, CP_FAB_FORM_BOARD, low, high);
+    cp_fab_pieces_step(&sweep->pieces_of, low, high);
+    sweep->failed = (bool)(sweep->failed || sweep->pieces_of.full);
+}
+
 /* Take the edges that start at this event, and remove those that end. */
 static double next_event(CpFabSweep *sweep, size_t *next, size_t count, double at)
 {
@@ -627,6 +677,9 @@ static bool move_to(CpFabSweep *sweep, bool image, double at, double event, doub
             keep_sides(sweep, at, high);
         }
         same = (bool)(!image || compare_places(sweep, at, high, step));
+        if (image && same && (sweep->kinds & (unsigned)CP_FAB_SWEEP_PIECES) != 0U) {
+            keep_pieces(sweep, at, high);
+        }
         at = high;
     }
     return same;
@@ -743,7 +796,12 @@ CpFabSwept cp_fab_sweep_compare(CpFabSweep *sweep, unsigned kinds, double cut, d
     if (sweep->flat) {
         return CP_FAB_SWEEP_FLAT;
     }
+    cp_fab_pieces_start(&sweep->pieces_of);
     bool same = (bool)(!sweep->failed && move_line(sweep, true, step));
+    if (same && (kinds & (unsigned)CP_FAB_SWEEP_PIECES) != 0U) {
+        same = cp_fab_pieces_same(&sweep->pieces_of, (double)CP_FAB_SWEEP_SMALL_NM);
+        sweep->failed = (bool)(sweep->failed || sweep->pieces_of.full);
+    }
     if (sweep->failed) {
         return CP_FAB_SWEEP_UNKNOWN;
     }

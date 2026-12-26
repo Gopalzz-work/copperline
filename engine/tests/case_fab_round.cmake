@@ -42,12 +42,12 @@ cp_fab_other_board("(xy 17.5 16.5)" "(xy 17.5 16)" "other triangle")
 cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "other triangle")
 cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "other triangle")
 
-# Another line at the round corners of the cutout, inside of its box: a line that
-# goes back, a corner without its arc, and an arc with another middle.
+# Another line at the round corners of the cutout, inside of its box: a straight line for an
+# arc, an arc with another radius, and an arc in the other direction.
 foreach(change
-    "X8000000Y12500000D01*\nG75*|X9800000Y12500000D01*\nG75*|line"
-    "X8500000Y13000000I500000J0D01*|X8000000Y13000000I500000J0D01*|end"
-    "X11000000Y12500000I0J-500000D01*|X11000000Y12500000I0J-400000D01*|middle")
+    "G75*\nG02*\nX8500000Y13000000I500000J0D01*|X8500000Y13000000D01*|line"
+    "X8500000Y13000000I500000J0D01*|X8500000Y13000000I510000J-10000D01*|radius"
+    "G02*\nX11000000Y12500000I0J-500000D01*|G03*\nX11000000Y12500000I500000J0D01*|direction")
   string(REPLACE "|" ";" change "${change}")
   list(GET change 0 old)
   list(GET change 1 new)
@@ -57,6 +57,22 @@ foreach(change
   cp_fab_check(3 "other ${name}" "${p}" --board "${board}")
   cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "other ${name}")
   cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "other ${name}")
+endforeach()
+
+# The start and the end of an arc have different distances from its middle.
+foreach(change
+    "X8000000Y12500000D01*\nG75*|X9800000Y12500000D01*\nG75*|start"
+    "X8500000Y13000000I500000J0D01*|X8000000Y13000000I500000J0D01*|end"
+    "X11000000Y12500000I0J-500000D01*|X11000000Y12500000I0J-400000D01*|middle")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 old)
+  list(GET change 1 new)
+  list(GET change 2 name)
+  cp_fab_round()
+  cp_fab_change("${p}/fab-round-Edge_Cuts.gm1" "${old}" "${new}")
+  cp_fab_check(3 "uneven ${name}" "${p}" --board "${board}")
+  cp_fab_expect_failure("${report}" "files" "unreadable_file" "" "" "uneven ${name}")
+  cp_fab_expect_state("${report}" "outline" "not_checked" "uneven ${name}")
 endforeach()
 
 # The cutout as a polygon with four arcs. The last arc is first the one of the

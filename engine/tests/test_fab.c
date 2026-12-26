@@ -185,6 +185,65 @@ static void test_other_macros(void)
     }
 }
 
+/* A byte 0 at each place of a macro of KiCad. The end of the text of KiCad is also a byte 0,
+ * so the comparison must stop there. */
+static void test_macro_bytes(void)
+{
+    static const char *const macros[] = {
+        OVAL, TURNED, FOUR,
+        "%AMRoundRect*4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*1,1,$1+$1,$2,$3*1,1,$1+$1,$4,$5*"
+        "1,1,$1+$1,$6,$7*1,1,$1+$1,$8,$9*20,1,$1+$1,$2,$3,$4,$5,0*20,1,$1+$1,$4,$5,$6,$7,0*"
+        "20,1,$1+$1,$6,$7,$8,$9,0*20,1,$1+$1,$8,$9,$2,$3,0*%\n"};
+    static const char start[] = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n";
+    static const char added[] = "\0\0\0d4*";
+    for (size_t i = 0U; i < sizeof macros / sizeof macros[0]; ++i) {
+        size_t head = sizeof start - 1U;
+        size_t len = strlen(macros[i]);
+        memcpy(input, start, head);
+        memcpy(&input[head], macros[i], len);
+        memcpy(&input[head + len], "M02*\n", 5U);
+        check(gerber(input, head + len + 5U), "a macro without a change");
+        /* The macro ends with its percent sign and a new line. */
+        for (size_t at = 3U; at <= len - 2U; ++at) {
+            for (size_t more = 1U; more < sizeof added; ++more) {
+                size_t used = head + at;
+                memcpy(&input[head], macros[i], at);
+                memcpy(&input[used], added, more);
+                memcpy(&input[used + more], &macros[i][at], len - at);
+                memcpy(&input[used + more + len - at], "M02*\n", 5U);
+                check(!gerber(input, head + more + len + 5U), "a byte 0 in a macro");
+            }
+        }
+    }
+}
+
+/* An arc whose ends have different distances from its middle has no place. KiCad writes
+ * one only as an almost straight line. */
+static void uneven_arcs(void)
+{
+    static const struct {
+        const char *text;
+        bool read;
+    } arcs[] = {
+        /* 2 mm and 3 mm in both directions, and 30 mm and 29.897 mm. */
+        {"X2000000Y0D02*\nG03*\nX0Y3000000I-2000000J0D01*\n", false},
+        {"X0Y3000000D02*\nG02*\nX2000000Y0I0J-3000000D01*\n", false},
+        {"X0Y0D02*\nG02*\nX20000000Y0I10155000J-28284271D01*\n", false},
+        /* The middle is 1 um or 2 um from its place. */
+        {"X2000000Y0D02*\nG03*\nX0Y2001000I-2000000J0D01*\n", true},
+        {"X2000000Y0D02*\nG03*\nX0Y2002000I-2000000J0D01*\n", false},
+        /* KiCad 10.0.9 wrote the first one. The second one goes the long way. */
+        {"X40000000Y-24000000D02*\nG03*\nX48000000Y-25000000I391606000J2147483647D01*\n", true},
+        {"X40000000Y-24000000D02*\nG02*\nX48000000Y-25000000I391606000J2147483647D01*\n", false}};
+    for (size_t i = 0U; i < sizeof arcs / sizeof arcs[0]; ++i) {
+        char text[256];
+        (void)snprintf(text, sizeof text, "%%ADD10C,0.2*%%\nD10*\nG75*\n%s", arcs[i].text);
+        bool read = gerber_body(text);
+        check(read == arcs[i].read, arcs[i].text);
+        check(read || strstr(error.message, "different distances") != NULL, "message of an uneven arc");
+    }
+}
+
 static void test_draws(void)
 {
     check(gerber_body("%ADD10C,0.5*%\nD10*\nX0Y0D02*\nX4000000Y0D01*\n"), "line");
@@ -212,14 +271,7 @@ static void test_draws(void)
     distance(5, -0.5, 0.39375, "almost straight arc");
     check(!gerber_body("%ADD10C,0.2*%\nD10*\nG75*\nX0Y0D02*\nG03*\nX10000000Y0I5000000J1000000000001D01*\n"),
           "arc with a middle at more than 1 km");
-    /* The middle of the arc is not exact: 2 mm from one end and 3 mm from the other. */
-    static const char *const uneven[] = {
-        "%ADD10C,0.2*%\nD10*\nG75*\nX2000000Y0D02*\nG03*\nX0Y3000000I-2000000J0D01*\n",
-        "%ADD10C,0.2*%\nD10*\nG75*\nX0Y3000000D02*\nG02*\nX2000000Y0I0J-3000000D01*\n"};
-    for (size_t i = 0U; i < sizeof uneven / sizeof uneven[0]; ++i) {
-        check(gerber_body(uneven[i]), "uneven arc");
-        distance(2.5 * sqrt(0.5), 2.5 * sqrt(0.5), -0.1, "uneven arc");
-    }
+    uneven_arcs();
     check(gerber_body("G36*\nX0Y0D02*\nX4000000Y0D01*\nX4000000Y3000000D01*\nX0Y3000000D01*\nX0Y0D01*\nG37*\n"), "region");
     check(store.objects[0].kind == CP_GERBER_REGION, "kind of a region");
     distance(2, 1, -1, "inside of a region");
@@ -296,6 +348,7 @@ static void try_places(const Spot *spots, size_t count, const char *const *comma
             bool read = drill ? cp_drill_read(input, (size_t)written, 0U, &drills, &error)
                 : gerber(input, (size_t)written);
             bool refused = strstr(error.message, "at a place where KiCad does not write it") != NULL
+                || strstr(error.message, "at another place than a KiCad file") != NULL
                 || strstr(error.message, "data after its end code") != NULL;
             (void)snprintf(label, sizeof label, "%s: %s", spots[i].name, commands[k]);
             check(refused == (spots[i].ones[k] == '.') && !(refused && read), label);
@@ -469,7 +522,7 @@ static void test_drill(void)
         {"M48\n; #@! TF.FileFunction,MixedPlating,1,4\nMETRIC\n", "--excellon-separate-th"},
         {"M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nFMAT,2\nMETRIC,TZ\n" KIND "T1C0.3\n%\nG90\nG05\nT1\nX3500Y-3500\nM30\n",
          "--excellon-zeros-format decimal"},
-        {"M48\nMETRIC\nT1C0.3\n%\nG90\nG05\nT1\nX3.5Y-3.5\nM30\n", "complete header"},
+        {"M48\nMETRIC\nT1C0.3\n%\nG90\nG05\nT1\nX3.5Y-3.5\nM30\n", "without --excellon-min-header"},
         {"M48\nFMAT,2\nMETRIC\n" KIND "T1C0.3\n%\nG90\nG05\nT1\nX3.5Y-3.5\nM30\n", "complete header"}};
     for (size_t i = 0U; i < sizeof exports / sizeof exports[0]; ++i) {
         drills.count = 0U;
@@ -1020,6 +1073,7 @@ int main(int argc, char **argv)
     test_apertures();
     test_macros();
     test_other_macros();
+    test_macro_bytes();
     test_places();
     test_drill_places();
     test_draws();

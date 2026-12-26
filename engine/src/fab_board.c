@@ -1,9 +1,6 @@
 #include "board.h"
 #include "fab.h"
-#include "gerber_macro.h"
 #include "text.h"
-
-enum { THICKNESS_STEP_NM = 10000 };
 
 static bool index_board(CpFabWork *work, CpError *error)
 {
@@ -21,9 +18,20 @@ static bool index_board(CpFabWork *work, CpError *error)
     return true;
 }
 
+/* Nothing in a Gerber file shows the difference between a net with this name and no net. */
+static bool has_false_net(const CpFabWork *work)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < work->board.net_count && !found; ++i) {
+        found = cp_board_text_is(&work->board, work->board.nets[i].name, "N/C");
+    }
+    return found;
+}
+
 bool cp_fab_open_board(CpFabWork *work, const char *path, CpError *error)
 {
     work->has_board = false;
+    work->false_net = false;
     work->board_sha256[0] = '\0';
     if (path == NULL) {
         return true;
@@ -33,7 +41,10 @@ bool cp_fab_open_board(CpFabWork *work, const char *path, CpError *error)
         return false;
     }
     work->has_board = index_board(work, error);
-    if (!work->has_board) {
+    if (work->has_board) {
+        cp_fab_read_arcs(work);
+        work->false_net = has_false_net(work);
+    } else {
         cp_board_workspace_release(&work->board_file);
     }
     return work->has_board;
@@ -93,58 +104,23 @@ void cp_fab_pad_name(const CpFabWork *work, uint32_t pad, char out[CP_FAB_OBJECT
 bool cp_fab_same_net(const CpFabWork *work, uint32_t object, CpBoardText net)
 {
     const char *name = &work->store.names[work->store.objects[object].net];
+    /* KiCad also writes this name for an object without a net. */
     bool none = (bool)(name[0] == '\0' || cp_text_is(name, "N/C"));
-    return none ? (bool)(net.len == 0U) : cp_board_text_is(&work->board, net, name);
+    return (bool)((none && net.len == 0U) || cp_board_text_is(&work->board, net, name));
 }
 
-/* The text starts with the word. */
-static bool word_at(const char *text, size_t left, const char *word)
-{
-    size_t i = 0U;
-    while (i < left && word[i] != '\0' && text[i] == word[i]) {
-        i++;
-    }
-    return (bool)(word[i] == '\0');
-}
 
-/* The number that starts here and ends at a bracket is the thickness of the job. */
-static bool same_thickness(const CpFabWork *work, const char *number, size_t left)
-{
-    size_t size = 0U;
-    int64_t value = 0;
-    while (size < left && number[size] != ')') {
-        size++;
-    }
-    return (bool)(!cp_gerber_decimal(number, size, &value)
-        || (value - work->thickness <= THICKNESS_STEP_NM
-            && work->thickness - value <= THICKNESS_STEP_NM));
-}
-
-/* KiCad writes (general (thickness 1.6)). */
-static bool general_thickness(const CpFabWork *work, const CpBoardOther *general)
-{
-    static const char word[] = "(thickness ";
-    size_t size = sizeof word - 1U;
-    for (size_t at = general->source.start; at < general->source.end; ++at) {
-        size_t left = general->source.end - at;
-        if (word_at(&work->board.text[at], left, word)) {
-            return same_thickness(work, &work->board.text[at + size], left - size);
-        }
-    }
-    return true;
-}
-
-bool cp_fab_board_thickness(const CpFabWork *work)
+CpFabReading cp_fab_board_thickness(const CpFabWork *work, int32_t *thickness)
 {
     const CpBoardIndex *board = &work->board;
-    bool same = true;
-    for (uint32_t i = 0U; i < board->counts.others && same; ++i) {
+    CpFabReading found = CP_FAB_READ_NONE;
+    for (uint32_t i = 0U; i < board->counts.others && found == CP_FAB_READ_NONE; ++i) {
         const CpBoardOther *other = &board->others[i];
         if (other->footprint == CP_BOARD_NONE && cp_board_text_is(board, other->type, "general")) {
-            same = general_thickness(work, other);
+            found = cp_fab_find_number(work, &other->source, "thickness", thickness);
         }
     }
-    return same;
+    return found;
 }
 
 static bool next_part(char letter)

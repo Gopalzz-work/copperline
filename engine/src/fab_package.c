@@ -2,6 +2,8 @@
 #include "gerber_macro.h"
 #include "text.h"
 
+enum { THICKNESS_STEP_NM = 10000 };
+
 /* Files that each package needs. docs/fabrication-check.md has the same list. */
 static const CpFabRole needed[] = {
     CP_FAB_ROLE_MASK_TOP, CP_FAB_ROLE_MASK_BOTTOM, CP_FAB_ROLE_SILK_TOP,
@@ -195,7 +197,7 @@ static void job_stack(CpFabWork *work, int list)
         item = cp_json_tree_node(tree, item)->next;
     }
     /* A job file without a stack-up has no row. */
-    if (row > 0U && row != work->stack.layers) {
+    if (row > 0U && work->stack.layers > 0U && row != work->stack.layers) {
         job_differs(work, "LayerNumber and MaterialStackup have different copper layers.");
     }
 }
@@ -213,21 +215,22 @@ static void job_project(CpFabWork *work, int specs)
     cp_text_add(&text, member_text(tree, project, "Revision"));
 }
 
-static void read_job(CpFabWork *work)
+/* Return false when there is no job file that can be read. */
+static bool read_job(CpFabWork *work)
 {
     CpFabResults *results = &work->results;
     size_t file = cp_fab_file_find(&work->files, CP_FAB_ROLE_JOB, 0U);
     size_t len = 0U;
     if (file == (size_t)CP_FAB_MAX_FILES) {
         cp_fab_block(results, CP_FAB_LAYERS, CP_FAB_BLOCKED_BY_FILE, "gerber_job");
-        return;
+        return false;
     }
     if (!cp_fab_file_load(&work->files, file, work->text, &len)
         || cp_json_tree_parse(&work->tree, work->text, len) != CP_JSON_TREE_OK) {
         cp_fab_file_fail(results, CP_FAB_FILES, CP_FAB_UNREADABLE_FILE,
                          work->files.files[file].name, "It is not a valid Gerber job file.");
         cp_fab_block(results, CP_FAB_LAYERS, CP_FAB_BLOCKED_BY_FILE, "gerber_job");
-        return;
+        return false;
     }
     int specs = cp_json_tree_member(&work->tree, 0, "GeneralSpecs");
     int32_t layers = member_length(&work->tree, specs, "LayerNumber") / 1000000;
@@ -236,6 +239,7 @@ static void read_job(CpFabWork *work)
     job_project(work, specs);
     job_stack(work, cp_json_tree_member(&work->tree, 0, "MaterialStackup"));
     job_files(work, cp_json_tree_member(&work->tree, 0, "FilesAttributes"));
+    return true;
 }
 
 /* All Gerber files must come from one revision and use one origin. */
@@ -286,6 +290,24 @@ static void drill_layers(CpFabWork *work)
     }
 }
 
+/* A value that is not there or cannot be read gives no result. */
+static void compare_thickness(CpFabWork *work)
+{
+    int32_t thickness = 0;
+    if (work->thickness == 0) {
+        cp_fab_block(&work->results, CP_FAB_LAYERS, CP_FAB_MISSING_INPUT, "BoardThickness in gerber_job");
+        return;
+    }
+    if (cp_fab_board_thickness(work, &thickness) != CP_FAB_READ_VALUE) {
+        cp_fab_block(&work->results, CP_FAB_LAYERS, CP_FAB_MISSING_INPUT, "thickness in --board");
+        return;
+    }
+    int64_t difference = (int64_t)thickness - work->thickness;
+    if (difference > THICKNESS_STEP_NM || difference < -THICKNESS_STEP_NM) {
+        job_differs(work, "The board has another thickness.");
+    }
+}
+
 void cp_fab_check_files(CpFabWork *work)
 {
     CpFabResults *results = &work->results;
@@ -297,14 +319,17 @@ void cp_fab_check_files(CpFabWork *work)
         results->checks[CP_FAB_FILES].examined++;
         duplicates(work, i);
     }
-    read_job(work);
+    bool job = read_job(work);
     uint32_t layers = work->stack.layers;
     layer_sequence(work);
+    if (job && layers == 0U) {
+        cp_fab_block(results, CP_FAB_LAYERS, CP_FAB_MISSING_INPUT, "LayerNumber in gerber_job");
+    }
     if (layers > 0U && layers < (uint32_t)work->layer_count) {
         job_differs(work, "The package has more copper layers than LayerNumber.");
     }
-    if (work->has_board && work->thickness > 0 && !cp_fab_board_thickness(work)) {
-        job_differs(work, "The board has another thickness.");
+    if (job && work->has_board) {
+        compare_thickness(work);
     }
     drill_layers(work);
     one_export(work);

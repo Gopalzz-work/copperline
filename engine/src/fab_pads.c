@@ -42,6 +42,9 @@ enum {
     SHARP_STEPS = 8,
     /* The time of one kept line, in steps of a search. */
     KEPT_STEPS = 4,
+    /* The edge of two round shapes that cross with a small angle moves by not more than
+     * this. */
+    CROSSING_NM = 24000,
     /* The most points of a pad with a simple form. */
     FORM_POINTS = 8
 };
@@ -717,6 +720,16 @@ static bool has_sharp_turn(const CpBoardIndex *board, const CpBoardCopper *coppe
     return sharp;
 }
 
+/* KiCad draws an arc of one of the polygons in another way. */
+static bool has_far_arc(const CpBoardIndex *board, const CpBoardCopper *copper)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        found = (bool)(found || cp_fab_far_arc(board, &board->shapes[copper->first_primitive + i]));
+    }
+    return found;
+}
+
 static CpFabFit fit_with(Compare *compare, double step)
 {
     const CpFabWork *work = compare->work;
@@ -874,14 +887,20 @@ static CpFabSwept sweep_once(Compare *compare, unsigned kinds, double step)
 /* The round shapes of KiCad are a little smaller. Where two of them cross with a small
  * angle, the edge of the union moves by more than that. So a place without copper counts
  * only when it is also in the union of the smaller shapes. When KiCad moved the edge, this
- * is also correct for other copper: it counts only outside a shape with a larger margin. */
+ * is also correct for other copper: it counts only outside a shape with a larger margin.
+ *
+ * The smaller and the larger shapes can have other pieces and holes than the shape of the
+ * board: a strip that is narrower than two times the tolerance is not in the smaller ones.
+ * So the pieces and the holes of the image must always be those of the exact shape, and each
+ * difference must be near the exact edge. */
 static bool sweep_all(Compare *compare, double step, double least_step) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const double grow = compare->grow;
-    if (sweep_once(compare, CP_FAB_SWEEP_EXTRA | CP_FAB_SWEEP_MISSING, step) == CP_FAB_SWEEP_SAME) {
+    if (sweep_once(compare, CP_FAB_SWEEP_ALL, step) == CP_FAB_SWEEP_SAME) {
         return true;
     }
-    if (compare->copper->primitive_count == 0U) {
+    if (compare->copper->primitive_count == 0U
+        || sweep_once(compare, CP_FAB_SWEEP_ALL, (double)CROSSING_NM) != CP_FAB_SWEEP_SAME) {
         return false;
     }
     if (fabs(grow) > 0.0) {
@@ -959,6 +978,9 @@ CpFabFit cp_fab_fit(CpFabWork *work, const CpFabExpected *expected, const CpFabI
     /* The lines for a very narrow curve can be farther from it. */
     double most = curve && has_sharp_turn(&work->board, copper) ? (double)SHARP_STEPS : 4.0;
     if (fit == CP_FAB_FIT_OTHER && curve && fit_with(&compare, most * step) == CP_FAB_FIT_SAME) {
+        return CP_FAB_FIT_UNKNOWN;
+    }
+    if (fit == CP_FAB_FIT_OTHER && has_far_arc(&work->board, copper)) {
         return CP_FAB_FIT_UNKNOWN;
     }
     return fit == CP_FAB_FIT_SAME ? CP_FAB_FIT_UNKNOWN : fit;

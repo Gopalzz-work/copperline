@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "fab_pieces.h"
 #include "gerber_grid.h"
 
 /* The exact comparison of two unions of pieces: the copper of a pad in a file, and the
@@ -11,7 +12,8 @@
  * an edge or a crossing) the edges have one order, so each place is in the image, in the
  * shape, in both or in none. The two are the same when each place that is in only one of
  * them is near the edge of the shape. No place is between the tested ones, so a hole, a
- * slit or a notch cannot hide. */
+ * slit or a notch cannot hide. A strip that is narrower than the tolerance is near the edge at
+ * each of its places, so the comparison also looks at the connected pieces and the holes. */
 
 enum {
     CP_FAB_SWEEP_EDGES = 131072,
@@ -89,6 +91,7 @@ typedef struct {
     CpFabLocal last_way;
     bool filled;
     bool started;
+    CpFabPieces pieces_of;
 } CpFabSweep;
 
 /* What the comparison found. */
@@ -113,8 +116,15 @@ void cp_fab_sweep_end(CpFabSweep *sweep);
 void cp_fab_sweep_ring(CpFabSweep *sweep, CpFabSet set, CpFabLocal middle, double outer,
                        double inner);
 /* Which differences count: copper outside the shape, a place of the shape without copper,
- * or both. */
-enum { CP_FAB_SWEEP_EXTRA = 1, CP_FAB_SWEEP_MISSING = 2 };
+ * and other connected pieces or holes. CP_FAB_SWEEP_ALL is all of them. */
+enum {
+    CP_FAB_SWEEP_EXTRA = 1,
+    CP_FAB_SWEEP_MISSING = 2,
+    CP_FAB_SWEEP_PIECES = 4,
+    CP_FAB_SWEEP_ALL = 7,
+    /* A piece or a hole that is not larger than this needs no partner. */
+    CP_FAB_SWEEP_SMALL_NM = 6000
+};
 /* Compare the image with the shape of the board, after the shape became smaller by cut. */
 CpFabSwept cp_fab_sweep_compare(CpFabSweep *sweep, unsigned kinds, double cut, double step);
 

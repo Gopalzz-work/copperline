@@ -93,7 +93,7 @@ cp_fab_pins_export("double")
 cp_assert_eq("${short}" "TRUE" "DRC of two parts H1")
 cp_fab_random_documents("${base}/double/files")
 cp_fab_check(3 "two parts H1" "${base}/double/files" --board "${base}/double/board/fab-pins.kicad_pcb")
-foreach(check connections clearance)
+foreach(check connections clearance hole_clearance)
   cp_fab_expect_reason("${report}" "${check}" "missing_input" "one part for each reference on the board"
     "two parts H1")
 endforeach()

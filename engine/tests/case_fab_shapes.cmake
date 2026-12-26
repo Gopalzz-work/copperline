@@ -24,7 +24,7 @@ foreach(size "2.000000X1.400000" "1.800000X1.200000" "1.600000X1.000000")
 endforeach()
 
 # A large round rectangle. In the last files, the middle of a straight side is
-# 0.03 mm or 0.008 mm away from its place, or an arc has another middle.
+# 0.03 mm or 0.008 mm away from its place. An arc with two radii has no place.
 file(COPY_FILE "${fab_board}" "${changed}")
 cp_fab_change("${changed}" "\n\t(gr_text" "
 \t(gr_rect
@@ -35,7 +35,7 @@ cp_fab_change("${changed}" "\n\t(gr_text" "
 \t\t(uuid \"71000000-0000-4000-8001-000000000099\")
 \t)
 \t(gr_text")
-foreach(change "0|20000000|pass" "30000|20000000|fail" "0|20050000|fail" "0|20000000|fail|8000"
+foreach(change "0|20000000|pass" "30000|20000000|fail" "0|20050000|not_checked" "0|20000000|fail|8000"
     "0|20000000|fail|0|8000" "0|20000000|fail|0|0|8000")
   string(REPLACE "|" ";" change "${change}")
   list(GET change 0 off)

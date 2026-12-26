@@ -1,92 +1,9 @@
 #include "fab.h"
-#include "gerber_macro.h"
 #include <math.h>
 
 /* The settings of the mask and the paste openings. The board index does not have
  * them, so this file reads them from the text of the board. A pad has priority
  * over its footprint, and the footprint over the board. */
-
-/* A value of a list: the text between its name and its end. */
-typedef struct {
-    const char *text;
-    size_t len;
-} Field;
-
-/* The field starts with this name. Give its value. */
-static bool field_at(const char *text, size_t left, const char *name, Field *field)
-{
-    size_t i = 0U;
-    while (i < left && name[i] != '\0' && text[i] == name[i]) {
-        i++;
-    }
-    bool space = (bool)(i < left && (text[i] == ' ' || text[i] == '\n' || text[i] == '\r'
-                                     || text[i] == '\t'));
-    if (name[i] != '\0' || !space) {
-        return false;
-    }
-    field->text = &text[i];
-    field->len = left - i;
-    return true;
-}
-
-/* Find a list that is directly in this one, for example (name value). A name in
- * a text or in an inner list is another item. The list ends at its last bracket. */
-static bool find_field(const CpFabWork *work, const CpBoardSource *source, const char *name,
-                       Field *field)
-{
-    const char *text = work->board.text;
-    size_t depth = 0U;
-    bool quoted = false;
-    for (size_t at = source->start; at < source->end; ++at) {
-        char c = text[at];
-        if (quoted) {
-            at += c == '\\' ? 1U : 0U;
-            quoted = (bool)(c != '"');
-        } else if (c == '"') {
-            quoted = true;
-        } else if (c == '(' && depth == 1U
-                   && field_at(&text[at + 1U], source->end - at - 1U, name, field)) {
-            return true;
-        } else if (c == '(') {
-            depth++;
-        } else if (c == ')' && depth <= 1U) {
-            return false;
-        } else if (c == ')') {
-            depth--;
-        }
-    }
-    return false;
-}
-
-static bool blank(char c)
-{
-    return (bool)(c == ' ' || c == '\n' || c == '\r' || c == '\t');
-}
-
-/* Take the next number of a field: a length in nm, or a ratio in 10^-6. */
-static bool take_number(Field *field, int64_t *value)
-{
-    size_t start = 0U;
-    while (start < field->len && blank(field->text[start])) {
-        start++;
-    }
-    size_t end = start;
-    while (end < field->len && field->text[end] != ')' && !blank(field->text[end])) {
-        end++;
-    }
-    const char *number = &field->text[start];
-    field->text += end;
-    field->len -= end;
-    return (bool)(cp_gerber_decimal(number, end - start, value)
-                  && *value <= CP_GERBER_MAX_NM && *value >= -(int64_t)CP_GERBER_MAX_NM);
-}
-
-static bool find_number(const CpFabWork *work, const CpBoardSource *source, const char *name,
-                        int64_t *value)
-{
-    Field field = {"", 0U};
-    return (bool)(find_field(work, source, name, &field) && take_number(&field, value));
-}
 
 static const CpBoardSource *setup_of(const CpFabWork *work)
 {
@@ -102,17 +19,11 @@ static const CpBoardSource *setup_of(const CpFabWork *work)
 
 bool cp_fab_drill_origin(const CpFabWork *work, CpBoardPoint *origin)
 {
-    Field field = {"", 0U};
-    int64_t x = 0;
-    int64_t y = 0;
+    CpFabField field = {"", 0U};
     const CpBoardSource *setup = work->has_board ? setup_of(work) : NULL;
-    if (setup == NULL || !find_field(work, setup, "aux_axis_origin", &field)
-        || !take_number(&field, &x) || !take_number(&field, &y)) {
-        return false;
-    }
-    origin->x = (int32_t)x;
-    origin->y = (int32_t)y;
-    return true;
+    return (bool)(setup != NULL && cp_fab_find_field(work, setup, "aux_axis_origin", &field)
+        && cp_fab_take_number(&field, &origin->x) == CP_FAB_READ_VALUE
+        && cp_fab_take_number(&field, &origin->y) == CP_FAB_READ_VALUE);
 }
 
 static const char *const part_names[CP_FAB_SETTINGS] = {
@@ -120,17 +31,28 @@ static const char *const part_names[CP_FAB_SETTINGS] = {
 static const char *const board_names[CP_FAB_SETTINGS] = {
     "pad_to_mask_clearance", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio"};
 
+/* A value that cannot be read must not give a result, so it is not the value of the other
+ * list. */
+static CpFabSetting read_setting(const CpFabWork *work, const CpBoardSource *source,
+                                 const char *name, CpFabSetting other)
+{
+    CpFabSetting result = {0, true};
+    CpFabReading number = cp_fab_find_number(work, source, name, &result.value);
+    result.known = (bool)(number == CP_FAB_READ_VALUE);
+    return number == CP_FAB_READ_NONE ? other : result;
+}
+
 /* KiCad writes (tenting (front yes) (back no)). */
 static CpFabViaMask tenting(const CpFabWork *work, const CpBoardSource *source, bool top)
 {
-    Field field = {"", 0U};
-    if (!find_field(work, source, "tenting", &field)) {
+    CpFabField field = {"", 0U};
+    if (!cp_fab_find_field(work, source, "tenting", &field)) {
         return CP_FAB_VIA_UNKNOWN;
     }
     /* The list "tenting" starts at the bracket before its name. */
     CpBoardSource inner = *source;
     inner.start = (uint32_t)((size_t)(field.text - work->board.text) - sizeof "tenting");
-    if (!find_field(work, &inner, top ? "front" : "back", &field)) {
+    if (!cp_fab_find_field(work, &inner, top ? "front" : "back", &field)) {
         return CP_FAB_VIA_UNKNOWN;
     }
     size_t at = 0U;
@@ -148,42 +70,81 @@ void cp_fab_read_margins(CpFabWork *work)
 {
     CpFabMargins *margins = &work->margins;
     const CpBoardSource *setup = setup_of(work);
-    int64_t width = 0;
+    int32_t width = 0;
     margins->vias[0] = setup == NULL ? CP_FAB_VIA_UNKNOWN : tenting(work, setup, true);
     margins->vias[1] = setup == NULL ? CP_FAB_VIA_UNKNOWN : tenting(work, setup, false);
     margins->footprint = CP_BOARD_NONE;
     for (size_t i = 0U; i < (size_t)CP_FAB_SETTINGS; ++i) {
-        margins->board[i] = 0;
-        if (setup != NULL && !find_number(work, setup, board_names[i], &margins->board[i])) {
-            margins->board[i] = 0;
-        }
+        const CpFabSetting none = {0, true};
+        margins->board[i] = setup == NULL ? none : read_setting(work, setup, board_names[i], none);
     }
-    margins->joined = (bool)(setup != NULL
-        && find_number(work, setup, "solder_mask_min_width", &width) && width > 0);
+    /* Without a value that can be read, nothing says that no openings are joined. */
+    CpFabReading number = setup == NULL ? CP_FAB_READ_NONE
+        : cp_fab_find_number(work, setup, "solder_mask_min_width", &width);
+    margins->joined = (bool)(number == CP_FAB_READ_UNKNOWN
+                             || (number == CP_FAB_READ_VALUE && width > 0));
 }
 
 /* The value of a pad. The pads of one footprint are together, so its values are
  * read one time. */
-static int64_t setting(CpFabWork *work, uint32_t pad, size_t name) // NOLINT(bugprone-easily-swappable-parameters)
+static CpFabSetting setting(CpFabWork *work, uint32_t pad, size_t name) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpFabMargins *margins = &work->margins;
     const CpBoardPad *record = &work->board.pads[pad];
-    int64_t value = 0;
-    if (find_number(work, &record->source, part_names[name], &value)) {
-        return value;
-    }
-    if (record->footprint >= work->board.counts.footprints) {
-        return margins->board[name];
-    }
-    if (margins->footprint != record->footprint) {
-        const CpBoardSource *part = &work->board.footprints[record->footprint].source;
+    bool part = (bool)(record->footprint < work->board.counts.footprints);
+    if (part && margins->footprint != record->footprint) {
+        const CpBoardSource *source = &work->board.footprints[record->footprint].source;
         margins->footprint = record->footprint;
         for (size_t i = 0U; i < (size_t)CP_FAB_SETTINGS; ++i) {
-            margins->part[i] = find_number(work, part, part_names[i], &value) ? value
-                : margins->board[i];
+            margins->part[i] = read_setting(work, source, part_names[i], margins->board[i]);
         }
     }
-    return margins->part[name];
+    return read_setting(work, &record->source, part_names[name],
+                        part ? margins->part[name] : margins->board[name]);
+}
+
+/* The largest opening that a Gerber file of this check can have. */
+static bool in_range(CpBoardPoint size, CpFabMargin margin)
+{
+    const int64_t most = (int64_t)CP_GERBER_MAX_NM;
+    return (bool)((int64_t)size.x + 2 * (int64_t)margin.x <= most
+                  && (int64_t)size.y + 2 * (int64_t)margin.y <= most);
+}
+
+/* The change of the size for the mask. */
+static CpFabMargin mask_margin(const CpBoardCopper *copper, CpFabSetting fixed)
+{
+    /* KiCad takes at most half of the size from each side. For a custom pad this is
+     * the size of the anchor, also when the shapes are larger. It does not do this for
+     * the paste. */
+    int32_t least = -(copper->size.x < copper->size.y ? copper->size.x : copper->size.y) / 2;
+    bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
+    int32_t value = custom && fixed.value < least ? least : fixed.value;
+    CpFabMargin margin = {value, value, true};
+    margin.known = (bool)(fixed.known && in_range(copper->size, margin));
+    return margin;
+}
+
+/* A length and a part of the size, for one direction of the paste. */
+static double paste_side(CpFabSetting fixed, CpFabSetting ratio, int32_t size)
+{
+    return (double)fixed.value + (double)ratio.value / 1000000.0 * (double)size;
+}
+
+/* The change of the size for the paste. */
+static CpFabMargin paste_margin(const CpBoardCopper *copper, CpFabSetting fixed, CpFabSetting ratio)
+{
+    /* Nothing is left of a pad after a larger negative margin. */
+    double wide = (double)copper->box.max.x - (double)copper->box.min.x;
+    double high = (double)copper->box.max.y - (double)copper->box.min.y;
+    double least = -fmin(wide + high + 1.0, (double)CP_GERBER_MAX_NM);
+    double most = (double)CP_GERBER_MAX_NM;
+    double x = paste_side(fixed, ratio, copper->size.x);
+    double y = paste_side(fixed, ratio, copper->size.y);
+    CpFabMargin margin = {(int32_t)lround(fmin(fmax(x, least), most)),
+                          (int32_t)lround(fmin(fmax(y, least), most)), true};
+    margin.known = (bool)(fixed.known && ratio.known && in_range(copper->size, margin));
+    return margin;
 }
 
 /* A pad that is only an opening has the size of the opening. */
@@ -198,30 +159,20 @@ static bool on_copper(const CpFabWork *work, uint32_t pad)
 
 CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste)
 {
-    CpFabMargin margin = {0, 0};
+    const CpFabMargin margin = {0, 0, true};
     if (!on_copper(work, pad) || work->board.pads[pad].copper_count == 0U) {
         return margin;
     }
     const CpBoardCopper *copper = &work->board.copper[work->board.pads[pad].first_copper];
     if (!paste) {
-        margin.x = (int32_t)setting(work, pad, 0U);
-        /* KiCad takes at most half of the size from each side. For a custom pad this is
-         * the size of the anchor, also when the shapes are larger. It does not do this for
-         * the paste. */
-        int32_t least = -(copper->size.x < copper->size.y ? copper->size.x : copper->size.y) / 2;
-        bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
-        margin.x = custom && margin.x < least ? least : margin.x;
-        margin.y = margin.x;
-        return margin;
+        return mask_margin(copper, setting(work, pad, 0U));
     }
-    /* The paste has a length and a part of the size of the pad. */
-    CpBoardPoint size = copper->size;
-    double most = (double)CP_GERBER_MAX_NM / 2.0;
-    double fixed = (double)setting(work, pad, 1U);
-    double part = (double)setting(work, pad, 2U) / 1000000.0;
-    margin.x = (int32_t)lround(fmin(fmax(fixed + part * (double)size.x, -most), most));
-    margin.y = (int32_t)lround(fmin(fmax(fixed + part * (double)size.y, -most), most));
-    return margin;
+    return paste_margin(copper, setting(work, pad, 1U), setting(work, pad, 2U));
+}
+
+CpFabMargin cp_fab_via_margin(const CpFabWork *work, const CpBoardCopper *copper)
+{
+    return mask_margin(copper, work->margins.board[0]);
 }
 
 CpFabViaMask cp_fab_via_mask(const CpFabWork *work, uint32_t via, bool top)

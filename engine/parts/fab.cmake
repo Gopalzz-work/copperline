@@ -3,6 +3,7 @@ copperline_part(fab
   SOURCES
     engine/src/drill_read.c
     engine/src/fab_access.c
+    engine/src/fab_arc.c
     engine/src/fab_board.c
     engine/src/fab_board_holes.c
     engine/src/fab_board_outline.c
@@ -11,6 +12,7 @@ copperline_part(fab
     engine/src/fab_connect.c
     engine/src/fab_copper.c
     engine/src/fab_custom.c
+    engine/src/fab_field.c
     engine/src/fab_files.c
     engine/src/fab_align.c
     engine/src/fab_holes.c
@@ -22,6 +24,7 @@ copperline_part(fab
     engine/src/fab_openings.c
     engine/src/fab_package.c
     engine/src/fab_pads.c
+    engine/src/fab_pieces.c
     engine/src/fab_parts.c
     engine/src/fab_pins.c
     engine/src/fab_place.c
@@ -168,6 +171,9 @@ copperline_part(fab
   CASE installed_fab_forms
     SCRIPT engine/tests/case_fab_forms.cmake
     TIMEOUT 60
+  CASE installed_fab_limits
+    SCRIPT engine/tests/case_fab_limits.cmake
+    TIMEOUT 60
   CASE installed_fab_mutations
     SCRIPT engine/tests/case_fab_mutations.cmake
     DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=draws"
@@ -176,9 +182,23 @@ copperline_part(fab
     SCRIPT engine/tests/case_fab_mutations.cmake
     DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=shapes"
     TIMEOUT 120
+  CASE installed_fab_mutations_moves
+    SCRIPT engine/tests/case_fab_mutations.cmake
+    DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=moves"
+    TIMEOUT 120
+  CASE installed_fab_mutations_cuts
+    SCRIPT engine/tests/case_fab_mutations.cmake
+    DEFINES "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>" "FAB_KINDS=cuts"
+    TIMEOUT 120
   CASE installed_fab_random_kicad
     SCRIPT engine/tests/case_fab_random_kicad.cmake
     DEFINES "FAB_RANDOM=$<TARGET_FILE:copperline-fab-random>"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_fab_limits_kicad
+    SCRIPT engine/tests/case_fab_limits_kicad.cmake
+    DEFINES "FAB_RANDOM=$<TARGET_FILE:copperline-fab-random>" "FAB_MUTATE=$<TARGET_FILE:copperline-fab-mutate>"
+            "FAB_NEAR=35-em 99-em 167-em 128-e 171-em 2-ea 9-a"
     REAL_KICAD
     TIMEOUT 120
   CASE installed_fab_pins_kicad

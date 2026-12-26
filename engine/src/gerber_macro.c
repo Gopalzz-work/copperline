@@ -115,7 +115,8 @@ static bool same_statement(const char *text, size_t first, size_t end, const cha
         return true;
     }
     for (size_t pos = first; pos <= end; ++pos) {
-        if (form[*at] != text[pos]) {
+        /* A byte 0 in the file is not the end of the form. */
+        if (form[*at] == '\0' || form[*at] != text[pos]) {
             return false;
         }
         (*at)++;

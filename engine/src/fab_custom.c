@@ -77,17 +77,23 @@ static void see_arc(View *view, Point start, Point mid, Point end) // NOLINT(bug
     double cx = end.x - start.x;
     double cy = end.y - start.y;
     double turn = 2.0 * (bx * cy - by * cx);
-    if (fabs(turn) < 1.0) {
+    /* An arc that ends at its start is a circle, and mid is opposite of the start. */
+    bool circle = (bool)(!(fabs(cx) > 0.0) && !(fabs(cy) > 0.0));
+    if (!circle && fabs(turn) < 1.0) {
         see_line(view, start, end);
         return;
     }
     double b2 = bx * bx + by * by;
     double c2 = cx * cx + cy * cy;
-    Point center = {start.x + (cy * b2 - by * c2) / turn, start.y + (bx * c2 - cx * b2) / turn};
+    Point center = {start.x + bx / 2.0, start.y + by / 2.0};
+    if (!circle) {
+        center.x = start.x + (cy * b2 - by * c2) / turn;
+        center.y = start.y + (bx * c2 - cx * b2) / turn;
+    }
     double full = 2.0 * 3.14159265358979323846;
     double radius = hypot(start.x - center.x, start.y - center.y);
     double from = atan2(start.y - center.y, start.x - center.x);
-    double sweep = atan2(end.y - center.y, end.x - center.x) - from;
+    double sweep = circle ? full : atan2(end.y - center.y, end.x - center.x) - from;
     sweep += turn > 0.0 && sweep < 0.0 ? full : 0.0;
     sweep -= turn < 0.0 && sweep > 0.0 ? full : 0.0;
     Point last = start;

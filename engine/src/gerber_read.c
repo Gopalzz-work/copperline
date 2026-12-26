@@ -6,7 +6,10 @@
 #include <math.h>
 
 enum {
-    NAME_CAP = 256
+    NAME_CAP = 256,
+    /* KiCad rounds the middle and the ends of an arc, so its radius is not exact. */
+    ARC_RADIUS_NM = 1000,
+    ARC_HEIGHT_NM = 10000
 };
 
 typedef struct {
@@ -533,6 +536,25 @@ static bool in_region(const Reader *r)
     return (bool)(r->phase == CP_GERBER_PHASE_REGION || r->phase == CP_GERBER_PHASE_CONTOUR);
 }
 
+/* Nothing says where such an arc is. KiCad writes one only when the middle is too far away for
+ * its numbers. Then the arc is almost a straight line between its ends, and its radius does
+ * not matter. */
+static bool two_radii(const CpGerberArc *arc)
+{
+    double from_x = (double)arc->start.x - arc->center_x;
+    double from_y = (double)arc->start.y - arc->center_y;
+    double to_x = (double)arc->end.x - arc->center_x;
+    double to_y = (double)arc->end.y - arc->center_y;
+    double radius = hypot(from_x, from_y);
+    double other = hypot(to_x, to_y);
+    double turn = from_x * to_y - from_y * to_x;
+    double chord = hypot(to_x - from_x, to_y - from_y);
+    /* The height of a flat arc is its chord multiplied by itself, divided by 8 radii. */
+    bool flat = (bool)((arc->clockwise ? turn < 0.0 : turn > 0.0)
+                       && chord * chord <= 8.0 * (double)ARC_HEIGHT_NM * fmin(radius, other));
+    return (bool)(fabs(radius - other) > (double)ARC_RADIUS_NM && !flat);
+}
+
 /* Add the segment to the last shape. */
 static bool add_segment(Reader *r, const Operation *op)
 {
@@ -551,6 +573,9 @@ static bool add_segment(Reader *r, const Operation *op)
     }
     if (!(fabs(op->i) > 0.0) && !(fabs(op->j) > 0.0)) {
         return bad(r, "An arc has no radius.");
+    }
+    if (!arc.full && two_radii(&arc)) {
+        return unknown(r, "The start and the end of an arc have different distances from its middle.");
     }
     return stored(r, cp_gerber_add_arc(r->store, &arc));
 }

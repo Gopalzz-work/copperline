@@ -919,7 +919,7 @@ static void add_window(SeamPad *pad, const Rect *rect)
 /* The fit of the opening with these windows. The second one can be empty. */
 static CpFabFit seam_fit(SeamPad *pad, int32_t margin, const Rect *first, const Rect *second)
 {
-    const CpFabMargin same = {margin, margin};
+    const CpFabMargin same = {margin, margin, true};
     const CpFabExpected expected = {&pad->copper, 0.0, same};
     const CpBoardPoint zero = {0, 0};
     cp_gerber_store_init(&work.store);
@@ -1022,7 +1022,7 @@ static void test_seams(void)
 
 static CpFabFit fit_windows(SeamPad *pad, const Rect *windows, size_t count)
 {
-    const CpFabMargin same = {0, 0};
+    const CpFabMargin same = {0, 0, true};
     const CpFabExpected expected = {&pad->copper, 0.0, same};
     cp_gerber_store_init(&work.store);
     pad->window_count = 0U;
@@ -1114,7 +1114,7 @@ static CpFabFit two_shapes_fit(CpBoardOutline outline, int32_t second)
     copper.size.y = 500000;
     copper.center.x = 50000000;
     copper.center.y = 70000000;
-    const CpFabMargin none = {0, 0};
+    const CpFabMargin none = {0, 0, true};
     const CpFabExpected expected = {&copper, 0.0, none};
     CpGerberObject object = {0};
     object.kind = CP_GERBER_FLASH;

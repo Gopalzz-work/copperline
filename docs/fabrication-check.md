@@ -98,12 +98,12 @@ The evidence is the source code of KiCad 10.0.9: `GERBER_plotter.cpp`, `gbr_plot
 | --- | --- |
 | `files` | All necessary files are there one time and can be read. |
 | `record` | The files and the board have the SHA-256 values of the record. |
-| `layers` | The copper layers are complete. The job file has the same files, number of layers and thickness as the package and the board. Each drill file goes from the first to the last layer, or it has the blind or buried vias between two layers. |
+| `layers` | The copper layers are complete. The job file has the same files, number of layers and thickness as the package and the board. When one of these values is not there, `layers` is NOT CHECKED with `missing_input` and the name of the value. Each drill file goes from the first to the last layer, or it has the blind or buried vias between two layers. |
 | `export` | The attributes of all files name one project, revision and origin. A line of the legend is at its place. |
 | `drill` | The holes of the drill files, the netlist and the board are equal in both directions, also in their layers. With the board, a hole of a via and a hole of a part must have the correct function in the drill file, because their limits are different. When the drill files have no plated hole but the netlist has some, `connections` is NOT CHECKED. |
 | `connections` | The copper of the Gerber files and the holes connect the pads of each net, and no two nets. |
 | `copper` | Each track, via, pad and filled zone of the board is in the Gerber files, with the same shape and net, and the files have no other copper. This finds a changed fill or teardrop. See [Shapes](#shapes). |
-| `outline` | The board and the outline file have the same lines and arcs with the same width. |
+| `outline` | The board and the outline file have the same lines and arcs with the same width. Each line, circle and arc is compared in its full length, in both directions. |
 | `openings` | Each pad with mask or paste, and each via that the mask does not cover, has its opening in the mask and paste files, with the shape of the pad and the margins of the pad, the footprint or the board. The files have no other opening. See [Shapes](#shapes). |
 | `placement` | Each part has the position, side, rotation, value and footprint of the board. A part that is not fitted is not in the file. |
 | `rotation` | Pin 1 of the part and of the model of the assembler are at the same place. |
@@ -119,6 +119,8 @@ There is one rule for each pad, via and opening, also when it is turned or has a
 
 A pass has only two reasons. The image has the same form and the same numbers as the shape of the board, or the check calculated the complete difference of the two shapes. For this, a line moves over all edges of all pieces and stops at each end and each crossing, so no place is between the tested ones. A window between pieces that overlap, a slit or a notch is found when a place in it is farther than the tolerance from the edge of the shape. A contour that covers a place two times gives NOT CHECKED.
 
+A strip that is narrower than two times the tolerance is near an edge at each of its places, so the distance alone does not find it. For this reason, the comparison has a second part. **The image must have the same connected pieces and the same holes as the exact shape of the board.** Each piece and each hole must have one partner in the other shape. So a strip that is missing at a seam, a thin slit through a pad and a thin connection between two pieces are found, also when they are much thinner than the tolerance. A difference gives NOT CHECKED with `copper_shape` or `opening_size`, or a failure when the distance is also too large. Two exceptions come from the rounding of KiCad: a gap of up to 0.000003 mm is no gap, and a piece or a hole that is not longer than 0.006 mm in any direction needs no partner.
+
 | Shape | Tolerance |
 | --- | --- |
 | Circle, oval, rectangle, round or cut corners, trapezoid, and a custom pad without a curve | 0.006 mm |
@@ -126,7 +128,7 @@ A pass has only two reasons. The image has the same form and the same numbers as
 
 When a custom pad with a curve has an image that is between 0.012 mm and 0.024 mm away, the check cannot decide it. It gives NOT CHECKED with `copper_shape` or `opening_size` and the name of the pad. When the curve turns by more than 60 degrees at one point, the end of this range is 0.048 mm, because KiCad cuts off more there.
 
-The shapes of a custom pad can touch, overlap or be apart. The check compares the image with the edge of all shapes together, so a strip that is missing between two shapes is found. When two round shapes only just overlap, or when their edges cross at a small angle, KiCad can leave a slit between them or move the corner by more than the tolerance. Then the result is NOT CHECKED. This was so at one pad in 5 of 2,394 random boards. As in KiCad, a negative mask margin of a custom pad is at most half of the smaller side of its anchor. This does not apply to the paste.
+The shapes of a custom pad can touch, overlap or be apart. The check compares the image with the edge of all shapes together, so a strip that is missing between two shapes is found. When two round shapes only just overlap, KiCad can leave a slit between them, or close one. When their edges cross at a small angle, KiCad can move the corner by more than the tolerance. The check accepts such a corner up to 0.024 mm away when the pieces and holes are the same. In all other cases the result is NOT CHECKED. In 2,394 random boards with very many of these pads, the rule for the pieces and holes gives NOT CHECKED for the copper in 85 boards and for the openings in 141. As in KiCad, a negative mask margin of a custom pad is at most half of the smaller side of its anchor. This does not apply to the paste.
 
 The position of a pad in the netlist can be outside of its copper. So a row of the netlist belongs to the copper with the same part and pin. The board gives the correct offset. Without `--board`, a position outside of the copper gives NOT CHECKED. It also gives NOT CHECKED when pads of one part have the same number and different offsets.
 
@@ -312,6 +314,7 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `blocked_by_file` | The check needs a file that is missing or cannot be read. | Correct the named file first. |
 | `clear_image` | A Gerber file removes material from its image. Copperline does not calculate such an image. | Examine the named file in a Gerber viewer. |
 | `outline_form` | The outline file has an area or a flash. KiCad writes an outline only with lines and arcs. | Remove the filled shape from the layer Edge.Cuts, then export the package again. |
+| `arc_radius` | The board has an arc with a radius of about 2 m or more. KiCad cannot write its middle, so the arc in the file is another one. | Use a straight line for this arc, then export the package again. |
 | `rounded_coordinates` | The Gerber file has fewer than 6 decimals, so it cannot be equal to the board. | Export the Gerber files with a precision of 6. |
 | `copper_graphics` | The board has drawings on a copper layer. Copperline does not compare them. | Examine the drawings in a Gerber viewer. |
 | `copper_shape` | The check cannot decide if the image of the pad has its shape, for example near a curve or with pieces that overlap. | Compare the pad with its image in a Gerber viewer. |
@@ -340,7 +343,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Selections of a tool in one drill file | 65,536 |
 | Text of all aperture macros that the apertures use | 512 MiB |
 | Holes, and points of the netlist | 65,536 and 131,072 |
-| Lines of the outline | 8,192 |
+| Lines of the outline, and straight sides of the outline of the board | 8,192 and 131,072 |
 | Placed parts, and rotation records | 16,384 and 1,024 |
 | Size of a profile, record or plan | 256 KiB |
 | Objects near one place in one search | 65,536 |
@@ -353,6 +356,7 @@ Many objects at one place need very many steps. The limit of the steps ends such
 The check does not find these faults:
 
 - **Size of openings:** an opening of another shape or size gives NOT CHECKED with `opening_size` and the name of the pad, and not a failure, because a design rule of KiCad can also change it. Copperline does not read these rules.
+- **Very large margins:** the check uses each margin as KiCad reads it, also a large negative one. KiCad then makes no opening. When a margin gives an opening of more than 1 m, or when a ratio is not a number that KiCad can use, the opening is NOT CHECKED with `opening_size`.
 - **Joined openings:** with a least width of the mask on the board, or with drawings on a mask or paste layer, KiCad writes areas that Copperline does not compare. The check gives `opening_graphics`.
 - **Contents of the 3D model, the assembly drawing and the picture:** the check looks only at the first bytes of the format.
 - **Contents of the legend:** only the place of the legend is compared. A wrong text is not found.
@@ -365,6 +369,10 @@ The check does not find these faults:
 - **Long net names:** KiCad 10.0.9 writes only the last 58 characters of a net name to the netlist. For a longer name, the check compares only these characters of the netlist. The Gerber files have the complete name.
 - **Unusual references:** a reference with a space or a comma, or one like `A1-A4`, reads as another reference or as a group in the BOM. Such a part gives a failure.
 - **Track to one piece of a free pad:** when a free pad has pieces that are apart, a track to a piece without the anchor gives `open_net`. KiCad 10.0.9 does not report a missing connection there, but it reports `padstack_invalid` for such a pad.
+- **Holes of parts that the check cannot separate:** the check permits copper of the same pin near a hole of the pin. For this it must know the part. Without `--board`, or when two parts have the same reference, `hole_clearance` is NOT CHECKED with `missing_input` when copper is too near to such a hole.
+- **The net `N/C`:** KiCad writes the name `N/C` in the copper files for an object without a net. When a net has this name, nobody can see the difference there. The board shows such a net, and the netlist shows it with an alias. Then `connections`, `copper`, `clearance` and the checks of the distance from a hole are NOT CHECKED with `missing_input`. Give the net another name.
+- **Drill files with a minimal header:** the check needs the complete header. A file from `--excellon-min-header` is refused, and the message names this option.
+- **Holes without a real diameter:** KiCad writes a diameter of less than 0.0005 mm as 0.000, and the drill file is refused. The demonstration board `RoyalBlue54L-Feather` has 183 vias with a hole of 0.00001 mm, so it fails. This is correct, because nobody can drill such a hole and the file does not have its diameter. The DRC of KiCad reports `drill_out_of_range` there.
 - **Two parts with one reference:** two parts with the same reference, for example `REF**`, or a part without a reference, make the placement file unreadable. Give each part its own reference, or exclude it from the placement file.
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
 - **Values of the JLCPCB page without a check:** the distance between two surface pads, the advice of 0.1 mm between a pad and a track, the distance of 0.09 mm from a mask opening to a track, the least size of a pad, the rules for filled vias, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, the least height of a legend text, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
@@ -376,9 +384,11 @@ The check does not find these faults:
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
 - **Text, filled shapes and target marks on the outline layer:** text, a target mark and a dashed line give failures, also in a good package. A filled shape gives `outline_form`.
 - **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
-- **Curves and round corners of the outline:** a difference of less than 0.0075 mm is not found, and at large curves not one of less than 1/800 of the radius. A straight line is compared with a step of 0.0015 mm. A circle or an arc of the board is compared at some of its points.
+- **Small differences of the outline:** a difference of less than 0.0015 mm at a straight line, of less than 0.002 mm at an arc or a circle, and of less than 0.0075 mm at a Bézier curve is not found. At a radius of more than 50 mm, 1/200,000 of the radius is added. A line that is in the file two times is not found, because it cuts the same edge.
 - **Arcs in the shape of a free pad:** when the middle point of such an arc is not near its middle, KiCad draws another arc than the board has. The check then gives `pad_differs`.
-- **Arcs of tracks that are almost straight:** KiCad writes an arc with a radius of more than 1.07 m, or an angle of less than 0.1 degrees, as a straight line. The check accepts the line when it is at most 0.05 mm away from the arc of the board. A line that is farther away gives `track_missing`.
+- **Arcs that are almost straight:** KiCad calculates the middle of each arc when it reads the board. When the three points are on one line, or when a coordinate of the middle is more than about 2.147 m from 0, the arc becomes a straight line. So the place and the direction of the arc count, and not only its radius. The check does the same calculation, and it accepts a straight line only for such an arc. This applies to tracks, to the outline, and to the shapes of a free pad. A track is also a straight line when its radius is 1.0737 m or more, when its angle is less than 0.1 degrees, or when it is shorter than 0.0001 mm.
+- **Arcs that KiCad cannot write:** in a polygon, an almost straight arc stays an arc, but KiCad writes another middle for it. The same occurs when the middle is more than about 2.147 m from the start of the arc. The files then have an arc that can be some 0.001 mm away from the board. The check gives NOT CHECKED with `arc_radius` for the outline, and with `copper_shape` or `opening_size` for a pad. When the middle in the file is outside of the limits of the reader, the file gives `unreadable_file`.
+- **Arcs with two radii:** an arc must have the same distance from its middle to its start and to its end. The reader refuses the file when the two distances differ by more than 0.001 mm. Only the arcs of the entry above, which are at most 0.01 mm high, can have a larger difference.
 - **Vias without a setting:** when the board does not say if the mask covers its vias, a via with an opening and a via without one are both correct.
 - **Other fields of the netlist and the job file:** the check does not compare the size, the rotation, the mask code and the name of a pad in the netlist. In the job file, it does not compare the board size, the design rules and the materials.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.

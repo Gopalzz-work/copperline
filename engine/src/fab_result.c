@@ -106,6 +106,8 @@ static const Word words[CP_FAB_CODE_COUNT] = {
      "Examine the named file in a Gerber viewer."},
     {"outline_form", "The outline file has an area or a flash. KiCad writes an outline only with lines and arcs.",
      "Remove the filled shape from the layer Edge.Cuts, then export the package again."},
+    {"arc_radius", "The board has an arc with a radius of about 2 m or more. KiCad cannot write its middle, so the arc in the file is another one.",
+     "Use a straight line for this arc, then export the package again."},
     {"rounded_coordinates", "The Gerber file has fewer than 6 decimals, so it cannot be equal to the board.",
      "Export the Gerber files with a precision of 6."},
     {"copper_graphics", "The board has drawings on a copper layer. Copperline does not compare them.",

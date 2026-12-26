@@ -145,10 +145,15 @@ typedef enum {
  * 10^-6: the values of the board, and of the last footprint. joined is true when
  * KiCad joins openings that are near each other. */
 enum { CP_FAB_SETTINGS = 3 };
+/* known is false for a value that cannot be read. */
+typedef struct {
+    int32_t value;
+    bool known;
+} CpFabSetting;
 typedef struct {
     uint32_t footprint;
-    int64_t board[CP_FAB_SETTINGS];
-    int64_t part[CP_FAB_SETTINGS];
+    CpFabSetting board[CP_FAB_SETTINGS];
+    CpFabSetting part[CP_FAB_SETTINGS];
     /* The setting of the board for its vias, on the top and on the bottom. */
     CpFabViaMask vias[2];
     bool joined;
@@ -162,6 +167,33 @@ typedef struct {
     CpFabLocal to[CP_FAB_EDGES];
     size_t count;
 } CpFabEdges;
+
+/* The outline of the board as straight sides, in the coordinates of the Gerber files. */
+enum { CP_FAB_OUTLINE_SIDES = 131072 };
+typedef struct {
+    CpFabLocal a;
+    CpFabLocal b;
+    /* How far the curve can be from the side. */
+    double bend;
+} CpFabOutlineSide;
+/* One shape with the box around its sides. */
+typedef struct {
+    CpFabLocal low;
+    CpFabLocal high;
+    double bend;
+    uint32_t first;
+    uint32_t count;
+    int32_t width;
+} CpFabOutlineShape;
+typedef struct {
+    CpFabOutlineShape shapes[CP_FAB_MAX_OUTLINE];
+    size_t shape_count;
+    CpFabOutlineSide sides[CP_FAB_OUTLINE_SIDES];
+    size_t side_count;
+    bool full;
+    /* KiCad does not draw an arc of a polygon as the board has it. */
+    bool far_arc;
+} CpFabOutline;
 
 typedef struct {
     CpFabFiles files;
@@ -217,9 +249,8 @@ typedef struct {
     /* The objects of the outline, the masks and the legends. */
     CpFabLayer outline;
     /* The shapes of the board on the outline layer. */
-    uint32_t outline_shapes[CP_FAB_MAX_OUTLINE];
-    size_t outline_shape_count;
-    /* The looks at a shape, a line or a side in the comparison of the outline. */
+    CpFabOutline board_outline;
+    /* The looks at a shape or a side in the comparison of the outline. */
     uint64_t outline_work;
     bool outline_closed;
     CpFabLayer masks[2];
@@ -258,6 +289,8 @@ typedef struct {
     CpBoardWorkspace board_file;
     CpBoardIndex board;
     bool has_board;
+    /* A net of the board has the name that KiCad writes for an object without a net. */
+    bool false_net;
     char board_sha256[CP_SHA256_CAP];
     size_t exceptions;
     CpFabResults results;
@@ -337,6 +370,39 @@ void cp_fab_check_hole_pairs(CpFabWork *work);
 void cp_fab_check_spacing(CpFabWork *work);
 void cp_fab_check_silk(CpFabWork *work);
 
+/* A value of a list of the board: the text between its name and its end. */
+typedef struct {
+    const char *text;
+    size_t len;
+} CpFabField;
+typedef enum {
+    CP_FAB_READ_NONE = 0,
+    CP_FAB_READ_VALUE,
+    /* There is a value, but it is not a number of KiCad. It must not have the effect of a
+     * number that is not there. */
+    CP_FAB_READ_UNKNOWN
+} CpFabReading;
+/* Find a list that is directly in this one, for example (name value). A name in
+ * a text or in an inner list is another item. The list ends at its last bracket. */
+bool cp_fab_find_field(const CpFabWork *work, const CpBoardSource *source, const char *name,
+                       CpFabField *field);
+/* Take the next number of a field: a length in nm, or a ratio in 10^-6. KiCad has the
+ * largest value CP_BOARD_MAX_NM, and uses it for each larger number. */
+CpFabReading cp_fab_take_number(CpFabField *field, int32_t *value);
+CpFabReading cp_fab_find_number(const CpFabWork *work, const CpBoardSource *source,
+                               const char *name, int32_t *value);
+
+/* KiCad draws an arc through these points of a board file as a straight line. */
+bool cp_fab_straight_arc(CpBoardPoint start, CpBoardPoint mid, CpBoardPoint end);
+/* KiCad draws this arc with a line whose ends it calculates again. */
+bool cp_fab_short_arc(const CpBoardSegment *track);
+/* A polygon has an arc whose middle is outside of the numbers of KiCad. KiCad does not change
+ * it to a line. It moves the middle, and the arc in the file is then another one. */
+bool cp_fab_far_arc(const CpBoardIndex *board, const CpBoardShape *shape);
+/* Change each arc of the board that KiCad draws as a straight line. Do it one time, directly
+ * after the index is ready. */
+void cp_fab_read_arcs(CpFabWork *work);
+
 /* The drill origin that is saved in the board. Return false without one. */
 bool cp_fab_drill_origin(const CpFabWork *work, CpBoardPoint *origin);
 
@@ -372,8 +438,8 @@ uint32_t cp_fab_reference(CpFabWork *work, const CpBoardFootprint *part,
 /* A position of the board in the Gerber and drill files. */
 CpGerberPoint cp_fab_to_gerber(CpBoardPoint origin, CpBoardPoint point);
 void cp_fab_check_copper(CpFabWork *work);
-/* The board has the same thickness as the job file, or it does not give one. */
-bool cp_fab_board_thickness(const CpFabWork *work);
+/* The thickness of the board. */
+CpFabReading cp_fab_board_thickness(const CpFabWork *work, int32_t *thickness);
 /* A name of the netlist is this complete name of a net. */
 bool cp_fab_short_net(const char *netlist, const char *board);
 /* The net of an object in a Gerber file is this net of the board. */
@@ -406,10 +472,13 @@ typedef struct {
  * its member first. The shape has one point or more, and is not a circle. */
 double cp_fab_shape_lines(const CpBoardIndex *board, const CpBoardShape *shape, CpFabLocal at,
                           CpFabLines *lines);
-/* The change of the size on each side of an opening of the mask or the paste. */
+/* The change of the size on each side of an opening of the mask or the paste. known is
+ * false when the board has a value that cannot be read, or when the opening is too large
+ * for a comparison. */
 typedef struct {
     int32_t x;
     int32_t y;
+    bool known;
 } CpFabMargin;
 /* The shape that the board gives for an object of a Gerber file. */
 typedef struct {
@@ -437,6 +506,7 @@ bool cp_fab_in_box(const CpFabWork *work, const CpGerberObject *object, const Cp
 /* Read the settings of the board. Do it before the next two functions. */
 void cp_fab_read_margins(CpFabWork *work);
 CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste);
+CpFabMargin cp_fab_via_margin(const CpFabWork *work, const CpBoardCopper *copper);
 /* The mask at a via. Its own setting has priority over the one of the board. */
 CpFabViaMask cp_fab_via_mask(const CpFabWork *work, uint32_t via, bool top);
 /* Compare the mask and paste openings with the pads and vias of the board. */

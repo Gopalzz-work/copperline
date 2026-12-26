@@ -222,7 +222,7 @@ static void check_point_net(CpFabWork *work, const CpFabPoint *point, uint32_t o
     const CpGerberObject *pad = &work->store.objects[object];
     const char *net = &work->store.names[pad->net];
     bool none = cp_fab_no_net(work, pad->net);
-    if (!work->has_nets || pad->kind != CP_GERBER_FLASH || pad->pin == 0U
+    if (!work->has_nets || pad->kind != CP_GERBER_FLASH || pad->pin == 0U || (none && work->false_net)
         || (none ? point->net == 0U : cp_fab_short_net(&work->store.names[point->net_name], net))) {
         return;
     }
@@ -629,12 +629,37 @@ static bool connect_layers(CpFabWork *work, bool with_points)
     return true;
 }
 
+/* The netlist has another name for a net N/C, because it uses this name for no net. */
+static bool named_no_net(const CpFabWork *work)
+{
+    bool found = false;
+    for (size_t i = 0U; i < work->netlist.alias_count && !found; ++i) {
+        found = cp_text_is(&work->store.names[work->netlist.aliases[i].net], "N/C");
+    }
+    return found;
+}
+
+/* The copper files have one name for the net N/C and for no net. */
+static void block_nets(CpFabWork *work)
+{
+    static const CpFabCheckId checks[] = {
+        CP_FAB_CONNECTIONS, CP_FAB_COPPER, CP_FAB_CLEARANCE, CP_FAB_HOLE_CLEARANCE,
+        CP_FAB_VIA_HOLE_CLEARANCE, CP_FAB_INNER_HOLE_CLEARANCE, CP_FAB_INNER_VIA_HOLE_CLEARANCE};
+    for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
+        cp_fab_block(&work->results, checks[i], CP_FAB_MISSING_INPUT, "another name for the net N/C");
+    }
+}
+
 void cp_fab_connect(CpFabWork *work)
 {
     CpFabResults *results = &work->results;
     /* The plated holes connect the layers. Without them, each net would be open. */
     bool with_points = (bool)(work->netlist_ready && work->drills_ready
                               && !cp_fab_no_plated_holes(work));
+    work->false_net = (bool)(work->false_net || named_no_net(work));
+    if (work->false_net) {
+        block_nets(work);
+    }
     for (size_t i = 0U; i < work->store.object_count; ++i) {
         work->parents[i] = (uint32_t)i;
         work->matched[i] = false;

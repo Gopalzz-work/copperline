@@ -194,6 +194,9 @@ static void hole_finding(CpFabWork *work, CpFabCode code, CpGerberPoint at,
 void cp_fab_check_holes(CpFabWork *work)
 {
     CpFabCheckResult *check = &work->results.checks[CP_FAB_DRILL];
+    /* A hole can be in a drill file that cannot be read. */
+    bool refused = (bool)(!work->drills_ready
+        && cp_fab_file_find(&work->files, CP_FAB_ROLE_DRILL, 0U) != (size_t)CP_FAB_MAX_FILES);
     if (!work->netlist_ready) {
         cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_BLOCKED_BY_FILE, "netlist");
         return;
@@ -208,7 +211,7 @@ void cp_fab_check_holes(CpFabWork *work)
             continue;
         }
         check->examined++;
-        if (!find_hole(work, point) && !work->grid.incomplete) {
+        if (!find_hole(work, point) && !work->grid.incomplete && !refused) {
             char name[CP_FAB_OBJECT_CAP];
             cp_fab_point_name(work, point, name);
             hole_finding(work, CP_FAB_HOLE_MISSING, point->at, name, point->plated);

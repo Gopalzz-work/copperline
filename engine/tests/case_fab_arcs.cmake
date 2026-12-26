@@ -77,9 +77,10 @@ foreach(change
   cp_fab_check(3 "arc ${new}" "${p}" --board "${changed}")
   cp_fab_expect_failure("${report}" "copper" "track_missing" "T1" "fab-arcs-F_Cu.gtl" "arc ${new}")
 endforeach()
-# The height of the arc can be 0.05 mm when its radius is large, and 0.001 mm when
-# its angle is small.
-foreach(change "17 16.045|0" "17 16.06|1")
+# KiCad draws an arc of a track as a line when its radius is half of the largest number of
+# KiCad (1.0737 m) or more, or when its angle is less than 0.1 degrees. These arcs have a
+# radius of 1.0834 m and 1.0563 m.
+foreach(change "17 16.078|0" "17 16.08|1")
   string(REPLACE "|" ";" change "${change}")
   list(GET change 0 mid)
   list(GET change 1 failures)
@@ -130,8 +131,8 @@ set(right "G36*\nX34000000Y-36000000D02*\nX32000000Y-37500000D01*\nX34000000Y-39
 set(half "G36*\nX30000000Y-36000000D02*\nG75*\nG03*\nX34000000Y-36000000I2000000J0D01*\nG01*\nX30000000Y-36000000D01*\nG37*\n")
 set(flat "G36*\nX30000000Y-36000000D02*\nX32000000Y-38000000D01*\nX34000000Y-36000000D01*\nX30000000Y-36000000D01*\nG37*\n")
 # KiCad can calculate the arc of an area again. Its middle is then 0.003 mm away.
-string(REPLACE "I2000000J" "I2003000J" near "${half}")
-string(REPLACE "I2000000J" "I2030000J" far "${half}")
+string(REPLACE "I2000000J0D" "I2000000J3000D" near "${half}")
+string(REPLACE "I2000000J0D" "I2000000J30000D" far "${half}")
 set(other "%TO.N,T1*%\n${right}%TD*%\n")
 foreach(change "arc|chord|near|pass" "arc|chord|far|fail" "bow|left|other|fail" "arc|chord|half|pass" "arc|chord|flat|fail" "arc|chord||fail" "bow|left|right|pass"
     "bow|left||fail" "bow|right||fail" "arc|left|right|fail")

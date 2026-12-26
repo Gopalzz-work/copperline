@@ -25,7 +25,7 @@ The export of the package with its record, and the proof of the ERC, DRC, unrout
 
 Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the Power of Ten rules and the CERT C and MISRA C guidance of the project. It is a review by an agent and does not establish compliance.
 
-### One object of 250 MiB in the shared storage
+### One object of 255 MiB in the shared storage
 
 - **Rule:** no dynamic memory (Power of Ten rule 3).
 - **Decision:** `CpFabWork` is a member of the shared storage in `command_storage.h`. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.
@@ -42,7 +42,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 - **Reason:** the second review changed files by hand and got a wrong pass from an area in the outline, a window between overlapping pieces, an aperture in an area and a calculation in a macro. More test points would find only these examples.
 - **Decision:** the readers have a list of the commands and of the place of each one, and refuse all other files. The text of a macro must be the one of KiCad 10.0.9, so there is no expression. The outline is only lines and arcs, with their width. The code that read other forms is removed.
-- **Evidence:** `test_places` and `test_drill_places` try each command at each place. `installed_fab_forms` has the examples of the review. In `installed_fab_mutations`, a program with its own reader and its own raster image makes random changes in correct packages. In a longer run with 24,000 changes, 16,234 files differed from the board and none of them passed. The previous code passed 600 of 8,000 changes: new flashes, lines and widths, overlapping pieces, apertures in an area and changed attributes.
+- **Evidence:** `test_places` and `test_drill_places` try each command at each place. `installed_fab_forms` has the examples of the review. In `installed_fab_mutations`, a program with its own reader and its own raster image makes random changes in correct packages. After the second review, the previous code passed 600 of 8,000 changes: new flashes, lines and widths, overlapping pieces, apertures in an area and changed attributes. The third review found faults that these changes could not show. So the program now also deletes and moves objects, changes arcs and holes, and cuts thin slits, and it compares the connected pieces and the holes. In a run with 18,000 changes, 11,785 files differed from the board. One of them passed `copper`: a removed ring of a via on a layer where the board removes unused copper, which is a limit in the guide. The previous code passed 9.
 - **Risk:** a new KiCad version can write another form. Then the check refuses a correct file and never passes a wrong one. `installed_fab_random_kicad` finds this.
 
 ### The exact comparison of two shapes
@@ -51,6 +51,30 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 - **Decision:** `fab_sweep.c` moves a line over the edges of all pieces and stops at each end and each crossing. Between two stops, the edges have one order, so each place is tested. The direction of the line is not the direction of an edge. If it is, the check uses another direction. Each table has a fixed size, and the steps count in the limit of all searches. A first movement finds the edge of the shape of the board. The comparison then uses only this edge, because the pieces of a free pad can have thousands of edges.
 - **Risk:** the positions are `double` values, and gaps of up to 3 nm count as rounding. A circle has at most 0.00025 mm difference from its straight lines. When a table is full, or when a contour covers a place two times, the result is NOT CHECKED.
 - **Evidence:** `unit_fab_sweep` compares 400 random windows and notches with their depth from plain arithmetic, a slit of 0.00001 mm in 90 directions, and each limit. The 12 largest demo boards of KiCad give the same results as before, and the largest one uses 54 percent of the steps in place of 66 percent.
+
+### The connected pieces and the holes of a shape
+
+- **Reason:** the third review removed a strip of 0.005 mm at the seam of two lines, and the check passed. Each place of a strip that is narrower than two times the tolerance is near an edge, so a rule with only a distance cannot find it.
+- **Decision:** `fab_pieces.c` finds the connected pieces and the holes of both shapes while the line of `fab_sweep.c` moves. Each piece and each hole must have one partner. This is a rule for all pads and openings of the copper, the mask and the paste, and the shape is not made smaller or larger for it. A difference gives NOT CHECKED, because the rounding of KiCad can also open or close a seam.
+- **Evidence:** `installed_fab_limits` has the two exports of the review. `installed_fab_limits_kicad` makes boards whose shapes overlap by -0.02 mm to 0.02 mm, and a second board of each one with one other overlap. The real KiCad exports both. The previous code passed the package of the first board for the second board, and this code does not. `copperline-fab-mutate` compares the pieces and holes of all files with its own code.
+- **Risk:** more packages are NOT CHECKED. In 2,394 random packages, this is the copper of 85 and the openings of 141. A piece or a hole of up to 0.006 mm needs no partner, and a gap of up to 0.000003 mm counts as no gap.
+
+### The arcs of KiCad
+
+- **Reason:** KiCad changes some arcs to straight lines when it reads the board. The check had a limit of 0.05 mm for tracks, and none for the outline and the pads, so correct packages failed.
+- **Decision:** `fab_arc.c` has the calculation of KiCad 10.0.9: `CalcArcCenter` and `IsStraightArc` in `trigo.cpp`, `SetArcOrSegment` in `eda_shape.cpp`, `IsDegenerated` in `pcb_track.cpp` and `PLOTTER::Arc` in `GERBER_plotter.cpp`. After the check reads the board, it changes exactly these arcs to lines. All checks then use the lines. An arc whose middle KiCad cannot write gives NOT CHECKED.
+- **Evidence:** the real KiCad exported 360 random boards with arcs of large radii at different places. No correct package failed, and no package of the board with another radius passed.
+- **Risk:** the calculation needs `double` values with the same rounding as KiCad. An arc that is exactly at the limit can have another result on another processor. It then fails and does not pass.
+
+### The outline in its full length
+
+- **Reason:** the check compared circles and arcs only at some points, so four short parts passed in the place of a round cutout.
+- **Decision:** `fab_board_outline.c` divides the outline of the board into straight sides, at most 0.00025 mm away from it. Each side of the board must be covered from its start to its end by the file, and each side of the file by the board. The number of sides and the work have fixed limits.
+
+### Values of the board
+
+- **Reason:** the reader ignored a margin of more than 1 m and used the value of the footprint or the board. A paste margin of -1518.49 mm in a demonstration board of KiCad gave a false `opening_missing`.
+- **Decision:** `fab_field.c` gives three results: no value, a value, and a value that is not known. It uses the conversion of the board reader, which is the one of KiCad. A value that is not known, or an opening of more than 1 m, gives NOT CHECKED. The same rule applies to the ratio of the paste, the least width of the mask, the thickness, and the number of layers in the job file.
 
 ### Pads of one pin
 
@@ -73,7 +97,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 | Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and the middle of an arc is at most 1 km away. All differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |
-| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The comparison of a package ran with 21,000 packages with random damage and the same sanitizers. A second search made one small change at a time in the first four fixture packages, 27,000 in all, and an agent looked at the changes that gave the same report. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
+| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The last run had 1,200,000 inputs. Before it, the fuzzer found a read behind the text of a macro, which is corrected and has a test. The comparison of a package ran with 21,000 packages with random damage and the same sanitizers. A second search made one small change at a time in the first four fixture packages, 27,000 in all, and an agent looked at the changes that gave the same report. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
 | Files | The check only reads. `export placement` creates a new file through the existing directory-handle functions and never replaces one. |
 | Untrusted input | A package can come from another person. Each fixed limit gives a failure or NOT CHECKED, never a pass. |
 

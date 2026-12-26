@@ -439,7 +439,7 @@ static bool command(Reader *r, const char *text, size_t len)
         return fail(r, CP_GERBER_UNSUPPORTED, "The drill file has a line that KiCad does not write.");
     }
     if (next == PHASE_REFUSED) {
-        return bad(r, "The drill file has a line at a place where KiCad does not write it. Export it with its complete header.");
+        return bad(r, "The drill file has a line at another place than a KiCad file with a complete header. Export it without --excellon-min-header.");
     }
     r->phase = next;
     switch (kind) {

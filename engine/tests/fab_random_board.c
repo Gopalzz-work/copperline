@@ -46,6 +46,12 @@ typedef struct {
     /* s: a custom pad is a rectangle of parts that touch or overlap, and its openings are
      * smaller than the pad. */
     bool seams;
+    /* e: a custom pad has shapes with an overlap or a gap of at most 0.02 mm. */
+    bool near;
+    /* a: the outline, a pad and some tracks are arcs with a radius up to 30 m. */
+    bool arcs;
+    /* x: the same board as without this letter, but with one other overlap or radius. */
+    bool other;
 } Style;
 
 typedef struct {
@@ -80,6 +86,9 @@ typedef struct {
     Style style;
     uint32_t random;
     uint32_t next_id;
+    /* The values of pick_other, and the one that the style x changes. */
+    int32_t values;
+    int32_t changed;
     Point common;
 } Board;
 
@@ -287,8 +296,71 @@ static void write_parts(Board *board)
     }
 }
 
+/* One of two values, so that a board with the style x is equal to the other one but for one
+ * of these values. Both boards use the same random numbers. */
+static int32_t pick_other(Board *board, int32_t least, int32_t most)
+{
+    int32_t first = pick(board, least, most);
+    int32_t second = pick(board, least, most);
+    board->values++;
+    return board->style.other && board->values == board->changed ? second : first;
+}
+
+/* A shape from its left side to its right side. The first one has the anchor. */
+static void write_near_shape(Board *board, int32_t from, int32_t to, int32_t half)
+{
+    FILE *out = board->out;
+    int32_t middle = from + (to - from) / 2;
+    int32_t wide = to - from;
+    switch (pick(board, 0, 4)) {
+    case 0:
+        (void)fprintf(out, "(gr_line (start %s %s) (end %s %s) (width %s))\n", mm(middle), mm(-half),
+                      mm(middle), mm(half), mm(wide));
+        break;
+    case 1:
+        (void)fprintf(out, "(gr_circle (center %s 0) (end %s 0) (width 0) (fill yes))\n", mm(middle), mm(to));
+        break;
+    case 2:
+        (void)fprintf(out, "(gr_poly (pts (xy %s %s) (xy %s %s) (xy %s %s) (xy %s %s)) (width 0) (fill yes))\n",
+                      mm(from), mm(-half), mm(to), mm(-half / 2), mm(to), mm(half / 3), mm(from), mm(half));
+        break;
+    default:
+        (void)fprintf(out, "(gr_rect (start %s %s) (end %s %s) (width 0) (fill yes))\n", mm(from),
+                      mm(-half), mm(to), mm(half));
+        break;
+    }
+}
+
+/* Shapes in a row. The seam between two of them is near the tolerance of the check. */
+static void write_near(Board *board)
+{
+    int32_t from = -length(board, 200000, 400000);
+    int32_t count = pick(board, 2, 4);
+    for (int32_t i = 0; i < count; ++i) {
+        int32_t to = from + 2 * length(board, 150000, 300000);
+        write_near_shape(board, from, to, length(board, 200000, 700000));
+        int32_t most = one_of(board, 2) ? 20000 : 8000;
+        from = to - pick_other(board, -most, most);
+    }
+}
+
+/* The height of an arc with a radius from 0.05 m to 30 m, but not more than the limit. */
+static int32_t arc_height(Board *board, int32_t chord, int32_t most)
+{
+    double radius = pow(10.0, 7.7 + (double)pick_other(board, 0, 2800) / 1000.0);
+    double half = (double)chord / 2.0;
+    double height = radius > half ? radius - sqrt(radius * radius - half * half) : half;
+    return (int32_t)lround(fmin(height, (double)most));
+}
+
 static void write_custom(Board *board)
 {
+    if (board->style.near) {
+        (void)fprintf(board->out, "(options (clearance outline) (anchor circle)) (primitives\n");
+        write_near(board);
+        (void)fprintf(board->out, ")\n");
+        return;
+    }
     if (board->style.seams) {
         (void)fprintf(board->out, "(options (clearance outline) (anchor rect)) (primitives\n");
         write_parts(board);
@@ -357,6 +429,11 @@ static void write_drill(const Board *board, const Pad *pad)
 
 static void write_margins(Board *board)
 {
+    if (board->style.near && one_of(board, 2)) {
+        (void)fprintf(board->out, "(solder_mask_margin %s) (solder_paste_margin %s)\n",
+                      mm(length(board, -40000, 60000)), mm(length(board, -60000, 0)));
+        return;
+    }
     if (board->style.seams) {
         (void)fprintf(board->out, "(solder_mask_margin %s) (solder_paste_margin %s)\n",
                       mm(length(board, -150000, -20000)), mm(length(board, -150000, -20000)));
@@ -456,7 +533,11 @@ static void write_part(Board *board, int32_t number, FILE *bom)
         char name[TEXT_CAP];
         pads[i] = random_pad(board);
         pads[i].angle = board->style.common ? angle : pads[i].angle;
-        if (pads[i].shape == SHAPE_CUSTOM && board->style.seams) {
+        if (board->style.near && !one_of(board, 4)) {
+            pads[i].shape = SHAPE_CUSTOM;
+            pads[i].drilled = false;
+        }
+        if (pads[i].shape == SHAPE_CUSTOM && (board->style.seams || board->style.near)) {
             pads[i].size.x = pads[i].size.y = 100000;
         }
         Point place = places[i];
@@ -524,6 +605,85 @@ static void write_start(Board *board)
     (void)fprintf(out, ")\n");
 }
 
+static void write_line_end(Board *board, const char *layer)
+{
+    (void)fprintf(board->out, " (stroke (width 0.05) (type default)) (layer \"%s\") ", layer);
+    write_id(board);
+    (void)fprintf(board->out, ")\n");
+}
+
+/* The four sides of the board as lines and arcs. The last side is in a footprint, so its
+ * file has other coordinates for the same place. */
+static void write_sides(Board *board)
+{
+    static const Point corners[4] = {{99000000, 99000000}, {151000000, 99000000},
+                                     {151000000, 151000000}, {99000000, 151000000}};
+    static const Point outside[4] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+    const Point zero = {120000000, 120000000};
+    for (int32_t i = 0; i < 4; ++i) {
+        Point a = corners[i];
+        Point b = corners[(i + 1) % 4];
+        int32_t height = arc_height(board, 52000000, 9000000);
+        /* A high arc goes to the outside, because the parts are inside. */
+        height = height < 1500000 && one_of(board, 2) ? -height : height;
+        Point mid = {(a.x + b.x) / 2 + outside[i].x * height, (a.y + b.y) / 2 + outside[i].y * height};
+        bool line = one_of(board, 5);
+        if (i == 3) {
+            int32_t angle = pick(board, 0, 3) * 90000000;
+            const Point *ends[3] = {&a, &mid, &b};
+            (void)fprintf(board->out, "(footprint \"fab:Side\" (layer \"F.Cu\") ");
+            write_id(board);
+            (void)fprintf(board->out, " (at 120 120 %s) (attr board_only exclude_from_pos_files exclude_from_bom)\n", mm(angle));
+            (void)fprintf(board->out, line ? "(fp_line" : "(fp_arc");
+            for (int32_t k = 0; k < 3; ++k) {
+                static const char *const names[3] = {"start", "mid", "end"};
+                const Point place = {ends[k]->x - zero.x, ends[k]->y - zero.y};
+                Point own = turned(place, -angle);
+                if (!line || k != 1) {
+                    (void)fprintf(board->out, " (%s %s %s)", names[k], mm(own.x), mm(own.y));
+                }
+            }
+            write_line_end(board, "Edge.Cuts");
+            (void)fprintf(board->out, "(embedded_fonts no))\n");
+        } else if (line) {
+            (void)fprintf(board->out, "(gr_line (start %s %s) (end %s %s)", mm(a.x), mm(a.y), mm(b.x), mm(b.y));
+            write_line_end(board, "Edge.Cuts");
+        } else {
+            (void)fprintf(board->out, "(gr_arc (start %s %s) (mid %s %s) (end %s %s)", mm(a.x), mm(a.y),
+                          mm(mid.x), mm(mid.y), mm(b.x), mm(b.y));
+            write_line_end(board, "Edge.Cuts");
+        }
+    }
+}
+
+/* Tracks and a pad as arcs below the parts. */
+static void write_arcs(Board *board)
+{
+    for (int32_t i = 0; i < 2; ++i) {
+        int32_t chord = length(board, 200000, 40000000);
+        int32_t y = 142000000 + i * 3000000;
+        int32_t x = 101000000;
+        int32_t height = arc_height(board, chord, 900000) * (one_of(board, 2) ? 1 : -1);
+        (void)fprintf(board->out, "(arc (start %s %s) (mid %s %s) (end %s %s) (width 0.2) (layer \"F.Cu\") (net \"ARC%" PRId32 "\") ",
+                      mm(x), mm(y), mm(x + chord / 2), mm(y + height), mm(x + chord), mm(y), i + 1);
+        write_id(board);
+        (void)fprintf(board->out, ")\n");
+    }
+    int32_t half = length(board, 1000000, 20000000);
+    int32_t height = arc_height(board, 2 * half, 900000);
+    (void)fprintf(board->out, "(footprint \"fab:Arc\" (layer \"F.Cu\") ");
+    write_id(board);
+    (void)fprintf(board->out, " (at 125 148 %s)\n", one_of(board, 2) ? "0" : "180");
+    write_property(board, "Reference", "ARC1", "F.SilkS");
+    write_property(board, "Value", "ARC", "F.Fab");
+    (void)fprintf(board->out, "(attr smd exclude_from_bom exclude_from_pos_files)\n(pad \"1\" smd custom (at 0 0) (size 0.3 0.3)\n"
+                  "(layers \"F.Cu\" \"F.Mask\" \"F.Paste\") (net \"ARC3\") (options (clearance outline) (anchor circle)) (primitives\n"
+                  "(gr_arc (start %s 0) (mid 0 %s) (end %s 0) (width 0.4))\n"
+                  "(gr_line (start 0 0) (end 0 %s) (width 0.4))) ", mm(-half), mm(-height), mm(half), mm(-height));
+    write_id(board);
+    (void)fprintf(board->out, ")\n(embedded_fonts no))\n");
+}
+
 static void write_board(Board *board, FILE *bom)
 {
     board->common = (Point){0, length(board, 300000, 700000)};
@@ -532,10 +692,16 @@ static void write_board(Board *board, FILE *bom)
     for (int32_t i = 0; i < (int32_t)COLUMNS * (int32_t)ROWS; ++i) {
         write_part(board, i, bom);
     }
-    (void)fprintf(board->out, "(gr_rect (start 99 99) (end 151 141) (stroke (width 0.05) (type default)) "
-                  "(fill no) (layer \"Edge.Cuts\") ");
-    write_id(board);
-    (void)fprintf(board->out, ")\n(embedded_fonts no)\n)\n");
+    if (board->style.arcs) {
+        write_arcs(board);
+        write_sides(board);
+    } else {
+        (void)fprintf(board->out, "(gr_rect (start 99 99) (end 151 141) (stroke (width 0.05) (type default)) "
+                      "(fill no) (layer \"Edge.Cuts\") ");
+        write_id(board);
+        (void)fprintf(board->out, ")\n");
+    }
+    (void)fprintf(board->out, "(embedded_fonts no)\n)\n");
 }
 
 int main(int argc, char **argv)
@@ -550,7 +716,11 @@ int main(int argc, char **argv)
     board.style = (Style){(bool)(strchr(style, 'h') != NULL), (bool)(strchr(style, 'o') != NULL),
                           (bool)(strchr(style, 'c') != NULL), (bool)(strchr(style, 'm') != NULL),
                           (bool)(strchr(style, 'i') != NULL), (bool)(strchr(style, 'd') != NULL),
-                          (bool)(strchr(style, 'n') != NULL), (bool)(strchr(style, 's') != NULL)};
+                          (bool)(strchr(style, 'n') != NULL), (bool)(strchr(style, 's') != NULL),
+                          (bool)(strchr(style, 'e') != NULL), (bool)(strchr(style, 'a') != NULL),
+                          (bool)(strchr(style, 'x') != NULL)};
+    /* A board has 7 radii, and about 60 overlaps. */
+    board.changed = (int32_t)(strtoul(argv[1], NULL, 10) % (board.style.near ? 60U : 7U)) + 1;
     board.out = fopen(argv[3], "wb");
     FILE *bom = fopen(argv[4], "wb");
     bool ok = (bool)(board.out != NULL && bom != NULL);
