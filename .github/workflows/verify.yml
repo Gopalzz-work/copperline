@@ -40,10 +40,10 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: |
-          bash .github/checks/packages.sh libjq-dev ninja-build jq openssh-client
+          bash .github/checks/packages.sh libjq-dev ninja-build jq openssh-client ccache
       - if: runner.os == 'macOS'
         run: |
-          brew install jq ninja
+          brew install jq ninja ccache
           echo "CMAKE_PREFIX_PATH=$(brew --prefix jq)" >> "$GITHUB_ENV"
       - name: Check the bundled verifier on the host
         if: matrix.mode == 'Release'
@@ -89,6 +89,8 @@ jobs:
               echo "local-portable.json is missing or empty" >&2
             fi
           }
+          source .github/checks/compile-cache.sh
+          compile_cache_start
           set +e
           CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json \
             > "$json" 2> local-portable.err
@@ -290,7 +292,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
         compiler: [gcc, clang]
-        mode: [Debug, Release]
+        # Two jobs run one part of the Debug tests each: engine-matrix.sh.
+        mode: [Debug-1, Debug-2, Release]
         exclude:
           - os: macos-15
             compiler: gcc
@@ -307,12 +310,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install Ninja
+      - name: Install Ninja and the compile cache
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            bash .github/checks/packages.sh ninja-build openssh-client
+            bash .github/checks/packages.sh ninja-build ccache openssh-client
           else
-            brew install ninja
+            brew install ninja ccache
           fi
       - name: Build and test the owned engine
         run: bash .github/checks/engine-matrix.sh ${{ matrix.mode }}
@@ -400,6 +403,7 @@ jobs:
       matrix:
         check:
           - verify
+          - verify-real
           - engine-static
           # Each part has other tests: .github/checks/sanitizer-parts.cmake.
           - engine-sanitize-1
@@ -434,7 +438,7 @@ jobs:
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.9 for production verification
-        if: matrix.check == 'verify'
+        if: matrix.check == 'verify' || matrix.check == 'verify-real'
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
         if: matrix.check == 'verify'
@@ -452,13 +456,18 @@ jobs:
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
-          bash .github/checks/packages.sh clang-tidy cppcheck ngspice
+          bash .github/checks/packages.sh clang-tidy cppcheck ngspice ccache
           clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
             -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
           cppcheck --std=c11 --enable=warning,performance,portability \
             --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
             .github/checks/native-time.c
-          bash .github/checks/verify.sh local
+          bash .github/checks/verify.sh local-synthetic
+      - name: Local verifier with the real KiCad
+        if: matrix.check == 'verify-real'
+        run: |
+          bash .github/checks/packages.sh ngspice ccache
+          bash .github/checks/verify.sh local-real
       - if: matrix.check == 'coverage'
         run: |
           bash .github/checks/packages.sh llvm
@@ -588,7 +597,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install the build and coverage tools
-        run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
+        run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm ccache
       - name: Measure the tests of one part
         run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}
       - if: always()

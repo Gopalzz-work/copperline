@@ -573,31 +573,46 @@ scenario_scopes() {
   git -C "$copy" -c user.name="Copperline Property" \
     -c user.email="copperline-property@example.invalid" \
     -c commit.gpgsign=false commit -qm "expected property-test stop"
-  for verify_scope in local production other; do
+  for verify_scope in local local-synthetic local-real production other; do
     rm -rf -- "$copy/evidence" "$copy/build"
     run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
     case "$verify_scope" in
-      local) expected=0 ;;
+      local|local-synthetic|local-real) expected=0 ;;
       production) expected=1 ;;
       *) expected=2 ;;
     esac
     [[ "$(cat "$logdir/verify.exit")" -eq "$expected" ]] ||
       fail "scope $verify_scope: exit status $(cat "$logdir/verify.exit")"
-    if [[ "$verify_scope" = local ]]; then
-      assert_exists "$copy/evidence/local-real-schematic.json"
-    else
-      assert_absent "$copy/evidence/local.json"
-    fi
+    # Each half runs its parts of the tests and not those of the other half.
+    case "$verify_scope" in
+      local|local-real) assert_exists "$copy/evidence/local-real-kicad.json"
+        assert_exists "$copy/evidence/local-real-schematic.json" ;;
+      *) assert_absent "$copy/evidence/local-real-kicad.json"
+        assert_absent "$copy/evidence/local-real-schematic.json" ;;
+    esac
+    case "$verify_scope" in
+      local|local-synthetic) assert_exists "$copy/evidence/local-other.json" ;;
+      *) assert_absent "$copy/evidence/local-other.json" ;;
+    esac
     if [[ "$verify_scope" = production ]]; then
       assert_contains "$logdir/verify.stderr" "production build reached" "scope"
     else
       assert_not_contains "$logdir/verify.stderr" "production build reached" "scope"
     fi
   done
-  verify_scope=local
-  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
-    VERIFY_PROPERTY_LOST_CASE=unit_path_join
-  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "scope local: a lost case passes"
+  # A lost case stops "local" and the half that has the case.
+  local scope_case lost
+  for scope_case in "local unit_path_join" "local-synthetic unit_path_join" \
+      "local-real installed_schematic_real_check" "local-real installed_simulate_real" \
+      "local-real installed_real_part_evidence" "local-real production_install" \
+      "local-synthetic production_install"; do
+    verify_scope="${scope_case% *}" lost="${scope_case#* }"
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass "VERIFY_PROPERTY_LOST_CASE=$lost"
+    [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] ||
+      fail "scope $verify_scope: a lost case passes: $lost"
+    assert_contains "$logdir/verify.stderr" \
+      "TEST logs are missing passed mandatory case: $lost" "scope $verify_scope"
+  done
   printf 'PASS verify diagnostics: scopes local and production\n'
 }
 
