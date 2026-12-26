@@ -67,6 +67,24 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 - `platform/posix.c`: `<signal.h>` and one SIGPIPE handler with an empty body (MISRA C signal guidance). It makes a write to a pipe without a reader return an error. A handler is used because an ignored signal is inherited by `kicad-cli`. The handler reads and writes no data. Human reviewer acceptance is pending.
 - `platform/posix.c`/`win32.c`: platform includes and Win32/POSIX types stay behind platform adapters; core modules use ISO C11 only.
 
+### Two calls of `memset` and `memcpy`
+
+- **Rule:** `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`. It asks for the functions of Annex K of ISO C11, such as `memset_s`.
+- **Place:** `text.c`, `memset` in `cp_zero_bytes` and `memcpy` in `cp_copy_bytes`. Each call has a `NOLINTNEXTLINE` comment for this check only. No other file of the engine calls these functions.
+- **Reason:** a run clears and copies work areas of many megabytes. In a build without optimization, the loop over the bytes needed a large part of the time of the tests: it ran 180 thousand million times in one coverage run. An optimized build makes the same call from the loop. Annex K is optional. glibc does not have it, and the library of MSVC has no `memset_s`.
+- **Bounds:** each caller gives the size. The check for `NULL` stays before the call, because `memset` and `memcpy` with a null pointer are undefined, also with the size 0. A size of 0 changes nothing.
+- **No overlap:** `memcpy` needs two separate areas. `cp_copy_bytes` had `restrict` before, so this requirement is not new. All 17 calls in 7 files were examined, and no call can overlap:
+  - `board_request.c` (3): a local array and one row, or two different rows of `names`.
+  - `native_preview.c` (2): the text of the preview, and a text of the session or a number on the stack.
+  - `session.c` (7): the two models of a session, which are never the same one, or the text of a project and the edited text or the list of texts.
+  - `sha256.c` (1): the block of 64 bytes in the state of the digest, and the data of the caller. No caller gives the state as its data. `add_part` copies only the bytes that have space in the block.
+  - `sheet_pins.c` (1): the work area of the pins and the text of the sheet.
+  - `sheet_reuse.c` (1, for 8 kinds of records): the new and the earlier project. They are in the two models of a session.
+  - `tool_server.c` (2): the store of the runs, and the report of the current call or the picture of the view command.
+- **Risk:** a wrong size writes after the area, as the loop did. A later caller with two areas that overlap gives an undefined result. The compiler does not report it. AddressSanitizer stops at a call of `memcpy` with an overlap that a test reaches.
+- **Evidence:** `unit_path_join` tests both functions with `NULL`, 0, 1, 4,095, 4,096 and 1,048,579 bytes, and it compares the bytes before and after the area. `unit_script_policy` fails if a third place in `engine/src` or `engine/include` switches off this check. The ASan, UBSan and TSan jobs run both functions.
+- **Status:** accepted. On 26 December 2026 the maintainer accepted these two calls and no others.
+
 ## Board reader (ticket #53)
 
 Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c`, `board_workspace.c`, `board_edit.c`, `board_copy.c`, `board_report.c`, `board_cli.c` and their headers.

@@ -1,0 +1,315 @@
+# The private test root: which roots the guard, the install and the cleanup refuse,
+# and which directories for temporary files the configuration accepts.
+cmake_policy(SET CMP0054 NEW)
+include("${CMAKE_CURRENT_LIST_DIR}/cmake_config_helpers.cmake" NO_POLICY_SCOPE)
+
+# The guard writes the name of the build to the marker. It does not read the build.
+set(multi_build "${work}/multi-build")
+file(MAKE_DIRECTORY "${multi_build}")
+
+# Install and cleanup fixtures must refuse unmarked, wrong-build or unsafe roots.
+set(refuse "${work}/fixture-refusal")
+file(MAKE_DIRECTORY "${refuse}")
+foreach(root_name IN ITEMS unmarked wrong cleanup-unmarked cleanup-wrong
+    cleanup-ok loose)
+  copperline_test_root_guard(create "${refuse}/${root_name}" "${multi_build}")
+endforeach()
+file(REMOVE "${refuse}/unmarked/.copperline-test-marker")
+file(WRITE "${refuse}/wrong/.copperline-test-marker" "${refuse}/other-build\n")
+file(REMOVE "${refuse}/cleanup-unmarked/.copperline-test-marker")
+file(WRITE "${refuse}/cleanup-wrong/.copperline-test-marker"
+  "${refuse}/other-build\n")
+foreach(root_name IN ITEMS unmarked wrong cleanup-unmarked cleanup-wrong loose)
+  file(WRITE "${refuse}/${root_name}/keep.txt" "keep\n")
+endforeach()
+file(WRITE "${refuse}/cleanup-ok/remove.txt" "remove\n")
+# Git leaves read-only files in a repository. The cleanup removes them, and it
+# removes a link without a change to the target outside the root.
+set(outside "${refuse}/outside")
+foreach(file IN ITEMS "${refuse}/cleanup-ok/read-only.txt"
+    "${refuse}/cleanup-ok/nested/deeper/read-only.txt"
+    "${outside}/read-only.txt")
+  file(WRITE "${file}" "read-only\n")
+  if(WIN32)
+    file(TO_NATIVE_PATH "${file}" native)
+    execute_process(COMMAND "$ENV{SystemRoot}/System32/attrib.exe" +R
+        "${native}" RESULT_VARIABLE read_only_result)
+  else()
+    execute_process(COMMAND chmod 400 "${file}"
+      RESULT_VARIABLE read_only_result)
+  endif()
+  if(NOT read_only_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make a fixture file read-only: ${file}")
+  endif()
+endforeach()
+if(WIN32)
+  file(TO_NATIVE_PATH "${refuse}/cleanup-ok/nested/link" native_link)
+  file(TO_NATIVE_PATH "${outside}" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET)
+else()
+  file(CREATE_LINK "${outside}" "${refuse}/cleanup-ok/nested/link"
+    RESULT link_result SYMBOLIC)
+endif()
+if(NOT link_result STREQUAL "0")
+  message(FATAL_ERROR "Cannot make a link in the fixture root: ${link_result}")
+endif()
+if(WIN32)
+  set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
+  execute_process(COMMAND "${icacls_exe}" "${refuse}/loose" /grant
+      "*S-1-1-0:(OI)(CI)M"
+    RESULT_VARIABLE loose_acl_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT loose_acl_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make loose fixture root writable by another principal")
+  endif()
+else()
+  file(CHMOD "${refuse}/loose" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_WRITE GROUP_EXECUTE
+    WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+endif()
+set(fixture_install "${SOURCE_DIR}/engine/tests/install_fixture.cmake")
+set(fixture_cleanup "${SOURCE_DIR}/engine/tests/cleanup_fixture.cmake")
+foreach(root_name IN ITEMS unmarked wrong loose)
+  cp_run_expect_fail("install fixture must refuse ${root_name} root"
+    "${CMAKE_COMMAND}"
+    "-DROOT=${refuse}/${root_name}"
+    "-DBUILD_DIR=${multi_build}"
+    "-DPREFIX=${refuse}/install"
+    "-DWORK_DIR=${refuse}/install-work"
+    "-DEXECUTABLE=${refuse}/install/copperline${EXE_SUFFIX}"
+    "-DBINDING=${refuse}/binding.sha256"
+    -P "${fixture_install}")
+  if(NOT EXISTS "${refuse}/${root_name}/keep.txt")
+    message(FATAL_ERROR "install fixture changed a refused ${root_name} root")
+  endif()
+endforeach()
+foreach(root_name IN ITEMS cleanup-unmarked cleanup-wrong loose)
+  cp_run_expect_fail("cleanup fixture must refuse ${root_name} root"
+    "${CMAKE_COMMAND}"
+    "-DROOT=${refuse}/${root_name}"
+    "-DBUILD_DIR=${multi_build}"
+    -P "${fixture_cleanup}")
+  if(NOT EXISTS "${refuse}/${root_name}/keep.txt")
+    message(FATAL_ERROR "cleanup fixture removed a refused ${root_name} root")
+  endif()
+endforeach()
+cp_run("${CMAKE_COMMAND};-DROOT=${refuse}/cleanup-ok;-DBUILD_DIR=${multi_build};-P;${fixture_cleanup}")
+if(EXISTS "${refuse}/cleanup-ok")
+  message(FATAL_ERROR "cleanup fixture did not remove a matching marked root")
+endif()
+if(NOT EXISTS "${outside}/read-only.txt")
+  message(FATAL_ERROR "cleanup fixture removed the target of a link")
+endif()
+if(WIN32)
+  file(TO_NATIVE_PATH "${outside}/read-only.txt" native)
+  set(attrib_exe "$ENV{SystemRoot}/System32/attrib.exe")
+  execute_process(COMMAND "${attrib_exe}" "${native}"
+    OUTPUT_VARIABLE outside_attributes)
+  if(NOT outside_attributes MATCHES "^[A-Z ]*R[A-Z ]* [A-Z]:")
+    message(FATAL_ERROR
+      "cleanup fixture changed the target of a link: ${outside_attributes}")
+  endif()
+  execute_process(COMMAND "${attrib_exe}" -R "${native}")
+endif()
+
+# A cleanup that cannot remove all files must report a failure. On Windows an
+# open file stops the deletion. On POSIX a directory without write permission
+# stops it, but not for root. An rm that fails covers the report for each user.
+set(stuck "${refuse}/cleanup-stuck")
+copperline_test_root_guard(create "${stuck}" "${multi_build}")
+file(MAKE_DIRECTORY "${stuck}/nested")
+file(WRITE "${stuck}/nested/keep.txt" "keep\n")
+function(cp_expect_cleanup_failure label cause)
+  execute_process(COMMAND ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result EQUAL 0)
+    message(FATAL_ERROR "${label}: the cleanup reported success: ${output}")
+  endif()
+  if(NOT EXISTS "${stuck}/nested/keep.txt")
+    message(FATAL_ERROR "${label}: the file was removed, so this proves nothing")
+  endif()
+  # CMake and PowerShell divide long lines.
+  string(REGEX REPLACE "[ \r\n]+" " " text "${output}${error}")
+  if(NOT text MATCHES "Test root guard remove failed"
+     OR NOT text MATCHES "${cause}")
+    message(FATAL_ERROR "${label}: another failure: ${output}${error}")
+  endif()
+endfunction()
+set(stuck_cleanup "${CMAKE_COMMAND}" "-DROOT=${stuck}"
+  "-DBUILD_DIR=${multi_build}" -P "${fixture_cleanup}")
+if(WIN32)
+  file(WRITE "${refuse}/hold.ps1" "
+$held = [System.IO.File]::Open('${stuck}/nested/keep.txt', 'Open', 'Read', 'None')
+& '${CMAKE_COMMAND}' '-DROOT=${stuck}' '-DBUILD_DIR=${multi_build}' -P '${fixture_cleanup}'
+$code = $LASTEXITCODE
+$held.Close()
+exit $code
+")
+  cp_expect_cleanup_failure("cleanup with an open file" "keep.txt"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${refuse}/hold.ps1")
+  # The failed cleanup can have removed the marker, so the guard refuses the
+  # rest of the root.
+  file(REMOVE_RECURSE "${stuck}")
+else()
+  set(failing_bin "${refuse}/failing-bin")
+  file(WRITE "${failing_bin}/rm"
+    "#!/bin/sh\necho 'rm: test failure' >&2\nexit 1\n")
+  file(CHMOD "${failing_bin}/rm" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  cp_expect_cleanup_failure("cleanup with a failing rm" "rm: test failure"
+    "${CMAKE_COMMAND}" -E env "PATH=${failing_bin}:$ENV{PATH}"
+    ${stuck_cleanup})
+  execute_process(COMMAND id -u OUTPUT_VARIABLE user_id
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(user_id STREQUAL "0")
+    message(STATUS "SKIP cleanup of a locked directory as root; hosted non-root jobs cover it")
+    copperline_test_root_guard(remove "${stuck}" "${multi_build}")
+    if(EXISTS "${stuck}")
+      message(FATAL_ERROR "The control cleanup did not remove the root")
+    endif()
+  else()
+    file(CHMOD "${stuck}/nested" PERMISSIONS OWNER_READ OWNER_EXECUTE)
+    cp_expect_cleanup_failure("cleanup of a locked directory" "nested"
+      ${stuck_cleanup})
+    file(CHMOD "${stuck}/nested" PERMISSIONS
+      OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    file(REMOVE_RECURSE "${stuck}")
+  endif()
+endif()
+
+if(WIN32)
+  set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
+  set(guard_probe "${work}/guard-probe")
+  copperline_test_root_guard(create "${guard_probe}" "${multi_build}")
+  execute_process(COMMAND powershell.exe -NoProfile -NonInteractive
+      -ExecutionPolicy Bypass
+      -File "${SOURCE_DIR}/engine/tests/fixture_guard_check.ps1"
+      -Root "${guard_probe}" -BuildDir "${multi_build}"
+    RESULT_VARIABLE guard_check_result OUTPUT_VARIABLE guard_check_out
+    ERROR_VARIABLE guard_check_err)
+  if(NOT guard_check_result EQUAL 0)
+    message(FATAL_ERROR "Guard probe check failed: ${guard_check_out} ${guard_check_err}")
+  endif()
+  set(guard_marker "${guard_probe}/.copperline-test-marker")
+  execute_process(COMMAND "${icacls_exe}" "${guard_marker}"
+      /grant "*S-1-1-0:M"
+    RESULT_VARIABLE marker_grant_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT marker_grant_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make marker writable by another principal")
+  endif()
+  cp_run_expect_fail("guard must refuse marker writable by another principal"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${SOURCE_DIR}/engine/cmake/fixture_guard.ps1"
+    -Action validate -Path "${guard_probe}" -BuildDir "${multi_build}")
+  execute_process(COMMAND "${icacls_exe}" "${guard_marker}"
+      /remove:g "*S-1-1-0"
+    RESULT_VARIABLE marker_restore_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT marker_restore_result EQUAL 0)
+    message(FATAL_ERROR "Cannot restore marker permissions")
+  endif()
+  copperline_test_root_guard(validate "${guard_probe}" "${multi_build}")
+  copperline_test_root_guard(remove "${guard_probe}" "${multi_build}")
+endif()
+
+# Unsafe shared temporary parents must be refused without creating a root.
+set(shared_parent "${work}/shared-parent")
+file(MAKE_DIRECTORY "${shared_parent}")
+if(WIN32)
+  execute_process(COMMAND "${icacls_exe}" "${shared_parent}" /grant
+      "*S-1-1-0:(OI)(CI)M"
+    RESULT_VARIABLE shared_acl_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT shared_acl_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make shared test parent writable by another principal")
+  endif()
+  cp_run_expect_fail("configure must refuse unsafe shared TEMP"
+    "${CMAKE_COMMAND}" -E env
+    "TEMP=${shared_parent}" "TMP=${shared_parent}"
+    "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/shared-build"
+    -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  execute_process(COMMAND "${icacls_exe}" "${shared_parent}" /remove:g
+      "*S-1-1-0"
+    RESULT_VARIABLE shared_restore_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT shared_restore_result EQUAL 0)
+    message(FATAL_ERROR "Cannot restore shared test parent permissions")
+  endif()
+else()
+  file(CHMOD "${shared_parent}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_WRITE GROUP_EXECUTE
+    WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+  cp_run_expect_fail("configure must refuse unsafe shared TMPDIR"
+    "${CMAKE_COMMAND}" -E env "TMPDIR=${shared_parent}"
+    "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/shared-build"
+    -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  file(CHMOD "${shared_parent}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+endif()
+file(GLOB shared_entries "${shared_parent}/copperline-test-*")
+if(shared_entries)
+  message(FATAL_ERROR "Unsafe shared parent received a test root: ${shared_entries}")
+endif()
+
+if(UNIX AND NOT WIN32)
+  find_program(CHMOD_EXE chmod)
+  if(NOT CHMOD_EXE)
+    message(FATAL_ERROR "unit_cmake_config requires chmod")
+  endif()
+  function(cp_make_symlink target link label)
+    file(CREATE_LINK "${target}" "${link}" RESULT link_result SYMBOLIC)
+    if(NOT link_result STREQUAL "0")
+      message(FATAL_ERROR "${label}: symbolic link creation failed: ${link_result}")
+    endif()
+  endfunction()
+
+  # A symlink parent must be checked by the resolved directory owner and mode.
+  set(safe_target "${work}/symlink-safe-target")
+  file(MAKE_DIRECTORY "${safe_target}")
+  file(CHMOD "${safe_target}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  set(safe_parent_link "${work}/symlink-safe-parent")
+  cp_make_symlink("${safe_target}" "${safe_parent_link}"
+    "safe symlink parent")
+  cp_run("${CMAKE_COMMAND};-E;env;TMPDIR=${safe_parent_link};${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${work}/symlink-safe-build;-G;Ninja;-DCMAKE_BUILD_TYPE=Release;-DCOPPERLINE_REAL_KICAD_TESTS=OFF")
+  cp_read_root("${work}/symlink-safe-build" symlink_safe_root)
+  if(NOT symlink_safe_root MATCHES "/symlink-safe-parent/copperline-test-")
+    message(FATAL_ERROR "Symlink parent test root was not created through TMPDIR: ${symlink_safe_root}")
+  endif()
+  cp_remove_root("${symlink_safe_root}")
+
+  set(unsafe_target "${work}/symlink-unsafe-target")
+  file(MAKE_DIRECTORY "${unsafe_target}")
+  file(CHMOD "${unsafe_target}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_WRITE GROUP_EXECUTE
+    WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+  set(unsafe_parent_link "${work}/symlink-unsafe-parent")
+  cp_make_symlink("${unsafe_target}" "${unsafe_parent_link}"
+    "unsafe symlink parent")
+  cp_run_expect_fail("configure must refuse unsafe symlink TMPDIR target"
+    "${CMAKE_COMMAND}" -E env "TMPDIR=${unsafe_parent_link}"
+    "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/symlink-unsafe-build"
+    -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  file(GLOB unsafe_entries "${unsafe_target}/copperline-test-*")
+  if(unsafe_entries)
+    message(FATAL_ERROR "Unsafe symlink parent target received a test root: ${unsafe_entries}")
+  endif()
+
+  set(sticky_parent "${work}/sticky-parent")
+  file(MAKE_DIRECTORY "${sticky_parent}")
+  execute_process(COMMAND "${CHMOD_EXE}" 1777 "${sticky_parent}"
+    RESULT_VARIABLE sticky_chmod_result
+    OUTPUT_QUIET ERROR_QUIET)
+  if(NOT sticky_chmod_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make sticky shared test parent")
+  endif()
+  cp_run("${CMAKE_COMMAND};-E;env;TMPDIR=${sticky_parent};${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${work}/sticky-build;-G;Ninja;-DCMAKE_BUILD_TYPE=Release;-DCOPPERLINE_REAL_KICAD_TESTS=OFF")
+  cp_read_root("${work}/sticky-build" sticky_root)
+  cp_remove_root("${sticky_root}")
+  if(EXISTS "${sticky_root}")
+    message(FATAL_ERROR "Cleanup fixture left an accepted sticky-parent root")
+  endif()
+endif()
+file(REMOVE_RECURSE "${work}")
+message(STATUS "PASS unit_cmake_roots")

@@ -9,7 +9,7 @@ trap 'rm -rf -- "$root"' EXIT
 mkdir -p "$root/bin"
 export STUB_ROOT="$root" RUNNER_TEMP="$root/temp" PATH="$root/bin:$PATH"
 export COPPERLINE_PACKAGE_LIMITS="2 3" COPPERLINE_PACKAGE_MIRRORS="$root/mirrors.txt"
-export COPPERLINE_FETCH_LIMIT=2
+export COPPERLINE_FETCH_LIMIT=2 COPPERLINE_APT_HOOKS="$root/hooks"
 
 fail() {
   echo "packages property failure: $*" >&2
@@ -111,6 +111,17 @@ echo "PASS packages: $label"
 label="failed installation"
 STUB_INSTALL=100 STUB_PLAN="good good" run "$label" 1 20 "${packages[@]}" one
 echo "PASS packages: $label"
+# Only a hosted runner loses the two hooks for databases. Each other file stays.
+for hosted in true ""; do
+  label="hooks, hosted '$hosted'"
+  mkdir -p "$root/hooks"
+  touch "$root/hooks/"{50appstream,50command-not-found,70debconf}
+  GITHUB_ACTIONS="$hosted" STUB_PLAN="good" run "$label" 0 20 "${packages[@]}" one
+  left="$(cd "$root/hooks" && echo *)"
+  [[ "$left" = "$([[ -n "$hosted" ]] || echo '50appstream 50command-not-found ')70debconf" ]] ||
+    fail "$label: $left"
+  echo "PASS packages: $label"
+done
 label="options"
 STUB_PLAN="good good good" run "$label" 0 20 bash -c \
   '"$0" "$1" one && "$0" "$1" two && "$0" "$1" --update --no-recommends three' \

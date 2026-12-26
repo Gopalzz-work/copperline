@@ -15,7 +15,6 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
         compiler: [clang, gcc]
-        mode: [Debug, Release]
         exclude:
           - os: macos-15
             compiler: gcc
@@ -41,12 +40,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           bash .github/checks/packages.sh libjq-dev ninja-build jq openssh-client
+      # In this job, the compile cache saves time only on macOS.
       - if: runner.os == 'macOS'
         run: |
-          brew install jq ninja
+          brew install jq ninja ccache
           echo "CMAKE_PREFIX_PATH=$(brew --prefix jq)" >> "$GITHUB_ENV"
       - name: Check the bundled verifier on the host
-        if: matrix.mode == 'Release'
         run: |
           cmake -S .agents/skills/c-cpp-project/tools -B checker -G Ninja \
             -DCMAKE_BUILD_TYPE=Release
@@ -89,6 +88,8 @@ jobs:
               echo "local-portable.json is missing or empty" >&2
             fi
           }
+          source .github/checks/compile-cache.sh
+          compile_cache_start
           set +e
           CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json \
             > "$json" 2> local-portable.err
@@ -212,7 +213,8 @@ jobs:
             installed_unicode_texts \
             installed_roundtrip_line_endings \
             installed_roundtrip_integrity installed_posix_descriptors \
-            unit_cmake_config unit_posix_faults \
+            unit_cmake_config unit_cmake_multi unit_cmake_roots \
+            unit_cmake_programs unit_posix_faults \
             installed_requirements_cli unit_json_scan unit_requirements \
             unit_requirements_json unit_requirements_operation \
             unit_requirements_cli unit_requirements_fixtures \
@@ -270,33 +272,43 @@ jobs:
             echo "::error::verifier host properties failed" >&2
             exit 1
           fi
-      - run: |
+      - name: Release contracts of the prototype
+        run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
-            -DCMAKE_BUILD_TYPE=${{ matrix.mode }}
+            -DCMAKE_BUILD_TYPE=Release
           cmake --build native
           ctest --test-dir native --no-tests=error --output-on-failure \
             --output-junit functional.xml
           bun --no-install .github/checks/ctest.mjs native/functional.xml
+      # The job "macos" has the Debug contracts for macOS. A separate job for them needed
+      # 30 seconds.
+      - name: Debug contracts of the prototype
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S .ci-fixture/prototype -B native-debug -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug
+          cmake --build native-debug
+          ctest --test-dir native-debug --no-tests=error --output-on-failure \
+            --output-junit functional.xml
+          bun --no-install .github/checks/ctest.mjs native-debug/functional.xml
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.mode }}
-          path: native/functional.xml
+          name: ${{ matrix.os }}-${{ matrix.compiler }}
+          path: |
+            native/functional.xml
+            native-debug/functional.xml
           if-no-files-found: error
 
   engine:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
         compiler: [gcc, clang]
-        mode: [Debug, Release]
-        exclude:
-          - os: macos-15
-            compiler: gcc
+        # "1/1" is all tests in one job, see test-parts.cmake.
+        run: [Debug 1/1, Release 1/1]
     runs-on: ${{ matrix.os }}
-    # A limit of 20 minutes stopped macOS Debug after 159 of 162 tests with those of
-    # engine/parts. The time of a complete run is not measured.
     timeout-minutes: 30
     env:
       CC: ${{ matrix.compiler }}
@@ -307,33 +319,130 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install Ninja
-        run: |
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            bash .github/checks/packages.sh ninja-build openssh-client
-          else
-            brew install ninja
-          fi
+      - name: Install Ninja and the compile cache
+        run: bash .github/checks/packages.sh ninja-build ccache openssh-client
       - name: Build and test the owned engine
-        run: bash .github/checks/engine-matrix.sh ${{ matrix.mode }}
+        run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: >-
-            engine-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.mode }}
+          # The name of an artifact cannot have the "/" of a part.
+          name: engine-${{ matrix.compiler }}-${{ strategy.job-index }}
+          path: evidence/matrix/
+          if-no-files-found: error
+
+  # The engine on macOS. One Debug job needed 723 seconds for the tests, and one Release
+  # job 402 (run 51890938850). Only five computers with macOS run at a time. This job
+  # has three of them, and the job "portable" has one.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [Debug 1/2, Debug 2/2, Release 1/1]
+    env:
+      CC: clang
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # ccache needs 13 seconds there, and the Debug tests save less with it.
+      - name: Install Ninja, and the compile cache for Release
+        run: brew install ninja ${{ startsWith(matrix.run, 'Release') && 'ccache' || '' }}
+      - name: Build the owned engine and run the tests of one part
+        run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: matrix.run == 'Debug 1/2'
+        with:
+          bun-version: 1.4.5
+      - name: Check out the pinned prototype as a separate test fixture
+        if: matrix.run == 'Debug 1/2'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943
+          path: .ci-fixture
+          sparse-checkout: prototype
+          persist-credentials: false
+      - name: Debug contracts of the prototype
+        if: matrix.run == 'Debug 1/2'
+        run: |
+          brew install jq
+          cmake -S .ci-fixture/prototype -B native -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$(brew --prefix jq)"
+          cmake --build native
+          ctest --test-dir native --no-tests=error --output-on-failure \
+            --output-junit functional.xml
+          bun --no-install .github/checks/ctest.mjs native/functional.xml
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          # The name of an artifact cannot have the "/" of a part.
+          name: macos-${{ strategy.job-index }}
+          path: |
+            evidence/matrix/
+            native/functional.xml
+          if-no-files-found: error
+
+  # The engine with MSVC. Each part runs other tests, see .github/checks/test-parts.cmake.
+  # One job for all tests of one mode needed 16 minutes (run 51890938850).
+  msvc:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Debug tests need more time than the Release tests.
+        include:
+          - { mode: Debug, part: 1/3 }
+          - { mode: Debug, part: 2/3 }
+          - { mode: Debug, part: 3/3 }
+          - { mode: Release, part: 1/2 }
+          - { mode: Release, part: 2/2 }
+    env:
+      COPPERLINE_CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # The key of each object is in ccache.ps1. This key only finds the newest file.
+      # The main branch compiles all files, so an error in the cache cannot stay.
+      - name: Get the compiler cache
+        id: cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: build/ccache
+          key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+          restore-keys: msvc-${{ matrix.mode }}-
+      - name: Build the owned engine and run the tests of one part
+        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }} -Part ${{ matrix.part }}
+      - name: Keep the compiler cache
+        if: startsWith(matrix.part, '1/') && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: build/ccache
+          key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          # The name of an artifact cannot have the "/" of a part.
+          name: msvc-${{ matrix.mode }}-${{ strategy.job-index }}
           path: evidence/matrix/
           if-no-files-found: error
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       CANDIDATE_REVISION: >-
         ${{ github.event.pull_request.head.sha || github.sha }}
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [Debug, Release, ASan]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -343,13 +452,12 @@ jobs:
         with:
           bun-version: 1.4.5
       - *trial
-      # These two tests do not use the build mode, so the shortest job runs them.
       - name: Test revision guard failure proofs
-        if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-test.ps1
       - name: Test PowerShell Actions wrapper exit propagation
-        if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-wrapper-test.ps1
+      - name: Test the compiler cache of the engine jobs
+        run: ./.github/checks/ccache-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         # Run 51660951512 needed 22 seconds.
         timeout-minutes: 8
@@ -362,28 +470,25 @@ jobs:
           & $bash -lc 'pacman -Syu --noconfirm'
           $pkg = 'mingw-w64-ucrt-x86_64-jq'
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
-      - name: MSVC build and contracts
-        run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
-      - name: Build and test the owned engine
-        if: matrix.mode != 'ASan'
-        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }}
-      - name: Upload Windows engine test report
-        if: always() && matrix.mode != 'ASan'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-engine-${{ matrix.mode }}
-          path: evidence/matrix/
-          if-no-files-found: error
+      # The fixture below uses the Release build. Separate jobs for the two other modes
+      # needed more time for the preparation than for the contracts.
+      - name: MSVC build and contracts for Release
+        run: ./.github/checks/msvc.ps1 -Mode Release -Build native
+      - name: MSVC build and contracts for ASan
+        run: ./.github/checks/msvc.ps1 -Mode ASan -Build native-asan
+      - name: MSVC build and contracts for Debug
+        run: ./.github/checks/msvc.ps1 -Mode Debug -Build native-debug
       - name: Install qualified KiCad and run the three-sheet fixture
-        if: matrix.mode == 'Release'
         run: |
           ./.github/checks/kicad.ps1
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-${{ matrix.mode }}
+          name: windows
           path: |
             native/functional.xml
+            native-asan/functional.xml
+            native-debug/functional.xml
             native/dual/*.json
             native/dual/*.xml
             native/dual/*.pdf
@@ -392,27 +497,34 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    # engine-fuzz runs 48 modes and 7 modes of engine/parts (23 December 2026). Each
-    # needs 30 seconds, and three run at a time.
+    # The three parts of engine-fuzz have 48 modes and 7 modes of engine/parts. Each
+    # needs 30 seconds, and three run at a time in each part.
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
+        # The longest job is the first one. At most 40 jobs run at a time, and all jobs
+        # that start together are 40, so no job waits. A new job needs the place of another
+        # one. Each part has other sources, tests or fuzz modes. The scripts select them,
+        # and unit_workflow_policy requires each part.
         check:
-          - verify
-          - engine-static
-          # Each part has other tests: .github/checks/sanitizer-parts.cmake.
           - engine-sanitize-1
           - engine-sanitize-2
+          - engine-sanitize-3
           - engine-tsan-1
           - engine-tsan-2
-          - engine-fuzz
-          - engine-qualify
-          - coverage
-          - fuzz
+          - engine-tsan-3
+          - engine-sanitize-4-tsan-4
+          - engine-handoff-and-simulate
           - performance
-          - simulate
-          - engine-handoff
+          - engine-fuzz-1
+          - verify-real-schematic
+          - engine-fuzz-2
+          - engine-fuzz-3
+          - verify
+          - verify-real-kicad
+          - engine-static-1
+          - engine-static-2
     env:
       CC: clang
       CXX: clang++
@@ -434,7 +546,7 @@ jobs:
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.9 for production verification
-        if: matrix.check == 'verify'
+        if: startsWith(matrix.check, 'verify')
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
         if: matrix.check == 'verify'
@@ -449,6 +561,9 @@ jobs:
       - name: Test the limits for slow package mirrors
         if: matrix.check == 'verify'
         run: bash .github/checks/packages-test.sh
+      - name: Test that the parts of the production tests are complete
+        if: matrix.check == 'verify'
+        run: bash .github/checks/production-parts-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
@@ -458,15 +573,20 @@ jobs:
           cppcheck --std=c11 --enable=warning,performance,portability \
             --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
             .github/checks/native-time.c
-          bash .github/checks/verify.sh local
-      - if: matrix.check == 'coverage'
+          bash .github/checks/verify.sh local-other
+      # A short check runs in a job with free time. This one is before the other checks of
+      # its job, because it needs a clean work tree.
+      - if: matrix.check == 'verify-real-kicad'
+        run: bash .github/checks/engine-qualify.sh
+      # The other two parts of the tests of the local verifier.
+      - if: matrix.check == 'verify-real-kicad'
         run: |
-          bash .github/checks/packages.sh llvm
-          bash .github/checks/coverage.sh
-      - if: matrix.check == 'fuzz'
+          bash .github/checks/packages.sh ngspice
+          bash .github/checks/verify.sh local-real-kicad
+      - if: matrix.check == 'verify-real-schematic'
         run: |
-          bash .github/checks/packages.sh afl++
-          bash .github/checks/fuzz.sh
+          bash .github/checks/packages.sh ngspice
+          bash .github/checks/verify.sh local-real-schematic
       - name: Check out the prototype baseline
         if: matrix.check == 'performance'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -511,7 +631,7 @@ jobs:
         if: matrix.check == 'performance'
         run: bash .github/checks/engine-bench.sh engine-baseline
       - name: Install ngspice and OpenModelica
-        if: matrix.check == 'simulate' || matrix.check == 'engine-handoff'
+        if: matrix.check == 'engine-handoff-and-simulate'
         run: |
           curl -fsSL https://build.openmodelica.org/apt/openmodelica.asc |
             sudo gpg --dearmor -o /usr/share/keyrings/openmodelica.gpg
@@ -520,40 +640,70 @@ jobs:
           echo "deb [arch=amd64 signed-by=$key] $repo noble stable" |
             sudo tee /etc/apt/sources.list.d/openmodelica.list
           bash .github/checks/packages.sh --update --no-recommends omc ngspice
-      - name: Complete schematic workflow with two KiCad releases
-        if: matrix.check == 'engine-handoff'
-        run: |
-          bash .github/checks/kicad-linux.sh
-          bash .github/checks/kicad-earlier.sh "$RUNNER_TEMP/kicad-10.0.8"
-          bash .github/checks/engine-handoff.sh --earlier "$RUNNER_TEMP/kicad-10.0.8"
       - name: ngspice and OpenModelica reference circuits
-        if: matrix.check == 'simulate'
+        if: matrix.check == 'engine-handoff-and-simulate'
         run: |
           bash .github/checks/simulate.sh
           bash .github/checks/engine-simulate-system-test.sh
           bash .github/checks/engine-simulate-system.sh --require-offline
-      - if: matrix.check == 'engine-static'
+      - name: Complete schematic workflow with two KiCad releases
+        if: matrix.check == 'engine-handoff-and-simulate'
+        run: |
+          bash .github/checks/kicad-linux.sh
+          bash .github/checks/kicad-earlier.sh "$RUNNER_TEMP/kicad-10.0.8"
+          bash .github/checks/engine-handoff.sh --earlier "$RUNNER_TEMP/kicad-10.0.8"
+      - if: matrix.check == 'engine-static-1'
         run: |
           bash .github/checks/packages.sh clang-tidy cppcheck
-          bash .github/checks/engine-static.sh
+          bash .github/checks/engine-static.sh --part 1/2
+      - if: matrix.check == 'engine-static-2'
+        run: |
+          bash .github/checks/packages.sh clang-tidy cppcheck
+          bash .github/checks/engine-static.sh --part 2/2
       - if: matrix.check == 'engine-sanitize-1'
-        run: bash .github/checks/engine-sanitize.sh --part 1
+        run: bash .github/checks/engine-sanitize.sh --part 1/4
       - if: matrix.check == 'engine-sanitize-2'
-        run: bash .github/checks/engine-sanitize.sh --part 2
+        run: bash .github/checks/engine-sanitize.sh --part 2/4
+      - if: matrix.check == 'engine-sanitize-3'
+        run: bash .github/checks/engine-sanitize.sh --part 3/4
+      - if: matrix.check == 'engine-sanitize-4-tsan-4'
+        run: bash .github/checks/engine-sanitize.sh --part 4/4
       - if: matrix.check == 'engine-tsan-1'
         run: |
           bash .github/checks/engine-tsan-test.sh
           bash .github/checks/engine-tsan.sh
-          bash .github/checks/engine-tsan.sh --force --part 1
+          bash .github/checks/engine-tsan.sh --force --part 1/4
       - if: matrix.check == 'engine-tsan-2'
-        run: bash .github/checks/engine-tsan.sh --force --part 2
-      - if: matrix.check == 'engine-fuzz'
+        run: bash .github/checks/engine-tsan.sh --force --part 2/4
+      - if: matrix.check == 'engine-tsan-3'
+        run: bash .github/checks/engine-tsan.sh --force --part 3/4
+      - if: matrix.check == 'engine-sanitize-4-tsan-4'
+        run: bash .github/checks/engine-tsan.sh --force --part 4/4
+      # This test uses copies of the AFL++ programs, so it can run in each job.
+      - if: matrix.check == 'engine-static-2'
+        run: bash .github/checks/engine-fuzz-test.sh
+      - if: matrix.check == 'engine-fuzz-1'
         run: |
           bash .github/checks/packages.sh afl++
-          bash .github/checks/engine-fuzz-test.sh
-          bash .github/checks/engine-fuzz.sh
-      - if: matrix.check == 'engine-qualify'
-        run: bash .github/checks/engine-qualify.sh
+          bash .github/checks/engine-fuzz.sh --part 1/3
+      - if: matrix.check == 'engine-fuzz-2'
+        run: |
+          bash .github/checks/packages.sh afl++
+          bash .github/checks/engine-fuzz.sh --part 2/3
+      - if: matrix.check == 'engine-fuzz-3'
+        run: |
+          bash .github/checks/packages.sh afl++
+          bash .github/checks/engine-fuzz.sh --part 3/3
+      # The two short checks of the prototype add files to the work tree, so they are the
+      # last checks of their jobs.
+      - if: matrix.check == 'verify-real-kicad'
+        run: |
+          bash .github/checks/packages.sh llvm
+          bash .github/checks/coverage.sh
+      - if: matrix.check == 'verify-real-schematic'
+        run: |
+          bash .github/checks/packages.sh afl++
+          bash .github/checks/fuzz.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -567,7 +717,7 @@ jobs:
           if-no-files-found: error
 
   # The coverage of the engine. Each part runs other tests, see
-  # .github/checks/sanitizer-parts.cmake. One job for all tests needed 26 of its 35
+  # .github/checks/test-parts.cmake. One job for all tests needed 26 of its 35
   # minutes: 23 for the tests, one after the other, and 1.7 for the upload of the raw
   # profiles (run 51846923520).
   measurement:
@@ -590,7 +740,7 @@ jobs:
       - name: Install the build and coverage tools
         run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
       - name: Measure the tests of one part
-        run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}
+        run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}/2
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -628,12 +778,16 @@ jobs:
           path: evidence/
           if-no-files-found: error
 
-  production:
+  # The production build and its tests with the real KiCad. Each part runs other tests,
+  # see .github/checks/production-parts.sh. One job for all tests needed 1130 seconds
+  # (run 51890938850).
+  acceptance:
     runs-on: ubuntu-24.04
-    # The job needed 29 minutes with the local verifier and two runs of the tests of
-    # the parts (run 51660951512). The job "engineering (verify)" now has the local
-    # verifier, and the tests of the parts run one time.
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     env:
       CC: gcc
       CANDIDATE_REVISION: >-
@@ -648,11 +802,43 @@ jobs:
       - name: Prepare production build tools
         run: |
           bash .github/checks/packages.sh ninja-build jq libjq-dev ngspice openssh-client
-      - name: Build, install and verify the production inspection CLI
-        run: bash .github/checks/verify.sh production
+      - name: Build, install and test the production inspection CLI
+        run: bash .github/checks/verify.sh production-part ${{ matrix.part }}
       - name: Run the hosted scripts of engine/parts
+        if: matrix.part == 4
         timeout-minutes: 15
         run: bash .github/checks/parts.sh hosted build/verify/copperline
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: production-part-${{ matrix.part }}
+          path: |
+            evidence/production-parts/
+            evidence/parts/
+          if-no-files-found: error
+
+  # This job requires all parts of this revision, and it makes the evidence of the
+  # complete run.
+  production:
+    needs: [acceptance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: production-part-*
+          path: evidence
+          merge-multiple: true
+      - name: Join the parts and require the complete production evidence
+        run: bash .github/checks/verify.sh production-join evidence/production-parts
       - name: Confirm production evidence names the candidate revision
         run: |
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
@@ -698,7 +884,7 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]
+    needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, acceptance, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -707,18 +893,24 @@ jobs:
         env:
           PORTABLE: ${{ needs.portable.result }}
           ENGINE: ${{ needs.engine.result }}
+          MACOS: ${{ needs.macos.result }}
+          MSVC: ${{ needs.msvc.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           MEASUREMENT: ${{ needs.measurement.result }}
           COVERAGE: ${{ needs.coverage.result }}
+          ACCEPTANCE: ${{ needs.acceptance.result }}
           PRODUCTION: ${{ needs.production.result }}
           AUTHORING: ${{ needs.authoring.result }}
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
+          test "$MACOS" = success
+          test "$MSVC" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$MEASUREMENT" = success
           test "$COVERAGE" = success
+          test "$ACCEPTANCE" = success
           test "$PRODUCTION" = success
           test "$AUTHORING" = success

@@ -6,15 +6,16 @@
 #   cmake -DMODE=check -DDIRECTORY=<directory of the parts> -DREVISION=<commit>
 #         -DTREE=<tree> -DTOOLS=<versions> -DTESTS=<list of ctest --show-only>
 #         [-DRESULT=<json>] -P .github/checks/coverage-parts.cmake
-# The parts are those of sanitizer-parts.cmake. A part has coverage.profdata,
+# The parts are 1/2 and 2/2 of test-parts.cmake. A part has coverage.profdata,
 # junit.xml, all-tests.txt, profile-files.txt and part.json. The check requires part
 # 1 and part 2 one time each, from this revision, tree and compiler. Each test in
 # TESTS must be in the report of one part, one time. The check prints the number of
 # tests and of profiles of both parts in the form of a complete run, so that its log
 # can be the reference log of coverage-gate.cmake.
+cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
-include("${CMAKE_CURRENT_LIST_DIR}/sanitizer-parts.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/test-parts.cmake")
 set(files coverage.profdata junit.xml all-tests.txt profile-files.txt)
 
 function(cp_parts_result ok reason message)
@@ -132,7 +133,7 @@ foreach(part IN ITEMS 2 1)
   set(directory "${directory_${part}}")
   # Each test of this part ran and passed, and each mandatory test is there.
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DJUNIT=${directory}/junit.xml"
-      -DPLATFORM=posix -DSYNTHETIC_ONLY=ON "-DPART=${part}" "-DTESTS=${TESTS}"
+      -DPLATFORM=posix -DSYNTHETIC_ONLY=ON "-DPART=${part}/2" -DKIND=linux-coverage "-DTESTS=${TESTS}"
       -P "${CMAKE_CURRENT_LIST_DIR}/check-junit.cmake"
     RESULT_VARIABLE code OUTPUT_VARIABLE text ERROR_VARIABLE text)
   if(NOT code EQUAL 0)
@@ -144,8 +145,8 @@ endforeach()
 # The tests of both reports are the full list. Only the tests that install and
 # remove the program are in both.
 set(once ${ran})
-list(REMOVE_ITEM once ${CP_SANITIZER_BOTH})
-list(REMOVE_ITEM all_tests ${CP_SANITIZER_BOTH})
+list(REMOVE_ITEM once ${CP_TEST_BOTH})
+list(REMOVE_ITEM all_tests ${CP_TEST_BOTH})
 list(SORT once)
 if(NOT once STREQUAL all_tests)
   cp_parts_fail(wrong_tests "The two parts do not have each test one time")

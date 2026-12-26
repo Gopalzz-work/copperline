@@ -2,9 +2,25 @@
 # Bounded pull-request parser fuzzing for the owned C11 engine with AFL++ and
 # ASan. Every parser mode replays the saved corpus first and requires a bounded
 # run with executions and no crashes or hangs. Logs and stats are retained.
+# Usage: engine-fuzz.sh [--part <k>/<n>]
+# Without a part, all modes run. Part <k>/<n> has the mode number k and then each
+# n-th mode, so each mode is in one part only, also a new mode. The hosted jobs run
+# one part each. The time of each mode is always 30 seconds.
 # Optional environment for tests:
 #   COPPERLINE_CORE_PATTERN_FILE=<path>  Read and update a fake core pattern file.
 set -euo pipefail
+
+part=1
+parts_total=1
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 2 || "$1" != "--part" || ! "$2" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] ||
+     [[ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]]; then
+    echo "usage: engine-fuzz.sh [--part <k>/<n>]" >&2
+    exit 2
+  fi
+  part="${BASH_REMATCH[1]}"
+  parts_total="${BASH_REMATCH[2]}"
+fi
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
@@ -144,6 +160,12 @@ modes=(
 # The modes of engine/parts have their own number in the result.
 parts_modes="$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake)"
 for mode in $parts_modes; do modes+=("$mode"); done
+modes_total="${#modes[@]}"
+part_modes=()
+for ((i = part - 1; i < modes_total; i += parts_total)); do part_modes+=("${modes[i]}"); done
+[[ "${#part_modes[@]}" -gt 0 ]] || fail "part ${part}/${parts_total} has no fuzz mode"
+modes=("${part_modes[@]}")
+echo "part ${part}/${parts_total}: ${#modes[@]} of ${modes_total} modes" | tee -a "$log"
 : > "$out/replay.log"
 # Replay and fuzz one mode. This runs in a process of its own, so a failure ends
 # only this process, and the loop below then stops the job.
@@ -233,9 +255,12 @@ for mode in "${modes[@]}"; do
 done
 
 [[ "$completed" -eq "${#modes[@]}" ]] || fail "not all fuzz modes completed"
-parts_completed="$(wc -w <<< "$parts_modes" | tr -d '[:space:]')"
+parts_completed=0
+for mode in "${modes[@]}"; do
+  if grep -Fxq -- "$mode" <<< "$parts_modes"; then parts_completed=$((parts_completed + 1)); fi
+done
 completed=$((completed - parts_completed))
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"modes_completed":${completed},"parts_modes_completed":${parts_completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
+{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"part":"${part}/${parts_total}","modes_total":${modes_total},"modes_completed":${completed},"parts_modes_completed":${parts_completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
 EOF
 echo "PASS engine fuzz: ${out}/result.json"

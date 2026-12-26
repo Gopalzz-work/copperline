@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Build and test the owned engine with AddressSanitizer and UndefinedBehaviorSanitizer
 # together on a supported host. Logs and the JUnit report are retained.
-# Usage: engine-sanitize.sh [--part 1|2]
+# Usage: engine-sanitize.sh [--part <k>/<n>]
 # Without a part, all tests run. The hosted jobs run one part each.
 set -euo pipefail
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 source "$repo_root/.github/checks/sanitizer-parts.sh"
+kind=linux-asan
 sanitizer_part "$@"
 out="$repo_root/evidence/sanitize"
 build="$repo_root/build/sanitize"
@@ -33,11 +34,21 @@ if ! command -v "$cc_name" >/dev/null 2>&1; then
 fi
 
 san_flags="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+link_flags="-fsanitize=address,undefined"
+# The leak check with lsan-roots.c reads only the memory that a program used. The
+# test proves that it finds the same leaks. It is for the ASan runtime of Clang on
+# Linux. All other builds use the original leak check, which needs more time.
+if [[ "$(uname -s)" == Linux ]] && "$cc_name" --version | grep -q clang; then
+  run_logged env CC="$cc_name" bash .github/checks/engine-sanitize-test.sh "$build/leak-check"
+  link_flags="$link_flags $(cat "$build/leak-check/lsan-roots.flags")"
+else
+  echo "leak check: all global memory is read" | tee -a "$log"
+fi
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_COMPILER="$cc_name" \
   "-DCMAKE_C_FLAGS=${san_flags}" \
-  "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined" \
+  "-DCMAKE_EXE_LINKER_FLAGS=${link_flags}" \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
