@@ -239,6 +239,7 @@ typedef struct {
     uint64_t name;
     uint32_t layers; /* All plane layers of the board. */
     uint32_t planes; /* Those with a plane of this net. */
+    uint32_t unsure; /* Those on which a zone without a fill can change which area is the largest one. */
     uint32_t first[CP_GEOM_MAX_LAYERS + 1];
     uint32_t group[CP_MEASURE_AREAS];
     uint32_t main[CP_MEASURE_AREAS]; /* The layers on which this group has a largest area. */
@@ -545,6 +546,7 @@ typedef struct {
     unsigned shown;   /* CP_MEASURE_STEP_ bits of the current measurement: a step that was complete. */
     unsigned missed;  /* The same: a step that was not complete one time or more. */
     unsigned unknown; /* CP_MEASURE_STRANGE_ bits of the copper that the rule found without a shape. */
+    unsigned unread;  /* The same bits: copper of these kinds has no effect on the rule, also in its nets. */
     CpMeasureReach reach;
     CpMeasureStack stack;
     CpMeasureOutline outline;

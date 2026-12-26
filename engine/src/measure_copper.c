@@ -195,6 +195,9 @@ typedef struct {
 
 static void say_unknown(CpMeasure *m, Unknown unknown)
 {
+    if ((unknown.kinds & ~m->unread) == 0U) {
+        return;
+    }
     const bool first = (bool)!m->answer->value.incomplete;
     cp_measure_unknown(m, unknown.kinds, "The copper of ");
     if (first) {

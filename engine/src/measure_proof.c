@@ -214,12 +214,15 @@ typedef enum {
     /* The rule itself looks for zones without a fill and for texts, at the place that has an effect and
      * not in all of the area that it reads. */
     LOOKS = PLANES,
-    /* Only the layers that are planes. The rule itself compares the size of each zone without a fill, so a
-     * small one has no effect, also when its net has a name in the answer. */
-    LAYERS_ONLY = PLANES | 8,
+    /* Only the layers that are planes. The rule itself compares the size of each zone without a fill and of all
+     * counterbores, so a small one has no effect, also when its net has a name in the answer. */
+    LAYERS_ONLY = PLANES | CUT | 8,
     /* No copper: values, marks, and the bodies and the sides of parts. Or the rule itself looks at each
      * object of each kind: see measure_isolation_known.c. */
-    TAKES_ALL = TEXT | OPEN | CUT
+    TAKES_ALL = TEXT | OPEN | CUT,
+    /* Only the vias of a net that is completely routed. Other copper is no via, also when it has the same net.
+     * But a counterbore can divide the net. */
+    COUNTS = PLANES | 16
 } Takes;
 
 /* The directions in which other copper can change a value. */
@@ -263,7 +266,8 @@ static const Condition conditions[] = {
     {CP_OBL_CRITICAL_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
     {CP_OBL_CURRENT_COPPER_WIDTH, NETS, UP, DOWN, (unsigned)COPPER, WHOLE},
     {CP_OBL_CURRENT_DENSITY, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
-    {CP_OBL_CURRENT_TEMPERATURE, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
+    /* The value is the temperature of the air, and copper has no effect on it. */
+    {CP_OBL_CURRENT_TEMPERATURE, NETS, NO, NO, 0U, WHOLE},
     {CP_OBL_CURRENT_VOLTAGE_DROP, NETS, DOWN, UP, (unsigned)COPPER, WHOLE},
     {CP_OBL_CURRENT_VIA_COUNT, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
     {CP_OBL_DECOUPLING_LOOP_INDUCTANCE, PLANES, ANY, ANY, (unsigned)LOOP | (unsigned)COPPER, WHOLE},
@@ -274,12 +278,12 @@ static const Condition conditions[] = {
     {CP_OBL_DECOUPLING_VALUE_RATIO, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_GENERAL_DISTANCE, NETS, NO, UP, 0U, WHOLE},
     {CP_OBL_GENERAL_TRACE_LENGTH, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_GENERAL_VIA_COUNT, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_GENERAL_VIA_COUNT, COUNTS, NO, NO, (unsigned)ROUTED, WHOLE},
     {CP_OBL_HEAT_COPPER_AREA, NETS, UP, DOWN, 0U, WHOLE},
     {CP_OBL_HEAT_PAD_VIAS, NETS, UP, DOWN, 0U, WHOLE},
     {CP_OBL_HEAT_PLANE_CONTACT, NETS, UP, ANY, 0U, WHOLE},
     {CP_OBL_HEAT_SENSITIVE_DISTANCE, TAKES_ALL, NO, NO, (unsigned)PART, WHOLE},
-    {CP_OBL_HEAT_TEMPERATURE, NETS, DOWN, UP, 0U, WHOLE},
+    {CP_OBL_HEAT_TEMPERATURE, NETS, NO, NO, 0U, WHOLE},
     {CP_OBL_IMPEDANCE_DIFFERENTIAL, LOOKS, ANY, ANY,
      (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS | (unsigned)PAIR, FIELD},
     {CP_OBL_IMPEDANCE_SINGLE, LOOKS, ANY, ANY,
@@ -291,7 +295,7 @@ static const Condition conditions[] = {
     {CP_OBL_MATCHING_GROUP_SPREAD, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MATCHING_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MATCHING_PAIR_SKEW, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_MATCHING_VIA_DIFFERENCE, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_MATCHING_VIA_DIFFERENCE, COUNTS, NO, NO, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MECHANICS_COURTYARD_OVERLAPS, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_MECHANICS_HEIGHT, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_MECHANICS_LOCK_OFFSET, TAKES_ALL, NO, NO, 0U, WHOLE},
@@ -308,9 +312,9 @@ static const Condition conditions[] = {
     {CP_OBL_PAIR_GAP, NETS, ANY, ANY, (unsigned)ROUTED | (unsigned)PAIR, WHOLE},
     {CP_OBL_PAIR_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
     {CP_OBL_PAIR_UNCOUPLED_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PAIR_UNPAIRED_VIAS, NETS, NO, NO, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PAIR_UNPAIRED_VIAS, COUNTS, NO, NO, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PAIR_WIDTH, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, NETS, NO, UP, 0U, WHOLE},
+    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, PLANES, NO, UP, 0U, WHOLE},
     {CP_OBL_PROTECTION_FILTER_COUPLING, LOOKS, ANY, ANY, (unsigned)PART, WHOLE},
     {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
     {CP_OBL_PROTECTION_PATH_ORDER, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
@@ -380,7 +384,7 @@ void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox b
  * always has an effect. In the areas that it read, the rule can take some kinds. */
 static bool has_effect(const CpMeasure *m, const CpMeasureStrange *strange, Takes takes)
 {
-    if (takes == TAKES_ALL || (takes == LAYERS_ONLY && strange->kind == (unsigned)OPEN)) {
+    if ((takes & TAKES_ALL) == TAKES_ALL || (takes == COUNTS && strange->kind != (unsigned)CUT)) {
         return false;
     }
     return (bool)(cp_measure_in_reach(m, strange)
@@ -472,6 +476,7 @@ void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule)
         reach.near = (int64_t)HEIGHTS * cp_measure_stack_between(&m->stack, 0U, count - 1U);
     }
     cp_measure_reach_start(m, &reach);
+    m->unread = condition_of(rule).takes == COUNTS ? (unsigned)OPEN : 0U;
 }
 
 /* A value in millimetres shows how far away copper can have an effect. Without a value, this is not known. */
@@ -525,6 +530,7 @@ void cp_measure_prove_start(CpMeasure *m)
     m->shown = 0U;
     m->missed = 0U;
     m->unknown = 0U;
+    m->unread = 0U;
     for (uint32_t i = 0U; i < m->stranges.count; ++i) {
         m->stranges.list[i].read = false;
     }

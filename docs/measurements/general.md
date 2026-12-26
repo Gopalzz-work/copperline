@@ -15,7 +15,7 @@ These rules measure one net or two objects. They have no fix, because no single 
 | Trace length, number of vias | The net is completely routed. For the length, the project says if the height of the vias counts, or this does not change the value. |
 | Distance | Both objects have only copper with a known shape: no zone without a fill, no text on copper and no counterbore. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the number of vias, only a counterbore has an effect, because it can divide the net. Other copper is no via.
 
 **Known limits**
 

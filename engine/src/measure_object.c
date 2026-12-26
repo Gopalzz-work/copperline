@@ -169,26 +169,6 @@ static void set_kinds(CpMeasure *m)
     }
 }
 
-/* These rules say themselves which copper of the reference net they read. */
-static bool reads_reference(CpOblRuleId rule)
-{
-    bool reads = false;
-    switch (rule) {
-    case CP_OBL_DECOUPLING_PIN_DISTANCE:
-    case CP_OBL_DECOUPLING_LOOP_INDUCTANCE:
-    case CP_OBL_DECOUPLING_OWN_GROUND_VIA:
-    case CP_OBL_DECOUPLING_THIN_CONNECTION:
-    case CP_OBL_CRITICAL_SPACING:
-    case CP_OBL_PROTECTION_CONNECTOR_DISTANCE:
-    case CP_OBL_PROTECTION_GROUND_VIA_DISTANCE:
-        reads = true;
-        break;
-    default:
-        break;
-    }
-    return reads;
-}
-
 /* A track or via without a net is not in the text of a net, so the answer needs its place. */
 static void read_free_object(CpMeasure *m, CpBoardRef ref)
 {
@@ -211,8 +191,8 @@ static void read_object(CpMeasure *m, const CpMeasureObject *object)
     } else if (object->object->kind != CP_OBL_OBJECT_NET && object->part != CP_BOARD_NONE) {
         cp_measure_reads_part(m, object->part);
     } else if (object->object->kind == CP_OBL_OBJECT_NET
-               && object->object->role == CP_OBL_ROLE_REFERENCE
-               && reads_reference(m->item->rule)) {
+               && object->object->role == CP_OBL_ROLE_REFERENCE) {
+        /* Each rule says itself which copper of the ground net it reads. */
         cp_measure_reads_pins(m, object->net);
     } else if (object->net == CP_BOARD_NONE) {
         read_free_object(m, object->ref);

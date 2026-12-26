@@ -32,7 +32,7 @@ A pair has two lines. With two nets, each net is a line. With parts in series, t
 | Length without the other line, vias without a partner | The same as for the width |
 | Spacing | Both lines are completely routed. Copper of other nets without a known shape is farther away than the result. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. An exception is `pair.spacing`: it only looks at the copper that is not farther away than the result.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the vias without a partner, only a counterbore has an effect, because it can divide the net. Other copper is no via. An exception is `pair.spacing`: it only looks at the copper that is not farther away than the result.
 
 **Known limits**
 

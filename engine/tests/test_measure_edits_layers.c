@@ -157,10 +157,10 @@ static void test_counterbore_on_other_layers(void)
             items[k] = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS,
                                      k == 0 ? "S:=SIG R:=GND" : "S:=D0 R:=GND", -1, 0);
         }
-        /* The answers read the area of the planes on all layers. The depth of a counterbore is not known,
-         * so one of VDD or of GND has an effect on both. */
+        /* The hole is on F.Cu and In1.Cu, so it has an effect only on the trace with a plane on In1.Cu. */
         for (int k = 0; k < 2; ++k) {
-            CHECK(mt_judge(items[k])->state == (bored ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
+            const bool open = (bool)(bored && k == 1);
+            CHECK(mt_judge(items[k])->state == (open ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
                   "a counterbore of one of the two nets");
         }
     }

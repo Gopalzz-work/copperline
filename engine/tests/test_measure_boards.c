@@ -315,6 +315,142 @@ static void test_far_counterbore(void)
     }
 }
 
+/* ---- Unknown copper without an effect ----------------------------------------------------------------- */
+
+/* A zone without a fill. */
+static void open_zone(const char *net, const char *layer, CpBoardBox box)
+{
+    mt_add("(zone (net \"%s\") (layer \"%s\") (uuid open) (hatch edge 0.5) (connect_pads (clearance 0.2))"
+           " (min_thickness 0.2) (fill (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy %.6f %.6f)"
+           " (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))\n", net, layer, box.min.x / 1e6, box.min.y / 1e6,
+           box.max.x / 1e6, box.min.y / 1e6, box.max.x / 1e6, box.max.y / 1e6, box.min.x / 1e6,
+           box.max.y / 1e6);
+}
+
+/* The air is already hotter than the limit, so no copper can correct this. */
+static void test_hot_air(void)
+{
+    mt_board();
+    mt_again();
+    mt_two_pads("J1", "In", at(20, 20), 0, "GND", "VB");
+    mt_track("F.Cu", at(20.8, 20), at(59.2, 20), 500 * UM, "VB");
+    mt_two_pads("U1", "Load", at(60, 20), 0, "VB", "GND");
+    open_zone("VB", "F.Cu", (CpBoardBox){at(30, 19), at(40, 21)});
+    CHECK(mt_open(), "a supply net with a zone without a fill");
+    for (int hot = 0; hot < 2; ++hot) {
+        const uint32_t item = mt_obligation(CP_OBL_CURRENT_TEMPERATURE, "S:=VB V:J1.2 V:U1.1", -1,
+                                            90 * (int64_t)CP_OBL_SCALE);
+        mt_input(item, CP_OBL_INPUT_CURRENT, CP_OBL_SCALE);
+        mt_input(item, CP_OBL_INPUT_AMBIENT, (hot == 1 ? 95 : 40) * (int64_t)CP_OBL_SCALE);
+        expect(item, hot == 1 ? CP_OBL_FAIL : CP_OBL_NOT_CHECKED, "the temperature of the air", 0);
+    }
+}
+
+/* The ground plane is the largest area of the layer. D1 is above the smaller one. The size of a zone without a
+ * fill is known, so a small one has no effect. */
+static void test_far_ground(void)
+{
+    static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_NOT_CHECKED, CP_OBL_PASS, CP_OBL_PASS};
+    static const CpOblRuleId rules[] = {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, CP_OBL_DECOUPLING_OWN_GROUND_VIA};
+    const CpBoardBox left = {at(1, 1), at(50, 79)};
+    mt_board();
+    for (int kind = 0; kind < 4; ++kind) {
+        mt_again();
+        mt_two_pads("D1", "TVS", at(90, 20), 0, "LINE", "GND");
+        mt_track("F.Cu", at(90.8, 20), at(93, 20), 400 * UM, "GND");
+        mt_via("V1", at(93, 20), "GND");
+        mt_plane("GND", "In1.Cu", (CpBoardBox){at(60, 1), at(99, 79)}, NULL, 0U);
+        if (kind == 0) {
+            mt_plane("GND", "In1.Cu", left, NULL, 0U);
+        } else if (kind < 3) {
+            open_zone("GND", "In1.Cu", kind == 1 ? left : (CpBoardBox){at(1, 1), at(9, 9)});
+        }
+        CHECK(mt_open(), "two ground areas");
+        for (size_t i = 0U; i < 2U; ++i) {
+            const CpOblState state = i == 1U && kind == 0 ? CP_OBL_FAIL : states[kind];
+            expect(mt_obligation(rules[i], "S:D1.2 R:=GND", -1, 5 * MM), state, "the largest ground area", 0);
+        }
+    }
+}
+
+/* A ground plane hides the switch net from the feedback net. The unknown copper is far from both, or at them. More
+ * ground copper only hides more, but a countersink can open the plane. */
+static void test_far_from_feedback(void)
+{
+    mt_board();
+    for (int kind = 0; kind < 4; ++kind) {
+        const double x = kind < 2 ? 80 : 33;
+        mt_again();
+        mt_two_pads("R1", "1k", at(29.2, 40), 0, "A", "FB");
+        mt_track("F.Cu", at(30, 40), at(40, 40), 200 * UM, "FB");
+        mt_add("(footprint \"T:B\" (layer \"B.Cu\") (uuid L1) (at 40 40)\n"
+               "(property \"Reference\" \"L1\" (at 0 0) (layer \"B.SilkS\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"B.Cu\") (net \"SW\") (uuid L1_1)))\n");
+        mt_track("B.Cu", at(30, 41), at(40, 41), 200 * UM, "SW");
+        mt_track("B.Cu", at(40, 41), at(40, 40), 200 * UM, "SW");
+        mt_plane("GND", "In1.Cu", FULL, NULL, 0U);
+        if (kind % 2 == 0) {
+            open_zone("GND", "In2.Cu", (CpBoardBox){at(x, 39), at(x + 3, 42)});
+        } else {
+            mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid H1) (at %.3f 40.5)\n"
+                   "(property \"Reference\" \"H1\" (at 0 0) (layer \"F.SilkS\"))\n"
+                   "(pad \"1\" thru_hole circle (at 0 0) (size 0.8 0.8) (drill 0.4) (layers \"*.Cu\" \"*.Mask\")"
+                   " (front_post_machining countersink (size 1.5) (angle 90)) (net \"GND\") (uuid H1_1)))\n", x);
+        }
+        CHECK(mt_open(), "unknown ground copper and a feedback net");
+        expect(mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1),
+               kind < 3 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, kind < 2 ? "far from the feedback net"
+                                                                     : "at the feedback net", 0);
+    }
+}
+
+/* A choke with its pins at (30 +- 2, 40 +- 1). */
+static void add_choke(void)
+{
+    static const char *const nets[] = {"N1", "N2", "N3", "N4"};
+    mt_add("(footprint \"T:L\" (layer \"F.Cu\") (uuid L2) (at 30 40)\n"
+           "(property \"Reference\" \"L2\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(fp_rect (start -3.5 -2.5) (end 3.5 2.5) (stroke (width 0.05) (type solid)) (fill no)"
+           " (layer \"F.CrtYd\") (uuid L2_y))\n");
+    for (int i = 0; i < 4; ++i) {
+        mt_add("(pad \"%d\" smd rect (at %d %d) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"%s\")"
+               " (uuid L2_%d))\n", i + 1, i < 2 ? -2 : 2, i % 2 == 0 ? -1 : 1, nets[i], i + 1);
+    }
+    mt_add(")\n");
+}
+
+/* A ground zone without a fill at the choke, or 27 mm from it. */
+static void test_far_from_filter(void)
+{
+    mt_board();
+    for (int kind = 0; kind < 2; ++kind) {
+        const double x = kind == 0 ? 60 : 29.5;
+        mt_again();
+        add_choke();
+        mt_two_pads("R1", "1k", at(80, 60), 0, "GND", "N1");
+        open_zone("GND", "F.Cu", (CpBoardBox){at(x, 38), at(x + 1, 42)});
+        CHECK(mt_open(), "a choke and a ground zone");
+        expect(mt_obligation(CP_OBL_PROTECTION_FILTER_COUPLING, "S:L2.1 S:L2.2 V:L2.3 V:L2.4 R:=GND", -1, 0),
+               kind == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, "a ground zone and a choke", 0);
+    }
+}
+
+/* The ground cannot change the way of the line. */
+static void test_ground_and_line(void)
+{
+    mt_board();
+    for (int kind = 0; kind < 2; ++kind) {
+        mt_again();
+        mt_two_pads("J1", "In", at(10, 20), 0, "GND", "LINE");
+        mt_track("F.Cu", at(10.8, 20), at(19.2, 20), 200 * UM, "LINE");
+        mt_two_pads("D1", "TVS", at(20, 20), 0, "LINE", "GND");
+        open_zone(kind == 0 ? "GND" : "LINE", "In1.Cu", (CpBoardBox){at(5, 15), at(30, 25)});
+        CHECK(mt_open(), "a zone without a fill and a line");
+        expect(mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.2 R:=GND", -1, 10 * MM),
+               kind == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, "a zone without a fill and a line", 0);
+    }
+}
+
 /* ---- The tests ----------------------------------------------------------------------------------------- */
 
 void test_measure_boards(void)
@@ -328,4 +464,9 @@ void test_measure_boards(void)
     test_island_crystal();
     test_track_in_slot();
     test_far_counterbore();
+    test_hot_air();
+    test_far_ground();
+    test_far_from_feedback();
+    test_far_from_filter();
+    test_ground_and_line();
 }

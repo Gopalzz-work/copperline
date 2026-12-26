@@ -24,7 +24,7 @@ The project setting "Use stackup height" changes the length of a net with vias. 
 
 The length was compared with KiCad for 8,520 nets with random shapes, 6,650 pads of all forms with an arc from the middle, 1,560 nets with a corner at the edge of a pad, and all nets of 18 demo boards. The value of KiCad was found to 1 nm with `kicad-cli pcb drc`. Most values are equal or differ by 1 or 2 nm.
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the difference of the vias, only a counterbore has an effect, because it can divide the net. Other copper is no via.
 
 **Known limits**
 
