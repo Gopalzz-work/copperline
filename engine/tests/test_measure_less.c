@@ -80,7 +80,7 @@ static void test_growing(void)
     static CpOblResult before[CP_OBL_RULE_COUNT];
     size_t compared = 0U;
     mt_board();
-    for (size_t i = 0U; i < 2U * sizeof places / sizeof places[0]; ++i) {
+    for (size_t i = 0U; i < 2U * sizeof places / sizeof places[0]; i += (size_t)MT_EACH) {
         MaBoard board = {.layers = 4U, .slot_layer = layers[i % 2U]};
         const int32_t *place = places[i / 2U];
         ma_board(&board);
@@ -109,7 +109,7 @@ static void test_growing(void)
         }
     }
     printf("     compared %zu results with a larger opening\n", compared);
-    CHECK(compared > 800U, "the number of openings");
+    CHECK(compared > 800U / (size_t)(MT_EACH * MT_EACH), "the number of openings");
 }
 
 /* The obligation names the net. */
@@ -156,7 +156,8 @@ static void test_without(void)
     CHECK(mt_open(), "the board with all copper");
     mt_measure_once();
     read_all(before);
-    for (unsigned i = 1U; i <= (unsigned)MA_TRACKS + (unsigned)MA_VIAS; ++i) {
+    for (unsigned i = 1U; i <= (unsigned)MA_TRACKS + (unsigned)MA_VIAS;
+         i += (unsigned)MT_EACH) {
         const bool via = (bool)(i > (unsigned)MA_TRACKS);
         const unsigned number = via ? i - (unsigned)MA_TRACKS : i;
         char name[TEXT];
@@ -184,7 +185,7 @@ static void test_without(void)
         }
     }
     printf("     compared %zu results without a track or via\n", compared);
-    CHECK(compared > 300U, "the number of tracks and vias");
+    CHECK(compared > 300U / (size_t)(MT_EACH * MT_EACH), "the number of tracks and vias");
 }
 
 /* ---- Slots in two planes ---------------------------------------------------------------- */

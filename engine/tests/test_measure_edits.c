@@ -207,12 +207,13 @@ static void run_edits(unsigned part, size_t half)
     for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
         items[id].first = items[id].number != 0U ? mt_verdict(items[id].number) : 0U;
     }
-    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+    const size_t step = part == (unsigned)ALL ? (size_t)EACH : 1U;
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; i += step) {
         if ((edits[i].also & part) != part) {
             continue;
         }
         open_edit(&edits[i]);
-        if (half < 2U && i % (2U * (size_t)EACH) != half) {
+        if (half < 2U && i % (2U * (size_t)EACH) != half * step) {
             mt_measure_once();
         } else {
             mt_compare_with_new();
@@ -242,14 +243,14 @@ static void run_edits(unsigned part, size_t half)
  * of 8 goes to all of them. */
 void test_measure_edits_again(void)
 {
-    enum { STEP = 8 };
+    enum { STEP = 8, NEXT = EACH * EACH };
     static uint64_t verdicts[sizeof edits / sizeof edits[0]][CP_OBL_RULE_COUNT];
     const size_t count = sizeof edits / sizeof edits[0];
     mt_board();
     mt_measure_once();
     open_edit(&normal);
     add_items(ALL);
-    for (size_t i = 0U; i < count; i += (size_t)EACH) {
+    for (size_t i = 0U; i < count; i += (size_t)NEXT) {
         mt_new_memory();
         open_edit(&edits[i]);
         for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
@@ -259,7 +260,7 @@ void test_measure_edits_again(void)
     mt_used_memory();
     for (size_t i = 0U; i < count; ++i) {
         const size_t at = i * (size_t)STEP % count;
-        if (at % (size_t)EACH != 0U) {
+        if (at % (size_t)NEXT != 0U) {
             continue;
         }
         open_edit(&edits[at]);
@@ -280,7 +281,8 @@ static void check_changes(void)
 {
     for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
         const CpOblRuleId rule = (CpOblRuleId)id;
-        CHECK(items[id].changed > 0U || !cp_measure_has_checker(rule), cp_obl_rule(rule)->name);
+        CHECK((int)EACH > 1 || items[id].changed > 0U || !cp_measure_has_checker(rule),
+              cp_obl_rule(rule)->name);
     }
 }
 

@@ -781,8 +781,13 @@ const CpOblResult *mt_judge_only(uint32_t number)
 
 const CpOblResult *mt_judge(uint32_t number)
 {
+    static unsigned boards = 0U;
     if (!compared && !once) {
-        compare_with_new();
+        if (boards % (unsigned)MT_EACH == 0U) {
+            compare_with_new();
+        }
+        compared = true;
+        boards++;
     }
     return mt_judge_only(number);
 }

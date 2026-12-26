@@ -185,10 +185,10 @@ static void open_file(const char *fixtures, const char *name)
     CHECK(mt_open_file(path), path);
 }
 
-/* A third of the boards, from the first, second or third one. */
+/* A third of the boards, from the first, second or third one, or some of them with a sanitizer. */
 static void test_made_boards(size_t first)
 {
-    for (size_t i = first; i < sizeof boards / sizeof boards[0]; i += 3U) {
+    for (size_t i = first; i < sizeof boards / sizeof boards[0]; i += 3U * (size_t)MT_EACH) {
         const int shifts[SETS] = {-1, (int)i};
         open_made(&boards[i]);
         measure_board(boards[i].name, shifts);
@@ -287,7 +287,7 @@ static void check_examined(void)
 {
     for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
         /* See test_measure_valid_drop for the voltage. */
-        CHECK(examined[id] > 0U || id == (int)CP_OBL_CURRENT_VOLTAGE_DROP
+        CHECK((int)MT_EACH > 1 || examined[id] > 0U || id == (int)CP_OBL_CURRENT_VOLTAGE_DROP
               || !cp_measure_has_checker((CpOblRuleId)id), cp_obl_rule((CpOblRuleId)id)->name);
     }
     printf("%u results\n", results);

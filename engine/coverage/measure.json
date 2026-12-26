@@ -29,7 +29,7 @@
     "engine/src/measure_groundvia.c": {"line_percent": 97.0, "branch_percent": 90.0, "measured_line_percent": 98.92, "measured_branch_percent": 91.13},
     "engine/src/measure_groups.c": {"line_percent": 95.0, "branch_percent": 92.0, "measured_line_percent": 96.63, "measured_branch_percent": 93.45},
     "engine/src/measure_heat.c": {"line_percent": 94.0, "branch_percent": 87.0, "measured_line_percent": 96.02, "measured_branch_percent": 92.31},
-    "engine/src/measure_heat_contact.c": {"line_percent": 91.0, "branch_percent": 92.0, "measured_line_percent": 92.91, "measured_branch_percent": 94.05},
+    "engine/src/measure_heat_contact.c": {"line_percent": 94.0, "branch_percent": 92.0, "measured_line_percent": 92.91, "measured_branch_percent": 94.05},
     "engine/src/measure_heat_fix.c": {"line_percent": 91.0, "branch_percent": 82.0, "measured_line_percent": 92.77, "measured_branch_percent": 83.18},
     "engine/src/measure_heat_pad.c": {"line_percent": 93.0, "branch_percent": 80.0, "measured_line_percent": 94.44, "measured_branch_percent": 81.03},
     "engine/src/measure_hop.c": {"line_percent": 90.0, "branch_percent": 86.0, "measured_line_percent": 92.54, "measured_branch_percent": 91.27},

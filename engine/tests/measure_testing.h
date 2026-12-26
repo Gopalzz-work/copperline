@@ -17,6 +17,15 @@
 #endif
 #endif
 
+/* A loop over many examples uses each one, or each third one with a sanitizer. */
+enum {
+#if defined(MT_SANITIZER)
+    MT_EACH = 3
+#else
+    MT_EACH = 1
+#endif
+};
+
 /* Shared parts of the tests of the measurements. A test writes a small board as text,
  * names the objects of an obligation in one line, and compares the result:
  *

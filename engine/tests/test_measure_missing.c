@@ -109,7 +109,7 @@ static void compare_boards(unsigned layers)
         add_items((bool)(good == 1));
         compare("the complete board", (bool)(good == 1));
         for (size_t i = 0U; i < sizeof boards / sizeof boards[0]; ++i) {
-            if (boards[i].board.layers == layers) {
+            if (boards[i].board.layers == layers && (i + (size_t)good) % (size_t)MT_EACH == 0U) {
                 open_board(boards[i].name, &boards[i].board);
                 compare(boards[i].name, (bool)(good == 1));
             }

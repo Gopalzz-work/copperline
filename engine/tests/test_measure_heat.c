@@ -1,5 +1,6 @@
 #include "test_measure_current.h"
 #include <math.h>
+#include <stdio.h>
 
 /* Copper that cools a part. The rules that need only the geometry.
  *
@@ -344,6 +345,51 @@ static void test_two_areas(void)
     mt_expect(contact, CP_OBL_PASS, 416 * MM, 0);
 }
 
+/* A pad of 12 mm x 2 mm with four vias. Each via has its own area of 56 mm2 on each inner layer, so that
+ * the pad reaches four areas on a layer. */
+static void many_areas(int inner)
+{
+    mt_again_empty();
+    mt_add("(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")\n"
+           "(general (thickness 1.6))\n(layers (0 \"F.Cu\" signal)");
+    for (int layer = 1; layer <= inner; ++layer) {
+        mt_add(" (%d \"In%d.Cu\" signal)", 2 * layer + 2, layer);
+    }
+    mt_add("\n(2 \"B.Cu\" signal) (1 \"F.Mask\" user) (5 \"F.SilkS\" user) (25 \"Edge.Cuts\" user))\n"
+           "(gr_rect (start 0 0) (end 100 80) (stroke (width 0.1) (type solid)) (fill no)\n"
+           " (layer \"Edge.Cuts\") (uuid edge))\n");
+    part_start("U1", middle);
+    mt_add("(pad \"9\" smd rect (at 0 0) (size 12 2) (layers \"F.Cu\" \"F.Mask\")"
+           " (net \"GND\") (uuid U1_9)))\n");
+    for (int i = 0; i < (int)VIAS; ++i) {
+        const double x = 25.5 + 3.0 * i;
+        char name[8] = "V1";
+        name[1] = (char)('1' + i);
+        mt_via(name, ct_at(x, 30.0), "GND");
+        for (int layer = 1; layer <= inner; ++layer) {
+            const CpBoardBox area = {ct_at(x - 1.4, 20.0), ct_at(x + 1.4, 40.0)};
+            char place[12];
+            (void)snprintf(place, sizeof place, "In%d.Cu", layer);
+            mt_plane("GND", place, area, NULL, 0U);
+        }
+    }
+}
+
+/* The list has room for 64 areas. With one more there is no result, also if each area is good. */
+static void test_many_areas(void)
+{
+    mt_board();
+    many_areas(16);
+    CHECK(mt_open(), "open the board");
+    const uint32_t contact = mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 50 * MM, -1);
+    mt_expect(contact, CP_OBL_PASS, 56 * MM, 0);
+    mt_again();
+    many_areas(17);
+    CHECK(mt_open(), "open the board");
+    mt_expect_reason(contact, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
+    CHECK(mt_note_has(contact, "The thermal pad reaches too many areas for this check."), "the note");
+}
+
 /* A trace is no area. A small pour of 3 mm x 3 mm is narrower than the pad: it is not sure
  * whether it counts. */
 static void test_no_area(void)
@@ -601,6 +647,7 @@ void test_measure_heat(void)
     test_spokes();
     test_not_connected();
     test_two_areas();
+    test_many_areas();
     test_no_area();
     test_copper_area();
     test_trace();
