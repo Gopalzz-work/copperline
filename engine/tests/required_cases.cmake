@@ -24,6 +24,9 @@ set(CP_MANDATORY_CASES_COMMON
   unit_script_policy
   unit_test_parts
   unit_cmake_config
+  unit_cmake_multi
+  unit_cmake_roots
+  unit_cmake_programs
   installed_qualification
   installed_inspect_synthetic
   installed_circuit_json

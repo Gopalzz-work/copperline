@@ -442,7 +442,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
   installed_unicode_texts installed_unicode_texts_real_kicad \
   installed_roundtrip_integrity \
-  unit_cmake_config \
+  unit_cmake_config unit_cmake_multi unit_cmake_roots unit_cmake_programs \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation unit_requirements_cli \
   unit_requirements_fixtures unit_requirements_operation_fixtures \
