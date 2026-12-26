@@ -30,7 +30,7 @@ enum {
     MOST = 40,
     MISSING = 3, /* Unfinished boards for each rule. */
 #endif
-    PARTS = 8, /* The rules are in so many groups, one for each start of the program. */
+    PARTS = 9, /* The rules are in so many groups, one for each start of the program. */
     FORMS = 5,
     REPORTS = 30
 };

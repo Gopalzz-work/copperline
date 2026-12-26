@@ -8,7 +8,7 @@
  * "fitted": a part that is not fitted is only the copper of its pads. The board is compared with two boards: one
  * has copper shapes and vias in place of the pads, and on the other one the part and its pads are gone.
  *
- * "far": more copper far from all parts and traces has no effect on a rule that names a part or a net. Some
+ * "far_1" and "far_2": more copper far from all parts and traces has no effect on a rule that names a part or a net. Some
  * of this copper is copper that the engine cannot know. The objects of this board are also in another order. */
 
 enum {
@@ -366,10 +366,11 @@ void test_measure_fitted(unsigned part)
     }
 }
 
-void test_measure_far(void)
+/* Each of the two groups has half of the boards. */
+void test_measure_far(unsigned part)
 {
     start();
-    for (uint32_t i = 0U; i < (uint32_t)FAR_BOARDS; ++i) {
+    for (uint32_t i = part; i < (uint32_t)FAR_BOARDS; i += 2U) {
         run_far(i);
     }
 }

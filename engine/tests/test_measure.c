@@ -117,8 +117,8 @@ static bool run_boards(const char *group)
         test_measure_hide((unsigned)(group[5] - '1'));
     } else if (strncmp(group, "fitted_", 7U) == 0) {
         test_measure_fitted((unsigned)(group[7] - '1'));
-    } else if (strcmp(group, "far") == 0) {
-        test_measure_far();
+    } else if (strncmp(group, "far_", 4U) == 0) {
+        test_measure_far((unsigned)(group[4] - '1'));
     } else if (strcmp(group, "boards") == 0) {
         test_measure_boards();
         test_measure_optional();

@@ -401,6 +401,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "hide_8" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_hide_9
+    RUN copperline-measure-tests
+    ARGS "hide_9" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_fitted_1
     RUN copperline-measure-tests
     ARGS "fitted_1" "@WORK@/board.kicad_pcb"
@@ -417,9 +421,13 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "fitted_4" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
-  CASE unit_measure_far
+  CASE unit_measure_far_1
     RUN copperline-measure-tests
-    ARGS "far" "@WORK@/board.kicad_pcb"
+    ARGS "far_1" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_far_2
+    RUN copperline-measure-tests
+    ARGS "far_2" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_boards
     RUN copperline-measure-tests

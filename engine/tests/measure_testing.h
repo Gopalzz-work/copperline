@@ -214,7 +214,7 @@ void test_measure_known(void);
 void test_measure_dropped(void);
 void test_measure_hide(unsigned part);
 void test_measure_fitted(unsigned part);
-void test_measure_far(void);
+void test_measure_far(unsigned part);
 void test_measure_boards(void);
 void test_measure_optional(void);
 void test_measure_kinds(void);

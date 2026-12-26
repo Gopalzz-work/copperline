@@ -48,8 +48,8 @@ static CpGeomTriangle *triangle_at(const Search *search, Spot spot)
 /* ---- Ports and links ---------------------------------------------------- */
 
 /* A circle needs no more space than enough. Return the largest width of a circle. */
-static double measure_ports(const Search *search, const CpGeomPort *ports, const int32_t *triangles,
-                            uint32_t count, double enough, CpGeomCircle *circles)
+static double measure_ports(const Search *search, double enough, const CpGeomPort *ports,
+                            const int32_t *triangles, uint32_t count, CpGeomCircle *circles)
 {
     double most = 0.0;
     static const CpGeomCircle none = {.triangle = CP_GEOM_NONE};
@@ -358,9 +358,9 @@ CpGeomStatus cp_geom_neck(CpGeomNet *net, const CpGeomEnds *ends, CpGeomNeck *ne
     search.to = net->layers[0].memory->circles[1];
     /* No way is wider than the widest place where it can start. With two times this width, a goal is never as
      * narrow as the way, so the place of the neck does not change. */
-    const double most = measure_ports(&search, ends->from, search.places.from, ends->from_count, no_limit,
+    const double most = measure_ports(&search, no_limit, ends->from, search.places.from, ends->from_count,
                                       search.from);
-    (void)measure_ports(&search, ends->to, search.places.to, ends->to_count, 2.0 * most, search.to);
+    (void)measure_ports(&search, 2.0 * most, ends->to, search.places.to, ends->to_count, search.to);
     measure_links(net);
     forget_ways(net);
     mark_goals(&search);
