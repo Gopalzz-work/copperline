@@ -40,10 +40,10 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: |
-          bash .github/checks/packages.sh libjq-dev ninja-build jq openssh-client
+          bash .github/checks/packages.sh libjq-dev ninja-build jq openssh-client ccache
       - if: runner.os == 'macOS'
         run: |
-          brew install jq ninja
+          brew install jq ninja ccache
           echo "CMAKE_PREFIX_PATH=$(brew --prefix jq)" >> "$GITHUB_ENV"
       - name: Check the bundled verifier on the host
         if: matrix.mode == 'Release'
@@ -89,6 +89,8 @@ jobs:
               echo "local-portable.json is missing or empty" >&2
             fi
           }
+          source .github/checks/compile-cache.sh
+          compile_cache_start
           set +e
           CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json \
             > "$json" 2> local-portable.err
@@ -290,10 +292,17 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
         compiler: [gcc, clang]
-        mode: [Debug, Release]
+        # On Linux, two jobs run one part of the Debug tests each: engine-matrix.sh.
+        mode: [Debug, Debug-1, Debug-2, Release]
         exclude:
           - os: macos-15
             compiler: gcc
+          - os: macos-15
+            mode: Debug-1
+          - os: macos-15
+            mode: Debug-2
+          - os: ubuntu-24.04
+            mode: Debug
     runs-on: ${{ matrix.os }}
     # A limit of 20 minutes stopped macOS Debug after 159 of 162 tests with those of
     # engine/parts. The time of a complete run is not measured.
@@ -307,11 +316,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install Ninja
+      - name: Install Ninja and the compile cache
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            bash .github/checks/packages.sh ninja-build openssh-client
+            bash .github/checks/packages.sh ninja-build ccache openssh-client
+          elif [[ "${{ matrix.mode }}" == Release ]]; then
+            brew install ninja ccache
           else
+            # ccache needs 13 seconds there, and the Debug tests save less with it.
             brew install ninja
           fi
       - name: Build and test the owned engine
@@ -452,7 +464,7 @@ jobs:
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
-          bash .github/checks/packages.sh clang-tidy cppcheck ngspice
+          bash .github/checks/packages.sh clang-tidy cppcheck ngspice ccache
           clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
             -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
           cppcheck --std=c11 --enable=warning,performance,portability \
@@ -588,7 +600,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install the build and coverage tools
-        run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
+        run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm ccache
       - name: Measure the tests of one part
         run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}
       - if: always()

@@ -18,6 +18,9 @@ repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 source "$repo_root/.github/checks/coverage-profiles.sh"
 source "$repo_root/.github/checks/sanitizer-parts.sh"
+source "$repo_root/.github/checks/compile-cache.sh"
+unset CMAKE_C_COMPILER_LAUNCHER
+trap 'if [[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ]]; then compile_cache_end > /dev/null || true; fi' EXIT
 out="$repo_root/evidence/coverage"
 build="$repo_root/build/coverage"
 parts=""
@@ -75,8 +78,15 @@ tools="${clang_version}, ${profdata_version}"
   echo "llvm-cov=$(llvm-cov --version 2>&1 | head -n 1)"
 } | tee -a "$log"
 
+# Four tests build the engine without the coverage flags. They share their objects. This
+# build has other flags than all of them, so it does not use the cache.
+if [[ -z "$parts" ]]; then
+  compile_cache_start > "$out/cache.txt"
+  run_logged cat "$out/cache.txt"
+fi
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_COMPILER_LAUNCHER= \
   -DCMAKE_C_COMPILER=clang \
   "-DCMAKE_C_FLAGS=-fprofile-instr-generate -fcoverage-mapping" \
   "-DCMAKE_EXE_LINKER_FLAGS=-fprofile-instr-generate" \
@@ -99,6 +109,7 @@ if [[ -z "$parts" ]]; then
     fail "CTest failed (${ctest_rc}); see ${log}"
   fi
   run_logged sanitizer_check "$out"
+  run_logged compile_cache_end
   run_logged coverage_merge "$profiles" "$out/profile-files.txt" "$out/coverage.profdata" ||
     fail "a coverage profile is damaged or missing; see ${log}"
 else

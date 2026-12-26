@@ -15,8 +15,8 @@ case "$scope" in
     ;;
 esac
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Only the three runs of the local verifier use a part of the tests.
-unset COPPERLINE_TEST_PART
+# Only the three runs of the local verifier use a part of the tests and the cache.
+unset COPPERLINE_TEST_PART CMAKE_C_COMPILER_LAUNCHER
 
 if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
   exit 1
@@ -277,7 +277,10 @@ expected_revision="${CANDIDATE_REVISION:-$revision}"
 mkdir -p evidence/production
 printf 'revision=%s\ntree=%s\nworktree=clean\n' "$revision" "$tree" > evidence/production/revision.txt
 work="$(mktemp -d)"
-cleanup() { rm -rf -- "$work"; }
+cleanup() {
+  rm -rf -- "$work"
+  if [[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ]]; then compile_cache_end > /dev/null || true; fi
+}
 trap cleanup EXIT
 
 parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
@@ -325,11 +328,16 @@ run_local_part() {
   echo "tests '${part}': $(grep -m 1 '^Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
+# Each run builds the same sources with the same flags, and two tests build them again.
+# The production build does not use this cache.
+source .github/checks/compile-cache.sh
+compile_cache_start
 test_logs=()
 for test_part in other real-kicad real-schematic; do
   run_local_part "$test_part"
   test_logs+=("$test_log")
 done
+compile_cache_end
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
