@@ -157,12 +157,12 @@ static void chip_gap(CpMeasure *m, CpBoardRef pad, uint32_t net, CpMeasureGap *g
     }
 }
 
-/* The other net of a resistor with two pads. CP_BOARD_NONE for each other part. */
+/* The other net of a fitted resistor with two pads. CP_BOARD_NONE for each other part. */
 static uint32_t across_resistor(const CpMeasure *m, uint32_t pad)
 {
     const uint32_t part = m->index->pads[pad].footprint;
     if (part == CP_BOARD_NONE || m->index->footprints[part].pad_count != 2U
-        || !cp_measure_reference_is(m, part, "R,")) {
+        || !cp_measure_reference_is(m, part, "R,") || !cp_measure_is_fitted(m, part)) {
         return CP_BOARD_NONE;
     }
     const uint32_t first = m->index->footprints[part].first_pad;
@@ -184,7 +184,7 @@ static bool is_beside(const CpMeasure *m, uint32_t pad, uint32_t net)
         const uint32_t other = m->index->net_items[record->first_item + i].index;
         const uint32_t part = m->index->pads[other].footprint;
         if (part != CP_BOARD_NONE && part != m->index->pads[pad].footprint
-            && across_resistor(m, other) != net
+            && cp_measure_is_fitted(m, part) && across_resistor(m, other) != net
             && has_net(m, &m->index->footprints[part], net)) {
             return true;
         }

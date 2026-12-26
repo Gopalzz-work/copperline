@@ -210,6 +210,7 @@ void test_measure_less(void);
 void test_measure_same(void);
 void test_measure_unknown(void);
 void test_measure_known(void);
+void test_measure_dropped(void);
 void test_measure_shapes(void);
 void test_measure_doubles(void);
 void test_measure_missing_two_layers(void);

@@ -63,7 +63,7 @@ static void visit(const CpMeasure *m, Walk *walk, const Visit *next)
 }
 
 /* The pad on the other side of a resistor with two pads, or CP_BOARD_NONE. The sense resistor
- * itself is not a part of a line. */
+ * itself is not a part of a line, and no signal goes through a resistor that is not fitted. */
 static uint32_t across(CpMeasure *m, uint32_t pad)
 {
     const uint32_t part = m->index->pads[pad].footprint;
@@ -73,7 +73,7 @@ static uint32_t across(CpMeasure *m, uint32_t pad)
     }
     const CpBoardFootprint *resistor = &m->index->footprints[part];
     cp_measure_reads_part(m, part);
-    return cp_measure_reference_is(m, part, "R,")
+    return cp_measure_reference_is(m, part, "R,") && cp_measure_is_fitted(m, part)
         ? resistor->first_pad + (pad == resistor->first_pad ? 1U : 0U) : CP_BOARD_NONE;
 }
 

@@ -380,7 +380,9 @@ bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
 bool cp_measure_net_routed(CpMeasure *m, uint32_t net)
 {
     CpMeasureJoined joined;
-    if (!cp_measure_joined(m, net, &joined)) {
+    const bool read = cp_measure_joined(m, net, &joined);
+    cp_measure_step(m, CP_MEASURE_STEP_ROUTED, (bool)(read && joined.routed));
+    if (!read) {
         return false;
     }
     if (!joined.routed) {
@@ -388,6 +390,5 @@ bool cp_measure_net_routed(CpMeasure *m, uint32_t net)
         cp_measure_say_net(m, net);
         cp_measure_say(m, " is not completely routed.");
     }
-    cp_measure_shown(m, CP_MEASURE_STEP_ROUTED);
     return joined.routed;
 }

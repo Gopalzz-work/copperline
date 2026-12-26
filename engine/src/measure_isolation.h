@@ -98,6 +98,21 @@ bool cp_iso_nearest_in(const CpMeasure *m, const CpIsoOutline *one, CpIsoRange r
  * fit. */
 bool cp_iso_add_near(const CpMeasure *m, unsigned list, CpBoardBox box, CpGeomShapes *to);
 
+/* ---- Copper without a known shape (measure_isolation_known.c) ------------------------ */
+
+/* The result of a rule: the two nearest places, and the box around the way along the surface. */
+typedef struct {
+    CpBoardPoint ends[2];
+    CpBoardBox way;
+    int64_t distance;
+    bool surface;
+} CpIsoResult;
+/* Mark each object without a known shape that can change this result, and no other one. */
+void cp_iso_check_known(CpMeasure *m, const CpIsoResult *result);
+/* Add the box of each such object without a side to the pieces in CpMeasure.counted[0]. Return their kinds.
+ * A counterbore that can cut a piece goes to CpMeasure.unknown. full is true if they do not fit. */
+unsigned cp_iso_add_strange(CpMeasure *m, bool *full);
+
 /* A distance that is not smaller than that of the nearest copper of the two sides, on the
  * layers with a bit in layers. It is INT64_MAX if a side has no pad and no via there. */
 int64_t cp_iso_bound(const CpMeasure *m, uint32_t layers);

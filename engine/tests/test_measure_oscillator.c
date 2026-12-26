@@ -831,7 +831,8 @@ static void test_plane_without_edge(void)
           "the gaps are not known");
 }
 
-/* On In1.Cu, the ground net has only copper far from the crystal, so its plane is on In2.Cu. */
+/* On In1.Cu, the ground net has only copper far from the crystal, and another plane is beneath it. The next
+ * layer has the ground there. The definition does not say which one is the plane. */
 static void test_plane_on_other_layer(void)
 {
     const CpBoardBox left = {{200 * UM, 200 * UM}, {60 * MM, 79800 * UM}};
@@ -842,9 +843,10 @@ static void test_plane_on_other_layer(void)
     CHECK(mt_open(), "open the board");
     const uint32_t item = mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, WITH_GROUND,
                                         1 * MM, -1);
-    mt_expect(item, CP_OBL_PASS, 20 * MM, 0);
-    CHECK(mt_note_has(item, "In1.Cu is nearer and also has copper of GND, but not beneath or "
-                      "around the oscillator, so the plane is on In2.Cu."), "the note");
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    CHECK(mt_note_has(item, "In1.Cu is the nearest plane layer with copper of GND, but beneath the "
+                      "oscillator it has the plane of another net. In2.Cu has copper of GND there."),
+          "the note");
     /* Without a plane beneath it, the nearest one is the ground plane. */
     mt_again();
     circuit();
@@ -1181,8 +1183,8 @@ static void test_between_round_pads(void)
     }
 }
 
-/* C1 has leads, and its ground pad has copper on In1.Cu. This is no plane there: the plane
- * beneath the parts is on In2.Cu. */
+/* C1 has leads, and its ground pad has copper on In1.Cu. This is no plane there, so it is still not clear
+ * which layer has the plane. */
 static void test_ground_pad_with_hole(void)
 {
     const CpBoardBox left = {{200 * UM, 200 * UM}, {60 * MM, 79800 * UM}};
@@ -1198,13 +1200,12 @@ static void test_ground_pad_with_hole(void)
     mt_plane("GND", "In2.Cu", whole, NULL, 0U);
     CHECK(mt_open(), "open the board");
     const uint32_t item = mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 S:C1 R:=GND", -1, 0);
-    (void)mt_judge(item);
-    CHECK(mt_answer(item)->value.has_value && mt_answer(item)->value.high == 0, "no gap");
-    CHECK(mt_note_has(item, "the plane of GND on In2.Cu."), "the plane");
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    CHECK(mt_note_has(item, "In2.Cu has copper of GND there."), "the plane");
 }
 
 /* The ground pad of the crystal has a via with a ring on In1.Cu. This ring is no plane there, so
- * the plane is still on In2.Cu. */
+ * it is still not clear which layer has the plane. */
 static void test_via_in_ground_pad(void)
 {
     const CpBoardBox left = {{200 * UM, 200 * UM}, {60 * MM, 79800 * UM}};
@@ -1224,8 +1225,8 @@ static void test_via_in_ground_pad(void)
         mt_plane("GND", "In2.Cu", whole, NULL, 0U);
         CHECK(mt_open(), "open the board");
         item = i == 0 ? mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, WITH_GROUND, -1, 0) : item;
-        mt_expect(item, CP_OBL_PASS, 0, 0);
-        CHECK(mt_note_has(item, "the plane of GND on In2.Cu."), "the plane");
+        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+        CHECK(mt_note_has(item, "In2.Cu has copper of GND there."), "the plane");
     }
 }
 
@@ -1279,13 +1280,13 @@ static void test_signal_zone(void)
     mt_plane("GND", "In2.Cu", whole, NULL, 0U);
     empty_zone("SCL", "In1.Cu");
     CHECK(mt_open(), "open the board with a signal zone without a fill");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
     mt_fills_old(true);
     mt_again();
     circuit();
     mt_plane("GND", "In2.Cu", whole, NULL, 0U);
     CHECK(mt_open(), "the fills are old");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
 }
 
 /* ---- The distance to other signals --------------------------------------------------- */

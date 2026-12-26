@@ -266,11 +266,11 @@ double cp_measure_lines_apart(CpMeasure *m)
         add_runs(beside, i, &usual);
     }
     if (beside->full) {
+        cp_measure_step(m, CP_MEASURE_STEP_PAIR, false);
         cp_measure_give_up(m, "The pair has too many traces for this check.");
         return 0.0;
     }
     join_runs(beside);
-    cp_measure_shown(m, CP_MEASURE_STEP_PAIR);
     for (uint32_t i = 0U; i < beside->run_count; ++i) {
         const CpMeasureApart *run = &beside->runs[i];
         const double outside = outside_of(run, &usual);
@@ -286,5 +286,6 @@ double cp_measure_lines_apart(CpMeasure *m)
     if (worst != NULL) {
         say_run(m, worst);
     }
+    cp_measure_step(m, CP_MEASURE_STEP_PAIR, (bool)(worst == NULL));
     return error;
 }

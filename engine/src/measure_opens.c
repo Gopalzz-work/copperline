@@ -77,18 +77,37 @@ static bool cut_parts(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureSpot
     return true;
 }
 
+/* A zone without a fill can only cover the parts that are still open. */
+static void check_open(CpMeasure *m, uint32_t layer, uint32_t first)
+{
+    bool found = false;
+    for (uint32_t i = first; !found && i < m->opens.count; ++i) {
+        const CpGeomSide line = {m->opens.list[i].from, m->opens.list[i].to};
+        found = cp_measure_open_near(m, layer, cp_measure_line_box(line));
+    }
+    if (found) {
+        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN,
+                           "Where the trace has no plane, a zone has no fill, or a shape is hatched.");
+    }
+}
+
 bool cp_measure_opens_cut(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
                           uint32_t first)
 {
     CpMeasureNetList planes;
+    const bool unchecked = m->unchecked;
     if (!cp_measure_plane_nets(m, (CpBoardLayer)layer, &planes)) {
         return false;
     }
-    for (uint32_t i = 0U; i < planes.count; ++i) {
+    bool good = true;
+    m->unchecked = true; /* See check_open. */
+    for (uint32_t i = 0U; good && i < planes.count; ++i) {
         const CpMeasureSpot plane = {planes.nets[i], layer, 0U};
-        if (!cut_parts(m, traces, plane, first)) {
-            return false;
-        }
+        good = cut_parts(m, traces, plane, first);
     }
-    return true;
+    m->unchecked = unchecked;
+    if (good) {
+        check_open(m, layer, first);
+    }
+    return good;
 }

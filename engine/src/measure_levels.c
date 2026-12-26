@@ -269,6 +269,7 @@ static void look_for_text(CpMeasure *m, const uint32_t layers[2], double reach)
     }
     if (found) {
         m->field.text = true;
+        m->unknown |= (unsigned)CP_MEASURE_STRANGE_TEXT;
         cp_measure_incomplete(m, "A text or another drawing on ");
         cp_measure_say_layer(m, (CpBoardLayer)layers[1]);
         cp_measure_say(m, " is possibly near the trace. Its copper has no outline here, so this "

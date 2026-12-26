@@ -25,7 +25,8 @@ static void expect(uint32_t item, CpOblState state, const char *label)
 /* ---- Ground areas beside an oscillator ------------------------------------------------------- */
 
 /* The layer below the oscillator has a supply plane, and ground areas at the left, at the right or on
- * both sides. The next layer has the ground plane, so there is never a gap. */
+ * both sides. The next layer has the ground plane. With such an area, the definition does not say which of
+ * the two layers has the plane of the oscillator. */
 static void test_ground_areas(void)
 {
     const CpBoardBox full = {at(1, 1), at(99, 79)};
@@ -42,8 +43,8 @@ static void test_ground_areas(void)
         }
         mt_plane("GND", "In2.Cu", full, NULL, 0U);
         CHECK(mt_open(), "ground areas beside an oscillator");
-        expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0), CP_OBL_PASS,
-               "the ground plane is on the next layer");
+        expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0),
+               areas == 0U ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, "the ground plane is on the next layer");
     }
 }
 

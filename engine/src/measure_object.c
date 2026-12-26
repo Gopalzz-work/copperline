@@ -337,6 +337,13 @@ static void reference_letters(const CpMeasure *m, uint32_t part, char out[LETTER
     }
 }
 
+bool cp_measure_is_fitted(const CpMeasure *m, uint32_t part)
+{
+    return (bool)(part >= m->index->counts.footprints
+                  || (m->index->footprints[part].attributes
+                      & (uint32_t)CP_BOARD_FOOTPRINT_DNP) == 0U);
+}
+
 bool cp_measure_reference_is(const CpMeasure *m, uint32_t part, const char *words)
 {
     char letters[LETTERS_CAP];

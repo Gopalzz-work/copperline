@@ -308,7 +308,7 @@ static void test_other_edit(void)
     small_load();
     mt_plane("VIN", "F.Cu", ct_box(5.0, 5.0, 45.0, 30.0), NULL, 0U);
     CHECK(mt_open(), "an edit after the fill");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
     mt_fills_old(false);
 }
 

@@ -84,12 +84,14 @@ static bool spread(CpMeasure *m, const CpBoardFootprint *record, unsigned side)
     return changed;
 }
 
-/* One round for all parts. joined is a part with both sides. */
+/* One round for all parts. joined is a part with both sides. A part that is not fitted connects
+ * nothing: it is only copper. */
 static bool spread_all(CpMeasure *m, uint32_t *joined)
 {
     bool changed = false;
     for (uint32_t i = 0U; *joined == CP_BOARD_NONE && i < m->index->counts.footprints; ++i) {
-        const unsigned sides = cp_measure_is_subject_part(m, i) ? 0U : part_sides(m, i);
+        const unsigned sides = cp_measure_is_subject_part(m, i) || !cp_measure_is_fitted(m, i)
+            ? 0U : part_sides(m, i);
         if (sides == (unsigned)CP_ISO_BOTH) {
             *joined = i;
         } else if (sides != 0U) {

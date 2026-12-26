@@ -207,15 +207,17 @@ bool cp_measure_routed(CpMeasure *m, uint32_t net)
     }
     Pieces pieces = {cp_measure_net(m, net), {0U}};
     if (pieces.geom == NULL || !number_pieces(m, &pieces)) {
+        cp_measure_step(m, CP_MEASURE_STEP_ROUTED, false);
         return false;
     }
     join_links(m, &pieces);
-    if (!all_joined(m, &pieces, &m->index->nets[net])) {
+    const bool joined = all_joined(m, &pieces, &m->index->nets[net]);
+    cp_measure_step(m, CP_MEASURE_STEP_ROUTED, joined);
+    if (!joined) {
         cp_measure_incomplete(m, "");
         cp_measure_say_net(m, net);
         cp_measure_say(m, " is not completely routed.");
         return false;
     }
-    cp_measure_shown(m, CP_MEASURE_STEP_ROUTED);
     return true;
 }

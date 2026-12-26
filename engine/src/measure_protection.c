@@ -145,17 +145,19 @@ typedef struct {
     uint32_t count;
 } Early;
 
-static void add_early(Early *early, CpProtectHop path)
+static void add_early(CpMeasure *m, Early *early, CpProtectHop path)
 {
     for (uint32_t i = 0U; i < early->count; ++i) {
         if (early->paths[i].to == path.to) {
             return;
         }
     }
-    if (early->count < (uint32_t)BEHIND_MAX) {
-        early->paths[early->count] = path;
-        early->count++;
+    if (early->count >= (uint32_t)BEHIND_MAX) {
+        cp_measure_skipped(m, 1U);
+        return;
     }
+    early->paths[early->count] = path;
+    early->count++;
 }
 
 /* The pads of the circuit on one net. The way to the protection part is in CpMeasure.stops. If
@@ -179,7 +181,7 @@ static size_t check_net(CpMeasure *m, const CpProtectPins *pins, const CpProtect
             : (bool)(cp_measure_way(m, pad_ref(hop->from), pad_ref(pad), &direct)
                      && direct.found);
         if (first) {
-            add_early(early, early_path);
+            add_early(m, early, early_path);
         }
     }
     return examined;

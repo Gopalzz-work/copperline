@@ -723,8 +723,16 @@ static void report(uint32_t item, uint32_t number, const Truth *truth)
     ma_print(item, where);
 }
 
+/* A counterbore can only make a trace narrower and a distance larger, so a value that is already wrong stays
+ * wrong. For the other rules it can correct the value. */
+static bool stays_wrong(CpOblRuleId rule)
+{
+    return (bool)(rule == CP_OBL_CURRENT_COPPER_WIDTH || rule == CP_OBL_DECOUPLING_PIN_DISTANCE
+                  || rule == CP_OBL_GENERAL_VIA_COUNT);
+}
+
 /* The state agrees with the independent value for limits around it. Copper that a counterbore can cut
- * never has a state. */
+ * never passes. */
 static void compare(uint32_t number, CpOblRuleId rule, const char *objects, Truth truth)
 {
     static const double parts[] = {0.5, 0.9, 0.99, 0.999, 1.001, 1.01, 1.1, 2.0};
@@ -748,7 +756,7 @@ static void compare(uint32_t number, CpOblRuleId rule, const char *objects, Trut
         compared++;
         decided += state == CP_OBL_PASS || state == CP_OBL_FAIL ? 1U : 0U;
         if ((state == CP_OBL_PASS && (wrong_pass || cut))
-            || (state == CP_OBL_FAIL && (wrong_fail || cut))) {
+            || (state == CP_OBL_FAIL && (wrong_fail || (cut && !stays_wrong(rule))))) {
             report(item, number, &truth);
         }
     }

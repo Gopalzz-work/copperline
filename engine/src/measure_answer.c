@@ -18,9 +18,10 @@ void cp_measure_examined(CpMeasure *m, size_t count)
     m->answer->value.examined += count;
 }
 
-void cp_measure_shown(CpMeasure *m, unsigned step)
+void cp_measure_step(CpMeasure *m, unsigned step, bool good)
 {
-    m->shown |= step;
+    m->shown |= good ? step : 0U;
+    m->missed |= good ? 0U : step;
 }
 
 void cp_measure_skipped(CpMeasure *m, size_t count)
@@ -48,7 +49,17 @@ void cp_measure_count(CpMeasure *m, size_t count)
 void cp_measure_incomplete(CpMeasure *m, const char *reason)
 {
     m->answer->value.incomplete = true;
-    cp_measure_say(m, reason);
+    if (reason[0] != '\0') {
+        cp_measure_say(m, reason);
+    }
+}
+
+void cp_measure_unknown(CpMeasure *m, unsigned kinds, const char *reason)
+{
+    m->unknown |= kinds;
+    if (!m->answer->value.incomplete) {
+        cp_measure_incomplete(m, reason);
+    }
 }
 
 void cp_measure_give_up(CpMeasure *m, const char *reason)

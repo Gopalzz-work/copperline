@@ -82,6 +82,7 @@ static void check_layers(CpMeasure *m, CpMeasureCopper *copper)
         copper->texts[i] = text;
         copper->built &= ~bit;
         copper->broken &= ~bit;
+        copper->bored &= ~bit;
     }
 }
 
@@ -181,15 +182,16 @@ static bool build_mesh(CpMeasure *m, CpMeasureCopper *copper, CpBoardLayer layer
     }
     copper->built |= bit;
     copper->linked = false;
-    copper->broken |= mesh->hatched > 0U || mesh->unfilled > 0U
-        || has_machined(m, copper, layer) ? bit : 0U;
+    copper->bored |= has_machined(m, copper, layer) ? bit : 0U;
+    copper->broken |= mesh->hatched > 0U || mesh->unfilled > 0U ? bit : copper->bored & bit;
     return true;
 }
 
-static void say_unknown(CpMeasure *m, uint32_t net)
+static void say_unknown(CpMeasure *m, uint32_t net, unsigned kinds)
 {
-    if (!m->answer->value.incomplete) {
-        cp_measure_incomplete(m, "The copper of ");
+    const bool first = (bool)!m->answer->value.incomplete;
+    cp_measure_unknown(m, kinds, "The copper of ");
+    if (first) {
         cp_measure_say_net(m, net);
         cp_measure_say(m, " has a zone without a fill, a hatched shape or a counterbore.");
     }
@@ -203,19 +205,24 @@ static void check_mesh(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer
     m->answer->fills = (bool)(m->answer->fills || has_zone(m, &m->index->nets[copper->net], layer));
     if ((copper->broken & (1U << layer)) != 0U) {
         /* The place of the other copper is not known. */
+        const bool bored = (bool)((copper->bored & (1U << layer)) != 0U);
+        const CpGeomMesh *mesh = &m->meshes[copper->first_mesh + layer];
         cp_measure_need_net(&m->answer->needs, cp_measure_layer_name(m->index, copper->net, layer));
-        say_unknown(m, copper->net);
+        say_unknown(m, copper->net,
+                    (bored ? (unsigned)CP_MEASURE_STRANGE_CUT : 0U)
+                        | (mesh->hatched > 0U || mesh->unfilled > 0U
+                               ? (unsigned)CP_MEASURE_STRANGE_OPEN : 0U));
     }
 }
 
 static bool read_layer(CpMeasure *m, CpMeasureCopper *copper, CpBoardLayer layer)
 {
-    if ((copper->built & (1U << layer)) == 0U && !build_mesh(m, copper, layer)) {
-        return false;
+    const bool good = (bool)((copper->built & (1U << layer)) != 0U || build_mesh(m, copper, layer));
+    cp_measure_step(m, CP_MEASURE_STEP_COPPER, good);
+    if (good) {
+        check_mesh(m, copper, layer);
     }
-    check_mesh(m, copper, layer);
-    cp_measure_shown(m, CP_MEASURE_STEP_COPPER);
-    return true;
+    return good;
 }
 
 const CpGeomMesh *cp_measure_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer)
@@ -408,8 +415,9 @@ bool cp_measure_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomS
         && cp_board_layer_has(m->index->zones[ref.index].layers, layer)) {
         m->answer->fills = true;
     }
-    if ((list->hatched > hatched || list->unfilled > unfilled) && !m->answer->value.incomplete) {
-        cp_measure_incomplete(m, "A zone has no fill, or a shape on copper is hatched.");
+    if (!m->quiet && (list->hatched > hatched || list->unfilled > unfilled)) {
+        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN,
+                           "A zone has no fill, or a shape on copper is hatched.");
     }
     return true;
 }
@@ -457,7 +465,7 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
     const CpBoardBox none = {{0, 0}, {0, 0}};
     const CpBoardBox wide = box == NULL ? none
         : cp_measure_larger_box(*box, (int64_t)CP_MEASURE_MACHINED_MORE);
-    bool unknown = false;
+    unsigned unknown = 0U;
     for (uint32_t i = 0U; box == NULL && i < m->index->copper_count; ++i) {
         if (cp_board_layer_has(layers, (CpBoardLayer)i)) {
             cp_measure_reads_layer(m, net, (CpBoardLayer)i);
@@ -475,12 +483,12 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
         }
         const bool inside = (bool)(box == NULL || cp_measure_boxes_touch(facts.box, *box));
         m->answer->fills = (bool)(m->answer->fills || (inside && ref.kind == CP_BOARD_KIND_ZONE));
-        unknown = (bool)(unknown || cp_measure_is_machined(m->index, ref)
-                         || (inside && is_unknown(m, ref, layers)));
+        unknown |= cp_measure_is_machined(m->index, ref) ? (unsigned)CP_MEASURE_STRANGE_CUT : 0U;
+        unknown |= inside && is_unknown(m, ref, layers) ? (unsigned)CP_MEASURE_STRANGE_OPEN : 0U;
     }
-    cp_measure_shown(m, CP_MEASURE_STEP_COPPER);
-    if (unknown) {
-        say_unknown(m, net);
+    cp_measure_step(m, CP_MEASURE_STEP_COPPER, true);
+    if (unknown != 0U) {
+        say_unknown(m, net, unknown);
     }
 }
 

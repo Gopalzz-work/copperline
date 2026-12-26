@@ -226,7 +226,6 @@ static bool measure_one(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
         return false;
     }
     cp_measure_examined(m, 1U);
-    cp_measure_shown(m, CP_MEASURE_STEP_LOOP);
     if (sum.most > worst->most) {
         worst->pads = pads;
         worst->sum = sum;
@@ -247,7 +246,8 @@ bool cp_measure_loop_worst(CpMeasure *m, CpMeasureLoopPads *pads, double shares[
         const bool first = cp_measure_first_of_part(m, (unsigned)SUBJECT, i);
         for (uint32_t k = 0U; first && part != CP_BOARD_NONE
                  && cp_measure_object_next(m, (unsigned)SERVES, &k); ++k) {
-            (void)measure_one(m, &m->objects[k], part, &worst);
+            const bool good = measure_one(m, &m->objects[k], part, &worst);
+            cp_measure_step(m, CP_MEASURE_STEP_LOOP, good);
         }
     }
     if (worst.most <= 0.0) {

@@ -40,6 +40,7 @@ static CpMeasureGap gap_of(const CpMeasure *m, const CpIsoGap *nearest)
 static void clearance(CpMeasure *m)
 {
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ALL);
+    m->quiet = true; /* See cp_iso_check_known. */
     if (!cp_iso_read_sides(m)) {
         return;
     }
@@ -61,6 +62,8 @@ static void clearance(CpMeasure *m)
     cp_measure_say_mm(m, gap.distance);
     cp_measure_say(m, gap.layer == (CpBoardLayer)CP_BOARD_NO_LAYER
                    ? " apart, on different layers." : " apart.");
+    const CpIsoResult result = {{gap.from, gap.to}, {{0, 0}, {0, 0}}, gap.distance, false};
+    cp_iso_check_known(m, &result);
 }
 
 /* ---- A part farther from the other side ---------------------------------------------- */

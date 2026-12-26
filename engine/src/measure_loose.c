@@ -59,19 +59,26 @@ typedef struct {
     uint32_t count;
 } LooseNets;
 
-/* Connect the copper of one net. If a part of its copper is not known, such as a zone without a
- * fill, this part can connect the loose copper to a pad. So the loose copper is then not
- * compared. */
+/* If a part of the copper is not known, such as a zone without a fill, this part can connect the loose
+ * copper to a pad. So the loose copper is then not compared. */
+static void drop_unknown(CpMeasure *m, CpMeasureJoined *joined)
+{
+    const uint32_t loose = loose_count(joined);
+    if (m->answer->value.incomplete && loose > 0U) {
+        cp_measure_skipped(m, loose);
+        joined->examined -= loose;
+        cp_measure_clear(joined->loose, sizeof joined->loose / sizeof joined->loose[0]);
+    }
+}
+
+/* Connect the copper of one net. */
 static bool join_known(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
 {
     const bool before = m->answer->value.incomplete;
     m->answer->value.incomplete = false;
     const bool done = cp_measure_joined(m, net, joined);
-    const uint32_t loose = done ? loose_count(joined) : 0U;
-    if (done && m->answer->value.incomplete && loose > 0U) {
-        cp_measure_skipped(m, loose);
-        joined->examined -= loose;
-        cp_measure_clear(joined->loose, sizeof joined->loose / sizeof joined->loose[0]);
+    if (done) {
+        drop_unknown(m, joined);
     }
     m->answer->value.incomplete = (bool)(m->answer->value.incomplete || before);
     return done;
@@ -147,6 +154,8 @@ static bool join_without_net(CpMeasure *m, CpMeasureJoined *joined)
 {
     const CpMeasureJoined empty = {.name = 0U};
     CpMeasureJoin *join = &m->join;
+    const bool before = m->answer->value.incomplete;
+    m->answer->value.incomplete = false;
     *joined = empty;
     join->count = 0U;
     if (!add_without_net(m, CP_BOARD_KIND_TRACK)
@@ -162,6 +171,8 @@ static bool join_without_net(CpMeasure *m, CpMeasureJoined *joined)
     }
     cp_measure_join_pads(join);
     cp_measure_join_count(m, joined);
+    drop_unknown(m, joined);
+    m->answer->value.incomplete = (bool)(m->answer->value.incomplete || before);
     return true;
 }
 
@@ -219,7 +230,9 @@ void cp_measure_unconnected(CpMeasure *m)
     }
     if (join_without_net(m, &joined)) {
         add_joined(&sum, &joined);
-        place_nodes(m);
+        if (loose_count(&joined) > 0U) {
+            place_nodes(m);
+        }
     }
     cp_measure_examined(m, sum.examined);
     cp_measure_count(m, loose_count(&sum));

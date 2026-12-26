@@ -133,10 +133,12 @@ typedef struct {
     int32_t smallest;   /* The size of the smallest target that the equipment needs. */
 } Access;
 
-/* One node. size is the largest target of each side. */
+/* One node. size is the largest target of each side. unsure is true if the shape of a target is not known, so
+ * it is also not known if a part is above it. */
 typedef struct {
     uint32_t net;
     int32_t size[2];
+    bool unsure;
 } Node;
 
 static CpBoardLayer outer(const CpMeasure *m, bool bottom)
@@ -170,11 +172,12 @@ static bool is_open(const CpMeasure *m, const Access *access, CpBoardRef ref, bo
 }
 
 /* A part is above the target. The yards have only the parts with a body. */
-static bool is_beneath(CpMeasure *m, CpBoardRef ref, bool bottom)
+static bool is_beneath(CpMeasure *m, CpBoardRef ref, bool bottom, bool *unsure)
 {
     CpMeasureYard target;
     bool beneath = false;
     if (!cp_yard_copper(m, ref, bottom, &target)) {
+        *unsure = true;
         return true;
     }
     for (uint32_t i = 0U; !beneath && i < m->yard_count; ++i) {
@@ -197,7 +200,7 @@ static void look_at(CpMeasure *m, const Access *access, Node *node, CpBoardRef r
         const bool bottom = (bool)(side == 1U);
         const int32_t size = size_of(m, ref, outer(m, bottom));
         if (size > node->size[side] && is_open(m, access, ref, bottom)
-            && !is_beneath(m, ref, bottom)) {
+            && !is_beneath(m, ref, bottom, &node->unsure)) {
             node->size[side] = size;
         }
     }
@@ -206,16 +209,36 @@ static void look_at(CpMeasure *m, const Access *access, Node *node, CpBoardRef r
 static Node read_node(CpMeasure *m, const Access *access, uint32_t net)
 {
     const CpBoardNet *record = &m->index->nets[net];
-    Node node = {net, {0, 0}};
+    Node node = {net, {0, 0}, false};
     for (uint32_t i = 0U; i < record->item_count; ++i) {
         look_at(m, access, &node, m->index->net_items[record->first_item + i]);
     }
     return node;
 }
 
-/* The part is only a drawing or a text on the silk screen, such as a frame or a logo. */
-static bool is_only_ink(const CpMeasure *m, const CpBoardFootprint *record)
+/* The text of the part has a list "model". The index does not have it. */
+static bool has_model(const CpMeasure *m, uint32_t part)
 {
+    const CpBoardSource *source = &m->index->footprints[part].source;
+    CpBoardLexer lexer;
+    CpBoardToken token = {.kind = CP_BOARD_OPEN};
+    bool starts = false;
+    bool found = false;
+    cp_board_lex_init(&lexer, m->index->text, source->end);
+    lexer.pos = source->start;
+    while (!found && token.kind != CP_BOARD_END && token.kind != CP_BOARD_BAD) {
+        cp_board_lex_next(&lexer, &token);
+        found = (bool)(starts && is_word(&lexer, &token, "model"));
+        starts = (bool)(token.kind == CP_BOARD_OPEN);
+    }
+    return found;
+}
+
+/* The part is only a drawing or a text on the silk screen, such as a frame or a logo. A part with a 3D
+ * model or a height is more than that. */
+static bool is_only_ink(const CpMeasure *m, uint32_t part)
+{
+    const CpBoardFootprint *record = &m->index->footprints[part];
     const CpBoardLayer front = cp_board_layer_find(m->index, "F.SilkS");
     const CpBoardLayer back = cp_board_layer_find(m->index, "B.SilkS");
     bool ink = (bool)(record->pad_count == 0U);
@@ -223,16 +246,16 @@ static bool is_only_ink(const CpMeasure *m, const CpBoardFootprint *record)
         const CpBoardLayer layer = m->index->shapes[record->first_shape + i].layer;
         ink = (bool)(layer != (CpBoardLayer)CP_BOARD_NO_LAYER && (layer == front || layer == back));
     }
-    return ink;
+    return (bool)(ink && !cp_mech_names_height(m, part) && !has_model(m, part));
 }
 
 /* A test point and an edge connector have no body: the equipment reaches their own pads. A drawing
- * on the silk screen has none too. Each other part can have one, also if it is not in the list of
- * parts. */
+ * on the silk screen has none too, and also a part that is not fitted. Each other part can have one, also
+ * if it is not in the list of parts. */
 static bool has_body(const CpMeasure *m, uint32_t part)
 {
     const CpBoardFootprint *record = &m->index->footprints[part];
-    if (is_only_ink(m, record)) {
+    if (!cp_measure_is_fitted(m, part) || is_only_ink(m, part)) {
         return false;
     }
     bool edge = (bool)(record->pad_count > 0U);
@@ -313,6 +336,13 @@ static void add_node(CpMeasure *m, Access *access, const Node *node)
 {
     const int32_t best = node->size[0] > node->size[1] ? node->size[0] : node->size[1];
     access->nodes++;
+    if (best == 0 && node->unsure) {
+        cp_measure_skipped(m, 1U);
+        cp_measure_say(m, "The shape of a target is not known for ");
+        cp_measure_say_net(m, node->net);
+        cp_measure_say(m, ".");
+        return;
+    }
     if (best == 0) {
         if (access->missing < (size_t)NAMES_MAX) {
             cp_measure_say(m, access->missing == 0U ? "No target for " : ", ");

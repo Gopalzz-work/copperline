@@ -91,8 +91,10 @@ bool cp_measure_plane_rim(CpMeasure *m, const CpMeasureCover *cover, const CpGeo
     const CpGeomMesh *mesh = cover->mesh;
     Search search = {.cover = cover, .list = list, .boxes = boxes, .best = {.found = false}};
     *rim = search.best;
-    if (mesh->status != CP_GEOM_OK
-        || !cp_measure_list_box(list->shapes, list->shape_count, &search.all)) {
+    const bool good = (bool)(mesh->status == CP_GEOM_OK
+                             && cp_measure_list_box(list->shapes, list->shape_count, &search.all));
+    cp_measure_step(m, CP_MEASURE_STEP_PLANE, good);
+    if (!good) {
         return false;
     }
     if (mesh->piece_count == 0U) {
@@ -105,6 +107,5 @@ bool cp_measure_plane_rim(CpMeasure *m, const CpMeasureCover *cover, const CpGeo
         }
     }
     *rim = search.best;
-    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     return true;
 }

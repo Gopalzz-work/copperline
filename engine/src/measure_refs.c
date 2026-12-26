@@ -113,15 +113,16 @@ static bool part_has_net(const CpMeasure *m, const CpBoardFootprint *footprint, 
     return found;
 }
 
-/* The number of pads of a net on parts that also have the net of a trace. */
+/* The number of pads of a net on fitted parts that also have the net of a trace. */
 static uint32_t common_pads(const CpMeasure *m, const CpBoardNet *record,
                             const CpMeasureTrace *trace)
 {
     uint32_t count = 0U;
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
-        const uint32_t pad = m->index->net_items[record->first_item + i].index;
-        count += part_has_net(m, &m->index->footprints[m->index->pads[pad].footprint],
-                              trace->net) ? 1U : 0U;
+        const uint32_t part = m->index->pads[m->index->net_items[record->first_item + i].index]
+                                  .footprint;
+        count += cp_measure_is_fitted(m, part)
+                && part_has_net(m, &m->index->footprints[part], trace->net) ? 1U : 0U;
     }
     return count;
 }
@@ -317,6 +318,45 @@ static bool has_fill(const CpMeasure *m, const CpBoardZone *zone, CpBoardLayer l
     return found;
 }
 
+/* The largest outline of a filled zone of the net on the layer. */
+static double outline_of(const CpMeasure *m, uint32_t net, CpBoardLayer layer)
+{
+    const CpBoardNet *record = &m->index->nets[net];
+    const uint32_t first = record->first_item + record->pad_count + record->track_count
+        + record->via_count;
+    double most = 0.0;
+    for (uint32_t i = 0U; i < record->zone_count; ++i) {
+        const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
+        const double x = (double)zone->box.max.x - (double)zone->box.min.x;
+        const double y = (double)zone->box.max.y - (double)zone->box.min.y;
+        most = has_fill(m, zone, layer) ? fmax(most, x * y) : most;
+    }
+    return most;
+}
+
+/* The net with the larger plane comes first. The order in the file has no effect, because a rule does not
+ * always need each of these nets. */
+static void order_nets(const CpMeasure *m, CpBoardLayer layer, CpMeasureNetList *list)
+{
+    double sizes[CP_MEASURE_NET_LIST];
+    for (uint32_t i = 0U; i < list->count; ++i) {
+        const uint32_t net = list->nets[i];
+        const double size = outline_of(m, net, layer);
+        uint32_t place = i;
+        while (place > 0U
+               && (sizes[place - 1U] < size
+                   || (!(sizes[place - 1U] > size)
+                       && cp_measure_net_name(m->index, list->nets[place - 1U])
+                              > cp_measure_net_name(m->index, net)))) {
+            sizes[place] = sizes[place - 1U];
+            list->nets[place] = list->nets[place - 1U];
+            place--;
+        }
+        sizes[place] = size;
+        list->nets[place] = net;
+    }
+}
+
 bool cp_measure_plane_nets(CpMeasure *m, CpBoardLayer layer, CpMeasureNetList *list)
 {
     bool fits = true;
@@ -331,6 +371,8 @@ bool cp_measure_plane_nets(CpMeasure *m, CpBoardLayer layer, CpMeasureNetList *l
     }
     if (!fits) {
         cp_measure_give_up(m, "A plane layer has more than 256 nets.");
+        return false;
     }
-    return fits;
+    order_nets(m, layer, list);
+    return true;
 }

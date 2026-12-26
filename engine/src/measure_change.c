@@ -361,6 +361,7 @@ static uint64_t pin_hash(const CpBoardIndex *index, uint32_t pad)
     const CpBoardFootprint *footprint = &index->footprints[part];
     hash = cp_measure_mixed(hash, cp_measure_part_name(index, part));
     hash = cp_measure_mixed(hash, footprint->pad_count);
+    hash = cp_measure_mixed(hash, footprint->attributes); /* It can be marked as not fitted. */
     hash = cp_measure_mixed(hash, text_hash(index, footprint->reference));
     if (footprint->pad_count == 2U) {
         const uint32_t other = footprint->first_pad == pad ? pad + 1U : footprint->first_pad;

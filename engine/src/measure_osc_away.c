@@ -80,7 +80,8 @@ static bool names_part(const CpMeasure *m, unsigned roles, CpBoardRef part)
     return found;
 }
 
-/* See "a connector" in layout_obligation.h. */
+/* See "a connector" in layout_obligation.h. A connector that is not fitted has no body, but the check of
+ * the named parts looks at one with a name in the obligation. */
 static bool is_connector(const CpMeasure *m, uint32_t part)
 {
     const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, part};
@@ -88,7 +89,8 @@ static bool is_connector(const CpMeasure *m, uint32_t part)
         return false;
     }
     return (bool)(names_part(m, (unsigned)AWAY, ref)
-                  || cp_measure_reference_is(m, part, "J,P,CN,CON,CONN,USB,JST,"));
+                  || (cp_measure_reference_is(m, part, "J,P,CN,CON,CONN,USB,JST,")
+                      && cp_measure_is_fitted(m, part)));
 }
 
 /* A part such as X1 can be a connector or a crystal, so the person must look at it. */
@@ -97,7 +99,8 @@ static void say_unknown(CpMeasure *m)
     size_t count = 0U;
     for (uint32_t i = 0U; i < m->index->counts.footprints; ++i) {
         const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, i};
-        if (!cp_measure_reference_is(m, i, "X,") || names_part(m, (unsigned)ALL_ROLES, ref)) {
+        if (!cp_measure_reference_is(m, i, "X,") || !cp_measure_is_fitted(m, i)
+            || names_part(m, (unsigned)ALL_ROLES, ref)) {
             continue;
         }
         if (count < (size_t)NAMES_MAX) {

@@ -321,9 +321,7 @@ bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole)
 /* Each answer that uses the hole says this, not only the first one. */
 void cp_measure_say_hatched(CpMeasure *m)
 {
-    if (!m->answer->value.incomplete) {
-        cp_measure_incomplete(m, "A pad in a clearance hole has a hatched shape.");
-    }
+    cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A pad in a clearance hole has a hatched shape.");
 }
 
 static void say_unknown(CpMeasure *m, int32_t hole)
@@ -450,14 +448,15 @@ uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoa
     return cp_measure_is_closed(m, cover, part) ? piece_around(m, cover->mesh, -(part + 1)) : 0U;
 }
 
-/* The opening is no closed hole, or the caller wants the closed ones of other nets too. */
+/* The opening is no closed hole, or the caller wants the closed ones too. The hole of a via or a pad of the
+ * trace itself is where the trace goes to another layer. */
 static bool is_wanted(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
 {
     if (!cp_measure_is_closed(m, cover, part)) {
         return true;
     }
     const uint32_t owner = m->holes.owner[-(part + 1)];
-    return (bool)(cover->every != CP_BOARD_NONE && owner != cover->every && owner != cover->net
+    return (bool)(cover->every != CP_BOARD_NONE && owner != cover->every
                   && owner != cover->pair[0] && owner != cover->pair[1]);
 }
 
@@ -466,6 +465,7 @@ bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeom
 {
     const CpGeomStatus status = cp_geom_cover(cover->mesh, line->points, line->count, openings);
     uint32_t kept = 0U;
+    cp_measure_step(m, CP_MEASURE_STEP_PLANE, (bool)(status == CP_GEOM_OK));
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status == CP_GEOM_CUT ? CP_GEOM_FULL : status);
         return false;
@@ -479,7 +479,6 @@ bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeom
         }
     }
     openings->count = kept;
-    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     return true;
 }
 
@@ -533,12 +532,12 @@ bool cp_measure_plane_edge(CpMeasure *m, const CpMeasureCover *cover, const CpGe
     if (status == CP_GEOM_NOT_CONNECTED) {
         return true;
     }
+    cp_measure_step(m, CP_MEASURE_STEP_PLANE, (bool)(status == CP_GEOM_OK));
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status);
         return false;
     }
     cp_measure_reads_area(m, all, near_box(m, cover, box, gap->distance));
-    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     *found = true;
     return true;
 }

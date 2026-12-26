@@ -119,7 +119,7 @@ typedef struct {
     CpMeasureOpen next[CP_MEASURE_OPENS];
     double length[CP_MEASURE_OPENS]; /* Of each group. */
     CpGeomOpening found[CP_MEASURE_OPENS];
-    bool every; /* The clearance holes of other nets count too: see CpMeasureCover.every. */
+    bool every; /* The clearance holes and the thermal reliefs count too: see CpMeasureCover.every. */
 } CpMeasureOpens;
 
 #endif

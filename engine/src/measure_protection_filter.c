@@ -462,7 +462,8 @@ static bool find_copper(CpMeasure *m, const Filter *filter)
         }
     }
     if (cp_measure_text_near(m, search.layers, search.area)) {
-        cp_measure_incomplete(m, "A text or another drawing on copper is possibly in the area.");
+        cp_measure_unknown(m, CP_MEASURE_STRANGE_TEXT,
+                           "A text or another drawing on copper is possibly in the area.");
     }
     return true;
 }

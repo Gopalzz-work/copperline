@@ -216,6 +216,7 @@ void cp_iso_creepage(CpMeasure *m)
 {
     CpIsoSurface surface = {.least = (double)INFINITY};
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ALL);
+    m->quiet = true; /* See cp_iso_check_known. */
     if (!cp_iso_read_sides(m) || !cp_wall_read(m, m->revision.groove)) {
         return;
     }
@@ -232,4 +233,9 @@ void cp_iso_creepage(CpMeasure *m)
                                  " compare the ways over the edge.");
     }
     check_edge(m, &surface);
+    if (surface.way.found) {
+        const CpIsoResult result = {{surface.way.ends[0], surface.way.ends[1]}, surface.way.box,
+                                    cp_geom_round(surface.way.length), true};
+        cp_iso_check_known(m, &result);
+    }
 }

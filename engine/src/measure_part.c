@@ -123,6 +123,7 @@ static bool add_lines(CpMeasure *m, Frame *frame, bool courtyard)
         const CpGeomShapes mark = *list;
         if (cp_geom_board_line(m->index, part->first_shape + i, list) != CP_GEOM_OK) {
             *list = mark;
+            cp_measure_skipped(m, 1U); /* The area can be larger. */
             continue;
         }
         add_shapes(frame, list, mark, courtyard ? 0 : shape->width / 2);
@@ -163,22 +164,23 @@ bool cp_measure_area(CpMeasure *m, uint32_t part, CpMeasureArea *area)
 {
     Frame frame = {&m->index->footprints[part], {{0, 0}, {0, 0}}, false};
     cp_measure_reads_part(m, part);
-    if ((!add_lines(m, &frame, true) && !add_lines(m, &frame, false)) || !add_pads(m, &frame)) {
-        return false;
+    const bool good = (bool)((add_lines(m, &frame, true) || add_lines(m, &frame, false))
+                             && add_pads(m, &frame));
+    cp_measure_step(m, CP_MEASURE_STEP_PART, good);
+    if (good) {
+        turn(&frame, area);
     }
-    turn(&frame, area);
-    cp_measure_shown(m, CP_MEASURE_STEP_PART);
-    return true;
+    return good;
 }
 
 bool cp_measure_body(CpMeasure *m, uint32_t part, CpMeasureArea *area)
 {
     Frame frame = {&m->index->footprints[part], {{0, 0}, {0, 0}}, false};
     (void)add_lines(m, &frame, true);
-    if (!add_pads(m, &frame) || !frame.found) {
-        return false;
+    const bool good = (bool)(add_pads(m, &frame) && frame.found);
+    cp_measure_step(m, CP_MEASURE_STEP_PART, good);
+    if (good) {
+        turn(&frame, area);
     }
-    turn(&frame, area);
-    cp_measure_shown(m, CP_MEASURE_STEP_PART);
-    return true;
+    return good;
 }

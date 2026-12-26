@@ -40,12 +40,13 @@ static CpYardState read_part(CpMeasure *m, uint32_t part)
     return state;
 }
 
+/* A part that is not fitted has no body. */
 static Unread read_parts(CpMeasure *m)
 {
     Unread unread = {0U, CP_BOARD_NONE, false};
     cp_yard_clear(m);
     for (uint32_t i = 0U; !unread.full && i < m->index->counts.footprints; ++i) {
-        const CpYardState state = read_part(m, i);
+        const CpYardState state = cp_measure_is_fitted(m, i) ? read_part(m, i) : CP_YARD_EMPTY;
         unread.full = (bool)(state == CP_YARD_FULL);
         if (state == CP_YARD_PADS || state == CP_YARD_UNKNOWN) {
             unread.first = unread.count == 0U ? i : unread.first;
@@ -414,13 +415,16 @@ static void add_height(CpMeasure *m, Heights *heights, uint32_t part, bool known
     }
 }
 
-/* Look at one part at a time: the area is the first outline of CpMeasure.yards. */
+/* Look at one fitted part at a time: the area is the first outline of CpMeasure.yards. */
 static bool look_at_parts(CpMeasure *m, Heights *heights)
 {
     for (uint32_t i = 0U; i < m->index->counts.footprints; ++i) {
         const CpYardSide front = {i, false};
         const CpYardSide back = {i, true};
         const uint32_t first = heights->area + 1U;
+        if (!cp_measure_is_fitted(m, i)) {
+            continue;
+        }
         m->yard_count = first;
         const CpYardState one = cp_yard_read(m, front);
         const CpYardState two = cp_yard_read(m, back);

@@ -27,12 +27,11 @@ void cp_measure_read_parts(CpMeasure *m);
 
 /* Make the answer empty, for the current obligation. */
 void cp_measure_answer_start(CpMeasure *m);
-/* The steps that a measurement did until their end, as bits. A shared function sets its bit when its
- * result is known. measure_proof.c has the steps that each rule needs for a value. */
+/* The steps of a measurement, as bits. measure_proof.c has the steps that each rule needs for a value. */
 enum {
     CP_MEASURE_STEP_ROUTED = 1,  /* The copper of a net connects all its pads. */
     CP_MEASURE_STEP_NEAR = 2,    /* The smallest distance between copper. */
-    CP_MEASURE_STEP_EDGE = 4,    /* The edge of the board is there. */
+    CP_MEASURE_STEP_EDGE = 4,    /* The edge of the board is there and closed. */
     CP_MEASURE_STEP_PLANE = 8,   /* The openings and the edge of a plane near a place. */
     CP_MEASURE_STEP_LAYERS = 16, /* It is known which layers have a plane. */
     CP_MEASURE_STEP_PAIR = 32,   /* The gap of a pair, also where its lines are not parallel. */
@@ -40,13 +39,22 @@ enum {
     CP_MEASURE_STEP_PART = 128,  /* The area of a part. */
     CP_MEASURE_STEP_COPPER = 256 /* All copper of a net on a layer or in an area. */
 };
-void cp_measure_shown(CpMeasure *m, unsigned step);
+/* A shared function says this for each object, also if the step has no result. The step is complete only
+ * if each of them was good, and if there was one or more. */
+void cp_measure_step(CpMeasure *m, unsigned step, bool good);
+/* The rule found copper without a known shape: CP_MEASURE_STRANGE_ bits. The answer is incomplete, and the
+ * reason goes to the note if it is the first one. */
+void cp_measure_unknown(CpMeasure *m, unsigned kinds, const char *reason);
 /* Find all copper of the board without a known shape. After a measurement, give no value if such copper
  * can have an effect on it (measure_proof.c). */
 void cp_measure_read_stranges(CpMeasure *m);
 void cp_measure_prove_start(CpMeasure *m);
 void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box);
+/* A zone without a fill, or a hatched shape, is on the layer and its box touches this box. */
+bool cp_measure_open_near(const CpMeasure *m, uint32_t layer, CpBoardBox box);
 void cp_measure_prove(CpMeasure *m, CpOblRuleId rule);
+/* A new fill of the zones can bring the value into the limits. */
+bool cp_measure_old_fill_repairs(CpOblRuleId rule);
 /* Items that were compared, and items that were not. */
 void cp_measure_examined(CpMeasure *m, size_t count);
 void cp_measure_skipped(CpMeasure *m, size_t count);
@@ -312,6 +320,10 @@ CpMeasureNetKind cp_measure_net_kind(CpMeasure *m, uint32_t net);
 
 /* The net has the pads of a supply net, also if it is a net of the obligation. */
 bool cp_measure_is_supply(CpMeasure *m, uint32_t net);
+
+/* The part is not marked as "do not populate". A part that is not fitted has pads, and nothing else: no
+ * signal goes through it, it has no body and no height, and it is no connector and no circuit. */
+bool cp_measure_is_fitted(const CpMeasure *m, uint32_t part);
 
 /* The first letters of a reference are one of the words, such as "C" for "C12". words
  * is a list with a comma behind each word. */
@@ -682,7 +694,7 @@ typedef struct {
     CpBoardLayer layer;
     uint32_t pair[2];
     /* cp_measure_cover sets it to CP_BOARD_NONE. With the net of a trace, cp_measure_openings also
-     * gives the closed holes, but not those of this net, of the pair and of the plane. */
+     * gives the closed holes, but not those of this net and of the pair. */
     uint32_t every;
 } CpMeasureCover;
 bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,

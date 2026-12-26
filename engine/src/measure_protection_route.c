@@ -28,12 +28,14 @@ static uint32_t part_of(const CpMeasure *m, uint32_t pad)
     return m->index->pads[pad].footprint;
 }
 
-static void add_pad(CpProtectPads *list, uint32_t pad)
+static void add_pad(CpMeasure *m, CpProtectPads *list, uint32_t pad)
 {
-    if (list->count < (uint32_t)CP_PROTECT_PADS) {
-        list->pads[list->count] = pad;
-        list->count++;
+    if (list->count >= (uint32_t)CP_PROTECT_PADS) {
+        cp_measure_skipped(m, 1U);
+        return;
     }
+    list->pads[list->count] = pad;
+    list->count++;
 }
 
 /* A part and one net. */
@@ -137,7 +139,7 @@ static bool is_line(const CpMeasure *m, const CpProtectPins *pins, uint32_t net)
     return found;
 }
 
-void cp_protect_subject(const CpMeasure *m, const CpProtectPins *pins, uint32_t net,
+void cp_protect_subject(CpMeasure *m, const CpProtectPins *pins, uint32_t net,
                         CpProtectPads *pads)
 {
     CpMeasureStep step = {0U, 0U};
@@ -145,7 +147,7 @@ void cp_protect_subject(const CpMeasure *m, const CpProtectPins *pins, uint32_t 
     pads->count = 0U;
     while (cp_protect_pad_next(m, pins, &step, &pad)) {
         if (net_of(m, pad) == net) {
-            add_pad(pads, pad);
+            add_pad(m, pads, pad);
         }
     }
 }
@@ -198,7 +200,8 @@ static void add_found(CpMeasure *m, CpProtectPins *pins, uint32_t net)
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[record->first_item + i].index;
         if (cp_measure_reference_is(m, part_of(m, pad), connector_words)
-            && !cp_measure_is_subject_part(m, part_of(m, pad))) {
+            && !cp_measure_is_subject_part(m, part_of(m, pad))
+            && cp_measure_is_fitted(m, part_of(m, pad))) {
             add_pin(m, pins, pad);
         }
     }
@@ -365,6 +368,7 @@ typedef struct {
     uint32_t ends[ROUTES_MAX]; /* The steps on a net of the protection part. */
     uint32_t end_count;
     uint32_t pin;
+    bool full; /* A part in series has no place in the lists. */
 } Search;
 
 /* The only other net of a part with two nets, or CP_BOARD_NONE. */
@@ -415,20 +419,25 @@ static void go_through(const CpMeasure *m, const CpProtectPins *pins, Search *se
     const PartNet from = {at.part, search->steps[at.net].net};
     const uint32_t net = line != CP_BOARD_NONE ? line : other_net(m, from);
     const PartNet other = {part_of(m, search->pin), net};
-    if (net == CP_BOARD_NONE || search->count >= (uint32_t)CHAIN_MAX
+    if (net == CP_BOARD_NONE
         || (line == CP_BOARD_NONE && (net == pins->ground || part_has(m, other)))) {
+        return;
+    }
+    if (search->count >= (uint32_t)CHAIN_MAX
+        || (line != CP_BOARD_NONE && search->end_count >= (uint32_t)ROUTES_MAX)) {
+        search->full = true;
         return;
     }
     const Step step = {net, at.part, at.net, search->steps[at.net].depth + 1U};
     search->steps[search->count] = step;
-    if (line != CP_BOARD_NONE && search->end_count < (uint32_t)ROUTES_MAX) {
+    if (line != CP_BOARD_NONE) {
         search->ends[search->end_count] = search->count;
         search->end_count++;
     }
     search->count++;
 }
 
-/* Go through all parts on the net of one step. */
+/* Go through all fitted parts on the net of one step. */
 static void go_on(CpMeasure *m, const CpProtectPins *pins, Search *search, uint32_t step)
 {
     const CpBoardNet *record = &m->index->nets[search->steps[step].net];
@@ -443,7 +452,9 @@ static void go_on(CpMeasure *m, const CpProtectPins *pins, Search *search, uint3
         if (m->index->footprints[at.part].pad_count > 2U) {
             cp_measure_reads_part(m, at.part);
         }
-        go_through(m, pins, search, at);
+        if (cp_measure_is_fitted(m, at.part)) {
+            go_through(m, pins, search, at);
+        }
     }
 }
 
@@ -465,24 +476,30 @@ static void find_chains(CpMeasure *m, const CpProtectPins *pins, Search *search)
 
 /* ---- One route ----------------------------------------------------------------------- */
 
-static void part_pads(const CpMeasure *m, PartNet of, CpProtectPads *pads)
+static void part_pads(CpMeasure *m, PartNet of, CpProtectPads *pads)
 {
     const CpBoardFootprint *record = &m->index->footprints[of.part];
     pads->count = 0U;
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         if (net_of(m, record->first_pad + i) == of.net) {
-            add_pad(pads, record->first_pad + i);
+            add_pad(m, pads, record->first_pad + i);
         }
     }
 }
 
-static void pin_pads(const CpMeasure *m, uint32_t pin, CpProtectPads *pads)
+void cp_protect_same_pads(CpMeasure *m, uint32_t pad, CpProtectPads *pads)
+{
+    const PartNet of = {part_of(m, pad), net_of(m, pad)};
+    part_pads(m, of, pads);
+}
+
+static void pin_pads(CpMeasure *m, uint32_t pin, CpProtectPads *pads)
 {
     const CpBoardFootprint *record = &m->index->footprints[part_of(m, pin)];
     pads->count = 0U;
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         if (same_pin(m, pin, record->first_pad + i)) {
-            add_pad(pads, record->first_pad + i);
+            add_pad(m, pads, record->first_pad + i);
         }
     }
 }
@@ -556,6 +573,8 @@ static bool add_hop(CpMeasure *m, const CpProtectPads groups[2], CpProtectRoute 
     *end = way_end(m, &way, hop->to, true);
     route->length += way.length;
     route->error += way.error;
+    route->ends[route->hop_count] = route->length;
+    route->end_errors[route->hop_count] = route->error;
     route->hop_count++;
     return true;
 }
@@ -608,6 +627,9 @@ void cp_protect_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
     } else {
         find_chains(m, pins, &search);
     }
+    if (search.full && !m->answer->value.incomplete) {
+        cp_measure_incomplete(m, "The line has too many parts in series for this check.");
+    }
     for (uint32_t i = 0U; i < search.end_count; ++i) {
         CpProtectRoute next = none;
         follow(m, pins, &search, search.ends[i], &next);
@@ -643,7 +665,7 @@ bool cp_protect_is_circuit(const CpMeasure *m, const CpProtectPins *pins,
     if (part == CP_BOARD_NONE || m->index->footprints[part].pad_count < 2U
         || cp_measure_is_subject_part(m, part)
         || cp_measure_reference_is(m, part, connector_words)
-        || is_parallel(m, pins, of)) {
+        || !cp_measure_is_fitted(m, part) || is_parallel(m, pins, of)) {
         return false;
     }
     for (uint32_t i = 0U; i < pins->count; ++i) {

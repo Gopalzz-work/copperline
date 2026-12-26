@@ -212,11 +212,11 @@ void cp_measure_answer_start(CpMeasure *measure)
     answer->facts.board_hash = measure->revision.hash;
     cp_measure_needs_start(&answer->needs, &measure->history);
     cp_measure_prove_start(measure);
-    measure->shown = 0U;
     cp_text_init(&measure->note, answer->note, sizeof answer->note);
     measure->full = false;
     measure->alone = false;
     measure->unchecked = false;
+    measure->quiet = false;
     measure->no_value = false;
     measure->fix.count = 0U; /* A measurement without a fix reads the board as it is. */
 }
@@ -358,6 +358,8 @@ static void finish_answer(CpMeasure *measure)
     }
     if (answer->fills && measure->revision.fills_old) {
         cp_measure_incomplete(measure, "Fill the zones in KiCad again first.");
+        value->has_value = (bool)(value->has_value
+                                  && !cp_measure_old_fill_repairs(measure->item->rule));
     }
     say_something(measure);
     end_note(measure);

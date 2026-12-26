@@ -13,8 +13,9 @@
  * each piece of the copper of one net with each piece of the other one, not only with the nearest
  * one. If the plane goes so far past the line between the middles of the two pieces that this is
  * also correct for all their other places, it hides the two pieces. If not, the program divides
- * the longer piece, down to some micrometres. So it does not miss a narrow opening.
- * All places of a trace count, not only those on its middle line. */
+ * the longer piece, down to some micrometres. So it does not miss a narrow opening. For the smallest pieces,
+ * it can stay open if the plane goes far enough past the line. Such a pair only makes the range of the
+ * distance larger. All places of a trace count, not only those on its middle line. */
 
 enum {
     SUBJECT = 1 << CP_OBL_ROLE_SUBJECT,
@@ -50,8 +51,9 @@ typedef struct {
     double steps;
 } Near;
 
-/* sure is the nearest copper that counts. perhaps is nearer, but a plane of a net that the
- * obligation does not name as the ground can be between. */
+/* sure is the nearest copper that counts. perhaps is nearer, but it is not certain that it counts: a plane of
+ * a net that the obligation does not name as the ground can be between, or the edge of an opening is near
+ * the line, or two planes have openings at different places. */
 typedef struct {
     uint32_t net;
     uint32_t ground;
@@ -232,6 +234,7 @@ typedef struct {
     const CpGeomShape *other;
     CpBoardLayer one;
     CpBoardLayer two;
+    Near perhaps;  /* The nearest pair of the smallest pieces for which it is not clear. */
     double radius; /* Pairs that are not nearer than this get no look. */
     bool missed;   /* A pair got no look, because it is not nearer than the radius. */
     bool failed;
@@ -339,7 +342,6 @@ static bool look_at(CpMeasure *m, Search *search, const Twins *twins, Near *best
     const CpGeomSide nearest = {gap->from, gap->to};
     const double reach = fmax(reach_of(&twins->own), reach_of(&twins->other));
     const CpGeomGap middle = {(int64_t)ceil(cp_geom_span(line)), line.from, line.to};
-    /* The last pieces are so small that the error of their places in the plane decides. */
     const double small = small_of(search, best);
     const bool last = (bool)(reach <= small);
     if (is_hidden(m, search, line, reach)) {
@@ -347,16 +349,20 @@ static bool look_at(CpMeasure *m, Search *search, const Twins *twins, Near *best
     }
     /* No distance is smaller than 0, so this one has no error. */
     const double steps = gap->distance == 0 ? 0.0 : small;
-    if (last || (is_on(search->own, gap->from) && is_on(search->other, gap->to)
-                 && !is_hidden(m, search, nearest, 0.0))) {
-        take(gap, last ? 4.0 * small : steps, best);
+    if (is_on(search->own, gap->from) && is_on(search->other, gap->to)
+        && !is_hidden(m, search, nearest, 0.0)) {
+        take(gap, steps, best);
         return false;
     }
     if (is_on(search->own, line.from) && is_on(search->other, line.to)
         && is_nearer((double)middle.distance, best) && !is_hidden(m, search, line, 0.0)) {
-        take(&middle, small, best);
+        take(&middle, last ? 4.0 * small : small, best);
     }
-    return true;
+    /* The plane is not far enough past the middles of the smallest pieces to hide all their places. */
+    if (last && is_nearer((double)gap->distance, best)) {
+        take(gap, 4.0 * small, &search->perhaps);
+    }
+    return (bool)!last;
 }
 
 /* Look at all pieces of two shapes. */
@@ -400,6 +406,16 @@ typedef struct {
     uint32_t other;
 } Couple;
 
+/* Name the objects of a pair that is new. before is the pair of the last look. */
+static void name_pair(const Bodies *bodies, Couple shapes, const Near *before, Near *pair)
+{
+    if (pair->steps >= 0.0 && pair->gap.found
+        && (before->steps < 0.0 || !before->gap.found || pair->gap.distance != before->gap.distance)) {
+        pair->gap.one = ref_of(bodies->own, shapes.own);
+        pair->gap.two = ref_of(bodies->other, shapes.other);
+    }
+}
+
 /* Compare all places of two shapes. */
 static void scan_shapes(CpMeasure *m, Search *search, const Bodies *bodies, Couple shapes,
                         Near *best)
@@ -411,13 +427,10 @@ static void scan_shapes(CpMeasure *m, Search *search, const Bodies *bodies, Coup
         const Twins first = {piece_of(bodies->own, shapes.own, n / count),
                              piece_of(bodies->other, shapes.other, n % count),
                              {0, {0, 0}, {0, 0}}};
-        const int64_t before = best->gap.distance;
-        const bool found = best->steps >= 0.0;
+        const Near before[2] = {*best, search->perhaps};
         scan_twins(m, search, &first, best);
-        if (best->steps >= 0.0 && (!found || best->gap.distance != before)) {
-            best->gap.one = ref_of(bodies->own, shapes.own);
-            best->gap.two = ref_of(bodies->other, shapes.other);
-        }
+        name_pair(bodies, shapes, &before[0], best);
+        name_pair(bodies, shapes, &before[1], &search->perhaps);
     }
 }
 
@@ -448,6 +461,7 @@ static void scan(CpMeasure *m, Search *search, const Bodies *bodies, Near *best)
 static bool search_plane(CpMeasure *m, Search *search, const Bodies *bodies, Near *best)
 {
     best->steps = -1.0;
+    search->perhaps = nothing;
     search->looks = 0U;
     search->radius = (double)FIRST;
     do {
@@ -475,13 +489,12 @@ static bool is_open_for_all(CpMeasure *m, const Feedback *work, const Near *pair
     return open;
 }
 
-/* The nearest pair that goes through an opening of each plane. The largest of the distances for one
- * plane is not larger than the distance for all planes. steps is less than 0 if a plane has no
- * opening for a nearer pair. open is false if this pair does not go through all openings. */
-static bool search_planes(CpMeasure *m, const Feedback *work, const Bodies *bodies,
-                          Search *search, uint32_t planes, Near *widest, bool *open)
+/* The nearest pair that possibly goes through an opening of each plane. The largest of the distances for
+ * one plane is not larger than the distance for all planes. steps is less than 0 if a plane has no
+ * opening for a nearer pair. A pair that goes through all openings goes to Feedback.sure. */
+static bool search_planes(CpMeasure *m, Feedback *work, const Bodies *bodies,
+                          Search *search, uint32_t planes, Near *widest)
 {
-    uint32_t others = planes;
     *widest = nothing;
     for (uint32_t i = 0U; widest->steps >= 0.0 && i < m->index->copper_count; ++i) {
         CpMeasureCover cover;
@@ -496,13 +509,15 @@ static bool search_planes(CpMeasure *m, const Feedback *work, const Bodies *bodi
             search->failed = own.failed;
             return false;
         }
-        if (next.steps < 0.0 || !widest->gap.found
-            || next.gap.distance > widest->gap.distance) {
-            *widest = next;
-            others = planes & ~(1U << i);
+        const Near low = own.perhaps.gap.found && is_nearer((double)own.perhaps.gap.distance, &next)
+            ? own.perhaps : next;
+        if (next.steps >= 0.0 && is_open_for_all(m, work, &next, planes & ~(1U << i))) {
+            work->sure = next;
+        }
+        if (low.steps < 0.0 || !widest->gap.found || low.gap.distance > widest->gap.distance) {
+            *widest = low;
         }
     }
-    *open = (bool)(widest->steps >= 0.0 && is_open_for_all(m, work, widest, others));
     return true;
 }
 
@@ -511,14 +526,11 @@ static bool search_layers(CpMeasure *m, Feedback *work, const Bodies *bodies, Se
                           uint32_t planes)
 {
     Near widest = nothing;
-    bool open = false;
-    if (!search_planes(m, work, bodies, search, planes, &widest, &open)) {
+    if (!search_planes(m, work, bodies, search, planes, &widest)) {
         return false;
     }
-    if (open) {
-        work->sure = widest;
-    } else if (widest.steps >= 0.0
-               && is_nearer((double)widest.gap.distance, &work->perhaps)) {
+    if (widest.steps >= 0.0 && is_nearer((double)widest.gap.distance, &work->sure)
+        && is_nearer((double)widest.gap.distance, &work->perhaps)) {
         work->perhaps = widest;
     }
     return true;
@@ -623,13 +635,16 @@ static bool compare_part(CpMeasure *m, Feedback *work, uint32_t part)
 
 /* ---- The rule --------------------------------------------------------------------------- */
 
-/* The layers with a ground plane. */
-static uint32_t ground_planes(CpMeasure *m, uint32_t ground)
+/* The layers with a ground plane. good is false if they are not all known: a zone without a fill can make
+ * another plane, and a plane can be too large for the memory. */
+static uint32_t ground_planes(CpMeasure *m, uint32_t ground, bool *good)
 {
     uint32_t planes = cp_measure_plane_layers(m);
+    *good = cp_measure_planes_known(m);
     for (uint32_t i = 0U; ground != CP_BOARD_NONE && i < m->index->copper_count; ++i) {
         const CpGeomMesh *mesh = (planes & (1U << i)) != 0U
             ? cp_measure_mesh(m, ground, (CpBoardLayer)i) : NULL;
+        *good = (bool)(*good && (mesh != NULL || (planes & (1U << i)) == 0U));
         planes &= mesh != NULL && mesh->area > 0 ? UINT32_MAX : ~(1U << i);
     }
     return planes;
@@ -729,9 +744,12 @@ void cp_measure_feedback(CpMeasure *m)
         return;
     }
     Feedback work = {net, cp_measure_ground(m), 0U, nothing, nothing};
-    work.planes = ground_planes(m, work.ground);
-    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
-    if (!compare_all(m, &work) || m->answer->value.examined == 0U) {
+    bool good = false;
+    work.planes = ground_planes(m, work.ground, &good);
+    const bool compared = compare_all(m, &work);
+    /* The planes and all pairs of copper are known. */
+    cp_measure_step(m, CP_MEASURE_STEP_PLANE, (bool)(good && compared));
+    if (!compared || m->answer->value.examined == 0U) {
         cp_measure_say(m, "No distance is known for the feedback net.");
         m->answer->value.incomplete = true;
         return;
@@ -742,7 +760,8 @@ void cp_measure_feedback(CpMeasure *m)
         say_pair(m, &work.perhaps);
         cp_measure_say(m, work.ground == CP_BOARD_NONE
                        ? " A plane is between them. Name the ground net to say if it hides them."
-                       : " The planes between them have openings at different places.");
+                       : " The planes between them have openings at different places, or the edge of an "
+                         "opening is near this line, so it is not certain that they hide it.");
     }
     if (work.sure.gap.found) {
         say_pair(m, &work.sure);

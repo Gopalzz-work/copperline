@@ -119,8 +119,10 @@ bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *
 {
     CpGeomGap next = no_gap;
     bool found = false;
-    if (!read_shapes(m, one, &m->shapes) || !read_shapes(m, two, &m->others)
-        || !cp_measure_list_gap(m, &m->shapes, &m->others, &next, &found)) {
+    const bool good = (bool)(read_shapes(m, one, &m->shapes) && read_shapes(m, two, &m->others)
+                             && cp_measure_list_gap(m, &m->shapes, &m->others, &next, &found));
+    cp_measure_step(m, CP_MEASURE_STEP_NEAR, good);
+    if (!good) {
         return false;
     }
     if (found) {
@@ -133,7 +135,6 @@ bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *
             gap->searched};
         *gap = better;
     }
-    cp_measure_shown(m, CP_MEASURE_STEP_NEAR);
     return true;
 }
 
@@ -301,7 +302,9 @@ bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGa
 {
     CpBoardFacts facts;
     bool compared = false;
+    bool good = true;
     if (!cp_board_facts(m->index, search->subject, &facts)) {
+        cp_measure_step(m, CP_MEASURE_STEP_NEAR, false);
         return false;
     }
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
@@ -310,13 +313,14 @@ bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGa
             continue;
         }
         cp_geom_shapes_clear(&m->shapes);
-        if (cp_piece_shapes(m, search->subject, look.layer, &m->shapes)
-            && m->shapes.shape_count > 0U) {
+        const bool read = cp_piece_shapes(m, search->subject, look.layer, &m->shapes);
+        good = (bool)(good && read);
+        if (read && m->shapes.shape_count > 0U) {
             look_around(m, &look);
             compared = (bool)(compared || look.compared);
         }
     }
-    cp_measure_shown(m, CP_MEASURE_STEP_NEAR);
+    cp_measure_step(m, CP_MEASURE_STEP_NEAR, good);
     return compared;
 }
 
@@ -357,6 +361,7 @@ static void check_side(const CpMeasure *m, const CpGeomShape *shape, CpGeomGap *
 bool cp_measure_edge_known(CpMeasure *m)
 {
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_EDGE);
+    cp_measure_step(m, CP_MEASURE_STEP_EDGE, m->outline.closed);
     if (m->outline.list.shape_count == 0U) {
         cp_measure_incomplete(m, "The board has no edge.");
         return false;
@@ -364,7 +369,6 @@ bool cp_measure_edge_known(CpMeasure *m)
     if (!m->outline.closed) {
         cp_measure_incomplete(m, "The edge of the board is not a closed line.");
     }
-    cp_measure_shown(m, CP_MEASURE_STEP_EDGE);
     return true;
 }
 

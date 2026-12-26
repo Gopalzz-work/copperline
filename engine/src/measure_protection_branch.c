@@ -257,15 +257,17 @@ static void find_branch(CpMeasure *m, const CpProtectPads *subject, Known *known
     }
 }
 
-/* The way from the pin of the connector itself, on the net of the protection part. */
+/* The way from the pin of the connector itself, or from the part in series before this net. */
 static bool find_pin(CpMeasure *m, const CpProtectPads *subject, uint32_t pin, Known *known)
 {
+    static const Known nothing = {.net = CP_BOARD_NONE};
     const Branch none = {.found = false, .pin = pin};
-    known->pin = none;
     if (known->net != m->index->pads[pin].net) {
+        *known = nothing;
         known->net = m->index->pads[pin].net;
         known->routed = cp_measure_routed(m, known->net);
     }
+    known->pin = none;
     for (uint32_t i = 0U; i < subject->count; ++i) {
         CpMeasureWay way;
         if (cp_measure_way(m, pad_ref(pin), pad_ref(subject->pads[i]), &way) && way.found
@@ -280,7 +282,7 @@ static bool find_pin(CpMeasure *m, const CpProtectPads *subject, uint32_t pin, K
     return known->pin.found;
 }
 
-/* The signal paths on the net of the protection part. */
+/* The signal paths on all nets between the connector and the protection part. */
 typedef struct {
     Known known;
     Branch worst;
@@ -325,8 +327,13 @@ static uint32_t next_circuit(Circuits *circuits)
     return circuits->pads[best];
 }
 
-static void add_branch(CpMeasure *m, const Branch *next, Branches *branches)
+/* Add the branch of one path. more is the rest of the route behind this net, with its error. */
+static void add_branch(CpMeasure *m, const Branch *found, const int64_t more[2], Branches *branches)
 {
+    Branch complete = *found;
+    const Branch *next = &complete;
+    complete.length += more[0];
+    complete.error += more[1];
     cp_measure_examined(m, next->found ? 1U : 0U);
     cp_measure_skipped(m, next->found ? 0U : 1U);
     if (next->found && (!branches->worst.found || next->length > branches->worst.length)) {
@@ -337,28 +344,29 @@ static void add_branch(CpMeasure *m, const Branch *next, Branches *branches)
     }
 }
 
-static void find_branches(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
-                          Branches *branches)
+/* The pads of the circuit on net number hop of the route. On a net before a part in series, the branch
+ * goes to this part, and then along the rest of the route. Return false without a way on the net. */
+static bool find_on_net(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route,
+                        uint32_t hop, Branches *branches)
 {
-    CpProtectRoute route;
+    const uint32_t from = route->hops[hop].from;
+    const CpBoardNet *record = &m->index->nets[m->index->pads[from].net];
+    const int64_t more[2] = {route->length - route->ends[hop], route->error - route->end_errors[hop]};
     CpProtectPads subject;
     Circuits circuits;
     circuits.count = 0U;
-    cp_protect_route(m, pins, pin, &route);
-    const uint32_t from = route.found ? route.hops[route.hop_count - 1U].from : pin;
-    cp_protect_subject(m, pins, m->index->pads[from].net, &subject);
-    if (!route.found || !find_pin(m, &subject, from, &branches->known)) {
-        cp_measure_incomplete(m, "");
-        cp_measure_skipped(m, 1U);
-        cp_measure_say_object(m, pad_ref(pin));
-        cp_measure_say(m, " has no complete way to the protection part.");
-        return;
+    if (hop + 1U == route->hop_count) {
+        cp_protect_subject(m, pins, m->index->pads[from].net, &subject);
+    } else {
+        cp_protect_same_pads(m, route->hops[hop].to, &subject);
     }
-    const CpBoardNet *record = &m->index->nets[m->index->pads[from].net];
+    if (!find_pin(m, &subject, from, &branches->known)) {
+        return false;
+    }
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[record->first_item + i].index;
-        if (!cp_protect_is_circuit(m, pins, &route, pad)) {
-            continue;
+        if (!cp_protect_is_circuit(m, pins, route, pad)) {
+            continue; /* A connector, the protection part, or a part beside the circuit. */
         }
         if (circuits.count >= (uint32_t)PATHS_MAX) {
             cp_measure_skipped(m, 1U);
@@ -372,7 +380,25 @@ static void find_branches(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
          pad = next_circuit(&circuits)) {
         Branch next = {.found = false, .pin = from, .circuit = pad};
         find_branch(m, &subject, &branches->known, &next);
-        add_branch(m, &next, branches);
+        add_branch(m, &next, more, branches);
+    }
+    return true;
+}
+
+static void find_branches(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
+                          Branches *branches)
+{
+    CpProtectRoute route;
+    cp_protect_route(m, pins, pin, &route);
+    bool good = route.found;
+    for (uint32_t i = 0U; good && i < route.hop_count; ++i) {
+        good = find_on_net(m, pins, &route, i, branches);
+    }
+    if (!good) {
+        cp_measure_incomplete(m, "");
+        cp_measure_skipped(m, 1U);
+        cp_measure_say_object(m, pad_ref(pin));
+        cp_measure_say(m, " has no complete way to the protection part.");
     }
 }
 

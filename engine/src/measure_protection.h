@@ -25,7 +25,7 @@ typedef struct {
 
 /* known is true if the nets and the parts in series connect the pin with the protection
  * part. found is true if there is also copper on each net. length and error are then those
- * of the complete route. */
+ * of the complete route. ends and end_errors are those from the pin to the end of each net. */
 typedef struct {
     bool known;
     bool found;
@@ -33,6 +33,8 @@ typedef struct {
     CpProtectHop hops[CP_PROTECT_HOPS];
     int64_t length;
     int64_t error;
+    int64_t ends[CP_PROTECT_HOPS];
+    int64_t end_errors[CP_PROTECT_HOPS];
 } CpProtectRoute;
 
 /* The pins of the connector, each one with its first pad. ground is the net to which the
@@ -59,8 +61,10 @@ bool cp_protect_pins(CpMeasure *m, CpProtectPins *pins);
 bool cp_protect_pad_next(const CpMeasure *m, const CpProtectPins *pins, CpMeasureStep *step,
                          uint32_t *pad);
 /* The pads of the protection part on a net, without those on ground. */
-void cp_protect_subject(const CpMeasure *m, const CpProtectPins *pins, uint32_t net,
+void cp_protect_subject(CpMeasure *m, const CpProtectPins *pins, uint32_t net,
                         CpProtectPads *pads);
+/* The pads of the part of this pad on the net of this pad. */
+void cp_protect_same_pads(CpMeasure *m, uint32_t pad, CpProtectPads *pads);
 /* The shortest route from this pin. */
 void cp_protect_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
                       CpProtectRoute *route);
@@ -71,8 +75,8 @@ bool cp_protect_way(CpMeasure *m, const CpProtectPads groups[2], CpProtectHop *h
  * itself. A way can be anywhere in the width of a track. */
 CpBoardPoint cp_protect_on_track(const CpMeasure *m, uint32_t net, CpGeomStop at);
 /* The pad belongs to the circuit that the part protects: not to a connector, the protection
- * part, a part in series on the route, a part with one pad such as a test point, or a part
- * parallel to the protection part, such as a second one. */
+ * part, a part in series on the route, a part with one pad such as a test point, a part that is not
+ * fitted, or a part parallel to the protection part, such as a second one. */
 bool cp_protect_is_circuit(const CpMeasure *m, const CpProtectPins *pins,
                            const CpProtectRoute *route, uint32_t pad);
 

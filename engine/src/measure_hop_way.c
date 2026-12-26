@@ -187,7 +187,7 @@ static void meet_end(const CpMeasureStretch *piece, const CpMeasureStretch *othe
     }
 }
 
-/* Both tracks end in this pad. */
+/* Both tracks end in this pad or via, or go across its middle. */
 static void meet_pad(const CpMeasureNode *pad, const CpMeasureStretch *piece,
                      const CpMeasureStretch *other, Joint *joint)
 {
@@ -200,6 +200,17 @@ static void meet_pad(const CpMeasureNode *pad, const CpMeasureStretch *piece,
             joint->other = i % 2U == 0U ? 0.0 : other->length;
             joint->pad = (CpGeomSide){one, two};
         }
+    }
+    const CpGeomSide across = {pad->box.min, pad->box.max};
+    const CpMeasurePosition middle = position_of(cp_geom_at(across, 0.5));
+    const double own = cp_measure_stretch_nearest(piece, middle);
+    const double far = cp_measure_stretch_nearest(other, middle);
+    const CpGeomSide line = {cp_measure_position_point(cp_measure_stretch_at(piece, own)),
+                             cp_measure_position_point(cp_measure_stretch_at(other, far))};
+    if (!joint->found && cp_measure_box_has(pad->box, line.from)
+        && cp_measure_box_has(pad->box, line.to)) {
+        const Joint found = {true, own, far, line};
+        *joint = found;
     }
 }
 
@@ -218,7 +229,8 @@ static Joint joint_of(const CpMeasure *m, const Way *way, const CpMeasureStretch
     }
     for (uint32_t i = 0U; !joint.found && i < m->join.count; ++i) {
         const CpMeasureNode *pad = &m->join.nodes[i];
-        if (pad->ref.kind == CP_BOARD_KIND_PAD && (pad->layers & (1U << way->layer)) != 0U) {
+        if ((pad->ref.kind == CP_BOARD_KIND_PAD || pad->ref.kind == CP_BOARD_KIND_VIA)
+            && (pad->layers & (1U << way->layer)) != 0U) {
             meet_pad(pad, piece, other, &joint);
         }
     }

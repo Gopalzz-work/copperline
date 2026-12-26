@@ -152,7 +152,7 @@ static void test_planes(void)
     saw("GND", "z1", 40.0, 4.0);
     saw("GND_ISO", "z2", 60.0, -4.0);
     open_again("old fills");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
     mt_fills_old(false);
 }
 

@@ -37,6 +37,7 @@ copperline_part(measure
     engine/src/measure_isolation.c
     engine/src/measure_isolation_bridge.c
     engine/src/measure_isolation_creepage.c
+    engine/src/measure_isolation_known.c
     engine/src/measure_isolation_near.c
     engine/src/measure_isolation_over.c
     engine/src/measure_isolation_sides.c
@@ -144,6 +145,7 @@ copperline_part(measure
       engine/tests/test_measure_decoupling.c
       engine/tests/test_measure_density.c
       engine/tests/test_measure_doubles.c
+      engine/tests/test_measure_dropped.c
       engine/tests/test_measure_edits.c
       engine/tests/test_measure_edits_layers.c
       engine/tests/test_measure_edits_stores.c
@@ -341,6 +343,10 @@ copperline_part(measure
   CASE unit_measure_known
     RUN copperline-measure-tests
     ARGS "known" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_dropped
+    RUN copperline-measure-tests
+    ARGS "dropped" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_shapes
     RUN copperline-measure-tests

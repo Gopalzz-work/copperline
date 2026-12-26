@@ -305,12 +305,6 @@ static bool is_capacitor(CpMeasure *m, uint32_t part)
     return cp_measure_reference_is(m, part, "C,");
 }
 
-static bool is_fitted(const CpMeasure *m, uint32_t part)
-{
-    return (bool)((m->index->footprints[part].attributes
-                   & (uint32_t)CP_BOARD_FOOTPRINT_DNP) == 0U);
-}
-
 /* Pin i and the next one are the two pads of a capacitor. */
 static bool find_position(CpMeasure *m, const Ring *ring, uint32_t i, Position *at)
 {
@@ -341,7 +335,7 @@ static bool is_elsewhere(const CpMeasure *m, const Position *at, uint32_t part, 
 /* Put another capacitor into the loop, if it is in parallel and is fitted. */
 static bool exchange(CpMeasure *m, const Position *at, uint32_t part, Ring *ring)
 {
-    if (!is_capacitor(m, part) || !is_fitted(m, part) || is_elsewhere(m, at, part, ring)) {
+    if (!is_capacitor(m, part) || !cp_measure_is_fitted(m, part) || is_elsewhere(m, at, part, ring)) {
         return false;
     }
     const uint32_t first = m->index->footprints[part].first_pad;

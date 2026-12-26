@@ -84,9 +84,12 @@ bool cp_measure_plane_known(CpMeasure *m, CpBoardLayer layer)
         return false;
     }
     if ((planes & (1U << layer)) == 0U && is_plane(m, m->filled[layer] + m->unfilled[layer])) {
-        cp_measure_incomplete(m, "A zone on ");
-        cp_measure_say_layer(m, layer);
-        cp_measure_say(m, " has no fill. Fill the zones in KiCad first.");
+        const bool first = (bool)!m->answer->value.incomplete;
+        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A zone on ");
+        if (first) {
+            cp_measure_say_layer(m, layer);
+            cp_measure_say(m, " has no fill. Fill the zones in KiCad first.");
+        }
         return false;
     }
     return true;
@@ -98,9 +101,7 @@ bool cp_measure_planes_known(CpMeasure *m)
     for (uint32_t i = 0U; known && i < m->index->copper_count; ++i) {
         known = cp_measure_plane_known(m, (CpBoardLayer)i);
     }
-    if (known) {
-        cp_measure_shown(m, CP_MEASURE_STEP_LAYERS);
-    }
+    cp_measure_step(m, CP_MEASURE_STEP_LAYERS, known);
     return known;
 }
 

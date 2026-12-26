@@ -143,6 +143,15 @@ bool cp_measure_walls_own(CpMeasure *m, const CpMeasureTraces *traces)
     return true;
 }
 
+/* A zone without a fill near the trace can have copper there. */
+static void check_fill(CpMeasure *m, CpBoardRef ref)
+{
+    const CpBoardZone *zone = &m->index->zones[ref.index];
+    if (!zone->rule_area && zone->fill_count == 0U) {
+        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A zone near the trace has no fill.");
+    }
+}
+
 bool cp_measure_walls_near(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layers,
                            int64_t margin)
 {
@@ -156,9 +165,13 @@ bool cp_measure_walls_near(CpMeasure *m, const CpMeasureTraces *traces, uint32_t
     cp_measure_reads_area(m, search.layers, search.area);
     while (cp_board_search_next(m->index, &search, &ref)) {
         CpBoardFacts facts;
-        if (ref.kind != CP_BOARD_KIND_ZONE && cp_board_facts(m->index, ref, &facts)
-            && !is_own(traces, facts.net) && is_near(m, facts.box, margin)
-            && !add_object(m, ref, layers)) {
+        if (!cp_board_facts(m->index, ref, &facts) || is_own(traces, facts.net)
+            || !is_near(m, facts.box, margin)) {
+            continue; /* cp_measure_skip_areas looks at the zones of the trace itself. */
+        }
+        if (ref.kind == CP_BOARD_KIND_ZONE) {
+            check_fill(m, ref); /* The fills are in cp_measure_rays. */
+        } else if (!add_object(m, ref, layers)) {
             return false;
         }
     }

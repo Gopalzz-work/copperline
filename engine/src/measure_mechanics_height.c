@@ -239,8 +239,14 @@ static bool read_height(const char *text, int64_t *height)
 
 /* ---- The part --------------------------------------------------------------------------------- */
 
+/* What the fields of a part say about its height. */
+typedef struct {
+    bool found; /* One of them has a height. */
+    bool clear; /* All of them have one that is known. */
+} Texts;
+
 /* A text without a number, such as "~", says nothing about the height. */
-bool cp_mech_part_height(const CpMeasure *m, uint32_t part, int64_t *height)
+static Texts read_texts(const CpMeasure *m, uint32_t part, int64_t *height)
 {
     const CpBoardFootprint *record = &m->index->footprints[part];
     bool found = false;
@@ -262,5 +268,19 @@ bool cp_mech_part_height(const CpMeasure *m, uint32_t part, int64_t *height)
         *height = read && (!found || next > *height) ? next : *height;
         found = (bool)(found || read);
     }
-    return (bool)(found && clear);
+    const Texts texts = {found, clear};
+    return texts;
+}
+
+bool cp_mech_part_height(const CpMeasure *m, uint32_t part, int64_t *height)
+{
+    const Texts texts = read_texts(m, part, height);
+    return (bool)(texts.found && texts.clear);
+}
+
+bool cp_mech_names_height(const CpMeasure *m, uint32_t part)
+{
+    int64_t height = 0;
+    const Texts texts = read_texts(m, part, &height);
+    return (bool)(texts.found || !texts.clear);
 }

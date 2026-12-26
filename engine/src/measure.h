@@ -178,7 +178,7 @@ typedef struct {
 } CpMeasureObject;
 
 /* The copper of one net. mesh i from first_mesh is copper layer i, with the objects of the text
- * i. built and broken have one bit for each layer: the mesh is there, and the copper has a part
+ * i. built, broken and bored have one bit for each layer: the mesh is there, and the copper has a part
  * that the index cannot measure. linked is true if geom has the vias. */
 typedef struct {
     uint64_t name;
@@ -188,6 +188,7 @@ typedef struct {
     uint32_t first_mesh;
     uint32_t built;
     uint32_t broken;
+    uint32_t bored; /* The broken layers with a counterbore. */
     uint32_t first_link;
     uint32_t link_count;
     uint32_t first_state;
@@ -527,7 +528,9 @@ typedef struct {
     CpMeasureRevision revision;
     CpMeasureHistory history;
     CpMeasureStranges stranges;
-    unsigned shown; /* CP_MEASURE_STEP_ bits of the current measurement. */
+    unsigned shown;   /* CP_MEASURE_STEP_ bits of the current measurement: a step that was complete. */
+    unsigned missed;  /* The same: a step that was not complete one time or more. */
+    unsigned unknown; /* CP_MEASURE_STRANGE_ bits of the copper that the rule found without a shape. */
     CpMeasureStack stack;
     CpMeasureOutline outline;
     uint32_t stack_round;
@@ -552,6 +555,7 @@ typedef struct {
     bool alone; /* The functions for copper add nothing to the needs of the answer. */
     bool unchecked; /* They also do not look for copper that is not known. The caller does this
                      * with cp_measure_reads_copper. */
+    bool quiet; /* cp_measure_shapes does not say that a shape is not known. The rule looks later. */
     bool no_value; /* The answer gets no value: see cp_measure_give_up. */
 
     /* The copper that was read before, for as long as there is memory. */

@@ -124,74 +124,53 @@ static bool add_object(CpMeasure *m, CpBoardRef ref)
 }
 
 /* Copper of two nets can touch: a net tie, or a drawing without a net. */
-static bool has_ties(const CpMeasure *m)
+static bool can_touch(CpMeasure *m)
 {
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     bool found = false;
     for (uint32_t i = 0U; !found && i < m->index->counts.footprints; ++i) {
         found = m->index->footprints[i].net_tie;
+    }
+    while (!found && object_next(m, &ref)) {
+        found = (bool)(net_of(m, ref) == CP_BOARD_NONE);
     }
     return found;
 }
 
 /* A piece is possibly between the sides if its net has copper that is nearer to the first side and
  * copper that is nearer to the second one. It can be the same object or not: a division of a track has
- * no effect. All copper without a net is like one net here. If copper of two nets can touch, each net
- * that is nearer to one side counts. CpMeasure.joined marks these nets before it has the pieces. */
-static bool read_pieces(CpMeasure *m, Barrier *barrier)
+ * no effect. CpMeasure.joined has these sides of each net, before it has the pieces. */
+static void find_sides(CpMeasure *m, Barrier *barrier)
 {
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
-    unsigned loose = 0U;
-    cp_piece_clear(m);
     for (uint32_t i = 0U; i < m->index->net_count; ++i) {
         m->joined[i] = 0U;
     }
     while (object_next(m, &ref)) {
         const uint32_t net = net_of(m, ref);
-        const unsigned known = net == CP_BOARD_NONE ? loose : m->joined[net];
-        const unsigned sides = known == (unsigned)CP_ISO_BOTH
-            ? known : known | sides_of_object(m, barrier, ref);
-        if (net == CP_BOARD_NONE) {
-            loose = sides;
-        } else {
-            m->joined[net] = sides;
-        }
+        m->joined[net] |= m->joined[net] == (uint32_t)CP_ISO_BOTH
+            ? 0U : (uint32_t)sides_of_object(m, barrier, ref);
     }
-    const CpBoardRef start = {CP_BOARD_KIND_NONE, 0U};
-    const unsigned least = loose != 0U || has_ties(m) ? 1U : (unsigned)CP_ISO_BOTH;
-    ref = start;
+}
+
+/* If copper of two nets can touch, a piece can go from one side to the other through nets that are not near
+ * a side, at any distance. So all copper without a side counts then. */
+static bool read_pieces(CpMeasure *m, Barrier *barrier)
+{
+    const bool all = can_touch(m);
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    if (!all) {
+        find_sides(m, barrier);
+    }
+    cp_piece_clear(m);
     while (object_next(m, &ref)) {
-        const uint32_t net = net_of(m, ref);
-        const unsigned sides = net == CP_BOARD_NONE ? loose : m->joined[net];
-        if (sides >= least && !add_object(m, ref)) {
+        const bool wanted = (bool)(all || m->joined[net_of(m, ref)] == (uint32_t)CP_ISO_BOTH);
+        if (wanted && !add_object(m, ref)) {
             return false;
         }
     }
+    barrier->compared += m->counted[0].list.shape_count;
     return true;
-}
-
-/* ---- Text on copper ------------------------------------------------------------------ */
-
-/* A text on copper that is possibly between the sides. Its letters have no outline in the
- * index. */
-static bool text_between(CpMeasure *m, const Barrier *barrier)
-{
-    const CpBoardLayerSet layers = cp_measure_layer_set(cp_measure_all_layers(m));
-    static const CpBoardBox nowhere = {{INT32_MAX, INT32_MAX}, {INT32_MAX, INT32_MAX}};
-    bool found = cp_measure_text_near(m, layers, nowhere);
-    for (uint32_t i = 0U; !found && i < m->index->counts.labels; ++i) {
-        const CpBoardLabel *label = &m->index->labels[i];
-        if (label->hidden || !cp_board_layer_has(layers, label->layer)) {
-            continue;
-        }
-        const CpBoardBox box = cp_measure_text_box(m->index, label);
-        const int64_t reach = (int64_t)box.max.x - label->position.x;
-        const int64_t most = (int64_t)CP_GEOM_MAX_RADIUS_NM;
-        const CpGeomShape circle = {&label->position, 1U, (int32_t)(reach < most ? reach : most),
-                                    false};
-        CpBoardPoint at = {0, 0};
-        found = (bool)(nearer_sides(m, barrier, &circle, &at) == (unsigned)CP_ISO_BOTH);
-    }
-    return found;
 }
 
 /* ---- The rule ------------------------------------------------------------------------ */
@@ -253,7 +232,8 @@ static void place_piece(CpMeasure *m, const Barrier *barrier, uint32_t shape, bo
     }
 }
 
-static size_t count_pieces(CpMeasure *m, const Barrier *barrier)
+/* The number of pieces between the sides. say adds their places to the answer. */
+static size_t count_pieces(CpMeasure *m, const Barrier *barrier, bool say)
 {
     CpMeasureCounted *kept = &m->counted[0];
     size_t pieces = 0U;
@@ -267,12 +247,24 @@ static size_t count_pieces(CpMeasure *m, const Barrier *barrier)
     }
     for (uint32_t i = 0U; cp_piece_next(m, &i); ++i) {
         const uint32_t shape = between_in(m, i);
-        if (shape != CP_BOARD_NONE) {
+        if (shape != CP_BOARD_NONE && say) {
             place_piece(m, barrier, shape, (bool)(pieces == 0U));
-            pieces++;
         }
+        pieces += shape != CP_BOARD_NONE ? 1U : 0U;
     }
     return pieces;
+}
+
+/* A text, a hatched drawing or a zone without a fill can have copper anywhere in its box. If the number of
+ * pieces is then different, it is not known. */
+static void check_strange(CpMeasure *m, const Barrier *barrier, size_t pieces)
+{
+    bool full = false;
+    const unsigned kinds = cp_iso_add_strange(m, &full);
+    if (kinds != 0U && (full || count_pieces(m, barrier, false) != pieces)) {
+        cp_measure_unknown(m, kinds, "A text, a hatched drawing or a zone without a fill is possibly "
+                                     "between the two sides.");
+    }
 }
 
 void cp_iso_bridges(CpMeasure *m)
@@ -288,11 +280,9 @@ void cp_iso_bridges(CpMeasure *m)
     }
     /* The space between the sides was examined, also if there is nothing in it. */
     cp_measure_examined(m, barrier.compared + 1U);
-    const size_t pieces = count_pieces(m, &barrier);
+    const size_t pieces = count_pieces(m, &barrier, true);
     cp_measure_count(m, pieces);
-    if (text_between(m, &barrier)) {
-        cp_measure_incomplete(m, "A text on copper is possibly between the two sides.");
-    }
+    check_strange(m, &barrier, pieces);
     if (pieces == 0U && !m->answer->value.incomplete) {
         cp_measure_say(m, "No copper without a side is between the two sides.");
     }

@@ -102,6 +102,21 @@ static bool run_long_group(const char *group)
     return true;
 }
 
+/* Boards with a known answer. */
+static bool run_boards(const char *group)
+{
+    if (strcmp(group, "known") == 0) {
+        test_measure_known();
+    } else if (strcmp(group, "dropped") == 0) {
+        test_measure_dropped();
+    } else if (strcmp(group, "shapes") == 0) {
+        test_measure_shapes();
+    } else {
+        return run_long_group(group);
+    }
+    return true;
+}
+
 /* What must be true for each rule. */
 static bool run_property(const char *group)
 {
@@ -117,12 +132,8 @@ static bool run_property(const char *group)
         test_measure_same();
     } else if (strcmp(group, "unknown") == 0) {
         test_measure_unknown();
-    } else if (strcmp(group, "known") == 0) {
-        test_measure_known();
-    } else if (strcmp(group, "shapes") == 0) {
-        test_measure_shapes();
     } else {
-        return run_long_group(group);
+        return run_boards(group);
     }
     return true;
 }
