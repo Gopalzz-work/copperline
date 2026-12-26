@@ -412,7 +412,7 @@ Remaining work outside this ticket chunk:
 
 1. Ticket #24 added the MCP operation. It calls `cp_circuit_inspect_file` with the server root.
 2. The hosted `engine-fuzz` and `engine-coverage` jobs passed at `8758c9b`, with the `json-scan` and `circuit-json` modes. A later candidate revision needs its own hosted runs.
-3. The recorded coverage snapshot in `engine/coverage-baseline.json` was measured at `0f8ce50` in a local Ubuntu 24.04 container with Clang and LLVM 18.1.3, as root. It covers all 16 owned sources, but it is not a hosted export. The hosted `engine-coverage` job must still pass on the candidate revision. Do not change the reviewed thresholds.
+3. The recorded coverage snapshot in `engine/coverage-baseline.json` was measured at `0f8ce50` in a local Ubuntu 24.04 container with Clang and LLVM 18.1.3, as root. It covers all 16 owned sources, but it is not a hosted export. The hosted `coverage` job must still pass on the candidate revision. Do not change the reviewed thresholds.
 4. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 
 Local results from this chunk do not replace hosted GitHub checks or human review.

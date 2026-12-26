@@ -1,6 +1,8 @@
-# The two parts of the tests in the sanitizer jobs. One job for all tests needed
-# 18.7 to 31.8 of its 35 minutes. The same tests needed 1.7 times more processor
-# time on the slowest runner, and four tests ran at a time in each run.
+# The two parts of the tests in the sanitizer jobs and in the coverage jobs.
+#
+# One sanitizer job for all tests needed 18.7 to 31.8 of its 35 minutes. The same
+# tests needed 1.7 times more processor time on the slowest runner, and four tests
+# ran at a time in each run. The times of the coverage are in verify.yml.
 #
 # Part 1 has the unit tests and the installed tests in this list. Part 2 has all
 # other tests. So each test is in one part only, also a new test. The list makes

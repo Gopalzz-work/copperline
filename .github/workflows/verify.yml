@@ -406,7 +406,6 @@ jobs:
           - engine-sanitize-2
           - engine-tsan-1
           - engine-tsan-2
-          - engine-coverage
           - engine-fuzz
           - engine-qualify
           - coverage
@@ -548,10 +547,6 @@ jobs:
           bash .github/checks/engine-tsan.sh --force --part 1
       - if: matrix.check == 'engine-tsan-2'
         run: bash .github/checks/engine-tsan.sh --force --part 2
-      - if: matrix.check == 'engine-coverage'
-        run: |
-          bash .github/checks/packages.sh llvm
-          bash .github/checks/engine-coverage.sh
       - if: matrix.check == 'engine-fuzz'
         run: |
           bash .github/checks/packages.sh afl++
@@ -569,6 +564,68 @@ jobs:
             fuzz/*/default/hangs/
             fuzz/engine/*/default/crashes/
             fuzz/engine/*/default/hangs/
+          if-no-files-found: error
+
+  # The coverage of the engine. Each part runs other tests, see
+  # .github/checks/sanitizer-parts.cmake. One job for all tests needed 26 of its 35
+  # minutes: 23 for the tests, one after the other, and 1.7 for the upload of the raw
+  # profiles (run 51846923520).
+  measurement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env:
+      CC: clang
+      CXX: clang++
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the build and coverage tools
+        run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
+      - name: Measure the tests of one part
+        run: bash .github/checks/engine-coverage.sh --part ${{ matrix.part }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: engine-coverage-part-${{ matrix.part }}
+          path: evidence/coverage-parts/${{ matrix.part }}/
+          if-no-files-found: error
+
+  # This job requires both parts of this revision, and it applies both gates.
+  coverage:
+    needs: [measurement]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: clang
+      CXX: clang++
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the build and coverage tools
+        run: bash .github/checks/packages.sh ninja-build jq libjq-dev clang libclang-rt-dev openssh-client llvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: engine-coverage-part-*
+          path: evidence/coverage-parts
+      - name: Merge both parts and apply the coverage gates
+        run: bash .github/checks/engine-coverage.sh --merge evidence/coverage-parts
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: engine-coverage
+          path: evidence/
           if-no-files-found: error
 
   production:
@@ -641,7 +698,7 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, production, authoring]
+    needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -652,6 +709,8 @@ jobs:
           ENGINE: ${{ needs.engine.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
+          MEASUREMENT: ${{ needs.measurement.result }}
+          COVERAGE: ${{ needs.coverage.result }}
           PRODUCTION: ${{ needs.production.result }}
           AUTHORING: ${{ needs.authoring.result }}
         run: |
@@ -659,5 +718,7 @@ jobs:
           test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
+          test "$MEASUREMENT" = success
+          test "$COVERAGE" = success
           test "$PRODUCTION" = success
           test "$AUTHORING" = success
