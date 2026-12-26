@@ -21,7 +21,7 @@ static void check(bool condition, const char *label, const char *detail)
     }
 }
 
-/* The examples of FIPS 180-4, and each length around one block. */
+/* The examples of FIPS 180-4. */
 static void test_sha256(void)
 {
     static const struct {
@@ -51,6 +51,50 @@ static void test_sha256(void)
     check((bool)(cp_sha256_text_ok(out) && !cp_sha256_text_ok("")
                  && !cp_sha256_text_ok("CDC7") && !cp_sha256_text_ok(NULL)),
           "sha256", "text");
+}
+
+/* True when the bytes in parts of one size give the digest. */
+static bool parts_give(const unsigned char *data, size_t length, size_t part, const char *digest)
+{
+    char out[CP_SHA256_CAP];
+    CpSha256 hash;
+    cp_sha256_init(&hash);
+    for (size_t at = 0U; at < length; at += part) {
+        cp_sha256_update(&hash, data + at, length - at < part ? length - at : part);
+    }
+    cp_sha256_final(&hash, out);
+    return cp_text_is(out, digest);
+}
+
+/* Each length from 0 to 200 bytes, in parts of each size from 1 to 130 bytes. The
+ * parts give a different path through the blocks, and must give the same digest.
+ * "all" is the digest of the 201 digests. Python hashlib calculated it. */
+static void test_sha256_lengths(void)
+{
+    static const char all[] =
+        "de444fd33c2915b23d3772a4de9aa249a9206ee2f93688a74e332e160c085f41";
+    unsigned char data[200];
+    char whole[CP_SHA256_CAP];
+    char out[CP_SHA256_CAP];
+    CpSha256 digests;
+    size_t different = 0U;
+    cp_sha256_init(&digests);
+    for (size_t length = 0U; length <= sizeof data; ++length) {
+        CpSha256 hash;
+        for (size_t i = 0U; i < length; ++i) {
+            data[i] = (unsigned char)((i * 7U + length) % 256U);
+        }
+        cp_sha256_init(&hash);
+        cp_sha256_update(&hash, data, length);
+        cp_sha256_final(&hash, whole);
+        cp_sha256_update(&digests, whole, strlen(whole));
+        for (size_t part = 1U; part <= 130U; ++part) {
+            different += parts_give(data, length, part, whole) ? 0U : 1U;
+        }
+    }
+    cp_sha256_final(&digests, out);
+    check(cp_text_is(out, all), "sha256", "each length");
+    check((bool)(different == 0U), "sha256", "each part size");
 }
 
 static void put(const char *root, const char *name, const char *text)
@@ -164,6 +208,7 @@ int main(void)
     char root[CP_PATH_CAP];
     char path[CP_PATH_CAP];
     test_sha256();
+    test_sha256_lengths();
     if (!cp_platform_temp_directory(root)
         || !cp_path_join(path, root, "copperline-preview-unit")) {
         return 1;

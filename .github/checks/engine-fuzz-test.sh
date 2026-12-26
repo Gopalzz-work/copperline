@@ -26,7 +26,8 @@ base="$tmp_root/base"
 mkdir -p "$base"
 (
   cd "$repo_root"
-  git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
+  # "S" is a file that reuse.mjs removed, because it is no input.
+  git ls-files -z -t --cached --others --exclude-standard | sed -z '/^S /d; s/^. //' | tar --null -T - -cf -
 ) | tar -xf - -C "$base"
 git -C "$base" init -q
 git -C "$base" add -A
@@ -38,6 +39,27 @@ revision="$(git -C "$base" rev-parse HEAD)"
 
 stub_bin="$tmp_root/stub-bin"
 mkdir -p "$stub_bin"
+
+# The first case builds the fuzz program from the sources. All cases have the same
+# sources and the same compiler, so the other cases use a copy of this program. One
+# build for each case needed 3.5 minutes (run 51890938850).
+cat > "$stub_bin/cmake" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -s "$FUZZ_TEST_PROGRAM" ]]; then
+  if [[ "$*" == "-S . -B "* ]]; then
+    exit 0
+  elif [[ "$1" == "--build" ]]; then
+    mkdir -p "$2"
+    cp "$FUZZ_TEST_PROGRAM" "$2/copperline-fuzz-parser"
+    exit 0
+  fi
+fi
+exec "$FUZZ_TEST_REAL_CMAKE" "$@"
+STUB
+chmod +x "$stub_bin/cmake"
+program="$tmp_root/copperline-fuzz-parser"
+real_cmake="$(command -v cmake)"
 
 cat > "$stub_bin/afl-clang-fast" <<'STUB'
 #!/usr/bin/env bash
@@ -143,6 +165,7 @@ exit 0
 STUB
 chmod +x "$stub_bin/afl-fuzz"
 
+fuzz_arguments=()
 invoke_fuzz() {
   local label="$1"
   shift
@@ -160,12 +183,14 @@ invoke_fuzz() {
       PATH="$stub_bin:$PATH" \
       CANDIDATE_REVISION="$revision" \
       FUZZ_TEST_REAL_CC="$real_cc" \
+      FUZZ_TEST_REAL_CMAKE="$real_cmake" \
+      FUZZ_TEST_PROGRAM="$program" \
       FUZZ_TEST_PATTERN_FILE="$state_root/core_pattern" \
       FUZZ_TEST_SUDO_LOG="$state_root/sudo.log" \
       FUZZ_TEST_STARTS="$state_root/starts" \
       COPPERLINE_CORE_PATTERN_FILE="$state_root/core_pattern" \
       "$@" \
-      bash .github/checks/engine-fuzz.sh
+      bash .github/checks/engine-fuzz.sh ${fuzz_arguments[@]+"${fuzz_arguments[@]}"}
   ) > "$state_root/run.log" 2>&1
 }
 
@@ -200,6 +225,8 @@ for mode in $(cmake -DLIST=fuzz-modes -P "$repo_root/.github/checks/parts.cmake"
     fail "hosted fuzz result does not have the mode ${mode}"
 done
 printf 'PASS engine fuzz hosted prerequisite sets core_pattern and clears bypass\n'
+cp "$case_root/build/fuzz/copperline-fuzz-parser" "$program"
+sort "$state_root/starts" > "$tmp_root/all-modes"
 
 # 2. Pipe core_pattern outside a disposable GitHub-hosted runner must fail
 # closed without invoking sudo, changing the file or starting the fuzzer.
@@ -305,5 +332,34 @@ grep -Fq '"modes_completed":48' "$case_root/evidence/fuzz/result.json" ||
   grep -Fq '"mode":"library-sym-table","starts":2,' "$case_root/evidence/fuzz/result.json" ||
   fail "the result does not name the mode with a second start"
 printf 'PASS engine fuzz starts again after one slow saved input\n'
+
+# 6. The parts together start each mode one time. A part that does not exist, or
+# that has no mode, is refused.
+all="$(wc -l < "$tmp_root/all-modes" | tr -d '[:space:]')"
+for total in 2 4; do
+  : > "$tmp_root/part-modes"
+  for ((k = 1; k <= total; k++)); do
+    fuzz_arguments=(--part "$k/$total")
+    invoke_fuzz "part-$k-$total" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+      FUZZ_TEST_SUDO_MODE=write FUZZ_TEST_AFL_MODE=ok ||
+      fail "part $k/$total failed: $(tail -n 10 "$tmp_root/state-part-$k-$total/run.log")"
+    grep -Fq "\"part\":\"$k/$total\",\"modes_total\":$all," \
+      "$tmp_root/case-part-$k-$total/evidence/fuzz/result.json" ||
+      fail "the result of part $k/$total does not name the part and $all modes"
+    cat "$tmp_root/state-part-$k-$total/starts" >> "$tmp_root/part-modes"
+  done
+  sort "$tmp_root/part-modes" | cmp - "$tmp_root/all-modes" ||
+    fail "$total parts do not have each mode one time"
+  printf 'PASS engine fuzz: %s parts have each of %s modes one time\n' "$total" "$all"
+done
+for wrong in 0/5 6/5 5 1/0 "$((all + 1))/$((all + 1))"; do
+  fuzz_arguments=(--part "$wrong")
+  if invoke_fuzz wrong-part GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+      FUZZ_TEST_SUDO_MODE=write FUZZ_TEST_AFL_MODE=ok; then
+    fail "part $wrong was accepted"
+  fi
+  [[ ! -e "$tmp_root/state-wrong-part/starts" ]] || fail "part $wrong started a mode"
+done
+printf 'PASS engine fuzz refuses a wrong part\n'
 
 echo "PASS engine fuzz properties: ${tmp_root}"

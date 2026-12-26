@@ -177,8 +177,7 @@ target_sources(copperline_core PRIVATE ${_cp_absolute})
 # sources with a fault hook again.
 if(BUILD_TESTING)
   foreach(_cp_source IN LISTS _cp_absolute)
-    file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "${_cp_fault_hooks}")
+    copperline_has_fault_hook(_cp_fault_hook "${_cp_source}")
     if(_cp_fault_hook)
       target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
     endif()

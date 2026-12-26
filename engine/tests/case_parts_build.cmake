@@ -8,6 +8,9 @@ foreach(required SOURCE_DIR WORK C_COMPILER)
     message(FATAL_ERROR "${required} is required")
   endif()
 endforeach()
+# The sources of this test have a new path, so ccache never has an object for them. It
+# only cost 11 to 13 seconds in the Release jobs on Linux.
+set(ENV{CCACHE_DISABLE} 1)
 set(base "${WORK}/parts-build")
 set(root "${base}/source")
 file(REMOVE_RECURSE "${base}")

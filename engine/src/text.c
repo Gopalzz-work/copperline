@@ -1,3 +1,4 @@
+#include <string.h>
 #include "status.h"
 #include "text.h"
 #include "platform/platform.h"
@@ -848,10 +849,12 @@ void cp_zero_bytes(void *object, size_t size)
     if (object == NULL) {
         return;
     }
-    unsigned char *bytes = (unsigned char *)object;
-    for (size_t i = 0U; i < size; ++i) {
-        bytes[i] = 0U;
-    }
+    /* The work areas have many megabytes. In a build without optimization, a loop
+     * over their bytes needs a large part of the time of the tests. An optimized
+     * build makes this call from such a loop. The check asks for memset_s of the
+     * optional Annex K, and glibc and the library of MSVC do not have it. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    (void)memset(object, 0, size);
 }
 
 void cp_copy_bytes(void *restrict to, const void *restrict from, size_t size)
@@ -859,11 +862,10 @@ void cp_copy_bytes(void *restrict to, const void *restrict from, size_t size)
     if (to == NULL || from == NULL) {
         return;
     }
-    unsigned char *restrict target = (unsigned char *)to;
-    const unsigned char *restrict source = (const unsigned char *)from;
-    for (size_t i = 0U; i < size; ++i) {
-        target[i] = source[i];
-    }
+    /* The reason is that of cp_zero_bytes. The caller gives the size of the smaller
+     * area, and the areas do not overlap. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    (void)memcpy(to, from, size);
 }
 
 static bool is_digit(char c)

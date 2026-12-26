@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
-$tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ("copperline-r2-guard-" + [Guid]::NewGuid().ToString("N"))
+$tmpRoot = Join-Path ($env:RUNNER_TEMP ?? [IO.Path]::GetTempPath()) ("copperline-r2-guard-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
 
 function Fail([string]$Message) {
@@ -21,7 +21,10 @@ function Invoke-Git {
 }
 
 function New-RepoCopy([string]$Source, [string]$Destination) {
-  Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
+  # Copy-Item copied one file after the other, and each copy needed 9 seconds.
+  robocopy.exe $Source $Destination /E /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ne 1) { Fail "cannot copy the fixture: robocopy gave $LASTEXITCODE" }
+  $global:LASTEXITCODE = 0
   return $Destination
 }
 
@@ -45,19 +48,24 @@ function Expect-GuardThrow {
 try {
   $base = Join-Path $tmpRoot "base"
   New-Item -ItemType Directory -Path $base -Force | Out-Null
-  $files = & git -C $repoRoot ls-files --cached --others --exclude-standard
+  # "S" is a file that reuse.mjs removed, because it is no input.
+  $files = & git -C $repoRoot ls-files -t --cached --others --exclude-standard
   if ($LASTEXITCODE -ne 0) { Fail "cannot list repository files" }
-  foreach ($relative in $files) {
-    if (-not $relative) { continue }
-    $source = Join-Path $repoRoot $relative
-    if (Test-Path -LiteralPath $source -PathType Container) { continue }
-    $target = Join-Path $base $relative
-    $parent = Split-Path -Parent $target
-    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
-      New-Item -ItemType Directory -Path $parent -Force | Out-Null
-    }
-    Copy-Item -LiteralPath $source -Destination $target -Force
-  }
+  $files = $files | Where-Object { $_ -and -not $_.StartsWith("S ") } | ForEach-Object { $_.Substring(2) }
+  # One command for each file needed 30 seconds.
+  $list = Join-Path $tmpRoot "files.txt"
+  $archive = Join-Path $tmpRoot "files.tar"
+  $files | Where-Object {
+    $_ -and -not (Test-Path -LiteralPath (Join-Path $repoRoot $_) -PathType Container)
+  } | Set-Content -LiteralPath $list -Encoding utf8NoBOM
+  $tar = "$env:SystemRoot\System32\tar.exe"
+  & $tar -c -f $archive -C $repoRoot -T $list
+  if ($LASTEXITCODE -ne 0) { Fail "cannot copy the repository files" }
+  & $tar -x -f $archive -C $base
+  if ($LASTEXITCODE -ne 0) { Fail "cannot write the fixture files" }
+  $copied = @(Get-ChildItem -LiteralPath $base -Recurse -File -Force).Count
+  $wanted = @(Get-Content -LiteralPath $list).Count
+  if ($copied -ne $wanted -or $wanted -eq 0) { Fail "the fixture has $copied of $wanted files" }
   Invoke-Git -Root $base -GitArgs @("init", "-q") | Out-Null
   Invoke-Git -Root $base -GitArgs @("add", "-A") | Out-Null
   Invoke-Git -Root $base -GitArgs @(
@@ -86,12 +94,12 @@ try {
   }
 
   $dirtyTracked = New-RepoCopy $base (Join-Path $tmpRoot "dirty-tracked")
-  Add-Content -LiteralPath (Join-Path $dirtyTracked "README.md") -Value "# dirty tracked edit"
+  Add-Content -LiteralPath (Join-Path $dirtyTracked "LICENSE") -Value "# dirty tracked edit"
   Expect-GuardThrow -Label "tracked modification" -Root $dirtyTracked -Needle "dirty working tree"
 
   $dirtyStaged = New-RepoCopy $base (Join-Path $tmpRoot "dirty-staged")
-  Add-Content -LiteralPath (Join-Path $dirtyStaged "README.md") -Value "# staged edit"
-  Invoke-Git -Root $dirtyStaged -GitArgs @("add", "README.md") | Out-Null
+  Add-Content -LiteralPath (Join-Path $dirtyStaged "LICENSE") -Value "# staged edit"
+  Invoke-Git -Root $dirtyStaged -GitArgs @("add", "LICENSE") | Out-Null
   Expect-GuardThrow -Label "staged modification" -Root $dirtyStaged -Needle "dirty working tree"
 
   $dirtyUntracked = New-RepoCopy $base (Join-Path $tmpRoot "dirty-untracked")
@@ -108,7 +116,7 @@ try {
   Write-Host "PASS revision guard accepted ignored outputs"
 
   $dirtyEngine = New-RepoCopy $base (Join-Path $tmpRoot "dirty-engine")
-  Add-Content -LiteralPath (Join-Path $dirtyEngine "README.md") -Value "# dirty engine input"
+  Add-Content -LiteralPath (Join-Path $dirtyEngine "LICENSE") -Value "# dirty engine input"
   $script = Join-Path $dirtyEngine ".github\checks\msvc-engine.ps1"
   $pwsh = (Get-Process -Id $PID).Path
   $PSNativeCommandUseErrorActionPreference = $false
