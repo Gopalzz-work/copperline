@@ -206,12 +206,15 @@ bool cp_dsn_pads(CpDsnBuild *build);
 /* Add the vias that the router cannot describe as pads: with a back drill, with
  * layers without copper, or with different sizes. They stay in their place. */
 bool cp_dsn_via_pads(CpDsnBuild *build);
+/* Add an area without vias for a round hole that stays on the board. */
+void cp_dsn_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill);
 /* Close the nets with locked tracks or vias beyond the box of the outline. */
 void cp_dsn_far_tracks(CpDsnBuild *build);
 /* Add the tracks and vias. The classes of the nets must be complete. */
 bool cp_dsn_tracks(CpDsnBuild *build);
-/* Lock the tracks and vias of the complete job that the router cannot make again. */
-bool cp_dsn_keep_fixed(CpDsnBuild *build, const CpDsnJob *job);
+/* Lock the tracks and vias of the complete job that the router cannot make again. Such a
+ * via gets an area for its hole. */
+bool cp_dsn_keep_fixed(CpDsnBuild *build, CpDsnJob *job);
 /* Add the rule areas, zones, graphic copper and copper texts. */
 bool cp_dsn_areas(CpDsnBuild *build);
 

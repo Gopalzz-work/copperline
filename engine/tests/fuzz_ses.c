@@ -74,7 +74,7 @@ int cp_fuzz_router_session(const CpFuzzInput *input, unsigned *sink)
     CpDsnJob job = test_job();
     CpRouterSession session = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
                          components, SES_CAP, 0U, 0U};
-    CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP};
+    CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP, 0U};
     CpSesResult result;
     CpError error;
     cp_error_clear(&error);

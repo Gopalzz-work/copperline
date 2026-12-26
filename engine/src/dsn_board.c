@@ -421,6 +421,11 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
         return cp_dsn_refuse(&build, "limit_exceeded",
             "The board has a copper item that is too large, or too many of them.");
     }
-    return (bool)(cp_dsn_keep_fixed(&build, &board->job)
-                  && cp_dsn_job_check(&board->job, error));
+    if (!cp_dsn_keep_fixed(&build, &board->job)) {
+        return false;
+    }
+    if (!complete_lists(&build)) {
+        return cp_dsn_refuse(&build, "internal_error", "The router job is not complete.");
+    }
+    return cp_dsn_job_check(&board->job, error);
 }

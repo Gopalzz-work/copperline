@@ -84,7 +84,7 @@ static void add_bare_hole(CpDsnBuild *build, const Hole *hole, CpBoardLayerSet b
 /* New vias must have a distance between their hole and this one, also in the same net.
  * The router knows only copper, so the hole is an area without vias. The router keeps
  * the clearance of a net to the area. KiCad does not look at slots. */
-static void add_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill)
+void cp_dsn_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill)
 {
     const double rest = (double)build->minimums.hole_to_hole - (double)build->via_space
         + 2.0 * (double)CP_DSN_TOLERANCE_NM;
@@ -392,7 +392,7 @@ static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *lay
     }
     add_bare_hole(build, &hole, bare, needed);
     if (hole.size.x > 0 && !pad->drill_oval) {
-        add_via_area(build, pad->position, hole.size.x);
+        cp_dsn_via_area(build, pad->position, hole.size.x);
     }
     if (layers->present.bits[0] == 0U) {
         return true;
@@ -471,7 +471,8 @@ uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type, int32_t drill)
  * These say if KiCad calls the via through, blind or buried. */
 static bool has_usual_type(const CpDsnBuild *build, const CpBoardVia *via)
 {
-    const uint64_t all = cp_dsn_all_layers(build).bits[0];
+    const CpBoardLayerSet copper = cp_dsn_all_layers(build);
+    const uint64_t all = copper.bits[0];
     const uint64_t layers = via->layers.bits[0] & all;
     const uint64_t outer = (uint64_t)1U | (uint64_t)1U << (build->index->copper_count - 1U);
     CpBoardViaType type = (layers & outer) == 0U ? CP_BOARD_VIA_BURIED : CP_BOARD_VIA_BLIND;
@@ -481,7 +482,8 @@ static bool has_usual_type(const CpDsnBuild *build, const CpBoardVia *via)
 /* Has the via the same round copper on all its layers, and no other hole? */
 static bool is_plain(const CpDsnBuild *build, const CpBoardVia *via, const Layers *layers)
 {
-    const uint64_t span = via->layers.bits[0] & cp_dsn_all_layers(build).bits[0];
+    const CpBoardLayerSet all = cp_dsn_all_layers(build);
+    const uint64_t span = via->layers.bits[0] & all.bits[0];
     bool plain = (bool)(via->unused == CP_BOARD_UNUSED_ALWAYS && layers->present.bits[0] == span
                         && layers->with_connection.bits[0] == 0U && via->drills.size <= via->drill);
     for (uint32_t i = 0U; i < via->copper_count; ++i) {
@@ -537,12 +539,12 @@ void cp_dsn_far_tracks(CpDsnBuild *build)
     }
 }
 
-/* Reserve space for a track or via that can become an area. A locked via has an area
- * for its hole. The first pass does not know the outline and the locked vias. */
+/* Reserve space for a track or via that can become an area. The first pass does not know
+ * the outline and the locked vias. A via can have one more area, for its hole. */
 static void count_track(CpDsnBuild *build, CpDsnListKind kind)
 {
     build->lists[kind].count += 1U;
-    build->lists[CP_DSN_LIST_KEEPOUTS].count += 1U;
+    build->lists[CP_DSN_LIST_KEEPOUTS].count += kind == CP_DSN_LIST_VIAS ? 2U : 1U;
     build->lists[CP_DSN_LIST_POINTS].count += 2U;
 }
 
@@ -631,9 +633,6 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
     } else if (!is_far(build, via->position)) {
         put_source(build, CP_DSN_LIST_VIAS, build->job_vias, index);
         cp_dsn_put(build, CP_DSN_LIST_VIAS, &record);
-        if (record.locked && via->drill > 0) {
-            add_via_area(build, via->position, via->drill);
-        }
     } else if (record.locked) {
         build->target = CP_DSN_TARGET_KEEPOUT;
         build->area_clearance = cp_dsn_net_clearance(build, net);
@@ -642,6 +641,9 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
         cp_dsn_path_lines(build, type.size);
     } else {
         /* The router replaces this via. */
+    }
+    if (cp_dsn_points(build) != NULL && record.locked && via->drill > 0) {
+        cp_dsn_via_area(build, via->position, via->drill);
     }
 }
 

@@ -16,15 +16,27 @@ static bool fits(int64_t difference)
     return (bool)(difference <= 2 * CP_DSN_MAX_NM && difference >= -2 * CP_DSN_MAX_NM);
 }
 
-/* The cross product of (b - a) and (c - a), or 1 or -1 for points that are too far
- * away for a product. */
+static bool all_fit(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
+{
+    return (bool)(fits((int64_t)b.x - a.x) && fits((int64_t)b.y - a.y)
+                  && fits((int64_t)c.x - a.x) && fits((int64_t)c.y - a.y));
+}
+
+/* The cross product of (b - a) and (c - a) for points that can be far away. It is
+ * rounded. */
+static double far_cross(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
+{
+    const double first = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
+    const double second = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
+    return first - second;
+}
+
+/* The same as an exact number, or 1 or -1 for points that are too far away for a
+ * product. */
 static int64_t cross(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
 {
-    if (!fits((int64_t)b.x - a.x) || !fits((int64_t)b.y - a.y) || !fits((int64_t)c.x - a.x)
-        || !fits((int64_t)c.y - a.y)) {
-        double first = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
-        double second = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
-        return first < second ? -1 : 1;
+    if (!all_fit(a, b, c)) {
+        return far_cross(a, b, c) < 0.0 ? -1 : 1;
     }
     int64_t left = ((int64_t)b.x - a.x) * ((int64_t)c.y - a.y);
     int64_t right = ((int64_t)b.y - a.y) * ((int64_t)c.x - a.x);
@@ -77,7 +89,8 @@ static double point_edge(CpBoardPoint c, const Edge *edge)
         double qy = (double)c.y - (double)edge->b.y;
         return qx * qx + qy * qy;
     }
-    double area = (double)cross(edge->a, edge->b, c);
+    double area = all_fit(edge->a, edge->b, c)
+        ? (double)cross(edge->a, edge->b, c) : far_cross(edge->a, edge->b, c);
     return area * area / length;
 }
 
@@ -147,10 +160,37 @@ static bool edge_closer(const Edge *edge, const CpSesShape *shape, double square
     return false;
 }
 
+/* The box around the points of a shape. */
+static CpBoardBox box_of(const CpSesShape *shape)
+{
+    CpBoardBox box = {shape->points[0], shape->points[0]};
+    for (uint32_t i = 1U; i < shape->count; ++i) {
+        const CpBoardPoint point = shape->points[i];
+        box.min.x = point.x < box.min.x ? point.x : box.min.x;
+        box.min.y = point.y < box.min.y ? point.y : box.min.y;
+        box.max.x = point.x > box.max.x ? point.x : box.max.x;
+        box.max.y = point.y > box.max.y ? point.y : box.max.y;
+    }
+    return box;
+}
+
+/* Is the space between the boxes of the points larger than reach? This is much faster
+ * than a look at the edges, and most shapes are far away. */
+static bool boxes_apart(const CpSesShape *left, const CpSesShape *right, double reach)
+{
+    const CpBoardBox a = box_of(left);
+    const CpBoardBox b = box_of(right);
+    const double limit = reach > 0.0 ? reach + 1.0 : 1.0;
+    return (bool)((double)a.min.x - (double)b.max.x > limit
+                  || (double)b.min.x - (double)a.max.x > limit
+                  || (double)a.min.y - (double)b.max.y > limit
+                  || (double)b.min.y - (double)a.max.y > limit);
+}
+
 bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap)
 {
     double reach = left->radius + right->radius + gap;
-    if (left->count == 0U || right->count == 0U) {
+    if (left->count == 0U || right->count == 0U || boxes_apart(left, right, reach)) {
         return false;
     }
     if (contains(left, right) || contains(right, left)) {

@@ -34,7 +34,7 @@ static uint32_t links[ITEM_CAP];
 static CpRouterSession session;
 static CpSesResult result;
 static CpError error;
-static const CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP};
+static const CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP, 0U};
 
 static void check(bool ok, const char *label)
 {
@@ -1317,6 +1317,375 @@ static void test_limits(void)
                  && cp_text_is(error.reason, "limit_exceeded")), "too many nets");
 }
 
+/* Finding C of the fourth review: KiCad removes the copper of a pad on a layer where
+ * nothing connects to it. An old track of a different net can be there. A new one cannot,
+ * because KiCad gives the pad its copper again when a track of its net comes. */
+static void test_unused_copper(void)
+{
+    static const struct {
+        const char *session;
+        /* The place and width of an unlocked track of the board. A width of 0 is none. */
+        double x;
+        double width;
+        bool unused;
+        const char *reason;
+    } cases[] = {
+        /* The pad has a radius of 0.75 mm at x = 25 mm, and its hole has 0.2 mm. */
+        {"(net n2 (wire (path l2 2500 255500 -140000 255500 -160000))", 0, 0, true,
+         "session_short"},
+        {"(net n2 (wire (path l2 2500 255500 -140000 255500 -160000))", 25.55, 0.25, true, NULL},
+        {"(net n2 (wire (path l2 2500 255500 -160000 255500 -140000))", 25.5501, 0.25, true, NULL},
+        {"(net n2 (wire (path l2 2500 255500 -145000 255500 -150000))", 25.55, 0.25, true, NULL},
+        /* The old track is at a different place, or it has a different width. */
+        {"(net n2 (wire (path l2 2500 255500 -140000 255500 -160000))", 25.551, 0.25, true,
+         "session_short"},
+        {"(net n2 (wire (path l2 2500 255500 -140000 255500 -160000))", 25.55, 0.3, true,
+         "session_short"},
+        {"(net n2 (wire (path l2 2500 255500 -140000 255500 -161000))", 25.55, 0.25, true,
+         "session_short"},
+        /* The copper that KiCad does not remove. */
+        {"(net n2 (wire (path l2 2500 255500 -140000 255500 -160000))", 25.55, 0.25, false,
+         "session_short"},
+        /* The track touches the hole. */
+        {"(net n2 (wire (path l2 2500 252500 -140000 252500 -160000))", 25.25, 0.25, true,
+         "session_short"},
+        {"(net n2 (wire (path l2 2500 252500 -140000 252500 -160000))", 0, 0, true,
+         "session_short"},
+        /* The track is beside the pad. */
+        {"(net n2 (wire (path l2 2500 259500 -140000 259500 -160000))", 0, 0, true, NULL},
+        /* The board has an unlocked via at 25.65 mm, and one at 9 mm. */
+        {"(net n2 (via v2 256500 -150000)", 0, 0, true, NULL},
+        {"(net n2 (via v2 256500 -150010)", 0, 0, true, "session_short"},
+        {"(net n2 (via v2 256500 -150000)", 0, 0, false, "session_short"}
+    };
+    static CpDsnCopper copper[COUNT_OF(job_copper) + 2U];
+    static CpDsnPad pads[JOB_PADS];
+    static CpDsnVia old_vias[3];
+    static CpDsnWire old_wires[JOB_WIRES + 1];
+    static const CpDsnViaType types[] = {
+        {MM(0.6), {{7U, 0U}}}, {MM(0.8), {{7U, 0U}}}, {MM(0.6), {{4U, 0U}}}
+    };
+    memcpy(copper, job_copper, sizeof job_copper);
+    memcpy(pads, job_pads, sizeof pads);
+    memcpy(old_wires, job_wires, sizeof job_wires);
+    copper[COUNT_OF(job_copper)] = job_copper[6];
+    copper[COUNT_OF(job_copper)].layers.bits[0] = 1U;
+    copper[COUNT_OF(job_copper) + 1U] = job_copper[6];
+    copper[COUNT_OF(job_copper) + 1U].layers.bits[0] = 4U;
+    pads[6].first_copper = COUNT_OF(job_copper);
+    pads[6].copper_count = 2U;
+    pads[6].hole = job_copper[6].shape;
+    pads[6].hole.width = MM(0.4);
+    old_vias[0] = job_vias[0];
+    old_vias[1] = (CpDsnVia){{MM(25.65), MM(15)}, 2U, 2U, false};
+    old_vias[2] = (CpDsnVia){{MM(9), MM(15)}, 2U, 2U, false};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = test_job();
+        const int32_t x = MM(cases[i].x);
+        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false};
+        copper[COUNT_OF(job_copper) + 1U].hole_only = cases[i].unused;
+        old_wires[JOB_WIRES] = old;
+        job.copper = copper;
+        job.copper_count = COUNT_OF(copper);
+        job.pads = pads;
+        job.vias = old_vias;
+        job.via_count = 3U;
+        job.via_types = types;
+        job.via_type_count = 3U;
+        job.wires = old_wires;
+        job.wire_count = (uint32_t)JOB_WIRES + (cases[i].width > 0.0 ? 1U : 0U);
+        change(original, "(net n2", "(net n2", cases[i].session);
+        expect_job(&job, changed, cases[i].reason, cases[i].session);
+    }
+}
+
+/* ---- The work of the check --------------------------------------------- */
+
+enum {
+    /* The sizes are 1/20 of those of a large board, and then the work is 1/400. */
+    WORK_PARTS = 400,
+    WORK_LIMIT = 1073741824,
+    WORK_LINES = 4000,
+    WORK_PADS = 250,
+    WORK_SESSION = 2000
+};
+
+typedef struct {
+    CpDsnWire wires[WORK_LINES];
+    CpDsnPad pads[WORK_PADS];
+    CpDsnCopper copper[WORK_PADS];
+    CpDsnComponent components[WORK_PADS];
+    CpBoardPoint points[8 + 4 * WORK_PADS];
+    CpSesWire session[WORK_SESSION];
+    CpSesItem items[WORK_PADS + WORK_LINES + WORK_SESSION];
+    uint32_t order[WORK_PADS + WORK_LINES + WORK_SESSION];
+    CpDsnKeepout area;
+    CpDsnJob job;
+    CpRouterSession result;
+} Load;
+
+static Load work_load;
+
+static void load_pad(Load *l, double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const uint32_t i = l->job.pad_count;
+    const uint32_t first = 8U + 4U * i;
+    const CpBoardPoint corners[4] = {SQUARE(x, y)};
+    const CpDsnPad pad = {0U, {MM(x), MM(y)}, i, 1U, 0, false, NO_HOLE};
+    const CpDsnCopper square = SQUARE_PAD(first);
+    memcpy(&l->points[first], corners, sizeof corners);
+    l->pads[i] = pad;
+    l->copper[i] = square;
+    l->components[i] = (CpDsnComponent){i, 1U};
+    l->job.pad_count++;
+    l->job.copper_count++;
+    l->job.component_count++;
+    l->job.point_count += 4U;
+}
+
+static void load_track(Load *l, const double at[4], uint32_t net, bool board, bool fixed)
+{
+    const CpBoardPoint ends[2] = {{MM(at[0]), MM(at[1])}, {MM(at[2]), MM(at[3])}};
+    if (board) {
+        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true};
+        l->wires[l->job.wire_count] = wire;
+        l->job.wire_count++;
+    } else {
+        CpSesWire wire = {0};
+        wire.ends[0] = ends[0];
+        wire.ends[1] = ends[1];
+        wire.net = net;
+        wire.width = MM(0.2);
+        wire.fixed = fixed;
+        wire.line = 1U;
+        l->session[l->result.wire_count] = wire;
+        l->result.wire_count++;
+    }
+}
+
+static void load_clear(Load *l)
+{
+    static const CpDsnClass classes[] = {{MM(0.2), MM(0.2), 0U, true}};
+    static const CpDsnNet nets[3] = {{0U}, {0U}, {0U}};
+    static const CpDsnViaType types[] = {{MM(0.6), {{3U, 0U}}}};
+    static const CpDsnContour outline = {0U, 4U, false};
+    static const CpBoardPoint corners[] = {{0, 0}, {MM(500), 0}, {MM(500), MM(500)}, {0, MM(500)},
+        {MM(49), MM(49)}, {MM(51), MM(49)}, {MM(51), MM(51)}, {MM(49), MM(51)}};
+    memset(l, 0, sizeof *l);
+    memcpy(l->points, corners, sizeof corners);
+    l->area = (CpDsnKeepout){{{1U, 0U}}, {4U, 4U, 0, true}, true, true, MM(0.2)};
+    l->job.layer_count = 2U;
+    l->job.routed_layers.bits[0] = 3U;
+    l->job.classes = classes;
+    l->job.class_count = 1U;
+    l->job.nets = nets;
+    l->job.net_count = 3U;
+    l->job.via_types = types;
+    l->job.via_type_count = 1U;
+    l->job.components = l->components;
+    l->job.pads = l->pads;
+    l->job.copper = l->copper;
+    l->job.wires = l->wires;
+    l->job.contours = &outline;
+    l->job.contour_count = 1U;
+    l->job.points = l->points;
+    l->job.point_count = 8U;
+    l->job.drop_outside = true;
+    l->result.wires = l->session;
+    l->result.wire_capacity = WORK_SESSION;
+}
+
+/* Separate locked tracks of one net. */
+static void load_separate(Load *l)
+{
+    load_pad(l, 5, 5);
+    load_pad(l, 5, 9);
+    for (uint32_t i = 0U; i < 1000U; ++i) {
+        const double x = 2.0 + (double)(i % 200U) * 2.0;
+        const double y = 20.0 + (double)(i / 200U) * 3.0;
+        const double at[4] = {x, y, x + 1.5, y + (double)(i % 3U) * 0.5};
+        load_track(l, at, 0U, true, true);
+        load_track(l, at, 0U, false, true);
+    }
+}
+
+/* Pads with a short track beside their centre. The router adds the part to the centre. */
+static void load_stubs(Load *l, double step)
+{
+    for (uint32_t i = 0U; i < (uint32_t)WORK_PADS; ++i) {
+        const double x = 50.0 + (double)(i % 20U) * step;
+        const double y = 50.0 + (double)(i / 20U) * step;
+        const double track[4] = {x + 0.2, y, x + 3.0, y + (double)i * 0.001};
+        const double stub[4] = {x, y, x + 0.2, y};
+        load_pad(l, x, y);
+        load_track(l, track, 0U, true, true);
+        load_track(l, track, 0U, false, true);
+        load_track(l, stub, 0U, false, true);
+    }
+}
+
+static void load_far_stubs(Load *l) { load_stubs(l, 6.0); }
+static void load_near_stubs(Load *l) { load_stubs(l, 0.0); }
+
+/* One track of the session for many short tracks in line. */
+static void load_line(Load *l, uint32_t factor, uint32_t shift) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const double all[4] = {2.0, 5.0, 22.0, 5.0};
+    load_pad(l, 2, 5);
+    load_pad(l, 22, 5);
+    for (uint32_t i = 0U; i < 1000U; ++i) {
+        const double x = 2.0 + (double)((i * factor + shift) % 1000U) * 0.02;
+        const double at[4] = {x, 5.0, x + 0.02, 5.0};
+        load_track(l, at, 0U, true, true);
+    }
+    load_track(l, all, 0U, false, true);
+}
+
+static void load_forward(Load *l) { load_line(l, 1U, 0U); }
+static void load_backward(Load *l) { load_line(l, 999U, 999U); }
+static void load_mixed(Load *l) { load_line(l, 387U, 11U); }
+
+/* Tracks of two nets, all with overlapping boxes. */
+static void load_cross(Load *l, uint32_t count, bool twice)
+{
+    load_pad(l, 5, 5);
+    load_pad(l, 5, 9);
+    for (uint32_t i = 0U; i < count; ++i) {
+        const double at[4] = {10.0, 10.0 + (double)(i % 1000U) * 0.01, 100.0,
+                              20.0 + (double)(i / 1000U) * 0.01};
+        load_track(l, at, 1U + i % 2U, true, true);
+        if (twice) {
+            load_track(l, at, 1U + i % 2U, false, true);
+        }
+    }
+}
+
+static void load_board(Load *l) { load_cross(l, (uint32_t)WORK_LINES, false); }
+static void load_session(Load *l) { load_cross(l, 700U, true); }
+
+/* Copies of one short track at many pads at one place, and many tracks far away. Almost all
+ * of the work is the search over the ends of all tracks. */
+static void load_ends(Load *l)
+{
+    const double all[4] = {2.0, 5.0, 81.98, 5.0};
+    const double track[4] = {50.2, 50.0, 53.0, 50.0};
+    const double stub[4] = {50.0, 50.0, 50.2, 50.0};
+    for (uint32_t i = 0U; i < (uint32_t)WORK_PADS; ++i) {
+        load_pad(l, 50, 50);
+    }
+    for (uint32_t i = 0U; i + 1U < (uint32_t)WORK_LINES; ++i) {
+        const double at[4] = {2.0 + (double)i * 0.02, 5.0, 2.02 + (double)i * 0.02, 5.0};
+        load_track(l, at, 0U, true, true);
+    }
+    load_track(l, track, 0U, true, true);
+    load_track(l, all, 0U, false, true);
+    load_track(l, track, 0U, false, true);
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        load_track(l, stub, 0U, false, true);
+    }
+}
+
+/* New tracks in an area on many pads of their net. */
+static void load_area(Load *l)
+{
+    for (uint32_t i = 0U; i < 150U; ++i) {
+        load_pad(l, 50, 50);
+    }
+    l->job.keepouts = &l->area;
+    l->job.keepout_count = 1U;
+    for (uint32_t i = 0U; i < 500U; ++i) {
+        const double at[4] = {50.0, 50.0, 50.1, 50.1 + (double)i * 0.00001};
+        load_track(l, at, 0U, false, false);
+    }
+}
+
+/* Finding D of the fourth review: the check of a large board that is usual is complete,
+ * and a board that needs too much work is refused in some seconds. The work grows with
+ * the square of the size, so small boards with a small limit prove the same. */
+static void test_work(void)
+{
+    static const struct {
+        void (*fill)(Load *l);
+        const char *count;
+        const char *session;
+        /* The part of the work that a small board can have. */
+        uint32_t parts;
+        const char *label;
+    } cases[] = {
+        {load_separate, NULL, NULL, WORK_PARTS, "20,000 locked tracks of one net"},
+        {load_far_stubs, NULL, NULL, WORK_PARTS, "5,000 pads with a short track"},
+        /* These orders need a small part of the work of the mixed order. */
+        {load_forward, NULL, NULL, 10U * WORK_PARTS, "one track for 20,000 tracks in line"},
+        {load_backward, NULL, NULL, 10U * WORK_PARTS, "20,000 tracks in the reverse order"},
+        {load_mixed, NULL, NULL, WORK_PARTS, "20,000 tracks in a mixed order"},
+        {load_board, "limit_exceeded", "limit_exceeded", WORK_PARTS, "80,000 overlapping tracks"},
+        {load_session, NULL, "session_limit", WORK_PARTS,
+         "a session with 14,000 overlapping tracks"},
+        {load_near_stubs, NULL, "session_limit", WORK_PARTS, "5,000 pads at one place"},
+        {load_ends, NULL, "session_limit", WORK_PARTS,
+         "3 copies of a track at 5,000 pads and 80,000 tracks"},
+        {load_area, NULL, "session_limit", WORK_PARTS, "10,000 tracks in an area on pads"}
+    };
+    Load *l = &work_load;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const CpSesWork small = {l->items, l->order, COUNT_OF(l->items), open_nets, SES_CAP,
+                                 (uint64_t)WORK_LIMIT / cases[i].parts};
+        load_clear(l);
+        cases[i].fill(l);
+        cp_error_clear(&error);
+        bool ok = cp_ses_count(&l->job, &small, &result, &error);
+        check((bool)(ok == (cases[i].count == NULL)
+                     && (ok || cp_text_is(error.reason, cases[i].count))), cases[i].label);
+        /* The count stops when no work is left, so it has no number then. */
+        check((bool)(ok || result.connections == 0U), "the count stops early");
+        cp_error_clear(&error);
+        ok = cp_ses_check(&l->job, &l->result, &small, &result, &error);
+        check((bool)(ok == (cases[i].session == NULL)
+                     && (ok || cp_text_is(error.reason, cases[i].session))), cases[i].label);
+    }
+}
+
+/* Each limit that is too small refuses the session, and no wrong answer comes. */
+static void test_small_work(void)
+{
+    CpDsnJob job = test_job();
+    CpSesWork small = work;
+    uint64_t low = 0U;
+    uint64_t high = WORK_LIMIT;
+    while (high - low > 1U) {
+        small.steps = low + (high - low) / 2U;
+        if (cp_ses_count(&job, &small, &result, &error)) {
+            high = small.steps;
+        } else {
+            low = small.steps;
+        }
+    }
+    check((bool)(high > 100U && high < 100000U), "the work of a small board");
+    for (uint64_t steps = 1U; steps < 4U * high; steps += 1U + steps / 32U) {
+        small.steps = steps;
+        cp_error_clear(&error);
+        const bool counted = cp_ses_count(&job, &small, &result, &error);
+        check((bool)(counted == (steps >= high)
+                     && (counted ? result.connections == 3U
+                                 : cp_text_is(error.reason, "limit_exceeded"))), "a count");
+    }
+    uint32_t refused = 0U;
+    bool good = false;
+    for (uint64_t steps = high; steps < (uint64_t)WORK_LIMIT && !good; steps += 1U + steps / 32U) {
+        small.steps = steps;
+        reset();
+        check(cp_ses_read(original, strlen(original), &job, &session, &error), "the session");
+        good = cp_ses_check(&job, &session, &small, &result, &error);
+        refused += good ? 0U : 1U;
+        check((bool)(good ? result.unrouted == 0U && result.wires == 9U
+                          : cp_text_is(error.reason, "session_limit") && session.line == 0U
+                              && session.net == CP_BOARD_NONE), "a check");
+    }
+    check((bool)(good && refused > 3U), "the work of a session");
+    small.steps = UINT64_MAX;
+    check(cp_ses_count(&job, &small, &result, &error), "a limit that is too large");
+}
+
 typedef void (*JobChange)(CpDsnJob *job);
 static CpDsnWire bad_wires[JOB_WIRES];
 static CpDsnVia bad_vias[1];
@@ -1489,6 +1858,9 @@ int main(int argc, char **argv)
     test_far_tracks();
     test_keepouts();
     test_area_on_pad();
+    test_unused_copper();
+    test_work();
+    test_small_work();
     test_values();
     test_rules();
     test_partial();

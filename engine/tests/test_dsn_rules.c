@@ -124,7 +124,7 @@ static bool read_text(const char *json)
 static void expect_net(const char *net, int32_t clearance, int32_t width, int32_t size, // NOLINT(bugprone-easily-swappable-parameters)
                        int32_t drill)
 {
-    CpDsnNetRule rule = {0, 0, 0, 0};
+    CpDsnNetRule rule = {0, 0, 0, 0, false};
     bool ok = cp_dsn_rules_net(&rules, net, &rule, &steps, &error);
     if (!ok || rule.clearance != clearance || rule.track_width != width
         || rule.via_size != size || rule.via_drill != drill) {
@@ -214,6 +214,48 @@ static void test_links(void)
           "a class before the first one");
     expect_net("N", 300000, 250000, 800000, 400000);
     expect_net("M", 0, 250000, 800000, 400000);
+}
+
+/* A net has a tuning profile when one of its classes or the class "Default" has one.
+ * pcbnew 10.0.9 gives the same answers for these projects (GetEffectiveNetClass). */
+static void test_tuning(void)
+{
+#define CLASS(name, priority, more) "{\"name\":\"" name "\",\"clearance\":0.2," \
+    "\"track_width\":0.25,\"via_diameter\":0.8,\"via_drill\":0.4,\"priority\":" priority more "}"
+#define PROFILE(name) ",\"tuning_profile\":\"" name "\""
+    static const struct {
+        const char *json;
+        bool in_both;
+        bool in_none;
+    } cases[] = {
+        {PROJECT("5", CLASS("A", "0", "") "," CLASS("B", "1", "") "," DEFAULT("9"),
+                 PATTERNS(PATTERN("A", "N") "," PATTERN("B", "N")), ""), false, false},
+        {PROJECT("5", CLASS("A", "0", PROFILE("P")) "," CLASS("B", "1", "") "," DEFAULT("9"),
+                 PATTERNS(PATTERN("A", "N") "," PATTERN("B", "N")), ""), true, false},
+        /* The class with the lower rank, also when the first class has an empty name. */
+        {PROJECT("5", CLASS("A", "0", "") "," CLASS("B", "1", PROFILE("Q")) "," DEFAULT("9"),
+                 PATTERNS(PATTERN("A", "N") "," PATTERN("B", "N")), ""), true, false},
+        {PROJECT("5", CLASS("A", "0", PROFILE("")) "," CLASS("B", "1", PROFILE("Q")) ","
+                 DEFAULT("9"), PATTERNS(PATTERN("A", "N") "," PATTERN("B", "N")), ""), true, false},
+        {PROJECT("5", CLASS("A", "0", PROFILE("")) "," CLASS("B", "1", "") "," DEFAULT("9"),
+                 PATTERNS(PATTERN("A", "N") "," PATTERN("B", "N")), ""), false, false},
+        {PROJECT("5", CLASS("A", "0", "") "," CLASS("B", "1", PROFILE("")) ","
+                 CLASS("Default", "9", PROFILE("R")),
+                 PATTERNS(PATTERN("A", "N") "," PATTERN("B", "N")), ""), true, true}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnNetRule both = {0, 0, 0, 0, false};
+        CpDsnNetRule none = {0, 0, 0, 0, false};
+        check((bool)(read_text(cases[i].json)
+                     && cp_dsn_rules_net(&rules, "N", &both, &steps, &error)
+                     && cp_dsn_rules_net(&rules, "M", &none, &steps, &error)
+                     && both.tuned == cases[i].in_both && none.tuned == cases[i].in_none),
+              cases[i].json);
+    }
+    CpDsnNetRule rule = {0, 0, 0, 0, true};
+    check((bool)(cp_dsn_rules_read(&rules, "", 0U, &error)
+                 && cp_dsn_rules_net(&rules, "N", &rule, &steps, &error) && !rule.tuned),
+          "a new project has no tuning profile");
 }
 
 static void test_minimums(void)
@@ -390,6 +432,7 @@ int main(void)
     test_matches();
     test_classes();
     test_links();
+    test_tuning();
     test_minimums();
     test_bad_files();
     test_limits();

@@ -35,13 +35,16 @@ typedef struct {
 
 /* Working memory of the check, owned by the caller. items and order need one
  * entry for each copper record, zone, locked track and locked via of the job,
- * and for each track and via of the session. open needs one entry for each net. */
+ * and for each track and via of the session. open needs one entry for each net.
+ * steps is the largest work of one count or check. 0 is the usual limit: some seconds.
+ * A larger value has no effect. */
 typedef struct {
     CpSesItem *items;
     uint32_t *order;
     uint32_t item_capacity;
     uint32_t *open;
     uint32_t open_capacity;
+    uint64_t steps;
 } CpSesWork;
 
 /* nets is the number of nets with two or more pads that the router can route.

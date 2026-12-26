@@ -104,7 +104,7 @@ int cp_fuzz_router_project(const CpFuzzInput *input, unsigned *sink)
         return 0;
     }
     for (size_t i = 0U; i < sizeof nets / sizeof nets[0]; ++i) {
-        CpDsnNetRule rule = {-1, -1, -1, -1};
+        CpDsnNetRule rule = {-1, -1, -1, -1, false};
         if (cp_dsn_rules_net(&rules, nets[i], &rule, &steps, &error)
             && (rule.clearance < 0 || rule.track_width < 0 || rule.via_size < 0
                 || rule.via_drill < 0 || rule.via_size < rule.via_drill)) {

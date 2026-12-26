@@ -52,10 +52,46 @@ static uint32_t count_unlocked(const CpDsnJob *job)
     return count;
 }
 
-bool cp_dsn_keep_fixed(CpDsnBuild *build, const CpDsnJob *job)
+/* The via stays, so new vias must keep a distance from its hole. */
+static void lock_via(CpDsnBuild *build, CpDsnJob *job, CpDsnVia *via, uint32_t index)
+{
+    const CpBoardVia *source = &build->index->vias[build->job_vias[index]];
+    via->locked = true;
+    build->kept_vias[build->job_vias[index]] = true;
+    if (source->drill > 0) {
+        cp_dsn_via_area(build, source->position, source->drill);
+        job->keepout_count = build->lists[CP_DSN_LIST_KEEPOUTS].count;
+        job->point_count = build->lists[CP_DSN_LIST_POINTS].count;
+    }
+}
+
+/* The area of a via that stays can close the place of one more via. So look at each new
+ * area, also at those that this function adds. Each via adds one area at most. */
+static bool lock_near(CpDsnBuild *build, CpDsnJob *job, uint32_t first)
+{
+    CpDsnVia *vias = build->lists[CP_DSN_LIST_VIAS].bytes;
+    for (uint32_t k = first; k < job->keepout_count; ++k) {
+        CpDsnJob one = *job;
+        one.keepouts = &job->keepouts[k];
+        one.keepout_count = 1U;
+        if (!cp_dsn_spend(build, (uint64_t)STEPS_PER_LINE * job->via_count)) {
+            return cp_dsn_too_complex(build);
+        }
+        for (uint32_t i = 0U; i < job->via_count; ++i) {
+            if (!vias[i].locked && via_stays(&one, &vias[i])) {
+                lock_via(build, job, &vias[i], i);
+            }
+        }
+    }
+    return true;
+}
+
+bool cp_dsn_keep_fixed(CpDsnBuild *build, CpDsnJob *job)
 {
     CpDsnWire *wires = build->lists[CP_DSN_LIST_WIRES].bytes;
     CpDsnVia *vias = build->lists[CP_DSN_LIST_VIAS].bytes;
+    /* The areas without those that this function adds. */
+    const CpDsnJob before = *job;
     if (!cp_dsn_spend(build, count_unlocked(job) * area_steps(job))) {
         return cp_dsn_too_complex(build);
     }
@@ -66,10 +102,9 @@ bool cp_dsn_keep_fixed(CpDsnBuild *build, const CpDsnJob *job)
         }
     }
     for (uint32_t i = 0U; i < job->via_count; ++i) {
-        if (!vias[i].locked) {
-            vias[i].locked = via_stays(job, &vias[i]);
-            build->kept_vias[build->job_vias[i]] = vias[i].locked;
+        if (!vias[i].locked && via_stays(&before, &vias[i])) {
+            lock_via(build, job, &vias[i], i);
         }
     }
-    return true;
+    return lock_near(build, job, before.keepout_count);
 }
