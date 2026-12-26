@@ -92,22 +92,9 @@ bool cp_measure_lines_beside(CpMeasure *m, const CpMeasureLineNets lines[2])
     }
     cp_measure_beside_find(&m->beside, true);
     if (m->beside.full) {
-        cp_measure_incomplete(m, "The pair has too many traces for this check.");
+        cp_measure_give_up(m, "The pair has too many traces for this check.");
     }
     return (bool)!m->beside.full;
-}
-
-void cp_measure_lines_mixed(CpMeasure *m)
-{
-    enum { SHORT = 1000000 };
-    const double length = cp_measure_beside_mixed(&m->beside);
-    if (length > (double)SHORT) {
-        cp_measure_skipped(m, 1U);
-        cp_measure_say(m, "One trace has an arc for ");
-        cp_measure_say_mm(m, (int64_t)floor(length + 0.5));
-        cp_measure_say(m, " where the other one has straight tracks. The check does not compare "
-                          "their distance.");
-    }
 }
 
 /* ---- The gap ---------------------------------------------------------------------------- */
@@ -173,11 +160,11 @@ static void pair_gap(CpMeasure *m)
         cp_measure_say(m, "The traces of the pair do not run parallel beside each other.");
         return;
     }
+    gap_place(m, &low);
+    error = fmax(error, cp_measure_lines_apart(m));
     const CpMeasureRange range = {rounded(low.gap), rounded(high.gap),
                                   (int64_t)ceil(error) + (int64_t)ROUNDING};
     cp_measure_value(m, range);
-    cp_measure_lines_mixed(m);
-    gap_place(m, &low);
     if (range.high > range.low) {
         gap_place(m, &high);
     }

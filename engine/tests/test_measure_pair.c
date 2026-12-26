@@ -505,6 +505,87 @@ static void test_curve_of_tracks(void)
     mt_expect(gap, CP_OBL_PASS, 199619, 2);
 }
 
+/* A bend of 90 degrees with 0.2 mm between the traces before and behind it. Each trace has an arc, or
+ * this number of tracks. */
+typedef struct {
+    double radius[2]; /* Of the outer trace P and of the inner trace N. */
+    uint32_t tracks[2];
+    double gap;       /* In the middle of the bend. */
+    bool same;        /* The gap is the same everywhere. */
+} Bend;
+
+static void bend_line(const Bend *bend, uint32_t line)
+{
+    const char *net = line == 0U ? "P" : "N";
+    const double radius = bend->radius[line];
+    const double side = line == 0U ? 0.4 : 0.0;
+    const double x = 30.0 + side - radius;
+    const double y = 20.0 - side + radius;
+    const uint32_t count = bend->tracks[line];
+    CpBoardPoint last = {10 * MM, (int32_t)lround((20.0 - side) * 1e6)};
+    for (uint32_t i = 0U; i <= count; ++i) {
+        const double angle = 1.5707963267948966 * (double)i / (double)(count > 0U ? count : 1U);
+        const CpBoardPoint next = {(int32_t)lround((x + radius * sin(angle)) * 1e6),
+                                   (int32_t)lround((y - radius * cos(angle)) * 1e6)};
+        mt_track("F.Cu", last, next, 200 * UM, net);
+        last = next;
+    }
+    if (count == 0U) {
+        mt_add("(arc (start %.6f %.6f) (mid %.6f %.6f) (end %.6f %.6f) (width 0.2)"
+               " (layer \"F.Cu\") (net \"%s\") (uuid bend%u))\n",
+               x, y - radius, x + radius * sqrt(0.5), y - radius * sqrt(0.5), x + radius, y, net,
+               (unsigned)line);
+        last = (CpBoardPoint){(int32_t)lround((x + radius) * 1e6), (int32_t)lround(y * 1e6)};
+    }
+    mt_track("F.Cu", last, (CpBoardPoint){last.x, 40 * MM}, 200 * UM, net);
+}
+
+/* In a bend, each trace can have its own radius and its own number of tracks. The gap is then not that
+ * of the straight parts, and a result must not say so. */
+static void test_gap_in_bend(void)
+{
+    static const Bend bends[] = {
+        {{3.4, 3.0}, {0U, 0U}, 0.2, true},     {{3.0, 3.0}, {0U, 0U}, 0.366, false},
+        {{3.6, 3.0}, {0U, 0U}, 0.117, false},  {{3.0, 3.0}, {18U, 18U}, 0.366, false},
+        {{3.0, 3.0}, {17U, 18U}, 0.366, false}, {{3.4, 3.0}, {17U, 18U}, 0.2, true},
+        {{3.4, 3.0}, {0U, 18U}, 0.2, true},    {{3.0, 3.0}, {0U, 18U}, 0.366, false},
+        {{3.0, 3.4}, {31U, 3U}, 0.53, false},  {{1.0, 0.7}, {0U, 0U}, 0.241, false}};
+    const CpBoardBox full = {{1 * MM, 1 * MM}, {99 * MM, 79 * MM}};
+    mt_board();
+    const uint32_t gap = mt_obligation(CP_OBL_PAIR_GAP, "S:=P S:=N", 180 * UM, 220 * UM);
+    uint32_t ohm = 0U;
+    for (size_t i = 0U; i < sizeof bends / sizeof bends[0]; ++i) {
+        mt_again();
+        port("J1", (CpBoardPoint){10 * MM, 19600 * UM}, (CpBoardPoint){10 * MM, 20 * MM});
+        port("U1", (CpBoardPoint){30400 * UM, 40 * MM}, (CpBoardPoint){30 * MM, 40 * MM});
+        bend_line(&bends[i], 0U);
+        bend_line(&bends[i], 1U);
+        mt_plane("GND", "In1.Cu", full, NULL, 0U);
+        CHECK(mt_open(), "open a pair with a bend");
+        const CpOblState state = mt_judge(gap)->state;
+        const bool good = bends[i].same ? state == CP_OBL_PASS : state != CP_OBL_PASS;
+        if (!good) {
+            CHECK(false, "the gap in the bend");
+            printf("     bend %u: state %d, %s\n", (unsigned)i, (int)state,
+                   mt_answer(gap)->note);
+        }
+        if (i == 0U) {
+            const uint32_t first = mt_obligation(CP_OBL_IMPEDANCE_DIFFERENTIAL, "S:=P S:=N R:=GND",
+                                                 1 * (int64_t)CP_OBL_SCALE,
+                                                 1000 * (int64_t)CP_OBL_SCALE);
+            const int64_t value = mt_judge(first)->measured.low;
+            CHECK(mt_judge(first)->state == CP_OBL_PASS && value > 0, "the impedance of the pair");
+            ohm = mt_obligation(CP_OBL_IMPEDANCE_DIFFERENTIAL, "S:=P S:=N R:=GND",
+                                value / 100 * 90, value / 100 * 110);
+        }
+        /* The last bend has a known gap everywhere, and its effect on the impedance is small. */
+        if ((mt_judge(ohm)->state == CP_OBL_PASS) != (bends[i].same || i == 9U)) {
+            CHECK(false, "the impedance in the bend");
+            printf("     bend %u: %s\n", (unsigned)i, mt_answer(ohm)->note);
+        }
+    }
+}
+
 /* A detour in P for its length: only the trace that is next to N is beside it. */
 static void test_meander(void)
 {
@@ -1090,7 +1171,10 @@ static void test_way_back(void)
         }
         CHECK(mt_open(), "open a pair that goes back on a slope");
         const uint32_t gap = mt_obligation(CP_OBL_PAIR_GAP, "S:=P S:=N", 195 * UM, 205 * UM);
-        CHECK(mt_judge(gap)->state == CP_OBL_PASS, "only the gap beside each other");
+        /* At such a sharp turn, the outer trace is alone for more than 5 times the distance. So the gap
+         * is not known everywhere, but it is no violation. */
+        CHECK(mt_judge(gap)->state != CP_OBL_FAIL && mt_judge(gap)->measured.high <= 201 * UM,
+              "only the gap beside each other");
     }
 }
 
@@ -1169,6 +1253,7 @@ void test_measure_pair(void)
     test_no_parallel_part();
     test_corner();
     test_curve_of_tracks();
+    test_gap_in_bend();
     test_meander();
     test_both_sides();
     test_width();

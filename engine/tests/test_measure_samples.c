@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "measure_all.h"
 
@@ -10,7 +11,13 @@
  * the board of all rules, and the others have a known answer for each place. */
 
 enum {
+#if defined(MT_SANITIZER)
+    PLACES = 12, /* A sanitizer needs much time. */
+    STEP = 4,
+#else
     PLACES = 64,
+    STEP = 1,
+#endif
     SLOT = 400, /* The width of a slot in micrometres. */
     PITCH = 171 /* From one place to the next one. */
 };
@@ -114,7 +121,7 @@ static void test_feedback(void)
     const CpBoardBox full = {at(1, 1), at(99, 79)};
     mt_board();
     uint32_t item = 0U;
-    for (int i = 0; i < 48; ++i) {
+    for (int i = 0; i < 48; i += (int)STEP) {
         const double x = 12.0 + 0.7731 * i;
         const CpBoardBox slot = {at(x, 25), at(x + 0.4, 35)};
         mt_again();
@@ -139,6 +146,44 @@ static void test_feedback(void)
     }
 }
 
+/* FB and SW have two parts each, and a slot is between the inner parts. The nearest pairs are hidden,
+ * but FB at x = 30 sees SW at x = 31.5 through the slot. Only a slot that is too short or too far
+ * away hides this pair too. */
+static void test_far_pair(void)
+{
+    static const CpBoardBox slots[] = {{{30600 * UM, 22 * MM}, {30900 * UM, 28 * MM}},
+                                       {{30600 * UM, 24 * MM}, {30900 * UM, 24500 * UM}},
+                                       {{36600 * UM, 22 * MM}, {36900 * UM, 28 * MM}}};
+    mt_board();
+    uint32_t item = 0U;
+    for (size_t i = 0U; i < sizeof slots / sizeof slots[0]; ++i) {
+        mt_again();
+        mt_two_pads("R1", "0", at(30, 18.65), 270, "A", "FB");
+        mt_two_pads("R2", "0", at(32.5, 18.65), 270, "B", "FB");
+        mt_two_pads("R3", "0", at(40, 18.65), 270, "SW", "C");
+        mt_track("F.Cu", at(30, 19.5), at(30, 30), 200 * UM, "FB");
+        mt_track("F.Cu", at(32.5, 19.5), at(32.5, 30), 200 * UM, "FB");
+        mt_track("F.Cu", at(30, 30), at(32.5, 30), 200 * UM, "FB");
+        mt_track("B.Cu", at(29, 21), at(29, 29), 200 * UM, "SW");
+        mt_track("B.Cu", at(31.5, 21), at(31.5, 29), 200 * UM, "SW");
+        mt_track("B.Cu", at(29, 21), at(31.5, 21), 200 * UM, "SW");
+        mt_plane("GND", "In1.Cu", (CpBoardBox){at(1, 1), at(99, 79)}, &slots[i], 1U);
+        CHECK(mt_open(), "two parts of FB and of SW");
+        if (item == 0U) {
+            item = mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND",
+                                 1400 * UM, -1);
+        }
+        const CpOblResult *result = mt_judge(item);
+        const bool good = (bool)(i == 2U ? result->state == CP_OBL_PASS
+                                 : result->state == CP_OBL_FAIL
+                                   && llabs(result->measured.low - 1300 * UM) <= 40 * UM);
+        if (!good) {
+            CHECK(false, "the pair that is not the nearest one");
+            ma_print(item, "far pair");
+        }
+    }
+}
+
 /* ---- Many short openings beneath a trace ---------------------------------------------------- */
 
 /* Each opening is too short for an effect on the impedance. But together they are 0.7 mm or 0.45 mm of
@@ -150,7 +195,7 @@ static void test_many_openings(void)
     CpBoardBox slots[33];
     mt_board();
     uint32_t item = 0U;
-    for (int i = 0; i < 24; ++i) {
+    for (int i = 0; i < 24; i += (int)STEP) {
         const double length = lengths[i / 8];
         const double pitch = i % 8 < 4 ? 1.0 : 1.13;
         for (int k = 0; k < 31; ++k) {
@@ -209,6 +254,7 @@ void test_measure_samples(void)
 {
     test_all_rules();
     test_feedback();
+    test_far_pair();
     test_many_openings();
     test_much_copper();
 }

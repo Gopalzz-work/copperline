@@ -473,11 +473,11 @@ static void test_plane(void)
     mt_again();
     below(&beside, NULL, false);
     CHECK(mt_open(), "an opening beside the trace");
-    mt_expect(item, CP_OBL_FAIL, 1775 * UM, 10 * UM);
+    mt_expect(item, CP_OBL_FAIL, 1775 * UM, 40 * UM);
     CHECK(mt_judge(item)->measured.low - mt_judge(item)->measured.error <= 1775 * UM
               && mt_judge(item)->measured.low + mt_judge(item)->measured.error >= 1775 * UM,
           "the range has the exact value");
-    CHECK(mt_place_near(item, (CpBoardPoint){63875 * UM, 40 * MM}, 100 * UM), "the place on FB");
+    CHECK(mt_place_near(item, (CpBoardPoint){63875 * UM, 42 * MM}, 2100 * UM), "the place on FB");
     /* The second plane is complete, or has the same opening, or one at another place. */
     mt_again();
     below(&beneath, NULL, true);

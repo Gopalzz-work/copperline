@@ -14,9 +14,11 @@ void cp_measure_lines_areas(CpMeasure *m, const CpMeasureLineNets lines[2]);
 /* Fill CpMeasure.beside with the tracks of both lines, and find where they are parallel beside each
  * other. With too many tracks, the answer is incomplete and the result is false. */
 bool cp_measure_lines_beside(CpMeasure *m, const CpMeasureLineNets lines[2]);
-/* Arcs of one line beside short straight tracks of the other line are not compared. If they are longer
- * than 1 mm together, the answer is incomplete. Call it after cp_measure_lines_beside. */
-void cp_measure_lines_mixed(CpMeasure *m);
+/* Measure the real gap where the two lines are near each other, but not parallel. If a part is longer
+ * than a bend makes it, and if its gap is not that of the parallel parts, the answer is incomplete. The
+ * result is the largest difference of the other parts, as an error of the gap. Call it after
+ * cp_measure_lines_beside. */
+double cp_measure_lines_apart(CpMeasure *m);
 /* After cp_measure_beside_open: the longest parts of the line without the other line are the
  * places of the answer, the longest one first. This uses up CpMeasureBeside.open. */
 void cp_measure_open_places(CpMeasure *m, uint32_t line);

@@ -4,6 +4,7 @@ copperline_part(measure
     engine/src/measure.c
     engine/src/measure_account.c
     engine/src/measure_answer.c
+    engine/src/measure_apart.c
     engine/src/measure_area.c
     engine/src/measure_beside.c
     engine/src/measure_box.c

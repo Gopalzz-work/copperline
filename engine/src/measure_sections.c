@@ -145,7 +145,7 @@ static bool add_track(CpMeasure *m, const CpMeasureStretch *piece, uint32_t numb
             continue;
         }
         if (m->field.count >= (uint32_t)CP_MEASURE_SECTIONS) {
-            cp_measure_incomplete(m, "The traces are too long for this check.");
+            cp_measure_give_up(m, "The traces are too long for this check.");
             return false;
         }
         m->field.sections[m->field.count] = section;
@@ -205,7 +205,7 @@ static bool add_pair(CpMeasure *m, const CpMeasureTraces *traces)
     if (!cp_measure_two_lines(m, lines) || !cp_measure_lines_beside(m, lines)) {
         return false;
     }
-    cp_measure_lines_mixed(m);
+    (void)cp_measure_lines_apart(m);
     const uint32_t firsts[2] = {first_net(m->index, &lines[1]), first_net(m->index, &lines[0])};
     const uint32_t line = cp_measure_name_before(m->index, firsts) ? 1U : 0U;
     bool fits = true;

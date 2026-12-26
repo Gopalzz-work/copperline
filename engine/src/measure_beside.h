@@ -41,6 +41,20 @@ typedef struct {
     double shared; /* The length that is also in another span of the group. */
 } CpMeasureSpan;
 
+/* A part of a piece that is near the other line, but without a gap: see cp_measure_lines_apart. low
+ * and high are the smallest and the largest gap that was measured at some points. The first run of a
+ * group also has the values of the complete group. */
+typedef struct {
+    uint32_t piece;
+    double at[2];
+    double low;
+    double high;
+    bool closed[2]; /* A parallel part or another run goes on at this end. */
+    bool leaves;    /* One end is not closed: the lines go away from each other, or to their pads. */
+    uint32_t group;
+    double length;
+} CpMeasureApart;
+
 /* A piece opposite to the current one. */
 typedef struct {
     uint32_t piece;
@@ -66,6 +80,8 @@ typedef struct {
     uint32_t block_count;
     double totals[CP_MEASURE_BESIDE_SPANS]; /* Of each group. */
     double widest[CP_MEASURE_BESIDE_SPANS];
+    CpMeasureApart runs[CP_MEASURE_BESIDE_PIECES];
+    uint32_t run_count;
     bool full;
 } CpMeasureBeside;
 
@@ -83,9 +99,6 @@ void cp_measure_beside_find(CpMeasureBeside *beside, bool starts);
 bool cp_measure_beside_only_starts(const CpMeasureBeside *beside, const uint32_t nets[2]);
 /* Only the parts count where the gap is at most this number of times the wider width. */
 void cp_measure_beside_limit(CpMeasureBeside *beside, int32_t times);
-/* The length of the arcs of both lines that have straight tracks of the other line beside them, and no
- * parallel arc. KiCad does not compare these, so nobody knows their distance. */
-double cp_measure_beside_mixed(CpMeasureBeside *beside);
 /* Calculate open and middle for each piece. The result is the sum of one line. */
 double cp_measure_beside_open(CpMeasureBeside *beside, uint32_t line);
 
