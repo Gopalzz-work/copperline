@@ -18,7 +18,7 @@ set(base "${WORK}/workflow-policy")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 file(READ "${workflow}" original)
-set(expected_jobs "portable,engine,macos,msvc,windows,engineering,measurement,coverage,acceptance,production,authoring")
+set(expected_jobs "reuse,portable,engine,macos,msvc,windows,engineering,measurement,coverage,acceptance,production,authoring")
 
 set(proof_cases "")
 set(proof_ok TRUE)
@@ -115,7 +115,7 @@ string(REPLACE "persist-credentials: false" "" mutated "${original}")
 cp_check_policy("missing_credential_isolation" "${mutated}" FALSE "credentials")
 
 # Aggregate gate missing a required job dependency.
-set(needs_all "needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, acceptance, production, authoring]")
+set(needs_all "needs: [reuse, portable, engine, macos, msvc, windows, engineering, measurement, coverage, acceptance, production, authoring]")
 string(FIND "${original}" "${needs_all}" needs_found)
 if(needs_found EQUAL -1)
   message(FATAL_ERROR "Cannot locate the aggregate needs list for mutation")
@@ -301,6 +301,7 @@ set(workflow_checks
   "engineering~matrix.check == 'verify'~bash .github/checks/revision-guard-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/packages-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/production-parts-test.sh"
+  "engineering~matrix.check == 'verify'~node .github/checks/reuse-test.mjs"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local-other"
   "engineering~matrix.check == 'verify-real-kicad'~bash .github/checks/verify.sh local-real-kicad"
   "engineering~matrix.check == 'verify-real-schematic'~bash .github/checks/verify.sh local-real-schematic"
@@ -426,8 +427,46 @@ function(cp_missing_checks text out_var)
       list(APPEND missing "matrix:${job}")
     endif()
   endforeach()
-  # Only the last job has a condition, and it refuses each result but success. Its
-  # complete text is compared, because one more line can change its result.
+  # The last job refuses each result but success. Its complete text is compared,
+  # because one more line can change its result. This is also true for the job that
+  # looks for an equal run, and for the steps that make its proof.
+  string(CONCAT reuse_condition
+    "    if: >-\n"
+    "      \${{ github.run_attempt == 1 && github.event_name != 'merge_group' &&\n"
+    "      !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/main' &&\n"
+    "      !startsWith(github.ref, 'refs/heads/integration') &&\n"
+    "      !startsWith(github.ref, 'refs/heads/release') }}\n")
+  string(CONCAT unproved_condition
+    "    if: &unproved >-\n"
+    "      \${{ !cancelled() && (needs.reuse.outputs.linux == '' ||\n"
+    "      needs.reuse.outputs.linux != needs.reuse.outputs.macos ||\n"
+    "      needs.reuse.outputs.linux != needs.reuse.outputs.windows) }}\n")
+  string(CONCAT reuse_job "${reuse_condition}"
+    "    strategy:\n      fail-fast: false\n      matrix:\n"
+    "        os: <open>ubuntu-24.04, macos-15, windows-2025<close>\n"
+    "    runs-on: \${{ matrix.os }}\n    timeout-minutes: 5\n    outputs:\n"
+    "      linux: \${{ steps.decide.outputs.linux }}\n"
+    "      macos: \${{ steps.decide.outputs.macos }}\n"
+    "      windows: \${{ steps.decide.outputs.windows }}\n"
+    "    steps:\n      - uses: actions/checkout@SHA\n        with:\n"
+    "          sparse-checkout: .github/checks\n          persist-credentials: false\n"
+    "      - name: Look for a complete run with the same inputs\n        id: decide\n"
+    "        env:\n          GH_TOKEN: \${{ github.token }}\n"
+    "          RUNNER_LABEL: \${{ matrix.os }}\n"
+    "        run: node .github/checks/reuse.mjs decide\n")
+  string(REGEX REPLACE "checkout@[0-9a-f]+" "checkout@SHA" body "${body_reuse}")
+  if(NOT body STREQUAL reuse_job)
+    list(APPEND missing "reuse_job")
+  endif()
+  foreach(step IN ITEMS
+      "      - &inputs\n        name: Remove the files that are no input of the checks\n        run: node .github/checks/reuse.mjs inputs\n"
+      "      - &environment\n        name: Find the environment\n        id: environment\n        run: node .github/checks/reuse.mjs environment\n"
+      "      - &record\n        name: Environment \${{ steps.environment.outputs.key }}\n        run: exit 0\n")
+    string(FIND "${body_portable}" "${step}      -" at)
+    if(at EQUAL -1)
+      list(APPEND missing "reuse_step")
+    endif()
+  endforeach()
   if(header_top MATCHES "(^|\n)defaults:")
     list(APPEND missing "defaults")
   endif()
@@ -438,8 +477,26 @@ function(cp_missing_checks text out_var)
   foreach(job IN LISTS known_jobs)
     string(TOUPPER "${job}" upper)
     string(APPEND last_env "          ${upper}: \${{ needs.${job}.result }}\n")
-    string(APPEND last_run "          test \"\$${upper}\" = success\n")
+    if(job STREQUAL "reuse")
+      string(APPEND last_env
+        "          SYSTEM_LINUX: \${{ needs.reuse.outputs.linux }}\n"
+        "          SYSTEM_MACOS: \${{ needs.reuse.outputs.macos }}\n"
+        "          SYSTEM_WINDOWS: \${{ needs.reuse.outputs.windows }}\n")
+      continue()
+    endif()
+    string(APPEND last_run "          test \"\$${upper}\" = \"\$expected\"\n")
   endforeach()
+  # Jobs that did not run need the same proof from all three systems.
+  string(CONCAT last_run
+    "          expected=success\n"
+    "          if test -n \"\$SYSTEM_LINUX\" && test \"\$SYSTEM_LINUX\" = \"\$SYSTEM_MACOS\" &&\n"
+    "            test \"\$SYSTEM_LINUX\" = \"\$SYSTEM_WINDOWS\"<semicolon> then\n"
+    "            test \"\$REUSE\" = success\n"
+    "            expected=skipped\n"
+    "            echo \"::notice::Each input is equal to the inputs of run \$SYSTEM_LINUX. That run did all checks.\"\n"
+    "          else\n"
+    "            test \"\$REUSE\" = success || test \"\$REUSE\" = skipped\n"
+    "          fi\n" "${last_run}")
   string(CONCAT last_job
     "    name: Copperline required checks\n    needs: <open>${needs}<close>\n"
     "    if: always()\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n    steps:\n"
@@ -456,13 +513,38 @@ function(cp_missing_checks text out_var)
       list(APPEND missing "unknown_job:${job}")
       continue()
     endif()
-    if(header_${job} MATCHES "(^|\n)    (if|defaults|continue-on-error):")
+    # A job has only the condition for the reuse of a result. A job that needs the
+    # parts of another one runs if that one passed.
+    set(header "${header_${job}}")
+    if(job STREQUAL "reuse")
+      set(condition "${reuse_condition}")
+    elseif(job STREQUAL "portable")
+      set(condition "    needs: <open>reuse<close>\n${unproved_condition}")
+    elseif(job STREQUAL "coverage")
+      set(condition "    needs: <open>measurement<close>\n    if: \${{ !cancelled() && needs.measurement.result == 'success' }}\n")
+    elseif(job STREQUAL "production")
+      set(condition "    needs: <open>acceptance<close>\n    if: \${{ !cancelled() && needs.acceptance.result == 'success' }}\n")
+    else()
+      set(condition "    needs: <open>reuse<close>\n    if: *unproved\n")
+    endif()
+    string(FIND "${header}" "${condition}" at)
+    string(REPLACE "${condition}" "" header "${header}")
+    if(NOT at EQUAL 0 OR header MATCHES "(^|\n)    (if|defaults|continue-on-error):")
       list(APPEND missing "condition:${job}")
+    endif()
+    # Each job removes the files that are no input directly after its checkout, and it
+    # records its environment after its checks.
+    if(NOT job STREQUAL "reuse")
+      if(NOT body_${job} MATCHES "\n    steps:\n      - uses: actions/checkout@[0-9a-f]+\n        with:\n(          [^\n]*\n)+      - ([*]|&)inputs\n"
+          OR NOT body_${job} MATCHES "\n      - ([*]|&)environment\n(        [^\n]*\n)*      - ([*]|&)record\n(        [^\n]*\n)*      - if: always[(][)]\n        uses: actions/upload-artifact@[^\n]*\n(        [^\n]*\n)*$")
+        list(APPEND missing "reuse:${job}")
+      endif()
     endif()
     string(TOUPPER "${job}" upper)
     if(NOT header_required MATCHES "needs: <open>[^\n]*[ >]?${job}(,|<close>)"
         OR NOT text MATCHES "\n          ${upper}: [$]{{ needs[.]${job}[.]result }}\n"
-        OR NOT text MATCHES "\n          test \"[$]${upper}\" = success\n")
+        OR (NOT text MATCHES "\n          test \"[$]${upper}\" = \"[$]expected\"\n"
+          AND NOT job STREQUAL "reuse"))
       list(APPEND missing "required:${job}")
     endif()
   endforeach()
@@ -535,26 +617,44 @@ cp_policy_proof("no macos contracts" "if: matrix.run == 'Debug 1/3'\n        run
 cp_policy_proof("no portable macos Release" "os: [ubuntu-24.04, macos-15]" "os: [ubuntu-24.04]" "matrix:portable")
 foreach(name IN ITEMS MACOS MSVC)
   string(TOLOWER "${name}" job)
-  cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
+  cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = \"\$expected\"\n" "" "required:${job}")
 endforeach()
 cp_policy_proof("no part 2: coverage" "part: [1, 2]" "part: [1]" "matrix:measurement")
 cp_policy_proof("part 1 two times: coverage" "part: [1, 2]" "part: [1, 1]" "matrix:measurement")
 cp_policy_proof("one part in each coverage job" "--part \${{ matrix.part }}/2" "--part 1/2" "measurement:.*--part")
 cp_policy_proof("the coverage gates run a part" "--merge evidence/coverage-parts" "--part 1" "coverage:.*--merge")
-cp_policy_proof("the coverage gates do not wait" "    needs: [measurement]\n" "" "parts:coverage")
+cp_policy_proof("the coverage gates do not wait" "    needs: [measurement]\n" "    needs: [reuse]\n" "parts:coverage")
 cp_policy_proof("the coverage gates get other files" "pattern: engine-coverage-part-*" "pattern: engine-coverage-part-1" "parts:coverage")
 cp_policy_proof("no part 4: acceptance" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:acceptance")
 cp_policy_proof("part 1 in each acceptance job" "production-part \${{ matrix.part }}" "production-part 1" "acceptance:.*production-part")
 cp_policy_proof("the hosted scripts of the parts do not run" "matrix.part == 4" "matrix.part == 5" "acceptance:.*parts.sh hosted")
-cp_policy_proof("production does not wait" "    needs: [acceptance]\n" "" "parts:production")
+cp_policy_proof("production does not wait" "    needs: [acceptance]\n" "    needs: [reuse]\n" "parts:production")
 cp_policy_proof("production gets other files" "pattern: production-part-*" "pattern: production-part-1" "parts:production")
+# The reuse of a result. A job without the proof must run, and the last job must find a
+# job that did not run.
+cp_policy_proof("one system is a proof" "needs.reuse.outputs.linux != needs.reuse.outputs.macos ||" "" "condition:portable")
+cp_policy_proof("other job condition" "  windows:\n    needs: [reuse]\n    if: *unproved\n" "  windows:\n    needs: [reuse]\n    if: \${{ false }}\n" "condition:windows")
+cp_policy_proof("two job conditions" "    if: *unproved\n    runs-on: windows-2025\n" "    if: *unproved\n    runs-on: windows-2025\n    if: \${{ false }}\n" "condition:windows")
+foreach(ref IN ITEMS "github.ref != 'refs/heads/main'" "!startsWith(github.ref, 'refs/heads/integration')"
+    "github.run_attempt == 1" "!startsWith(github.ref, 'refs/tags/')")
+  cp_policy_proof("no complete run for ${ref}" "${ref} &&" "" "reuse_job")
+endforeach()
+cp_policy_proof("no complete run for a release" " &&\n      !startsWith(github.ref, 'refs/heads/release')" "" "reuse_job")
+cp_policy_proof("fewer systems" "os: [ubuntu-24.04, macos-15, windows-2025]" "os: [ubuntu-24.04]" "reuse_job")
+cp_policy_proof("other output" "macos: \${{ steps.decide.outputs.macos }}" "macos: \${{ steps.decide.outputs.linux }}" "reuse_job")
+cp_policy_proof("all files are in the checkout" "      - *inputs\n      - name: Install Ninja\n        run: |\n          bash" "      - name: Install Ninja\n        run: |\n          bash" "reuse:authoring")
+cp_policy_proof("no environment" "run: bash .github/checks/authoring.sh\n      - *environment\n" "run: bash .github/checks/authoring.sh\n" "reuse:authoring")
+cp_policy_proof("the environment before the checks" "      - name: Test the optional tscircuit adapter in isolation\n        run: bash .github/checks/authoring.sh\n      - *environment\n      - *record\n" "      - *environment\n      - *record\n      - name: Test the optional tscircuit adapter in isolation\n        run: bash .github/checks/authoring.sh\n" "reuse:authoring")
+cp_policy_proof("an invented environment" "name: Environment \${{ steps.environment.outputs.key }}" "name: Environment image=x" "reuse_step")
+cp_policy_proof("a skipped job is a success" "test \"\$WINDOWS\" = \"\$expected\"" "test \"\$WINDOWS\" != failure" "last_job")
+cp_policy_proof("one system in the last job" " &&\n            test \"\$SYSTEM_LINUX\" = \"\$SYSTEM_WINDOWS\"" "" "last_job")
 foreach(kind IN ITEMS kicad schematic)
   cp_policy_proof("no local part ${kind}" "          - verify-real-${kind}\n" "" "matrix:engineering")
   cp_policy_proof("other local part ${kind}" "verify.sh local-real-${kind}" "verify.sh local-other" "engineering:.*local-real-${kind}")
 endforeach()
 foreach(name IN ITEMS MEASUREMENT COVERAGE ACCEPTANCE)
   string(TOLOWER "${name}" job)
-  cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
+  cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = \"\$expected\"\n" "" "required:${job}")
 endforeach()
 cp_policy_proof("no matrix value" "          - engine-qualify-and-coverage\n" "" "matrix:engineering")
 cp_policy_proof("comment" "run: bash .github/checks/verify.sh production-join" "run: \"\" # bash .github/checks/verify.sh production-join" "production:.*verify.sh production")
@@ -565,7 +665,7 @@ cp_policy_proof("no Debug part 2" "${engine_runs}" "run: [Debug 1/2, Release 1/1
 cp_policy_proof("Debug part 1 two times" "${engine_runs}" "run: [Debug 1/2, Debug 1/2, Release 1/1]" "matrix:engine")
 cp_policy_proof("one part of a third" "${engine_runs}" "run: [Debug 1/3, Debug 2/3, Release 1/1]" "matrix:engine")
 cp_policy_proof("one part in each engine job" "engine-matrix.sh \${{ matrix.run }}" "engine-matrix.sh Debug 1/2" "engine:.*engine-matrix.sh")
-cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = success\n" "" "required:windows")
+cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = \"\$expected\"\n" "" "required:windows")
 cp_policy_proof("result is changed" "WINDOWS: \${{ needs.windows.result }}" "WINDOWS: success" "required:windows")
 foreach(more IN ITEMS "exclude:\n          - mode: ASan" "include:\n          - mode: Other")
   cp_policy_proof("windows matrix ${more}" "mode: [Release, ASan]\n" "mode: [Release, ASan]\n        ${more}\n" "matrix:windows")
@@ -579,7 +679,7 @@ set(last_step "      - name: Reject failure, cancellation or skipped jobs\n")
 foreach(key IN ITEMS "if: false" "continue-on-error: true" "shell: bash {0}")
   cp_policy_proof("last step ${key}" "${last_step}" "${last_step}        ${key}\n" "last_job")
 endforeach()
-set(last_line "          test \"\$PORTABLE\" = success\n")
+set(last_line "          test \"\$PORTABLE\" = \"\$expected\"\n")
 foreach(line IN ITEMS "set +e" "exit 0")
   cp_policy_proof("last step ${line}" "${last_line}" "          ${line}\n${last_line}" "last_job")
 endforeach()

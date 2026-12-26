@@ -26,7 +26,8 @@ base="$tmp_root/base"
 mkdir -p "$base"
 (
   cd "$repo_root"
-  git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
+  # "S" is a file that reuse.mjs removed, because it is no input.
+  git ls-files -z -t --cached --others --exclude-standard | sed -z '/^S /d; s/^. //' | tar --null -T - -cf -
 ) | tar -xf - -C "$base"
 git -C "$base" init -q
 git -C "$base" add -A
