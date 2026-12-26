@@ -360,8 +360,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         compiler: [gcc, clang]
-        # Each part runs other tests: test-parts.cmake.
-        run: [Debug 1/2, Debug 2/2, Release 1/1]
+        # "1/1" is all tests in one job, see test-parts.cmake.
+        run: [Debug 1/1, Release 1/1]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -389,8 +389,8 @@ jobs:
           if-no-files-found: error
 
   # The engine on macOS. One Debug job needed 723 seconds for the tests, and one Release
-  # job 402 (run 51890938850). Only five computers with macOS run at a time, so this job
-  # has four, and the job "portable" has one.
+  # job 402 (run 51890938850). Only five computers with macOS run at a time. This job
+  # has three of them, and the job "portable" has one.
   macos:
     needs: [reuse]
     if: *unproved
@@ -399,7 +399,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [Debug 1/3, Debug 2/3, Debug 3/3, Release 1/1]
+        run: [Debug 1/2, Debug 2/2, Release 1/1]
     env:
       CC: clang
       CANDIDATE_REVISION: >-
@@ -417,11 +417,11 @@ jobs:
       - name: Build the owned engine and run the tests of one part
         run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        if: matrix.run == 'Debug 1/3'
+        if: matrix.run == 'Debug 1/2'
         with:
           bun-version: 1.4.5
       - name: Check out the pinned prototype as a separate test fixture
-        if: matrix.run == 'Debug 1/3'
+        if: matrix.run == 'Debug 1/2'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943
@@ -429,7 +429,7 @@ jobs:
           sparse-checkout: prototype
           persist-credentials: false
       - name: Debug contracts of the prototype
-        if: matrix.run == 'Debug 1/3'
+        if: matrix.run == 'Debug 1/2'
         run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$(brew --prefix jq)"
@@ -461,13 +461,11 @@ jobs:
       matrix:
         # The Debug tests need more time than the Release tests.
         include:
-          - { mode: Debug, part: 1/4 }
-          - { mode: Debug, part: 2/4 }
-          - { mode: Debug, part: 3/4 }
-          - { mode: Debug, part: 4/4 }
-          - { mode: Release, part: 1/3 }
-          - { mode: Release, part: 2/3 }
-          - { mode: Release, part: 3/3 }
+          - { mode: Debug, part: 1/3 }
+          - { mode: Debug, part: 2/3 }
+          - { mode: Debug, part: 3/3 }
+          - { mode: Release, part: 1/2 }
+          - { mode: Release, part: 2/2 }
     env:
       COPPERLINE_CCACHE_DIR: ${{ github.workspace }}/build/ccache
       CANDIDATE_REVISION: >-
@@ -514,10 +512,6 @@ jobs:
     env:
       CANDIDATE_REVISION: >-
         ${{ github.event.pull_request.head.sha || github.sha }}
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [Release, ASan]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -528,15 +522,11 @@ jobs:
         with:
           bun-version: 1.4.5
       - *trial
-      # These two tests do not use the build mode, so the shortest job runs them.
       - name: Test revision guard failure proofs
-        if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-test.ps1
       - name: Test PowerShell Actions wrapper exit propagation
-        if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-wrapper-test.ps1
       - name: Test the compiler cache of the engine jobs
-        if: matrix.mode == 'ASan'
         run: ./.github/checks/ccache-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         # Run 51660951512 needed 22 seconds.
@@ -550,14 +540,15 @@ jobs:
           & $bash -lc 'pacman -Syu --noconfirm'
           $pkg = 'mingw-w64-ucrt-x86_64-jq'
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
-      - name: MSVC build and contracts
-        run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
-      # A separate job for these contracts needed 50 seconds.
+      # The fixture below uses the Release build. Separate jobs for the two other modes
+      # needed more time for the preparation than for the contracts.
+      - name: MSVC build and contracts for Release
+        run: ./.github/checks/msvc.ps1 -Mode Release -Build native
+      - name: MSVC build and contracts for ASan
+        run: ./.github/checks/msvc.ps1 -Mode ASan -Build native-asan
       - name: MSVC build and contracts for Debug
-        if: matrix.mode == 'ASan'
         run: ./.github/checks/msvc.ps1 -Mode Debug -Build native-debug
       - name: Install qualified KiCad and run the three-sheet fixture
-        if: matrix.mode == 'Release'
         run: |
           ./.github/checks/kicad.ps1
       - *environment
@@ -565,9 +556,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-${{ matrix.mode }}
+          name: windows
           path: |
             native/functional.xml
+            native-asan/functional.xml
             native-debug/functional.xml
             native/dual/*.json
             native/dual/*.xml
@@ -585,31 +577,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The longest job is the first one. At most 40 jobs run at a time, and all jobs
+        # that start together are 40, so no job waits. A new job needs the place of another
+        # one. Each part has other sources, tests or fuzz modes. The scripts select them,
+        # and unit_workflow_policy requires each part.
         check:
-          - verify
-          - verify-real-kicad
-          - verify-real-schematic
-          # Each part has other sources, tests or fuzz modes. The scripts select them,
-          # and unit_workflow_policy requires each part.
-          - engine-static-1
-          - engine-static-2
-          - engine-static-3
           - engine-sanitize-1
           - engine-sanitize-2
           - engine-sanitize-3
-          - engine-sanitize-4
           - engine-tsan-1
           - engine-tsan-2
           - engine-tsan-3
-          - engine-tsan-4
-          - engine-tsan-5
+          - engine-sanitize-4-tsan-4
+          - engine-handoff-and-simulate
+          - performance
           - engine-fuzz-1
+          - verify-real-schematic
           - engine-fuzz-2
           - engine-fuzz-3
-          - engine-qualify-and-coverage
-          - performance
-          - simulate-and-fuzz
-          - engine-handoff
+          - verify
+          - verify-real-kicad
+          - engine-static-1
+          - engine-static-2
     env:
       CC: clang
       CXX: clang++
@@ -663,6 +652,10 @@ jobs:
             --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
             .github/checks/native-time.c
           bash .github/checks/verify.sh local-other
+      # A short check runs in a job with free time. This one is before the other checks of
+      # its job, because it needs a clean work tree.
+      - if: matrix.check == 'verify-real-kicad'
+        run: bash .github/checks/engine-qualify.sh
       # The other two parts of the tests of the local verifier.
       - if: matrix.check == 'verify-real-kicad'
         run: |
@@ -716,7 +709,7 @@ jobs:
         if: matrix.check == 'performance'
         run: bash .github/checks/engine-bench.sh engine-baseline
       - name: Install ngspice and OpenModelica
-        if: matrix.check == 'simulate-and-fuzz' || matrix.check == 'engine-handoff'
+        if: matrix.check == 'engine-handoff-and-simulate'
         run: |
           curl -fsSL https://build.openmodelica.org/apt/openmodelica.asc |
             sudo gpg --dearmor -o /usr/share/keyrings/openmodelica.gpg
@@ -725,54 +718,47 @@ jobs:
           echo "deb [arch=amd64 signed-by=$key] $repo noble stable" |
             sudo tee /etc/apt/sources.list.d/openmodelica.list
           bash .github/checks/packages.sh --update --no-recommends omc ngspice
-      - name: Complete schematic workflow with two KiCad releases
-        if: matrix.check == 'engine-handoff'
-        run: |
-          bash .github/checks/kicad-linux.sh
-          bash .github/checks/kicad-earlier.sh "$RUNNER_TEMP/kicad-10.0.8"
-          bash .github/checks/engine-handoff.sh --earlier "$RUNNER_TEMP/kicad-10.0.8"
       - name: ngspice and OpenModelica reference circuits
-        if: matrix.check == 'simulate-and-fuzz'
+        if: matrix.check == 'engine-handoff-and-simulate'
         run: |
           bash .github/checks/simulate.sh
           bash .github/checks/engine-simulate-system-test.sh
           bash .github/checks/engine-simulate-system.sh --require-offline
+      - name: Complete schematic workflow with two KiCad releases
+        if: matrix.check == 'engine-handoff-and-simulate'
+        run: |
+          bash .github/checks/kicad-linux.sh
+          bash .github/checks/kicad-earlier.sh "$RUNNER_TEMP/kicad-10.0.8"
+          bash .github/checks/engine-handoff.sh --earlier "$RUNNER_TEMP/kicad-10.0.8"
       - if: matrix.check == 'engine-static-1'
         run: |
           bash .github/checks/packages.sh clang-tidy cppcheck
-          bash .github/checks/engine-static.sh --part 1/3
+          bash .github/checks/engine-static.sh --part 1/2
       - if: matrix.check == 'engine-static-2'
         run: |
           bash .github/checks/packages.sh clang-tidy cppcheck
-          bash .github/checks/engine-static.sh --part 2/3
-      - if: matrix.check == 'engine-static-3'
-        run: |
-          bash .github/checks/packages.sh clang-tidy cppcheck
-          bash .github/checks/engine-static.sh --part 3/3
+          bash .github/checks/engine-static.sh --part 2/2
       - if: matrix.check == 'engine-sanitize-1'
         run: bash .github/checks/engine-sanitize.sh --part 1/4
       - if: matrix.check == 'engine-sanitize-2'
         run: bash .github/checks/engine-sanitize.sh --part 2/4
       - if: matrix.check == 'engine-sanitize-3'
         run: bash .github/checks/engine-sanitize.sh --part 3/4
-      - if: matrix.check == 'engine-sanitize-4'
+      - if: matrix.check == 'engine-sanitize-4-tsan-4'
         run: bash .github/checks/engine-sanitize.sh --part 4/4
       - if: matrix.check == 'engine-tsan-1'
         run: |
           bash .github/checks/engine-tsan-test.sh
           bash .github/checks/engine-tsan.sh
-          bash .github/checks/engine-tsan.sh --force --part 1/5
+          bash .github/checks/engine-tsan.sh --force --part 1/4
       - if: matrix.check == 'engine-tsan-2'
-        run: bash .github/checks/engine-tsan.sh --force --part 2/5
+        run: bash .github/checks/engine-tsan.sh --force --part 2/4
       - if: matrix.check == 'engine-tsan-3'
-        run: bash .github/checks/engine-tsan.sh --force --part 3/5
-      - if: matrix.check == 'engine-tsan-4'
-        run: bash .github/checks/engine-tsan.sh --force --part 4/5
-      - if: matrix.check == 'engine-tsan-5'
-        run: bash .github/checks/engine-tsan.sh --force --part 5/5
-      # This test uses copies of the AFL++ programs, so it can run in each job. Part 3
-      # of the static checks has the least work.
-      - if: matrix.check == 'engine-static-3'
+        run: bash .github/checks/engine-tsan.sh --force --part 3/4
+      - if: matrix.check == 'engine-sanitize-4-tsan-4'
+        run: bash .github/checks/engine-tsan.sh --force --part 4/4
+      # This test uses copies of the AFL++ programs, so it can run in each job.
+      - if: matrix.check == 'verify'
         run: bash .github/checks/engine-fuzz-test.sh
       - if: matrix.check == 'engine-fuzz-1'
         run: |
@@ -786,15 +772,13 @@ jobs:
         run: |
           bash .github/checks/packages.sh afl++
           bash .github/checks/engine-fuzz.sh --part 3/3
-      # Two short checks run in one job. The check of the engine is the first one, because
-      # it needs a clean work tree and the check of the prototype adds files.
-      - if: matrix.check == 'engine-qualify-and-coverage'
-        run: bash .github/checks/engine-qualify.sh
-      - if: matrix.check == 'engine-qualify-and-coverage'
+      # The two short checks of the prototype add files to the work tree, so they are the
+      # last checks of their jobs.
+      - if: matrix.check == 'verify-real-kicad'
         run: |
           bash .github/checks/packages.sh llvm
           bash .github/checks/coverage.sh
-      - if: matrix.check == 'simulate-and-fuzz'
+      - if: matrix.check == 'verify-real-schematic'
         run: |
           bash .github/checks/packages.sh afl++
           bash .github/checks/fuzz.sh

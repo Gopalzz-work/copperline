@@ -23,9 +23,13 @@ cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 set(CP_TEST_BOTH production_install production_cleanup)
 set(CP_TEST_SECONDS "${CMAKE_CURRENT_LIST_DIR}/test-seconds.txt")
-# The last production job also runs the hosted scripts of engine/parts. They need 75
-# seconds, one after the other, so they use the time of four processors.
-set(CP_TEST_LAST_production 300)
+# The last job of these columns has other work too. Its tests start with the time of that
+# work, so it gets fewer tests and ends with the others. The last production job runs the
+# hosted scripts of engine/parts for 67 seconds. One job runs the last part of ASan and
+# the last part of TSan. Together, the seven jobs of both have the same time.
+set(CP_TEST_LAST_production 240)
+set(CP_TEST_LAST_linux-asan 812)
+set(CP_TEST_LAST_linux-tsan 846)
 
 # The names in the output of ctest --show-only.
 function(cp_test_names out_var path)

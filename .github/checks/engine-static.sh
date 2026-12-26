@@ -437,14 +437,14 @@ log_of() {
 }
 # Print the sources of one part, or of all parts. The largest source that is left
 # goes to the part with the least work. Part 1 starts with the work of the build and
-# of Cppcheck, and the last part with that of the stack check: 21 % and 8 % of the
-# time of clang-tidy for all sources (run 51890938850).
+# of Cppcheck, and the last part with that of the stack check: 24 % and 8 % of the
+# time of clang-tidy for all sources (run 51926134757).
 sources_of() {
   wc -c "${sources[@]}" | awk '$2 != "total" || NF != 2 { print $1, $2 }' |
     LC_ALL=C sort -k1,1nr -k2,2 | awk -v wanted="$1" -v parts="$parts_total" '
       { size[NR] = $1; name[NR] = $2; total += $1 }
       END {
-        if (parts > 1) { work[1] = total * 0.21; work[parts] += total * 0.08 }
+        if (parts > 1) { work[1] = total * 0.24; work[parts] += total * 0.08 }
         for (i = 1; i <= NR; i++) {
           least = 1
           for (p = 2; p <= parts; p++) if (work[p] < work[least]) least = p
