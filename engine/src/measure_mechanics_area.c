@@ -174,7 +174,7 @@ void cp_mech_overlaps(CpMeasure *m)
     cp_measure_reads(m, (unsigned)YARD_READS);
     const Unread unread = read_parts(m);
     if (unread.full) {
-        cp_measure_incomplete(m, "The courtyards have too many points.");
+        cp_measure_give_up(m, "The courtyards have too many points.");
         return;
     }
     cp_measure_examined(m, count_parts(m));

@@ -4,7 +4,7 @@
  * piece, or of a shape nearer to it. */
 
 enum {
-    SHAPES_MAX = 512 /* More shapes are not compared with each other. */
+    SHAPES_MAX = 8192 /* More shapes are not compared with each other. */
 };
 
 bool cp_piece_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomShapes *list)
@@ -51,6 +51,7 @@ bool cp_piece_add(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, const CpGeom
             kept->shapes[count] = kept->shapes[i];
             kept->refs[count] = ref;
             kept->layers[count] = layer;
+            (void)cp_geom_box(&kept->shapes[count], &kept->boxes[count]);
             count++;
         }
     }
@@ -67,25 +68,48 @@ static uint32_t root_of(const CpMeasure *m, uint32_t shape)
     return root;
 }
 
-static uint32_t net_of(const CpMeasure *m, uint32_t shape)
-{
-    CpBoardFacts facts;
-    return cp_board_facts(m->index, m->counted[0].refs[shape], &facts) ? facts.net : CP_BOARD_NONE;
-}
-
 /* Two shapes. */
 typedef struct {
     uint32_t one;
     uint32_t two;
 } Pair;
 
-/* Copper of one net on one layer that touches. */
+/* The net and the net tie part of a shape. */
+typedef struct {
+    uint32_t net;
+    uint32_t tie; /* Or CP_BOARD_NONE. */
+} Owner;
+
+static Owner owner_of(const CpMeasure *m, uint32_t shape)
+{
+    CpBoardFacts facts;
+    Owner owner = {CP_BOARD_NONE, CP_BOARD_NONE};
+    if (cp_board_facts(m->index, m->counted[0].refs[shape], &facts)) {
+        owner.net = facts.net;
+        owner.tie = facts.footprint != CP_BOARD_NONE && m->index->footprints[facts.footprint].net_tie
+            ? facts.footprint : CP_BOARD_NONE;
+    }
+    return owner;
+}
+
+/* Copper that touches is connected if it has one net, if a drawing without a net is a part of it, or if
+ * both are in one net tie. Other copper of two nets that touches is an error of the board. */
+static bool can_connect(const CpMeasure *m, Pair pair)
+{
+    const Owner one = owner_of(m, pair.one);
+    const Owner two = owner_of(m, pair.two);
+    return (bool)(one.net == two.net || one.net == CP_BOARD_NONE || two.net == CP_BOARD_NONE
+                  || (one.tie == two.tie && one.tie != CP_BOARD_NONE));
+}
+
+/* Copper on one layer that touches. */
 static bool is_touching(const CpMeasure *m, Pair pair)
 {
     const CpMeasureCounted *kept = &m->counted[0];
     CpGeomGap gap = {0, {0, 0}, {0, 0}};
     return (bool)(kept->layers[pair.one] == kept->layers[pair.two]
-                  && net_of(m, pair.one) == net_of(m, pair.two)
+                  && cp_measure_boxes_touch(kept->boxes[pair.one], kept->boxes[pair.two])
+                  && can_connect(m, pair)
                   && cp_geom_distance(&kept->shapes[pair.one], &kept->shapes[pair.two], &gap)
                          == CP_GEOM_OK
                   && gap.distance == 0);

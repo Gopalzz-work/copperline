@@ -30,7 +30,7 @@ static bool is_better(const CpMeasureContact *next, const CpMeasureContact *best
 static bool add_candidate(CpMeasure *m, const CpMeasureContact *next, Candidates *all)
 {
     if (all->count >= (uint32_t)CANDIDATES) {
-        cp_measure_incomplete(m, "The thermal pad reaches too many areas for this check.");
+        cp_measure_give_up(m, "The thermal pad reaches too many areas for this check.");
         return false;
     }
     const Candidate one = {next->size.area, next->size.error, next->vias};

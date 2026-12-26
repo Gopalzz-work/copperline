@@ -230,7 +230,7 @@ static bool add_door(CpMeasure *m, const CpGeomPort *port, bool middle)
         return true;
     }
     if (graph->door_count >= (uint32_t)CP_MEASURE_DOORS) {
-        cp_measure_incomplete(m, "The net has too many pads for this check.");
+        cp_measure_give_up(m, "The net has too many pads for this check.");
         return false;
     }
     const CpGeomCircle circle = cp_geom_circle_at(
@@ -290,7 +290,7 @@ bool cp_measure_end(CpMeasure *m, uint32_t pad, bool pin)
 {
     CpMeasurePassages *graph = &m->passages;
     if (graph->end_count >= (uint32_t)CP_MEASURE_ENDS) {
-        cp_measure_incomplete(m, "The net has too many pads for this check.");
+        cp_measure_give_up(m, "The net has too many pads for this check.");
         return false;
     }
     CpMeasureEnd *end = &graph->ends[graph->end_count];
@@ -429,7 +429,7 @@ static bool add_join(CpMeasure *m, CpMeasureTie join)
 {
     CpMeasurePassages *graph = &m->passages;
     if (graph->join_count >= (uint32_t)CP_MEASURE_JOINS) {
-        cp_measure_incomplete(m, "The net has too many pads for this check.");
+        cp_measure_give_up(m, "The net has too many pads for this check.");
         return false;
     }
     join.flat = is_flat(graph, &join, m->steps[join.passage].key);

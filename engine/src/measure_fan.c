@@ -472,7 +472,7 @@ size_t cp_measure_net_gap(CpMeasure *m, const CpMeasureNetSearch *search, uint32
         || !find_fan_out(m, far, own, search->same_layer) || !shorten_all(own)
         || !shorten_all(far)) {
         cp_measure_skipped(m, 1U);
-        cp_measure_incomplete(m, "A net is too large to find its fan-out.");
+        cp_measure_give_up(m, "A net is too large to find its fan-out.");
         return 0U;
     }
     for (uint32_t i = 0U; i < own->list.shape_count; ++i) {

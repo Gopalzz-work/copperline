@@ -23,7 +23,7 @@ static void add_net(CpMeasure *m, uint32_t net, CpMeasureCurrentNets *list)
         return;
     }
     if (list->count >= (uint32_t)CP_MEASURE_CURRENT_NETS) {
-        cp_measure_incomplete(m, "The parts of the obligation have too many nets.");
+        cp_measure_give_up(m, "The parts of the obligation have too many nets.");
         return;
     }
     list->nets[list->count] = net;

@@ -113,8 +113,27 @@ static bool is_context(const CpMeasure *m, const CpMeasureObject *object)
                   && m->index->nets[object->net].item_count > 0U);
 }
 
-/* A rule about nets compares each net of a subject part. Of a part that the subject serves, it
- * needs only the nets of the subject. */
+/* A subject has this net. */
+static bool is_subject_net(const CpMeasure *m, uint32_t net)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < m->object_count; ++i) {
+        const CpMeasureObject *object = &m->objects[i];
+        if (object->object->role != CP_OBL_ROLE_SUBJECT || !object->found) {
+            continue;
+        }
+        found = (bool)(object->net == net);
+        for (uint32_t pad = 0U; !found && object->object->kind == CP_OBL_OBJECT_PART
+             && cp_measure_pad_next(m, object, &pad); ++pad) {
+            found = (bool)(m->index->pads[pad].net == net);
+        }
+    }
+    return found;
+}
+
+/* A rule about nets compares each net of a subject part. A part that the subject serves counts only
+ * through a net of the subject: another net that the rule compared, such as the ground, says nothing
+ * about the way to this part. */
 static bool are_nets_compared(const CpMeasure *m, const CpMeasureObject *object)
 {
     if (object->object->role != CP_OBL_ROLE_SUBJECT
@@ -129,8 +148,9 @@ static bool are_nets_compared(const CpMeasure *m, const CpMeasureObject *object)
     }
     for (uint32_t pad = 0U; cp_measure_pad_next(m, object, &pad); ++pad) {
         const uint32_t net = m->index->pads[pad].net;
-        const bool found = is_net_compared(m, net);
         const bool wanted = (bool)(net != CP_BOARD_NONE && net != cp_measure_ground(m));
+        const bool found = (bool)(is_net_compared(m, net)
+                                  && (each || (wanted && is_subject_net(m, net))));
         compared += found ? 1U : 0U;
         missing += !found && wanted ? 1U : 0U;
     }

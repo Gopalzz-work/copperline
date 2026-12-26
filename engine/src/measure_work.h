@@ -58,6 +58,9 @@ CpMeasureRange cp_measure_spread_both(const CpMeasureSpread *spread);
 void cp_measure_count(CpMeasure *m, size_t count);
 /* These also add the reason to the note. */
 void cp_measure_incomplete(CpMeasure *m, const char *reason);
+/* The check cannot prove a value, for example because a store is full. The answer then has none, so
+ * it is neither a pass nor a fail, also if the rule sets a value later. */
+void cp_measure_give_up(CpMeasure *m, const char *reason);
 void cp_measure_absent(CpMeasure *m, const char *reason);
 void cp_measure_none_found(CpMeasure *m, const char *reason);
 void cp_measure_outside_model(CpMeasure *m, const char *reason);
@@ -648,8 +651,9 @@ bool cp_measure_triangle(const CpGeomMesh *mesh, uint32_t index, CpMeasureWindow
 /* ---- Planes without their single holes (measure_cover.c) ------------------------- */
 
 /* The plane of one net on one layer, for "the edge of a plane" in layout_obligation.h: the
- * clearance hole and the thermal relief of one via or pin are closed. Those that overlap stay
- * open, and also each other opening. pair has the two nets of a pair, or it is NULL: the
+ * clearance hole and the thermal relief of one via or pad are closed. A hole of another net is closed
+ * only if no two points of it are more than 4 mm from each other. Holes that overlap stay open, and
+ * also each other opening. pair has the two nets of a pair, or it is NULL: the
  * overlapping holes of two vias or pins of this pair are closed too. Use a cover until the next
  * call of cp_measure_cover. */
 typedef struct {
@@ -657,6 +661,9 @@ typedef struct {
     uint32_t net;
     CpBoardLayer layer;
     uint32_t pair[2];
+    /* cp_measure_cover sets it to CP_BOARD_NONE. With the net of a trace, cp_measure_openings also
+     * gives the closed holes, but not those of this net, of the pair and of the plane. */
+    uint32_t every;
 } CpMeasureCover;
 bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
                       CpMeasureCover *cover);
@@ -671,7 +678,7 @@ bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoi
 /* The piece of the mesh at this point, from 1. In a closed hole it is the piece around the
  * hole. 0 is an opening. */
 uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at);
-/* The openings along a line as in cp_geom_cover, without the closed holes. */
+/* The openings along a line as in cp_geom_cover, without the closed holes: see every. */
 bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomShape *line,
                          CpGeomCover *openings);
 /* The nearest edge that is not the edge of a closed hole. from is on the shape and to is on

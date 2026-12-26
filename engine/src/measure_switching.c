@@ -102,7 +102,7 @@ static bool add_pin(CpMeasure *m, const CpMeasureObject *object, Ring *ring)
     }
     for (uint32_t pad = 0U; cp_measure_pad_next(m, object, &pad); ++pad) {
         if (used >= (uint32_t)LOOP_PADS) {
-            cp_measure_incomplete(m, "The pins of the loop have too many pads.");
+            cp_measure_give_up(m, "The pins of the loop have too many pads.");
             return false;
         }
         if (!set_pad(m, ring, used, pad_ref(pad))) {
@@ -124,7 +124,7 @@ static bool read_ring(CpMeasure *m, Ring *ring)
     }
     for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
         if (ring->count >= (uint32_t)LOOP_PINS) {
-            cp_measure_incomplete(m, "The loop has too many pins.");
+            cp_measure_give_up(m, "The loop has too many pins.");
             return false;
         }
         if (!add_pin(m, &m->objects[i], ring)) {
@@ -639,7 +639,7 @@ static bool read_nets(CpMeasure *m, Nets *nets)
             known = (bool)(known || nets->nets[k] == net);
         }
         if (net == CP_BOARD_NONE || (!known && nets->count >= (uint32_t)NODE_NETS)) {
-            cp_measure_incomplete(m, "A subject has no net, or there are too many nets.");
+            cp_measure_give_up(m, "A subject has no net, or there are too many nets.");
             return false;
         }
         if (!known) {

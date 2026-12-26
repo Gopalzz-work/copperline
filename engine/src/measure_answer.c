@@ -46,6 +46,12 @@ void cp_measure_incomplete(CpMeasure *m, const char *reason)
     cp_measure_say(m, reason);
 }
 
+void cp_measure_give_up(CpMeasure *m, const char *reason)
+{
+    m->no_value = true;
+    cp_measure_incomplete(m, reason);
+}
+
 void cp_measure_absent(CpMeasure *m, const char *reason)
 {
     m->answer->value.absent = true;

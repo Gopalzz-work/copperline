@@ -190,7 +190,7 @@ static bool draw_net(CpMeasure *m, uint32_t net, const CpMeasureTie *ways)
         }
     }
     if (flow->full) {
-        cp_measure_incomplete(m, "The copper is too large for the calculation of the voltage.");
+        cp_measure_give_up(m, "The copper is too large for the calculation of the voltage.");
     }
     return !flow->full;
 }

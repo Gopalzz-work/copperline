@@ -7,7 +7,7 @@
 
 /* Count pieces of copper in an area. The shapes are in CpMeasure.counted[0].
  *
- * A piece is all copper of one net that is connected: shapes on one layer that touch, and all
+ * A piece is all copper that is connected: shapes on one layer that touch, also through a net tie, and all
  * layers of a via or of a pad with a plated hole. Only the shapes in the list can connect others,
  * so two layers that a via connects outside the area are two pieces. */
 

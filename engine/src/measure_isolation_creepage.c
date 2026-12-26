@@ -84,7 +84,7 @@ static bool search_all(CpMeasure *m, CpIsoSurface *surface)
     }
     surface->divided = true;
     if (!cp_wall_divide(&m->walls, (int64_t)PIECE)) {
-        cp_measure_incomplete(m, "The edge of the board is too long.");
+        cp_measure_give_up(m, "The edge of the board is too long.");
         return false;
     }
     return search_over(m, surface);

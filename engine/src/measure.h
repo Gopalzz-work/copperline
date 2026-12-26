@@ -322,6 +322,7 @@ typedef struct {
     int32_t next[2 * CP_MEASURE_VERTICES];
     uint8_t known[CP_MEASURE_HOLES];
     uint8_t closed[CP_MEASURE_HOLES];
+    uint32_t owner[CP_MEASURE_HOLES]; /* The net of the via or pin in a closed hole. */
 } CpMeasureHoles;
 
 /* The areas of one net on one layer, without traces and with the closed holes filled: see
@@ -521,6 +522,7 @@ typedef struct {
     bool alone; /* The functions for copper add nothing to the needs of the answer. */
     bool unchecked; /* They also do not look for copper that is not known. The caller does this
                      * with cp_measure_reads_copper. */
+    bool no_value; /* The answer gets no value: see cp_measure_give_up. */
 
     /* The copper that was read before, for as long as there is memory. */
     CpGeomMemory memory;

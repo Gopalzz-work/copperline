@@ -436,32 +436,35 @@ static const CpGeomShape *forbidden(const CpMeasure *m, const Filter *filter, Cp
     return &filter->whole;
 }
 
-static void look_at(CpMeasure *m, const Filter *filter, CpBoardRef ref)
+static bool look_at(CpMeasure *m, const Filter *filter, CpBoardRef ref)
 {
-    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
+    bool good = true;
+    for (uint32_t i = 0U; good && i < m->index->copper_count; ++i) {
         const CpBoardLayer layer = (CpBoardLayer)i;
         const CpGeomShape *area = forbidden(m, filter, ref, layer);
-        if (area != NULL) {
-            (void)cp_piece_add(m, ref, layer, area);
-        }
+        good = (bool)(area == NULL || cp_piece_add(m, ref, layer, area));
     }
+    return good;
 }
 
-static void find_copper(CpMeasure *m, const Filter *filter)
+static bool find_copper(CpMeasure *m, const Filter *filter)
 {
     CpBoardSearch search = {.layers = cp_measure_layer_set(cp_measure_all_layers(m))};
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     cp_piece_clear(m);
     if (cp_geom_box(&filter->whole, &search.area) != CP_GEOM_OK) {
         cp_measure_geom_failed(m, CP_GEOM_OUT_OF_RANGE);
-        return;
+        return false;
     }
     while (cp_board_search_next(m->index, &search, &ref)) {
-        look_at(m, filter, ref);
+        if (!look_at(m, filter, ref)) {
+            return false;
+        }
     }
     if (cp_measure_text_near(m, search.layers, search.area)) {
         cp_measure_incomplete(m, "A text or another drawing on copper is possibly in the area.");
     }
+    return true;
 }
 
 /* ---- The rule ------------------------------------------------------------------------ */
@@ -496,9 +499,8 @@ static size_t count_pieces(CpMeasure *m, const Filter *filter)
 {
     size_t pieces = 0U;
     if (!cp_piece_join(m)) {
-        cp_measure_incomplete(m, "The area has too many pieces of copper to count them.");
-        place_piece(m, filter, 0U);
-        return 1U;
+        cp_measure_give_up(m, "The area has too many pieces of copper to count them.");
+        return 0U;
     }
     for (uint32_t i = 0U; cp_piece_next(m, &i); ++i) {
         if (pieces == 0U) {
@@ -518,7 +520,10 @@ void cp_protect_filter(CpMeasure *m)
         return;
     }
     find_traces(m, &filter);
-    find_copper(m, &filter);
+    if (!find_copper(m, &filter)) {
+        cp_measure_give_up(m, "The copper in the area is not all known.");
+        return;
+    }
     /* Each layer of the board was examined. */
     cp_measure_examined(m, m->index->copper_count);
     const size_t pieces = count_pieces(m, &filter);

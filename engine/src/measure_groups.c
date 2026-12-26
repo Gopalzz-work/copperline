@@ -121,7 +121,7 @@ static bool make_groups(CpMeasure *m)
             group++;
         }
         if (group >= (uint32_t)CP_MEASURE_GROUPS) {
-            cp_measure_incomplete(m, "The traces have more than 64 different cross-sections.");
+            cp_measure_give_up(m, "The traces have more than 64 different cross-sections.");
             return false;
         }
         if (group == field->group_count) {

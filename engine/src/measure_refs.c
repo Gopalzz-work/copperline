@@ -330,7 +330,7 @@ bool cp_measure_plane_nets(CpMeasure *m, CpBoardLayer layer, CpMeasureNetList *l
         }
     }
     if (!fits) {
-        cp_measure_incomplete(m, "A plane layer has more than 256 nets.");
+        cp_measure_give_up(m, "A plane layer has more than 256 nets.");
     }
     return fits;
 }

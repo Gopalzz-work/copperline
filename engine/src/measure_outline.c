@@ -75,10 +75,13 @@ static double line_swept(const CpMeasureOutline *outline, Step step)
 }
 
 /* The nearest line without a loop that starts or ends at this point. next is
- * NO_LINE for such a line. */
-static bool find_step(const CpMeasureOutline *outline, CpBoardPoint at, Step *found)
+ * NO_LINE for such a line. It must be nearer than the start of the loop: a side of the board can be
+ * shorter than the distance of two ends that join. */
+static bool find_step(const CpMeasureOutline *outline, CpGeomSide back, Step *found)
 {
-    double best = (double)JOIN + 1.0;
+    const CpBoardPoint at = back.from;
+    const double most = near(back.from, back.to) ? cp_geom_span(back) : (double)JOIN + 1.0;
+    double best = most;
     for (uint32_t i = 0U; i < 2U * outline->list.shape_count; ++i) {
         const Step step = {i / 2U, (bool)(i % 2U != 0U)};
         const CpGeomSide side = {at, start_of(outline, step)};
@@ -89,7 +92,7 @@ static bool find_step(const CpMeasureOutline *outline, CpBoardPoint at, Step *fo
             *found = step;
         }
     }
-    return (bool)(best <= (double)JOIN);
+    return (bool)(best < most);
 }
 
 /* Add a short line between the ends of two lines of a loop. */
@@ -127,12 +130,11 @@ static double loop_area(CpMeasureOutline *outline, uint32_t first)
     outline->next[first] = first;
     for (uint32_t i = 0U; i < outline->list.shape_count; ++i) {
         const CpBoardPoint end = end_of(outline, step);
-        if (near(end, start)) {
-            add_joint(outline, (CpGeomSide){end, start}, step.line);
-            return fabs(sum + swept(end, start, outline->box.min));
-        }
-        if (!find_step(outline, end, &step)) {
-            break;
+        const CpGeomSide back = {end, start};
+        const uint32_t last = step.line;
+        if (!find_step(outline, back, &step)) {
+            add_joint(outline, near(end, start) ? back : (CpGeomSide){end, end}, last);
+            return near(end, start) ? fabs(sum + swept(end, start, outline->box.min)) : 0.0;
         }
         outline->next[step.line] = first;
         add_joint(outline, (CpGeomSide){end, start_of(outline, step)}, step.line);

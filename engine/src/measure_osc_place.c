@@ -244,39 +244,73 @@ static void add_box(CpBoardBox *box, CpBoardBox more)
     *box = box->min.x > box->max.x ? more : cp_measure_both_boxes(*box, more);
 }
 
-/* Add the boxes of the filled copper of the zone on this layer. */
-static void add_fills(const CpMeasure *m, const CpBoardZone *zone, CpBoardLayer layer,
-                      CpBoardBox *box)
+/* The filled copper of a layer near the oscillator. */
+typedef struct {
+    CpBoardLayer layer;
+    CpBoardBox own; /* Of the oscillator. */
+    CpBoardBox all; /* Of all areas together. */
+    bool touches;   /* The box of one area touches that of the oscillator. */
+} Near;
+
+/* Add the areas of the zone on this layer. */
+static void add_fills(const CpMeasure *m, const CpBoardZone *zone, Near *near)
 {
     for (uint32_t i = 0U; i < zone->fill_count; ++i) {
         const CpBoardPolygon *fill =
             &m->index->polygons[zone->first_polygon + zone->outline_count + i];
         const CpGeomShape area = {&m->index->points[fill->first_point], fill->point_count, 0, true};
         CpBoardBox more = {{0, 0}, {0, 0}};
-        if (fill->layer == layer && fill->point_count >= 3U
+        if (fill->layer == near->layer && fill->point_count >= 3U
             && cp_geom_box(&area, &more) == CP_GEOM_OK) {
-            add_box(box, more);
+            add_box(&near->all, more);
+            near->touches = (bool)(near->touches || cp_measure_boxes_touch(more, near->own));
         }
     }
 }
 
-/* The filled copper of the ground net on this layer is beneath or around the oscillator: its box
- * touches that of the oscillator. If the copper is not directly beneath, the plane has an opening
- * there, and a larger opening is not better. The ring of a via or a trace is no plane. */
-static bool has_plane_there(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
+static void add_zones(const CpMeasure *m, const CpBoardNet *record, Near *near)
 {
     const uint32_t first = record->first_item + record->pad_count + record->track_count
         + record->via_count;
-    CpBoardBox plane = {{1, 1}, {0, 0}};
-    CpBoardBox own = {{1, 1}, {0, 0}};
     for (uint32_t i = 0U; i < record->zone_count; ++i) {
-        add_fills(m, &m->index->zones[m->index->net_items[first + i].index], layer, &plane);
+        add_fills(m, &m->index->zones[m->index->net_items[first + i].index], near);
     }
+}
+
+/* Filled copper of another net is on this layer beneath the oscillator. */
+static bool has_other_plane(const CpMeasure *m, const CpBoardNet *record, const Near *near)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < m->index->net_count; ++i) {
+        Near other = {near->layer, near->own, {{1, 1}, {0, 0}}, false};
+        if (&m->index->nets[i] != record) {
+            add_zones(m, &m->index->nets[i], &other);
+        }
+        found = other.touches;
+    }
+    return found;
+}
+
+/* The filled copper of the ground net on this layer is beneath or around the oscillator. An area is
+ * there if its box touches that of the oscillator. If only the box of all areas together does this,
+ * the areas are at the sides. The space between them is then an opening of the plane, but not if
+ * another net has its plane there. The ring of a via or a trace is no plane. */
+static bool has_plane_there(CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
+{
+    Near near = {layer, {{1, 1}, {0, 0}}, {{1, 1}, {0, 0}}, false};
     for (uint32_t i = 0U; i < m->counted[0].list.shape_count; ++i) {
-        add_box(&own, m->counted[0].boxes[i]);
+        add_box(&near.own, m->counted[0].boxes[i]);
     }
-    return (bool)(plane.min.x <= plane.max.x && own.min.x <= own.max.x
-                  && cp_measure_boxes_touch(plane, own));
+    if (near.own.min.x > near.own.max.x) {
+        return false;
+    }
+    add_zones(m, record, &near);
+    if (near.touches || near.all.min.x > near.all.max.x
+        || !cp_measure_boxes_touch(near.all, near.own)) {
+        return near.touches;
+    }
+    cp_measure_reads_area(m, cp_measure_layer_set(1U << layer), near.own);
+    return (bool)!has_other_plane(m, record, &near);
 }
 
 static void say_farther(CpMeasure *m, const CpOscPlace *place, CpBoardLayer nearest)

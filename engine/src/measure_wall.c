@@ -502,7 +502,7 @@ bool cp_wall_read(CpMeasure *m, int64_t groove)
         good = add_hole(m, i);
     }
     if (!good) {
-        cp_measure_incomplete(m, "The edge of the board has too many lines.");
+        cp_measure_give_up(m, "The edge of the board has too many lines.");
         return false;
     }
     find_slots(walls, edges);

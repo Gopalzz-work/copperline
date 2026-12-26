@@ -396,7 +396,7 @@ static bool count_gaps(CpMeasure *m, const CpGeomMesh *mesh, Found *found)
     Search search = {mesh, 0U, 0U, false};
     if (mesh->triangle_count > (uint32_t)CP_MEASURE_RING_TRIANGLES
         || !mark_triangles(m, &search)) {
-        cp_measure_incomplete(m, "The copper of the guard net has too many corners.");
+        cp_measure_give_up(m, "The copper of the guard net has too many corners.");
         return false;
     }
     if (search.touches) {

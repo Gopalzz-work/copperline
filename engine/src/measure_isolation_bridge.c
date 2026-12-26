@@ -114,18 +114,30 @@ static bool object_next(CpMeasure *m, CpBoardRef *ref)
 }
 
 /* Add the object on all layers to the pieces. */
-static void add_object(CpMeasure *m, CpBoardRef ref)
+static bool add_object(CpMeasure *m, CpBoardRef ref)
 {
-    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        (void)cp_piece_add(m, ref, (CpBoardLayer)i, NULL);
+    bool good = true;
+    for (uint32_t i = 0U; good && i < m->index->copper_count; ++i) {
+        good = cp_piece_add(m, ref, (CpBoardLayer)i, NULL);
     }
+    return good;
+}
+
+/* Copper of two nets can touch: a net tie, or a drawing without a net. */
+static bool has_ties(const CpMeasure *m)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < m->index->counts.footprints; ++i) {
+        found = m->index->footprints[i].net_tie;
+    }
+    return found;
 }
 
 /* A piece is possibly between the sides if its net has copper that is nearer to the first side and
  * copper that is nearer to the second one. It can be the same object or not: a division of a track has
- * no effect. All copper without a net is like one net here. CpMeasure.joined marks these nets before it
- * has the pieces. */
-static void read_pieces(CpMeasure *m, Barrier *barrier)
+ * no effect. All copper without a net is like one net here. If copper of two nets can touch, each net
+ * that is nearer to one side counts. CpMeasure.joined marks these nets before it has the pieces. */
+static bool read_pieces(CpMeasure *m, Barrier *barrier)
 {
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     unsigned loose = 0U;
@@ -145,13 +157,16 @@ static void read_pieces(CpMeasure *m, Barrier *barrier)
         }
     }
     const CpBoardRef start = {CP_BOARD_KIND_NONE, 0U};
+    const unsigned least = loose != 0U || has_ties(m) ? 1U : (unsigned)CP_ISO_BOTH;
     ref = start;
     while (object_next(m, &ref)) {
         const uint32_t net = net_of(m, ref);
-        if ((net == CP_BOARD_NONE ? loose : m->joined[net]) == (unsigned)CP_ISO_BOTH) {
-            add_object(m, ref);
+        const unsigned sides = net == CP_BOARD_NONE ? loose : m->joined[net];
+        if (sides >= least && !add_object(m, ref)) {
+            return false;
         }
     }
+    return true;
 }
 
 /* ---- Text on copper ------------------------------------------------------------------ */
@@ -247,8 +262,8 @@ static size_t count_pieces(CpMeasure *m, const Barrier *barrier)
         kept->from[i] = (double)nearer_sides(m, barrier, &kept->shapes[i], &at);
     }
     if (!cp_piece_join(m)) {
-        cp_measure_incomplete(m, "There are too many pieces of copper to count them.");
-        return 1U;
+        cp_measure_give_up(m, "There are too many pieces of copper to count them.");
+        return 0U;
     }
     for (uint32_t i = 0U; cp_piece_next(m, &i); ++i) {
         const uint32_t shape = between_in(m, i);
@@ -267,7 +282,10 @@ void cp_iso_bridges(CpMeasure *m)
     if (!cp_iso_read_sides(m) || !read_sides(m, &barrier)) {
         return;
     }
-    read_pieces(m, &barrier);
+    if (!read_pieces(m, &barrier)) {
+        cp_measure_give_up(m, "The pieces of copper are not all known.");
+        return;
+    }
     /* The space between the sides was examined, also if there is nothing in it. */
     cp_measure_examined(m, barrier.compared + 1U);
     const size_t pieces = count_pieces(m, &barrier);

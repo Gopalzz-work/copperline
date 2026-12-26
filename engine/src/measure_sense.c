@@ -54,7 +54,7 @@ bool cp_measure_sense_lines(CpMeasure *m, CpMeasureSenseLines *lines)
             cp_measure_skipped(m, 1U);
             good = false;
         } else if (lines->count + 1U >= (uint32_t)CP_MEASURE_SENSE_LINES) {
-            cp_measure_incomplete(m, "There are too many pins for this check.");
+            cp_measure_give_up(m, "There are too many pins for this check.");
             return false;
         } else {
             say_compared(m, line);

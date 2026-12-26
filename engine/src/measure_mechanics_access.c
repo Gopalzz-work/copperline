@@ -213,11 +213,28 @@ static Node read_node(CpMeasure *m, const Access *access, uint32_t net)
     return node;
 }
 
-/* Only a test point and an edge connector have no body: the equipment reaches their own pads. Each
- * other part can have one, also if it is not in the list of parts. */
+/* The part is only a drawing or a text on the silk screen, such as a frame or a logo. */
+static bool is_only_ink(const CpMeasure *m, const CpBoardFootprint *record)
+{
+    const CpBoardLayer front = cp_board_layer_find(m->index, "F.SilkS");
+    const CpBoardLayer back = cp_board_layer_find(m->index, "B.SilkS");
+    bool ink = (bool)(record->pad_count == 0U);
+    for (uint32_t i = 0U; ink && i < record->shape_count; ++i) {
+        const CpBoardLayer layer = m->index->shapes[record->first_shape + i].layer;
+        ink = (bool)(layer != (CpBoardLayer)CP_BOARD_NO_LAYER && (layer == front || layer == back));
+    }
+    return ink;
+}
+
+/* A test point and an edge connector have no body: the equipment reaches their own pads. A drawing
+ * on the silk screen has none too. Each other part can have one, also if it is not in the list of
+ * parts. */
 static bool has_body(const CpMeasure *m, uint32_t part)
 {
     const CpBoardFootprint *record = &m->index->footprints[part];
+    if (is_only_ink(m, record)) {
+        return false;
+    }
     bool edge = (bool)(record->pad_count > 0U);
     for (uint32_t i = 0U; edge && i < record->pad_count; ++i) {
         edge = (bool)(m->index->pads[record->first_pad + i].type == CP_BOARD_PAD_CONNECT);
@@ -362,7 +379,7 @@ void cp_mech_access(CpMeasure *m)
     Access access = {.tents = board_tents(m->index)};
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ALL);
     if (!read_bodies(m)) {
-        cp_measure_incomplete(m, "The courtyards have too many points.");
+        cp_measure_give_up(m, "The courtyards have too many points.");
         return;
     }
     read_nodes(m, &access);

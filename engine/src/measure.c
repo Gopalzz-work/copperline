@@ -212,6 +212,7 @@ void cp_measure_answer_start(CpMeasure *measure)
     measure->full = false;
     measure->alone = false;
     measure->unchecked = false;
+    measure->no_value = false;
     measure->fix.count = 0U; /* A measurement without a fix reads the board as it is. */
 }
 
@@ -344,7 +345,10 @@ static void finish_answer(CpMeasure *measure)
     CpMeasureAnswer *answer = measure->answer;
     CpOblMeasurement *value = &answer->value;
     if (measure->full) {
-        cp_measure_incomplete(measure, "The copper is too large for the memory of this check.");
+        cp_measure_give_up(measure, "The copper is too large for the memory of this check.");
+    }
+    if (measure->no_value) {
+        value->has_value = false;
     }
     if (answer->fills && measure->revision.fills_old) {
         cp_measure_incomplete(measure, "Fill the zones in KiCad again first.");

@@ -272,7 +272,7 @@ static void hit_walls(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureRay 
         {ray->from.x > to.x ? ray->from.x : to.x, ray->from.y > to.y ? ray->from.y : to.y}};
     for (uint32_t i = 0U; i < m->field.wall_count; ++i) {
         const CpMeasureWall *wall = &m->field.walls[i];
-        const CpMeasureSpot copper = {wall->net, layer, 0U, 0U};
+        const CpMeasureSpot copper = {wall->net, layer, 0U};
         if (wall->layer == layer && cp_measure_boxes_touch(box, wall->box)
             && is_other(m, traces, ray, copper)) {
             const double hit = ray_shape(ray, &m->field.shapes.shapes[wall->shape]);
@@ -381,7 +381,7 @@ static bool hit_net(CpMeasure *m, const CpMeasureTraces *traces, uint32_t net, F
         fill->links = m->field.links;
         fill->plane_mesh = cp_measure_mesh(m, net, (CpBoardLayer)fill->plane);
     }
-    const CpMeasureSpot copper = {net, fill->layer, 0U, 0U};
+    const CpMeasureSpot copper = {net, fill->layer, 0U};
     for (uint32_t i = 0U; i < m->field.ray_count; ++i) {
         if (is_other(m, traces, &m->field.rays[i], copper)
             && !hit_fill(m, &m->field.rays[i], fill)) {

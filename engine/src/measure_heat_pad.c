@@ -217,7 +217,7 @@ bool cp_measure_pad_vias(CpMeasure *m, const CpMeasurePad *pad, CpMeasureHeatVia
             continue;
         }
         if (vias->count >= (uint32_t)CP_MEASURE_HEAT_VIAS) {
-            cp_measure_incomplete(m, "The thermal pad has too many vias for this check.");
+            cp_measure_give_up(m, "The thermal pad has too many vias for this check.");
             return false;
         }
         const CpMeasureHeatVia via = {ref, link.at, link.layers};

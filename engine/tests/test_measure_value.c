@@ -225,8 +225,8 @@ static void test_order(void)
     mt_expect(item, CP_OBL_PASS, 0, 0);
 }
 
-/* As near is also wrong, and a difference of 2 nm is less than the error. The same rank is
- * always correct. */
+/* As near is also wrong, and a difference of 2 nm is less than the error. Two capacitors
+ * with the same rank have no order, so there is nothing to compare. */
 static void test_same_distance(void)
 {
     static const int32_t more[] = {0, 2, 10};
@@ -245,7 +245,8 @@ static void test_same_distance(void)
         CHECK(mt_fix(item)[0] == '\0', "an exchange does not help");
         const uint32_t same = mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER,
                                             "S1:C1.1 S1:C2.1 V:U1.1", -1, 0);
-        mt_expect(same, CP_OBL_PASS, 0, 0);
+        CHECK(mt_judge(same)->state == CP_OBL_NOT_CHECKED
+              && mt_note_has(same, "All capacitors have the same rank"), "no order");
     }
 }
 

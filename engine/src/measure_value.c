@@ -179,7 +179,10 @@ static bool is_only_rating(const char *text)
         "C0G", "COG", "NP0", "NPO", "X5R", "X5S", "X6S", "X6T", "X7R", "X7S", "X7T", "X8R", "X8L",
         "Y5V", "Z5U", "U2J", "CERAMIC", "MLCC", "TANT", "TANTALUM", "POLYMER", "ELECTROLYTIC", "FILM",
         "B", "C", "D", "F", "G", "J", "K", "M", "Z", "01005", "0201", "0402", "0603", "0805", "1206",
-        "1210", "1808", "1812", "1825", "2010", "2220", "2225", "2512"};
+        "1210", "1808", "1812", "1825", "2010", "2220", "2225", "2512",
+        /* The same sizes in the metric system. */
+        "1005", "1608", "2012", "2520", "3216", "3225", "4516", "4520", "4532", "4564",
+        "5025", "5750", "5764", "6332"};
     bool good = true;
     for (const char *at = text; good && *at != '\0';) {
         const size_t gap = strspn(at, marks);
@@ -400,6 +403,16 @@ static size_t count_wrong(const Capacitors *all)
     return count;
 }
 
+/* Two capacitors with an equal rank have no order, so only pairs with different ranks count. */
+static bool has_order(const Capacitors *all)
+{
+    bool found = false;
+    for (uint32_t i = 1U; i < all->count; ++i) {
+        found = (bool)(found || all->list[i].rank != all->list[0].rank);
+    }
+    return found;
+}
+
 static void say_wrong(CpMeasure *m, const Capacitor *own, const Capacitor *other)
 {
     const CpMeasurePlace place = {own->from, own->layer, own->pad, other->pad};
@@ -420,8 +433,9 @@ void cp_measure_value_order(CpMeasure *m)
     if (!read_order(m, &all)) {
         return;
     }
-    if (all.count < 2U && m->answer->value.skipped == 0U) {
-        cp_measure_incomplete(m, "The order needs at least two capacitors.");
+    if (!has_order(&all) && m->answer->value.skipped == 0U) {
+        cp_measure_incomplete(m, all.count < 2U ? "The order needs at least two capacitors."
+                              : "All capacitors have the same rank, so they have no order.");
         return;
     }
     cp_measure_count(m, count_wrong(&all));

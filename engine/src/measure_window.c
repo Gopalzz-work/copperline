@@ -207,7 +207,7 @@ bool cp_measure_join_sections(CpMeasure *m)
         }
     }
     if (!fits) {
-        cp_measure_incomplete(m, "The traces have too many joints for this check.");
+        cp_measure_give_up(m, "The traces have too many joints for this check.");
     }
     return fits;
 }
