@@ -41,7 +41,7 @@ typedef struct {
     unsigned empty_zone; /* Only the zone with this number has no fill. 0 is none. */
     unsigned gone_zone;  /* The zone with this number is not there. 0 is none. */
     const char *gone_part; /* This part is not there. */
-    const char *only_pads; /* Each pad of this part is a part with one pad and nothing else. */
+    const char *only_pads; /* Each pad of this part is a copper shape or a via, and nothing else is there. */
     int32_t ripple; /* Each corner of a fill is up to so many nanometres beside its place. */
     const char *moved; /* This part is not at its place, but at this distance. */
     CpBoardPoint by;

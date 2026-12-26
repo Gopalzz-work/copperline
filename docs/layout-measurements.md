@@ -96,13 +96,35 @@ These conditions apply to all rules, and the pages do not say them again:
 
 ### Parts that are not fitted
 
-All families use one rule for a part with the attribute `dnp`:
+This is about a part with the attribute `dnp`. Only the default state of this attribute counts: the engine does not read the variants of a KiCad project.
 
-- A way through the part does not exist: a resistor in series, a capacitor, a protection part or a part of the loop of a converter.
-- The body, the courtyard and the height of the part do not count. It covers no test pad.
-- Its pads stay on the board. They are copper, so they count for a distance, for the copper of a net and for a target of the test equipment.
-- A part that the obligation names and that is not fitted is not checked, or it is absent. An IC or a connector is an exception, because somebody can fit it later. But no current flows through it in the loop of a converter.
-- The fan-out at its pads stays for `critical.spacing`, `pair.spacing`, `oscillator.signal_distance` and `switching.feedback_distance`. The traces go to these pads in the same way.
+The result is that of the board **without the part, but with its pads as copper of their nets**. So its pads are no load, no end of a current, no user of a via and no partner. No way goes through the part, and it has no body, no courtyard and no height. A net is completely routed without a connection to its pads.
+
+| Rules | The obligation names the part | Another part that is not fitted |
+| --- | --- | --- |
+| `decoupling` | `not_checked` | It uses no via, so the via beside it can belong to the next capacitor. Its plated hole is a via. |
+| `switching` | `not_checked` | A capacitor in parallel is no part of the loop. |
+| `oscillator` | `not_checked` | It is no connector, no resistor in series and no second pin of a net. |
+| `matching`, `pair`, `impedance` | Measured | The length to its die does not count. |
+| `return`, `stackup`, `critical` | Measured | Only its copper counts. |
+| `current` | `not_checked` | It is no load, so no current goes to its pads. No current goes through it to the next net. |
+| `heat` | `not_checked` | Only its copper counts. |
+| `protection` | `not_checked` | It is no connector, no circuit and no part in series. |
+| `isolation` | Measured | It does not connect the two sides. A pad without a net is only metal. |
+| `sense` | `not_checked` | It is no load of the line. No way goes through a resistor. |
+| `mechanics.height`, `mechanics.courtyard_overlaps`, `mechanics.polarity`, `mechanics.lock_offset` | `not_checked` | It has no body. |
+| `mechanics.test_access` | Measured | It covers nothing. |
+| `general.distance` | `not_checked` | Only its copper counts. |
+| `general.trace_length`, `general.via_count` | Measured | Only its copper counts. |
+
+"Names" is a subject, a part that the subject serves, or a part to stay away from. The reference of the part has no effect: a protection part `U5` is the same as `D1`. "Measured" is for rules about the copper of a net or of a barrier. The part only names this copper, and the copper is there without the part. The note then says that the part is not fitted.
+
+Some rules are different from the board without the part:
+
+- **The pads stay pads.** A trace ends at them, copper that connects only to them is not unconnected (`return.unconnected_copper`), and they are targets of the test equipment. The reason is that they are pads in the board file and in KiCad.
+- **The fan-out stays** at its pads for `critical.spacing`, `pair.spacing`, `oscillator.signal_distance` and `switching.feedback_distance`. The traces go to these pads in the same way.
+- **The kind of a net stays.** A supply pin or a capacitor that is not fitted still shows that its net is a supply. If not, the supply of an optional part becomes a signal, and the rules for signals give a wrong `fail`.
+- **A correction keeps the place free.** No fix moves a part to the place of a part that is not fitted, because somebody can fit it later.
 
 ### Tests of the conditions
 
@@ -111,7 +133,7 @@ The tests compare each of the 72 rules on random boards. The page of the [regres
 - The fill of one zone goes away, or a counterbore, a text or a hatched drawing comes to a random place, or a track goes away. The result must be equal to that of the known board, or `not_checked`.
 - The objects of the file have another order. The result must be equal.
 - Copper comes to a place far from the objects. The result must be equal.
-- A part is not fitted. The result must be equal to that of the board without the part, with the exceptions above.
+- A part is not fitted. The result must be equal to that of two other boards, with the exceptions above: on one board the pads are copper shapes and vias, and on the other one the part and its pads are gone.
 - Net ties of the KiCad library, and parts in series at random places.
 - About 230 boards with a result that a person calculated from the definition, at least eleven for each family.
 
@@ -127,7 +149,7 @@ A check never gives `pass` in these cases:
 - A zone of a net that it needs has no fill, or `fills_old` is set. KiCad fills all layers of a zone together. So a zone with a fill on only some of its layers is complete: other copper takes all its space on the other layers.
 - A net that it needs is not completely routed, and the rule is about the route.
 - An object of the obligation is not on the board, or a role that the rule needs has another kind of object.
-- A part of the circuit that the rule needs is not fitted. See [Parts that are not fitted](#parts-that-are-not-fitted).
+- A part that the obligation names is not fitted, and the rule is not only about copper. See [Parts that are not fitted](#parts-that-are-not-fitted).
 - The copper has a part that the index cannot measure, such as a text on copper or a counterbore, at a place where it can have an effect. See [Proven values](#proven-values).
 - An array is too small for the board. The note says so.
 - The file has data that the engine does not know, for example a layer of an unknown type in the stackup, a tolerance in a height or more than one part in a value.

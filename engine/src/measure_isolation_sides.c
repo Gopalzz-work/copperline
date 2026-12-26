@@ -127,7 +127,8 @@ static bool has_only_subjects(const CpMeasure *m, uint32_t net)
     bool only = true;
     for (uint32_t i = 0U; only && i < record->pad_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + i];
-        only = cp_measure_is_subject_part(m, m->index->pads[ref.index].footprint);
+        only = (bool)(!cp_measure_is_pin(m, ref.index)
+                      || cp_measure_is_subject_part(m, m->index->pads[ref.index].footprint));
     }
     return only;
 }
@@ -177,7 +178,9 @@ static unsigned nearest_side(CpMeasure *m, uint32_t net)
     Near near = {{INT64_MAX, INT64_MAX}};
     bool good = has_only_subjects(m, net);
     for (uint32_t i = 0U; good && i < record->pad_count; ++i) {
-        good = compare_pad(m, m->index->net_items[record->first_item + i].index, &near);
+        const uint32_t pad = m->index->net_items[record->first_item + i].index;
+        good = (bool)(!cp_measure_is_subject_part(m, m->index->pads[pad].footprint)
+                      || compare_pad(m, pad, &near));
     }
     return good ? nearer(&near) : 0U;
 }
@@ -247,7 +250,8 @@ bool cp_iso_read_sides(CpMeasure *m)
 }
 
 /* A pin without a net is not connected. It has the side of its part, or that of the nearest pad
- * of a subject, like a net with this pin only. A pad without a number is only metal. */
+ * of a subject, like a net with this pin only. A pad without a number is only metal, and also a pad of a
+ * part that is not fitted. */
 unsigned cp_iso_side_of(CpMeasure *m, CpBoardRef ref)
 {
     CpBoardFacts facts;
@@ -260,7 +264,7 @@ unsigned cp_iso_side_of(CpMeasure *m, CpBoardRef ref)
     }
     const uint32_t part = m->index->pads[ref.index].footprint;
     if (!cp_measure_is_subject_part(m, part)) {
-        return part_sides(m, part);
+        return cp_measure_is_fitted(m, part) ? part_sides(m, part) : 0U;
     }
     Near near = {{INT64_MAX, INT64_MAX}};
     return compare_pad(m, ref.index, &near) ? nearer(&near) : 0U;

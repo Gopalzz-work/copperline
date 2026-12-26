@@ -336,6 +336,10 @@ bool cp_measure_is_supply(CpMeasure *m, uint32_t net);
  * signal goes through it, it has no body and no height, and it is no connector and no circuit. */
 bool cp_measure_is_fitted(const CpMeasure *m, uint32_t part);
 
+/* The pad is a pin of a part that is there. A pad of a part that is not fitted is only copper of its net: no
+ * load, no user of a via and no end of a way. */
+bool cp_measure_is_pin(const CpMeasure *m, uint32_t pad);
+
 /* The first letters of a reference are one of the words, such as "C" for "C12". words
  * is a list with a comma behind each word. */
 bool cp_measure_reference_is(const CpMeasure *m, uint32_t part, const char *words);
@@ -350,8 +354,8 @@ void cp_measure_compared_part(CpMeasure *m, unsigned roles, CpBoardRef part);
 void cp_measure_account_start(CpMeasure *m);
 /* After the rule: each object that it did not compare counts as skipped. */
 void cp_measure_account(CpMeasure *m);
-/* Before the rule: a part of the circuit that is marked as "do not populate" does no work, so the
- * rule has no answer. */
+/* Before the rule: a part that is marked as "do not populate" does no work, so the rule has no answer. For a
+ * rule that measures only copper, the note says it. */
 bool cp_measure_all_fitted(CpMeasure *m);
 
 /* ---- The copper of the subjects (measure_subject.c) -------------------------- */

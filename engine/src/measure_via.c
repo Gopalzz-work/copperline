@@ -70,7 +70,7 @@ static bool is_alone(const CpMeasure *m, const NewVia *via, int64_t space)
     bool alone = true;
     for (uint32_t i = 0U; alone && i < net->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[net->first_item + i].index;
-        alone = (bool)(pad == via->want->pad
+        alone = (bool)(pad == via->want->pad || !cp_measure_is_pin(m, pad)
                        || !cp_measure_boxes_near(m->index->pads[pad].box, middle,
                                                  space + (int64_t)VIA_WIDTH / 2));
     }

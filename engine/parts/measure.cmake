@@ -164,6 +164,7 @@ copperline_part(measure
       engine/tests/test_measure_layers.c
       engine/tests/test_measure_known.c
       engine/tests/test_measure_less.c
+      engine/tests/test_measure_boards.c
       engine/tests/test_measure_library.c
       engine/tests/test_measure_search.c
       engine/tests/test_measure_loop.c
@@ -417,6 +418,10 @@ copperline_part(measure
   CASE unit_measure_far
     RUN copperline-measure-tests
     ARGS "far" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_boards
+    RUN copperline-measure-tests
+    ARGS "boards" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_library
     RUN copperline-measure-tests

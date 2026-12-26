@@ -166,6 +166,12 @@ static bool is_in_pad(CpMeasure *m, CpBoardRef pad, const CpGeomLink *link)
     return found;
 }
 
+/* A pad of a part that is not fitted uses no via. It is only copper, and its hole is a via. */
+static bool is_user(const CpMeasure *m, uint32_t net, uint32_t pad)
+{
+    return cp_measure_is_pin(m, pad_ref(m, net, pad).index);
+}
+
 /* A via in a pad belongs to the part of this pad, and a hole to its own part. The result is the
  * pad + FIRST_OWNER, or NO_OWNER. */
 static uint32_t owner_of(CpMeasure *m, const Search *search, uint32_t link)
@@ -176,12 +182,13 @@ static uint32_t owner_of(CpMeasure *m, const Search *search, uint32_t link)
         return own->owners[link];
     }
     own->owners[link] = (uint32_t)NO_OWNER;
-    if (link_item(m, search, link) < own->pad_count) {
+    if (link_item(m, search, link) < own->pad_count
+        && is_user(m, search->net, link_item(m, search, link))) {
         own->owners[link] = link_item(m, search, link) + (uint32_t)FIRST_OWNER;
         return own->owners[link];
     }
     for (uint32_t i = 0U; i < own->pad_count; ++i) {
-        if (cp_measure_box_has(pad_box(m, search->net, i), hole->at)
+        if (is_user(m, search->net, i) && cp_measure_box_has(pad_box(m, search->net, i), hole->at)
             && is_in_pad(m, pad_ref(m, search->net, i), hole)) {
             own->owners[link] = i + (uint32_t)FIRST_OWNER;
             break;
@@ -451,7 +458,7 @@ static bool add_rivals(CpMeasure *m, const Search *search, const CpMeasureOwnTur
     const CpBoardBox via = link_box(m, search, turn->link);
     *more = false;
     for (uint32_t i = 0U; i < m->own.pad_count; ++i) {
-        if (m->own.active[i] != 0U
+        if (m->own.active[i] != 0U || !is_user(m, search->net, i)
             || !cp_measure_boxes_near(pad_box(m, search->net, i), via,
                                       turn->distance + (int64_t)AREA_MORE)) {
             continue;

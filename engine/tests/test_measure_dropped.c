@@ -293,8 +293,9 @@ static void test_fitted_way(void)
             const uint32_t item = mt_obligation(rules[i], "S:R1.1 S:R1.2 V:U1.1 V:U1.2", -1,
                                                 i == 0U ? 3 * MM : 0);
             const CpOblState state = mt_judge(item)->state;
-            CHECK(detour == 1 && i > 0U ? state != CP_OBL_NOT_CHECKED : state != CP_OBL_PASS,
-                  cp_obl_rule(rules[i])->name);
+            const bool start = (bool)(rules[i] == CP_OBL_SENSE_OFF_PAD_STARTS);
+            CHECK(detour == 1 && i > 0U ? state == CP_OBL_PASS || (!start && state == CP_OBL_FAIL)
+                                        : state != CP_OBL_PASS, cp_obl_rule(rules[i])->name);
         }
     }
 }

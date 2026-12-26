@@ -194,20 +194,31 @@ static void write_marks(const Part *part)
     }
 }
 
-/* Only the copper of the part: each pad is in a footprint of its own. */
+/* Only the copper of the part: each pad is a copper shape of its net, or a via if it has a hole. */
 static void write_only_pads(const Part *part, CpBoardPoint at)
 {
-    unsigned number = 0U;
+    const bool turned = (bool)(part->angle == 90);
     for (size_t i = 0U; i < sizeof pads / sizeof pads[0]; ++i) {
-        if (strcmp(pads[i].part, part->name) == 0) {
-            number++;
-            mt_add("(footprint \"T:Pad\" (layer \"F.Cu\") (uuid X%s_%u) (at %.6f %.6f %d)\n"
-                   "(property \"Reference\" \"X%s_%u\" (at 0 0) (layer \"F.Fab\") (uuid X%s_%ur))\n",
-                   part->name, number, at.x / 1e6, at.y / 1e6, (int)part->angle, part->name, number,
-                   part->name, number);
-            write_pad(part, &pads[i]);
-            mt_add(")\n");
+        const Pad *pad = &pads[i];
+        const double x = at.x / 1e6 + mm(turned ? pad->y : pad->x);
+        const double y = at.y / 1e6 + mm(turned ? -pad->x : pad->y);
+        const double half_x = mm(turned ? pad->height : pad->width) / 2.0;
+        const double half_y = mm(turned ? pad->width : pad->height) / 2.0;
+        if (strcmp(pad->part, part->name) != 0) {
+            continue;
         }
+        if (pad->drill > 0) {
+            mt_add("(via (at %.6f %.6f) (size %.3f) (drill %.3f) (layers \"F.Cu\" \"B.Cu\") (net \"%s\")"
+                   " (uuid X%s_%s))\n", x, y, mm(pad->width), mm(pad->drill), pad->net, part->name, pad->number);
+            continue;
+        }
+        mt_add("(gr_poly (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))\n"
+               " (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\")", x - half_x, y - half_y,
+               x + half_x, y - half_y, x + half_x, y + half_y, x - half_x, y + half_y);
+        if (pad->net[0] != '\0' && !now->no_nets) {
+            mt_add(" (net \"%s\")", pad->net);
+        }
+        mt_add(" (uuid X%s_%s))\n", part->name, pad->number);
     }
 }
 

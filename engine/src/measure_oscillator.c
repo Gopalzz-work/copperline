@@ -31,7 +31,7 @@ static bool names_net(const CpMeasure *m, uint32_t net)
     return found;
 }
 
-/* No other pin has the net. Two pads of one part with the same number are one pin. */
+/* No other fitted pin has the net. Two pads of one part with the same number are one pin. */
 static bool is_lonely(CpMeasure *m, uint32_t pad)
 {
     const CpBoardPad *own = &m->index->pads[pad];
@@ -39,10 +39,11 @@ static bool is_lonely(CpMeasure *m, uint32_t pad)
     bool lonely = true;
     cp_measure_reads_net(m, own->net);
     for (uint32_t i = 0U; lonely && i < record->pad_count; ++i) {
-        const CpBoardPad *other =
-            &m->index->pads[m->index->net_items[record->first_item + i].index];
-        lonely = (bool)(other->footprint == own->footprint
-                        && cp_board_text_equal(m->index, other->number, own->number));
+        const uint32_t next = m->index->net_items[record->first_item + i].index;
+        const CpBoardPad *other = &m->index->pads[next];
+        lonely = (bool)(!cp_measure_is_pin(m, next)
+                        || (other->footprint == own->footprint
+                            && cp_board_text_equal(m->index, other->number, own->number)));
     }
     return lonely;
 }

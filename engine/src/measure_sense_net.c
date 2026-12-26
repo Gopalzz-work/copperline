@@ -138,8 +138,9 @@ bool cp_measure_sense_allows(CpMeasure *m, uint32_t pad)
 {
     Walk walk;
     const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
-    if (is_pad_of(m, ref, (unsigned)CP_OBL_ROLE_SERVES)) {
-        return true;
+    cp_measure_reads_part(m, m->index->pads[pad].footprint);
+    if (is_pad_of(m, ref, (unsigned)CP_OBL_ROLE_SERVES) || !cp_measure_is_pin(m, pad)) {
+        return true; /* No current goes into a pad without a part. */
     }
     const uint32_t other = across(m, pad);
     if (other == CP_BOARD_NONE) {

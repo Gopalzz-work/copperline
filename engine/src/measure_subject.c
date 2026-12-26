@@ -183,7 +183,8 @@ static bool number_pieces(CpMeasure *m, Pieces *pieces)
     return true;
 }
 
-/* The pads join their layers in the first round, so compare them in a second one. */
+/* The pads join their layers in the first round, so compare them in a second one. No copper must go to the pad
+ * of a part that is not fitted. */
 static bool all_joined(CpMeasure *m, const Pieces *pieces, const CpBoardNet *record)
 {
     uint32_t first = CP_BOARD_NONE;
@@ -191,8 +192,9 @@ static bool all_joined(CpMeasure *m, const Pieces *pieces, const CpBoardNet *rec
     for (uint32_t i = 0U; joined && i < 2U * record->pad_count; ++i) {
         const uint32_t item = record->first_item + i % record->pad_count;
         uint32_t piece = CP_BOARD_NONE;
-        joined = join_pad(m, pieces, m->index->net_items[item].index, &piece);
-        if (i >= record->pad_count && piece != CP_BOARD_NONE) {
+        const uint32_t pad = m->index->net_items[item].index;
+        joined = join_pad(m, pieces, pad, &piece);
+        if (i >= record->pad_count && cp_measure_is_pin(m, pad) && piece != CP_BOARD_NONE) {
             joined = (bool)(joined && (first == CP_BOARD_NONE || piece == first));
             first = piece;
         }

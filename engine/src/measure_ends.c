@@ -206,7 +206,7 @@ static bool add_ends(CpMeasure *m, uint32_t net)
     }
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[record->first_item + i].index;
-        if (has_copper(m, pad) && !cp_measure_end(m, pad, false)) {
+        if (cp_measure_is_pin(m, pad) && has_copper(m, pad) && !cp_measure_end(m, pad, false)) {
             return false;
         }
     }

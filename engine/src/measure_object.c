@@ -344,6 +344,11 @@ bool cp_measure_is_fitted(const CpMeasure *m, uint32_t part)
                       & (uint32_t)CP_BOARD_FOOTPRINT_DNP) == 0U);
 }
 
+bool cp_measure_is_pin(const CpMeasure *m, uint32_t pad)
+{
+    return cp_measure_is_fitted(m, m->index->pads[pad].footprint);
+}
+
 bool cp_measure_reference_is(const CpMeasure *m, uint32_t part, const char *words)
 {
     char letters[LETTERS_CAP];
@@ -381,7 +386,8 @@ static bool is_supply(const CpMeasure *m, uint32_t net, uint32_t ground)
     if (ground == CP_BOARD_NONE) {
         return false;
     }
-    /* The pads are the first items of a net. */
+    /* The pads are the first items of a net. Those of parts that are not fitted count too: a supply does not
+     * become a signal because its load is not there. */
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[record->first_item + i].index;
         const uint32_t other = across_capacitor(m, pad);

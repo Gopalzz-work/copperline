@@ -5,8 +5,8 @@
 
 /* A part that is not fitted, copper that is far away, and the order of the file.
  *
- * "fitted": a part that is not fitted is only the copper of its pads. The board is compared with one that has
- * each pad of this part in a footprint of its own, with no body and no other pad.
+ * "fitted": a part that is not fitted is only the copper of its pads. The board is compared with two boards: one
+ * has copper shapes and vias in place of the pads, and on the other one the part and its pads are gone.
  *
  * "far": more copper far from all parts and traces has no effect on a rule that names a part or a net. Some
  * of this copper is copper that the engine cannot know. The objects of this board are also in another order. */
@@ -46,21 +46,6 @@ static const char *const parts[] = {
     "U1", "C1", "C2", "C3", "Y1", "C4", "C5", "J1", "D1", "U2", "C6", "L1", "R1", "R2", "R3", "C7", "J2", "R4",
     "U3", "J3", "L2", "TP1"};
 
-/* The board that a board with a part that is not fitted must be equal to. */
-static int board_of(CpOblRuleId rule)
-{
-    enum { FITTED = 0, PADS = 2, NOTHING = 3 };
-    if (rule == CP_OBL_MECHANICS_COURTYARD_OVERLAPS || rule == CP_OBL_MECHANICS_HEIGHT
-        || rule == CP_OBL_MECHANICS_TEST_ACCESS) {
-        return NOTHING; /* These rules compare bodies, so the pads have no effect. */
-    }
-    /* The traces near the pads of one footprint are a fan-out, also without the part. */
-    const bool fan = (bool)(rule == CP_OBL_CRITICAL_SPACING || rule == CP_OBL_PAIR_SPACING
-                            || rule == CP_OBL_OSCILLATOR_SIGNAL_DISTANCE
-                            || rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE);
-    return fan ? FITTED : PADS;
-}
-
 /* A part that has an effect on the value of a rule, but the obligation does not name it. The part is so far
  * from its place on the board. For each other rule of this board, the obligation names all parts that the
  * rule uses. Routes with more parts are in test_measure_library.c. */
@@ -74,7 +59,6 @@ static const Used used[] = {
     {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, "J1", {0, 0}},
     {CP_OBL_PROTECTION_SIDE_BRANCH, "U2", {0, 0}},
     {CP_OBL_PROTECTION_PATH_ORDER, "U2", {0, 0}},
-    {CP_OBL_ISOLATION_CLEARANCE, "R4", {0, 0}},
     {CP_OBL_ISOLATION_CREEPAGE, "J3", {0, 0}},
     {CP_OBL_ISOLATION_BRIDGES, "U1", {0, 0}},
     {CP_OBL_MECHANICS_COURTYARD_OVERLAPS, "C2", {-5 * MM, 0}},
@@ -91,9 +75,106 @@ static const Used *used_by(CpOblRuleId rule)
     return NULL;
 }
 
+enum { FITTED = 0, UNFITTED = 1, COPPER = 2, GONE = 3, BOARDS = 4 };
+
+/* These rules measure traces between pads. The pads stay in the file, so a trace ends at them and has its
+ * fan-out there, and copper at them is connected. A copper shape in their place is no pad: it makes the length and
+ * the impedance of a trace unknown. */
+static bool ends_at_pads(CpOblRuleId rule)
+{
+    const CpOblFamily family = cp_obl_rule(rule)->family;
+    return (bool)(family == CP_OBL_FAMILY_MATCHING || family == CP_OBL_FAMILY_PAIR
+                  || family == CP_OBL_FAMILY_IMPEDANCE || rule == CP_OBL_CRITICAL_SPACING
+                  || rule == CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE || rule == CP_OBL_CRITICAL_RESET_EDGE_DISTANCE
+                  || rule == CP_OBL_RETURN_PLANE_CROSSINGS || rule == CP_OBL_RETURN_UNCONNECTED_COPPER
+                  || rule == CP_OBL_OSCILLATOR_SIGNAL_DISTANCE || rule == CP_OBL_SWITCHING_FEEDBACK_DISTANCE);
+}
+
+/* These rules compare bodies, so the pads have no effect. */
+static bool compares_bodies(CpOblRuleId rule)
+{
+    return (bool)(rule == CP_OBL_MECHANICS_COURTYARD_OVERLAPS || rule == CP_OBL_MECHANICS_HEIGHT
+                  || rule == CP_OBL_MECHANICS_TEST_ACCESS);
+}
+
+/* The copper of the pads has an effect on these rules, so the result can be another one if this copper goes
+ * away with the part. No other rule can see the pads. */
+static bool sees_pads(CpOblRuleId rule)
+{
+    return (bool)((ends_at_pads(rule) && rule != CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE
+                   && rule != CP_OBL_CRITICAL_RESET_EDGE_DISTANCE && rule != CP_OBL_RETURN_PLANE_CROSSINGS)
+                  || rule == CP_OBL_CRITICAL_GUARD_RING_GAPS || rule == CP_OBL_DECOUPLING_LOOP_INDUCTANCE
+                  || rule == CP_OBL_HEAT_PLANE_CONTACT || rule == CP_OBL_SWITCHING_NODE_AREA);
+}
+
+/* These rules measure the copper of a net or of a barrier: a named part only says which. */
+static bool names_copper(CpOblRuleId rule)
+{
+    const CpOblFamily family = cp_obl_rule(rule)->family;
+    return (bool)(family == CP_OBL_FAMILY_MATCHING || family == CP_OBL_FAMILY_PAIR
+                  || family == CP_OBL_FAMILY_IMPEDANCE || family == CP_OBL_FAMILY_RETURN
+                  || family == CP_OBL_FAMILY_STACKUP || family == CP_OBL_FAMILY_CRITICAL
+                  || family == CP_OBL_FAMILY_ISOLATION || rule == CP_OBL_MECHANICS_TEST_ACCESS
+                  || rule == CP_OBL_GENERAL_TRACE_LENGTH || rule == CP_OBL_GENERAL_VIA_COUNT);
+}
+
+/* The boards: the part is there, it is not fitted, its pads are copper shapes and vias, and it is gone. */
+static bool open_boards(MaBoard *board, const char *part, uint32_t number, TrAnswers answers[BOARDS])
+{
+    bool good = true;
+    for (int i = 0; good && i < (int)BOARDS; ++i) {
+        board->only_pads = i == (int)COPPER ? part : NULL;
+        board->gone_part = i == (int)GONE ? part : NULL;
+        ma_board(board);
+        good = (bool)((i != (int)UNFITTED || mc_not_fitted(part)) && tr_open(&answers[i], number));
+    }
+    return good;
+}
+
+static void compare(const char *what, CpOblRuleId rule, const TrAnswer *own, const TrAnswer *other)
+{
+    if (!tr_is_equal(own, other) || own->state != other->state) {
+        report(what, rule, own, other);
+    }
+}
+
+/* The obligation names the part. */
+static void check_named(const char *what, CpOblRuleId rule, const TrAnswers answers[BOARDS])
+{
+    const TrAnswer *own = &answers[UNFITTED].rules[rule];
+    if (names_copper(rule)) {
+        compare(what, rule, own, &answers[FITTED].rules[rule]);
+    } else if (own->state != CP_OBL_NOT_CHECKED || tr_decides(own)) {
+        report(what, rule, own, &answers[FITTED].rules[rule]);
+    } else {
+        /* The result needs this part. */
+    }
+}
+
+static void check_rules(const char *what, const char *part, const TrAnswers answers[BOARDS])
+{
+    for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
+        const CpOblRuleId rule = (CpOblRuleId)id;
+        const TrAnswer *own = &answers[UNFITTED].rules[id];
+        const bool target = (bool)(part[0] == 'T' && rule == CP_OBL_MECHANICS_TEST_ACCESS);
+        if (tr_names(rule, part)) {
+            check_named(what, rule, answers);
+            continue;
+        }
+        compare(what, rule, own, &answers[ends_at_pads(rule) || target ? (int)FITTED
+                                          : compares_bodies(rule)      ? (int)GONE
+                                                                       : (int)COPPER].rules[id]);
+        if (!sees_pads(rule) && !target) {
+            compare(what, rule, own, &answers[GONE].rules[id]);
+        }
+        counts.effects[id] += tr_is_equal(own, &answers[FITTED].rules[id]) ? 0U : 1U;
+        counts.results[id] += tr_decides(own) ? 1U : 0U;
+    }
+}
+
 static void run_fitted(uint32_t number, CpOblRuleId focus)
 {
-    static TrAnswers answers[4];
+    static TrAnswers answers[BOARDS];
     uint32_t seed = number * 7919U + 31U;
     MaBoard board;
     char what[96];
@@ -106,30 +187,8 @@ static void run_fitted(uint32_t number, CpOblRuleId focus)
         board = plain;
     }
     (void)snprintf(what, sizeof what, "board %u without %s", (unsigned)number, part);
-    ma_board(&board);
-    bool good = tr_open(&answers[0], number);
-    ma_board(&board);
-    good = (bool)(good && mc_not_fitted(part) && tr_open(&answers[1], number));
-    board.only_pads = part;
-    ma_board(&board);
-    good = (bool)(good && tr_open(&answers[2], number));
-    board.only_pads = NULL;
-    board.gone_part = part;
-    ma_board(&board);
-    good = (bool)(good && tr_open(&answers[3], number));
-    for (int id = 0; good && id < (int)CP_OBL_RULE_COUNT; ++id) {
-        const TrAnswer *own = &answers[1].rules[id];
-        const TrAnswer *other = &answers[board_of((CpOblRuleId)id)].rules[id];
-        /* The obligation is for this part: see the group "account". Or it is a pad to measure at: it is
-         * copper, and nobody fits it. */
-        if (tr_names((CpOblRuleId)id, part) || part[0] == 'T') {
-            continue;
-        }
-        if (!tr_is_equal(own, other) || own->state != other->state) {
-            report(what, (CpOblRuleId)id, own, other);
-        }
-        counts.effects[id] += tr_is_equal(own, &answers[0].rules[id]) ? 0U : 1U;
-        counts.results[id] += tr_decides(own) ? 1U : 0U;
+    if (open_boards(&board, part, number, answers)) {
+        check_rules(what, part, answers);
     }
 }
 

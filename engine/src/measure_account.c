@@ -200,47 +200,40 @@ void cp_measure_account(CpMeasure *m)
 
 /* ---- Parts that are not fitted -------------------------------------------------------------- */
 
-/* The rules of these families are about a circuit. All named parts must be there. */
-static bool is_circuit(CpOblFamily family)
+/* These rules measure the copper of a net or of a barrier. A part of the obligation only names its nets, and
+ * this copper is the same without the part. Each other rule is about a circuit, a body or a place, so all its
+ * named parts must be there. The reference of a part never decides this. */
+static bool names_copper(CpOblRuleId rule)
 {
-    return (bool)(family == CP_OBL_FAMILY_DECOUPLING || family == CP_OBL_FAMILY_SWITCHING
-                  || family == CP_OBL_FAMILY_OSCILLATOR || family == CP_OBL_FAMILY_CURRENT
-                  || family == CP_OBL_FAMILY_HEAT || family == CP_OBL_FAMILY_PROTECTION
-                  || family == CP_OBL_FAMILY_SENSE);
-}
-
-/* These rules compare the bodies and the marks of parts. */
-static bool is_body(CpOblRuleId rule)
-{
-    return (bool)(rule == CP_OBL_MECHANICS_COURTYARD_OVERLAPS || rule == CP_OBL_MECHANICS_POLARITY);
-}
-
-/* An IC or a connector of a circuit keeps its obligation, because somebody can fit it later: see "Parts that
- * are not fitted" in docs/circuit-recognition.md. But no current flows through a loop with it. */
-static bool is_needed(const CpMeasure *m, CpOblRuleId rule, uint32_t part)
-{
-    return (bool)(cp_obl_rule(rule)->family == CP_OBL_FAMILY_SWITCHING || is_body(rule)
-                  || !cp_measure_reference_is(m, part, "U,IC,J,P,CN,CON,CONN,USB,JST,"));
+    const CpOblFamily family = cp_obl_rule(rule)->family;
+    return (bool)(family == CP_OBL_FAMILY_MATCHING || family == CP_OBL_FAMILY_PAIR
+                  || family == CP_OBL_FAMILY_IMPEDANCE || family == CP_OBL_FAMILY_RETURN
+                  || family == CP_OBL_FAMILY_STACKUP || family == CP_OBL_FAMILY_CRITICAL
+                  || family == CP_OBL_FAMILY_ISOLATION || rule == CP_OBL_MECHANICS_TEST_ACCESS
+                  || rule == CP_OBL_GENERAL_TRACE_LENGTH || rule == CP_OBL_GENERAL_VIA_COUNT);
 }
 
 bool cp_measure_all_fitted(CpMeasure *m)
 {
     const unsigned roles = (1U << (unsigned)CP_OBL_ROLE_SUBJECT)
         | (1U << (unsigned)CP_OBL_ROLE_SERVES) | (1U << (unsigned)CP_OBL_ROLE_AWAY_FROM);
-    const CpOblRuleId rule = m->item->rule;
-    const bool wanted = (bool)(is_circuit(cp_obl_rule(rule)->family) || is_body(rule));
+    const bool copper = names_copper(m->item->rule);
     size_t count = 0U;
-    for (uint32_t i = 0U; wanted && cp_measure_object_next(m, roles, &i); ++i) {
+    for (uint32_t i = 0U; cp_measure_object_next(m, roles, &i); ++i) {
         const uint32_t part = m->objects[i].part;
         const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, part};
         if (part == CP_BOARD_NONE || !cp_measure_first_of_part(m, roles, i)
-            || cp_measure_is_fitted(m, part) || !is_needed(m, rule, part)) {
+            || cp_measure_is_fitted(m, part)) {
             continue;
         }
-        count++;
-        cp_measure_incomplete(m, "");
+        if (!copper) {
+            count++;
+            cp_measure_incomplete(m, "");
+        }
+        cp_measure_reads_part(m, part);
         cp_measure_say_object(m, ref);
-        cp_measure_say(m, " is marked as not fitted.");
+        cp_measure_say(m, copper ? " is marked as not fitted, but its copper counts."
+                                 : " is marked as not fitted.");
     }
     cp_measure_skipped(m, count);
     return (bool)(count == 0U);
