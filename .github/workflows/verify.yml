@@ -288,15 +288,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
         compiler: [gcc, clang]
         mode: [Debug, Release]
-        exclude:
-          - os: macos-15
-            compiler: gcc
     runs-on: ${{ matrix.os }}
-    # A limit of 20 minutes stopped macOS Debug after 159 of 162 tests with those of
-    # engine/parts. The time of a complete run is not measured.
     timeout-minutes: 30
     env:
       CC: ${{ matrix.compiler }}
@@ -324,9 +319,82 @@ jobs:
           path: evidence/matrix/
           if-no-files-found: error
 
+  # The engine on macOS. One Debug job needed 722 seconds for the tests, and one Release
+  # job 402 (run 51890938850). The runners of macOS are few, so there are three jobs.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [Debug 1 2, Debug 2 2, Release 1 1]
+    env:
+      CC: clang
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Build the owned engine and run the tests of one part
+        run: bash .github/checks/engine-matrix.sh ${{ matrix.run }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-${{ matrix.run }}
+          path: evidence/matrix/
+          if-no-files-found: error
+
+  # The engine with MSVC. Each part runs other tests, see .github/checks/engine-parts.cmake.
+  # One job for all tests of one mode needed 16 minutes (run 51890938850).
+  msvc:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Debug, Release]
+        part: [1, 2, 3, 4]
+    env:
+      COPPERLINE_CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # The key of each object is in ccache.ps1. This key only finds the newest file.
+      # The main branch compiles all files, so an error in the cache cannot stay.
+      - name: Get the compiler cache
+        id: cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: build/ccache
+          key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+          restore-keys: msvc-${{ matrix.mode }}-
+      - name: Build the owned engine and run the tests of one part
+        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }} -Part ${{ matrix.part }} -Parts 4
+      - name: Keep the compiler cache
+        if: matrix.part == 1 && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: build/ccache
+          key: msvc-${{ matrix.mode }}-${{ hashFiles('CMakeLists.txt', 'engine/**') }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: msvc-${{ matrix.mode }}-${{ matrix.part }}
+          path: evidence/matrix/
+          if-no-files-found: error
+
   windows:
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       CANDIDATE_REVISION: >-
         ${{ github.event.pull_request.head.sha || github.sha }}
@@ -350,6 +418,9 @@ jobs:
       - name: Test PowerShell Actions wrapper exit propagation
         if: matrix.mode == 'ASan'
         run: ./.github/checks/revision-guard-wrapper-test.ps1
+      - name: Test the compiler cache of the engine jobs
+        if: matrix.mode == 'ASan'
+        run: ./.github/checks/ccache-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         # Run 51660951512 needed 22 seconds.
         timeout-minutes: 8
@@ -364,16 +435,6 @@ jobs:
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
       - name: MSVC build and contracts
         run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
-      - name: Build and test the owned engine
-        if: matrix.mode != 'ASan'
-        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }}
-      - name: Upload Windows engine test report
-        if: always() && matrix.mode != 'ASan'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-engine-${{ matrix.mode }}
-          path: evidence/matrix/
-          if-no-files-found: error
       - name: Install qualified KiCad and run the three-sheet fixture
         if: matrix.mode == 'Release'
         run: |
@@ -698,7 +759,7 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]
+    needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -707,6 +768,8 @@ jobs:
         env:
           PORTABLE: ${{ needs.portable.result }}
           ENGINE: ${{ needs.engine.result }}
+          MACOS: ${{ needs.macos.result }}
+          MSVC: ${{ needs.msvc.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           MEASUREMENT: ${{ needs.measurement.result }}
@@ -716,6 +779,8 @@ jobs:
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
+          test "$MACOS" = success
+          test "$MSVC" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$MEASUREMENT" = success

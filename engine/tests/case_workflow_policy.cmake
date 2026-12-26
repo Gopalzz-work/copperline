@@ -18,7 +18,7 @@ set(base "${WORK}/workflow-policy")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 file(READ "${workflow}" original)
-set(expected_jobs "portable,engine,windows,engineering,measurement,coverage,production,authoring")
+set(expected_jobs "portable,engine,macos,msvc,windows,engineering,measurement,coverage,production,authoring")
 
 set(proof_cases "")
 set(proof_ok TRUE)
@@ -115,12 +115,12 @@ string(REPLACE "persist-credentials: false" "" mutated "${original}")
 cp_check_policy("missing_credential_isolation" "${mutated}" FALSE "credentials")
 
 # Aggregate gate missing a required job dependency.
-set(needs_all "needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]")
+set(needs_all "needs: [portable, engine, macos, msvc, windows, engineering, measurement, coverage, production, authoring]")
 string(FIND "${original}" "${needs_all}" needs_found)
 if(needs_found EQUAL -1)
   message(FATAL_ERROR "Cannot locate the aggregate needs list for mutation")
 endif()
-foreach(job IN ITEMS engine measurement coverage authoring)
+foreach(job IN ITEMS engine macos msvc measurement coverage authoring)
   string(REGEX REPLACE ", ${job}([],])" "\\1" needs_fewer "${needs_all}")
   string(REPLACE "${needs_all}" "${needs_fewer}" mutated "${original}")
   cp_check_policy("missing_required_${job}" "${mutated}" FALSE "required")
@@ -281,10 +281,12 @@ set(workflow_checks
   "portable~matrix.mode == 'Release'~cmake --build checker"
   "portable~matrix.mode == 'Release'~CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json <continue>"
   "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.mode }}"
+  "macos~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
+  "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }} -Parts 4"
+  "windows~matrix.mode == 'ASan'~./.github/checks/ccache-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-wrapper-test.ps1"
   "windows~~./.github/checks/msvc.ps1 -Mode \${{ matrix.mode }} -Build native"
-  "windows~matrix.mode != 'ASan'~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }}"
   "windows~matrix.mode == 'Release'~./.github/checks/kicad.ps1"
   "engineering~matrix.check == 'verify'~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify-diagnostics-test.sh"
@@ -366,7 +368,10 @@ function(cp_missing_checks text out_var)
   # Each value of a matrix makes a job.
   set(linux_and_mac "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>ORDER<close>\n        mode: <open>Debug, Release<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n    runs-on:")
   string(REPLACE "ORDER" "clang, gcc" matrix_portable "${linux_and_mac}")
-  string(REPLACE "ORDER" "gcc, clang" matrix_engine "${linux_and_mac}")
+  set(matrix_engine "        os: <open>ubuntu-24.04<close>\n        compiler: <open>gcc, clang<close>\n        mode: <open>Debug, Release<close>\n    runs-on:")
+  # Each part of engine-parts.cmake has a job, and the check gives their number.
+  set(matrix_macos "        run: <open>Debug 1 2, Debug 2 2, Release 1 1<close>\n    env:\n")
+  set(matrix_msvc "        mode: <open>Debug, Release<close>\n        part: <open>1, 2, 3, 4<close>\n    env:\n")
   set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
   set(matrix_engineering "        check:\n")
@@ -381,7 +386,7 @@ function(cp_missing_checks text out_var)
       OR NOT body_coverage MATCHES "\n          pattern: engine-coverage-part-[*]\n          path: evidence/coverage-parts\n")
     list(APPEND missing "parts:coverage")
   endif()
-  foreach(job IN ITEMS portable engine windows engineering measurement)
+  foreach(job IN ITEMS portable engine macos msvc windows engineering measurement)
     string(FIND "${header_${job}}" "      matrix:\n${matrix_${job}}" at)
     if(at EQUAL -1)
       list(APPEND missing "matrix:${job}")
@@ -474,6 +479,17 @@ foreach(run IN ITEMS "sanitize.sh" "tsan.sh --force")
   string(REGEX REPLACE "[.].*" "" name "${run}")
   cp_policy_proof("no part 2: ${name}" "          - engine-${name}-2\n" "" "matrix:engineering")
   cp_policy_proof("part 1 two times: ${name}" "engine-${run} --part 2" "engine-${run} --part 1" "engine-${run} --part 2")
+endforeach()
+cp_policy_proof("no part 4: msvc" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:msvc")
+cp_policy_proof("part 1 two times: msvc" "part: [1, 2, 3, 4]" "part: [1, 1, 3, 4]" "matrix:msvc")
+cp_policy_proof("more parts: msvc" "-Parts 4" "-Parts 5" "msvc:.*-Parts 4")
+cp_policy_proof("one part in each msvc job" "-Part \${{ matrix.part }}" "-Part 1" "msvc:.*-Part ")
+cp_policy_proof("no msvc Debug" "        mode: [Debug, Release]\n        part:" "        mode: [Release]\n        part:" "matrix:msvc")
+cp_policy_proof("no part 2: macos" "Debug 1 2, Debug 2 2" "Debug 1 2" "matrix:macos")
+cp_policy_proof("no macos Release" ", Release 1 1]" "]" "matrix:macos")
+foreach(name IN ITEMS MACOS MSVC)
+  string(TOLOWER "${name}" job)
+  cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
 endforeach()
 cp_policy_proof("no part 2: coverage" "part: [1, 2]" "part: [1]" "matrix:measurement")
 cp_policy_proof("part 1 two times: coverage" "part: [1, 2]" "part: [1, 1]" "matrix:measurement")
