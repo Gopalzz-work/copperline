@@ -1,5 +1,7 @@
 #include "sha256.h"
 
+#include "text.h"
+
 enum { ROUNDS = 64, LENGTH_AT = 56 };
 
 static const uint32_t constants[ROUNDS] = {
@@ -17,9 +19,27 @@ static const uint32_t constants[ROUNDS] = {
     0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
     0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
 
-static uint32_t rotate(uint32_t value, unsigned count)
+/* The functions of FIPS 180-4, section 4.1.2. Each one has its three rotations in
+ * one expression. A function for one rotation needed the largest part of the time of a
+ * build without optimization, because a digest calls it 576 times for 64 bytes. */
+static uint32_t small_0(uint32_t x)
 {
-    return (value >> count) | (value << (32U - count));
+    return ((x >> 7U) | (x << 25U)) ^ ((x >> 18U) | (x << 14U)) ^ (x >> 3U);
+}
+
+static uint32_t small_1(uint32_t x)
+{
+    return ((x >> 17U) | (x << 15U)) ^ ((x >> 19U) | (x << 13U)) ^ (x >> 10U);
+}
+
+static uint32_t large_0(uint32_t x)
+{
+    return ((x >> 2U) | (x << 30U)) ^ ((x >> 13U) | (x << 19U)) ^ ((x >> 22U) | (x << 10U));
+}
+
+static uint32_t large_1(uint32_t x)
+{
+    return ((x >> 6U) | (x << 26U)) ^ ((x >> 11U) | (x << 21U)) ^ ((x >> 25U) | (x << 7U));
 }
 
 static void expand(const unsigned char *block, uint32_t w[ROUNDS])
@@ -31,42 +51,43 @@ static void expand(const unsigned char *block, uint32_t w[ROUNDS])
             | (uint32_t)block[4U * i + 3U];
     }
     for (size_t i = 16U; i < (size_t)ROUNDS; ++i) {
-        const uint32_t a = w[i - 15U];
-        const uint32_t b = w[i - 2U];
-        const uint32_t s0 = rotate(a, 7U) ^ rotate(a, 18U) ^ (a >> 3U);
-        const uint32_t s1 = rotate(b, 17U) ^ rotate(b, 19U) ^ (b >> 10U);
-        w[i] = w[i - 16U] + s0 + w[i - 7U] + s1;
+        w[i] = w[i - 16U] + small_0(w[i - 15U]) + w[i - 7U] + small_1(w[i - 2U]);
     }
 }
 
-static void compress(CpSha256 *hash)
+/* Add the 64 bytes at "block" to the state. */
+static void compress(uint32_t state[CP_SHA256_WORDS], const unsigned char *block)
 {
     uint32_t w[ROUNDS];
-    uint32_t v[CP_SHA256_WORDS];
-    expand(hash->block, w);
-    for (size_t i = 0U; i < (size_t)CP_SHA256_WORDS; ++i) {
-        v[i] = hash->state[i];
-    }
+    expand(block, w);
+    uint32_t a = state[0];
+    uint32_t b = state[1];
+    uint32_t c = state[2];
+    uint32_t d = state[3];
+    uint32_t e = state[4];
+    uint32_t f = state[5];
+    uint32_t g = state[6];
+    uint32_t h = state[7];
     for (size_t i = 0U; i < (size_t)ROUNDS; ++i) {
-        const uint32_t s1 = rotate(v[4], 6U) ^ rotate(v[4], 11U)
-            ^ rotate(v[4], 25U);
-        const uint32_t choose = (v[4] & v[5]) ^ (~v[4] & v[6]);
-        const uint32_t t1 = v[7] + s1 + choose + constants[i] + w[i];
-        const uint32_t s0 = rotate(v[0], 2U) ^ rotate(v[0], 13U)
-            ^ rotate(v[0], 22U);
-        const uint32_t most = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
-        v[7] = v[6];
-        v[6] = v[5];
-        v[5] = v[4];
-        v[4] = v[3] + t1;
-        v[3] = v[2];
-        v[2] = v[1];
-        v[1] = v[0];
-        v[0] = t1 + s0 + most;
+        const uint32_t t1 = h + large_1(e) + ((e & f) ^ (~e & g)) + constants[i] + w[i];
+        const uint32_t t2 = large_0(a) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
     }
-    for (size_t i = 0U; i < (size_t)CP_SHA256_WORDS; ++i) {
-        hash->state[i] += v[i];
-    }
+    state[0] += a;
+    state[1] += b;
+    state[2] += c;
+    state[3] += d;
+    state[4] += e;
+    state[5] += f;
+    state[6] += g;
+    state[7] += h;
 }
 
 void cp_sha256_init(CpSha256 *hash)
@@ -84,12 +105,13 @@ void cp_sha256_init(CpSha256 *hash)
     hash->bytes = 0U;
 }
 
-static void add_byte(CpSha256 *hash, unsigned char value)
+/* Add bytes to the block that is not complete. They have space in it. */
+static void add_part(CpSha256 *hash, const unsigned char *bytes, size_t count)
 {
-    hash->block[hash->used] = value;
-    hash->used++;
+    cp_copy_bytes(hash->block + hash->used, bytes, count);
+    hash->used += count;
     if (hash->used == (size_t)CP_SHA256_BLOCK) {
-        compress(hash);
+        compress(hash->state, hash->block);
         hash->used = 0U;
     }
 }
@@ -100,8 +122,19 @@ void cp_sha256_update(CpSha256 *hash, const void *data, size_t length)
         return;
     }
     const unsigned char *bytes = data;
-    for (size_t i = 0U; i < length; ++i) {
-        add_byte(hash, bytes[i]);
+    size_t at = 0U;
+    while (at < length) {
+        const size_t left = length - at;
+        if (hash->used == 0U && left >= (size_t)CP_SHA256_BLOCK) {
+            /* A complete block needs no copy. */
+            compress(hash->state, bytes + at);
+            at += (size_t)CP_SHA256_BLOCK;
+        } else {
+            const size_t room = (size_t)CP_SHA256_BLOCK - hash->used;
+            const size_t count = left < room ? left : room;
+            add_part(hash, bytes + at, count);
+            at += count;
+        }
     }
     hash->bytes += (uint64_t)length;
 }
@@ -126,14 +159,22 @@ void cp_sha256_final(CpSha256 *hash, char out[CP_SHA256_CAP])
         return;
     }
     const uint64_t bits = hash->bytes * 8U;
-    add_byte(hash, 0x80U);
-    for (size_t i = 0U; i < (size_t)CP_SHA256_BLOCK
-         && hash->used != (size_t)LENGTH_AT; ++i) {
-        add_byte(hash, 0U);
+    /* The end is one byte 0x80, zeros, and the number of bits in the last 8 bytes. */
+    size_t used = hash->used;
+    hash->block[used] = 0x80U;
+    used++;
+    if (used > (size_t)LENGTH_AT) {
+        cp_zero_bytes(hash->block + used, (size_t)CP_SHA256_BLOCK - used);
+        compress(hash->state, hash->block);
+        used = 0U;
     }
+    cp_zero_bytes(hash->block + used, (size_t)LENGTH_AT - used);
     for (unsigned i = 0U; i < 8U; ++i) {
-        add_byte(hash, (unsigned char)((bits >> (56U - 8U * i)) & 0xffU));
+        hash->block[(size_t)LENGTH_AT + i] =
+            (unsigned char)((bits >> (56U - 8U * i)) & 0xffU);
     }
+    compress(hash->state, hash->block);
+    hash->used = 0U;
     for (size_t i = 0U; i < (size_t)CP_SHA256_BLOCK; ++i) {
         const uint32_t word = hash->state[i / 8U];
         const unsigned shift = 28U - 4U * (unsigned)(i % 8U);
