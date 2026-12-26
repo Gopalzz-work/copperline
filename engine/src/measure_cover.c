@@ -479,6 +479,7 @@ bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeom
         }
     }
     openings->count = kept;
+    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     return true;
 }
 
@@ -537,6 +538,7 @@ bool cp_measure_plane_edge(CpMeasure *m, const CpMeasureCover *cover, const CpGe
         return false;
     }
     cp_measure_reads_area(m, all, near_box(m, cover, box, gap->distance));
+    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     *found = true;
     return true;
 }

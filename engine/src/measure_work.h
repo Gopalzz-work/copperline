@@ -27,6 +27,26 @@ void cp_measure_read_parts(CpMeasure *m);
 
 /* Make the answer empty, for the current obligation. */
 void cp_measure_answer_start(CpMeasure *m);
+/* The steps that a measurement did until their end, as bits. A shared function sets its bit when its
+ * result is known. measure_proof.c has the steps that each rule needs for a value. */
+enum {
+    CP_MEASURE_STEP_ROUTED = 1,  /* The copper of a net connects all its pads. */
+    CP_MEASURE_STEP_NEAR = 2,    /* The smallest distance between copper. */
+    CP_MEASURE_STEP_EDGE = 4,    /* The edge of the board is there. */
+    CP_MEASURE_STEP_PLANE = 8,   /* The openings and the edge of a plane near a place. */
+    CP_MEASURE_STEP_LAYERS = 16, /* It is known which layers have a plane. */
+    CP_MEASURE_STEP_PAIR = 32,   /* The gap of a pair, also where its lines are not parallel. */
+    CP_MEASURE_STEP_LOOP = 64,   /* Both bounds of a loop. */
+    CP_MEASURE_STEP_PART = 128,  /* The area of a part. */
+    CP_MEASURE_STEP_COPPER = 256 /* All copper of a net on a layer or in an area. */
+};
+void cp_measure_shown(CpMeasure *m, unsigned step);
+/* Find all copper of the board without a known shape. After a measurement, give no value if such copper
+ * can have an effect on it (measure_proof.c). */
+void cp_measure_read_stranges(CpMeasure *m);
+void cp_measure_prove_start(CpMeasure *m);
+void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box);
+void cp_measure_prove(CpMeasure *m, CpOblRuleId rule);
 /* Items that were compared, and items that were not. */
 void cp_measure_examined(CpMeasure *m, size_t count);
 void cp_measure_skipped(CpMeasure *m, size_t count);

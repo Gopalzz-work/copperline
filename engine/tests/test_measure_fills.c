@@ -150,7 +150,8 @@ static void test_counterbore(void)
                    " (uuid bored))\n");
         }
         CHECK(mt_open(), "open the board");
-        CHECK(mt_is_kept(loops[0]) == (i == 0) && mt_is_kept(loops[1]), "a counterbore");
+        /* A new counterbore makes each answer old. */
+        CHECK(mt_is_kept(loops[0]) == (i == 0) && mt_is_kept(loops[1]) == (i == 0), "a counterbore");
         CHECK(mt_judge(loops[0])->measured.incomplete == (i == 1), "the size is not known");
         (void)mt_judge(loops[1]);
     }

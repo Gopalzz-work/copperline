@@ -167,6 +167,7 @@ bool cp_measure_area(CpMeasure *m, uint32_t part, CpMeasureArea *area)
         return false;
     }
     turn(&frame, area);
+    cp_measure_shown(m, CP_MEASURE_STEP_PART);
     return true;
 }
 
@@ -178,5 +179,6 @@ bool cp_measure_body(CpMeasure *m, uint32_t part, CpMeasureArea *area)
         return false;
     }
     turn(&frame, area);
+    cp_measure_shown(m, CP_MEASURE_STEP_PART);
     return true;
 }

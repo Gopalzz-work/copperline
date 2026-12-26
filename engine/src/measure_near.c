@@ -133,6 +133,7 @@ bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *
             gap->searched};
         *gap = better;
     }
+    cp_measure_shown(m, CP_MEASURE_STEP_NEAR);
     return true;
 }
 
@@ -315,6 +316,7 @@ bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGa
             compared = (bool)(compared || look.compared);
         }
     }
+    cp_measure_shown(m, CP_MEASURE_STEP_NEAR);
     return compared;
 }
 
@@ -362,6 +364,7 @@ bool cp_measure_edge_known(CpMeasure *m)
     if (!m->outline.closed) {
         cp_measure_incomplete(m, "The edge of the board is not a closed line.");
     }
+    cp_measure_shown(m, CP_MEASURE_STEP_EDGE);
     return true;
 }
 

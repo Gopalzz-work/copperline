@@ -216,5 +216,6 @@ bool cp_measure_routed(CpMeasure *m, uint32_t net)
         cp_measure_say(m, " is not completely routed.");
         return false;
     }
+    cp_measure_shown(m, CP_MEASURE_STEP_ROUTED);
     return true;
 }

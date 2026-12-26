@@ -98,6 +98,9 @@ bool cp_measure_planes_known(CpMeasure *m)
     for (uint32_t i = 0U; known && i < m->index->copper_count; ++i) {
         known = cp_measure_plane_known(m, (CpBoardLayer)i);
     }
+    if (known) {
+        cp_measure_shown(m, CP_MEASURE_STEP_LAYERS);
+    }
     return known;
 }
 

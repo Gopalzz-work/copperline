@@ -559,6 +559,15 @@ void cp_measure_need_net(CpMeasureNeeds *needs, uint64_t name)
     needs->net_count++;
 }
 
+bool cp_measure_needs_net(const CpMeasureNeeds *needs, uint64_t name)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < needs->net_count; ++i) {
+        found = (bool)(needs->nets[i] == name);
+    }
+    return found;
+}
+
 /* Make an area larger, so that it has the other one too. */
 static void grow_area(CpMeasureNeeds *needs, uint32_t area, CpBoardLayerSet layers, CpBoardBox box)
 {

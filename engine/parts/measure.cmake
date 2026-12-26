@@ -83,6 +83,7 @@ copperline_part(measure
     engine/src/measure_passage.c
     engine/src/measure_piece.c
     engine/src/measure_plane.c
+    engine/src/measure_proof.c
     engine/src/measure_protection.c
     engine/src/measure_protection_branch.c
     engine/src/measure_protection_filter.c

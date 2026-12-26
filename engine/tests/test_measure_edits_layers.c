@@ -133,9 +133,8 @@ static void test_removed_track_after_new_layers(void)
 
 /* ---- A counterbore ------------------------------------------------------------------------- */
 
-/* A blind via with a counterbore goes from F.Cu to In1.Cu. So the plane on In2.Cu stays known, and
- * a track below it has a result. On the first board the plane is not measured before, and on the
- * others the edit is only on the other layers of the net. */
+/* A blind via with a counterbore goes from F.Cu to In1.Cu. On the first board the planes are not
+ * measured before, and on the others the edit is only on the other layers of the net. */
 static void test_counterbore_on_other_layers(void)
 {
     const CpBoardBox most = {{MM, MM}, {99 * MM, 79 * MM}};
@@ -158,9 +157,12 @@ static void test_counterbore_on_other_layers(void)
             items[k] = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS,
                                      k == 0 ? "S:=SIG R:=GND" : "S:=D0 R:=GND", -1, 0);
         }
-        CHECK(mt_judge(items[0])->state == CP_OBL_PASS, "In2.Cu has no counterbore");
-        CHECK(mt_judge(items[1])->state == (i == 2 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
-              "In1.Cu has one");
+        /* The answers read the area of the planes on all layers. The depth of a counterbore is not known,
+         * so one of VDD or of GND has an effect on both. */
+        for (int k = 0; k < 2; ++k) {
+            CHECK(mt_judge(items[k])->state == (bored ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
+                  "a counterbore of one of the two nets");
+        }
     }
 }
 

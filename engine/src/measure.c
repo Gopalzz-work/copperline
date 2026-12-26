@@ -86,6 +86,8 @@ void cp_measure_init(CpMeasure *measure)
     measure->stack_round = 0U;
     measure->outline_round = 0U;
     measure->net_kind_count = 0U;
+    measure->stranges.count = 0U;
+    measure->stranges.hash = 0U;
     cp_measure_zero(measure->net_kinds, sizeof measure->net_kinds);
     cp_measure_clear(measure->copper_of, sizeof measure->copper_of / sizeof measure->copper_of[0]);
     cp_measure_zero(&measure->memory, sizeof measure->memory);
@@ -181,6 +183,7 @@ bool cp_measure_board(CpMeasure *measure, const CpBoardIndex *index,
     cp_measure_read_parts(measure);
     cp_measure_read_fills(measure);
     cp_measure_copper_round(measure);
+    cp_measure_read_stranges(measure);
     return true;
 }
 
@@ -208,6 +211,8 @@ void cp_measure_answer_start(CpMeasure *measure)
     answer->value.board_hash = measure->revision.hash;
     answer->facts.board_hash = measure->revision.hash;
     cp_measure_needs_start(&answer->needs, &measure->history);
+    cp_measure_prove_start(measure);
+    measure->shown = 0U;
     cp_text_init(&measure->note, answer->note, sizeof answer->note);
     measure->full = false;
     measure->alone = false;
@@ -302,6 +307,7 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     if (cp_measure_all_fitted(measure)) {
         run_family(measure, rule);
         cp_measure_account(measure);
+        cp_measure_prove(measure, rule->id);
     }
 }
 

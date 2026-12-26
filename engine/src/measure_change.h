@@ -202,6 +202,9 @@ void cp_measure_need_area(CpMeasureNeeds *needs, CpBoardLayerSet layers, CpBoard
 /* The object is the only one with its UUID. */
 void cp_measure_need_uuid(CpMeasureNeeds *needs, const CpBoardIndex *index, CpBoardText uuid);
 
+/* The net or part is in the list. */
+bool cp_measure_needs_net(const CpMeasureNeeds *needs, uint64_t name);
+
 /* Nothing in the list changed since its round. */
 bool cp_measure_needs_same(const CpMeasureNeeds *needs, const CpMeasureHistory *history);
 

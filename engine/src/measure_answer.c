@@ -18,6 +18,11 @@ void cp_measure_examined(CpMeasure *m, size_t count)
     m->answer->value.examined += count;
 }
 
+void cp_measure_shown(CpMeasure *m, unsigned step)
+{
+    m->shown |= step;
+}
+
 void cp_measure_skipped(CpMeasure *m, size_t count)
 {
     m->answer->value.skipped += count;

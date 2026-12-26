@@ -264,6 +264,7 @@ double cp_measure_lines_apart(CpMeasure *m)
         return 0.0;
     }
     join_runs(beside);
+    cp_measure_shown(m, CP_MEASURE_STEP_PAIR);
     for (uint32_t i = 0U; i < beside->run_count; ++i) {
         const CpMeasureApart *run = &beside->runs[i];
         const double outside = outside_of(run, &usual);

@@ -226,6 +226,7 @@ static bool measure_one(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
         return false;
     }
     cp_measure_examined(m, 1U);
+    cp_measure_shown(m, CP_MEASURE_STEP_LOOP);
     if (sum.most > worst->most) {
         worst->pads = pads;
         worst->sum = sum;

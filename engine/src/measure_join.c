@@ -391,5 +391,6 @@ bool cp_measure_net_routed(CpMeasure *m, uint32_t net)
         cp_measure_say_net(m, net);
         cp_measure_say(m, " is not completely routed.");
     }
+    cp_measure_shown(m, CP_MEASURE_STEP_ROUTED);
     return joined.routed;
 }

@@ -723,6 +723,7 @@ void cp_measure_feedback(CpMeasure *m)
     }
     Feedback work = {net, cp_measure_ground(m), 0U, nothing, nothing};
     work.planes = ground_planes(m, work.ground);
+    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     if (!compare_all(m, &work) || m->answer->value.examined == 0U) {
         cp_measure_say(m, "No distance is known for the feedback net.");
         m->answer->value.incomplete = true;

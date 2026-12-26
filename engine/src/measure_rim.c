@@ -105,5 +105,6 @@ bool cp_measure_plane_rim(CpMeasure *m, const CpMeasureCover *cover, const CpGeo
         }
     }
     *rim = search.best;
+    cp_measure_shown(m, CP_MEASURE_STEP_PLANE);
     return true;
 }

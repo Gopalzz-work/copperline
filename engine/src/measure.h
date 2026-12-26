@@ -496,12 +496,37 @@ typedef struct {
 /* The memory for the calculation of a current: see measure_flow.h. */
 struct CpMeasureFlow;
 
+/* Copper without a known shape, of one kind: see measure_proof.c. A counterbore has a row for itself,
+ * and one for each net that it can cut. */
+enum {
+    CP_MEASURE_STRANGES = 1024,
+    CP_MEASURE_STRANGE_CUT = 1,  /* The copper near a counterbore. */
+    CP_MEASURE_STRANGE_OPEN = 2, /* A zone without a fill, or a hatched drawing. */
+    CP_MEASURE_STRANGE_TEXT = 4  /* A text, a barcode, a table, a dimension or an image. */
+};
+typedef struct {
+    unsigned kind;
+    CpBoardRef ref;
+    uint32_t net; /* Or CP_BOARD_NONE. */
+    CpBoardLayerSet layers;
+    CpBoardBox box;
+    bool read; /* The current measurement read an area at this place. */
+} CpMeasureStrange;
+typedef struct {
+    CpMeasureStrange list[CP_MEASURE_STRANGES];
+    uint32_t count;
+    unsigned full; /* The kinds that had no space. */
+    uint64_t hash;
+} CpMeasureStranges;
+
 /* Everything that the measurements share: about 580 MiB, so keep it in the static
  * storage that the commands share. All fields belong to the measurements. */
 typedef struct {
     const CpBoardIndex *index;
     CpMeasureRevision revision;
     CpMeasureHistory history;
+    CpMeasureStranges stranges;
+    unsigned shown; /* CP_MEASURE_STEP_ bits of the current measurement. */
     CpMeasureStack stack;
     CpMeasureOutline outline;
     uint32_t stack_round;

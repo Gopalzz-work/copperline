@@ -44,6 +44,7 @@ void cp_measure_reads_area(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box)
 {
     if (!m->alone) {
         cp_measure_need_area(&m->answer->needs, layers, box);
+        cp_measure_reads_strange(m, layers, box);
     }
 }
 
@@ -213,6 +214,7 @@ static bool read_layer(CpMeasure *m, CpMeasureCopper *copper, CpBoardLayer layer
         return false;
     }
     check_mesh(m, copper, layer);
+    cp_measure_shown(m, CP_MEASURE_STEP_COPPER);
     return true;
 }
 
@@ -476,6 +478,7 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
         unknown = (bool)(unknown || cp_measure_is_machined(m->index, ref)
                          || (inside && is_unknown(m, ref, layers)));
     }
+    cp_measure_shown(m, CP_MEASURE_STEP_COPPER);
     if (unknown) {
         say_unknown(m, net);
     }
