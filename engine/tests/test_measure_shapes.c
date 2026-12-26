@@ -19,6 +19,8 @@
 enum {
 #if defined(MT_SANITIZER)
     BOARDS = 12, /* A sanitizer needs much time. */
+#elif !defined(NDEBUG)
+    BOARDS = 30, /* A build without optimisation. */
 #else
     BOARDS = 150,
 #endif
@@ -161,9 +163,10 @@ static size_t steps_of(const Shape *shape)
     return (size_t)ceil(length / STEP) + 1U;
 }
 
-static Point step_of(const Shape *shape, size_t step)
+/* Step number step of count. */
+static Point step_of(const Shape *shape, size_t step, size_t count)
 {
-    const double part = (double)step / (double)(steps_of(shape) - 1U + (steps_of(shape) == 1U));
+    const double part = (double)step / (double)(count - 1U + (count == 1U ? 1U : 0U));
     if (shape->kind == ARC) {
         return on_arc(shape, part);
     }
@@ -186,9 +189,10 @@ static Point step_of(const Shape *shape, size_t step)
 static double between(const Shape *one, const Shape *two)
 {
     const double radius = one->kind == CORNERED ? 0.0 : one->radius;
+    const size_t count = steps_of(one);
     double least = HUGE_VAL;
-    for (size_t i = 0U; i < steps_of(one); ++i) {
-        least = fmin(least, to_shape(step_of(one, i), two) - radius);
+    for (size_t i = 0U; i < count; ++i) {
+        least = fmin(least, to_shape(step_of(one, i, count), two) - radius);
     }
     /* A small shape can be inside of an area. */
     const Point inside = two->kind == ARC ? on_arc(two, 0.0) : two->points[0];
@@ -442,7 +446,7 @@ static void draw_plane(void)
         if (other) {
             /* Beneath a trace of SIG. */
             const Shape *trace = &shapes[(size_t)any(1, 5)];
-            const Point middle = step_of(trace, (size_t)any(0.0, (double)steps_of(trace)));
+            const Point middle = step_of(trace, (size_t)any(0.0, (double)steps_of(trace)), steps_of(trace));
             at = point(middle.x - size / 2.0 + any(-1, 1), middle.y - size / 2.0 + any(-1, 1));
         }
         const double box[4] = {at.x, at.y, at.x + (pin ? 2.4 : other ? size : any(0.3, 9)),
@@ -499,7 +503,7 @@ static void draw_unknown(int kind)
 {
     /* The first shapes are those of SIG. */
     const Shape *near = &shapes[(size_t)any(1, 5)];
-    const Point place = step_of(near, steps_of(near) / 2U);
+    const Point place = step_of(near, steps_of(near) / 2U, steps_of(near));
     const Point at = point(place.x + any(-3, 3), place.y + any(-3, 3));
     const double box[4] = {at.x, at.y, at.x + 4, at.y + 3};
     if (kind == 0) {
@@ -584,8 +588,9 @@ static Truth edge(void)
         const double radius = shape->radius;
         /* The pads do not count. */
         const bool trace = (bool)(shape->net == (int)SIGNAL && shape->kind != CORNERED);
-        for (size_t k = 0U; trace && k < steps_of(shape); ++k) {
-            const Point at = step_of(shape, k);
+        const size_t count = steps_of(shape);
+        for (size_t k = 0U; trace && k < count; ++k) {
+            const Point at = step_of(shape, k, count);
             const Point middle = {facts.cutout[0], facts.cutout[1]};
             least = fmin(least, fmin(fmin(at.x, 100.0 - at.x), fmin(at.y, 80.0 - at.y)) - radius);
             least = fmin(least, apart(at, middle) - facts.cutout[2] - radius);
@@ -618,10 +623,12 @@ static Truth area(void)
     memset(cells, 0, sizeof cells);
     for (size_t i = 0U; i < shape_count; ++i) {
         const Shape *shape = &shapes[i];
-        for (size_t k = 0U; shape->net == (int)SIGNAL && k < steps_of(shape); k += 40U) {
+        const size_t count = steps_of(shape);
+        for (size_t k = 0U; shape->net == (int)SIGNAL && k < count; k += 40U) {
             /* The cells around each part of the shape. */
-            const Point at = step_of(shape, k);
-            const int reach = (int)ceil((2.0 + STEP * 40.0) / CELL);
+            const Point at = step_of(shape, k, count);
+            const double around = shape->kind == CORNERED ? 2.0 : shape->radius;
+            const int reach = (int)ceil((around + STEP * 40.0) / CELL);
             const int x = (int)(at.x / CELL);
             const int y = (int)(at.y / CELL);
             for (int cell = 0; cell < (2 * reach + 1) * (2 * reach + 1); ++cell) {
@@ -634,7 +641,7 @@ static Truth area(void)
                 }
             }
         }
-        border += shape->net == (int)SIGNAL ? (double)steps_of(shape) * STEP * 2.0 + 4.0 : 0.0;
+        border += shape->net == (int)SIGNAL ? (double)count * STEP * 2.0 + 4.0 : 0.0;
     }
     for (int i = 0; i < (int)GRID_X * (int)GRID_Y; ++i) {
         const unsigned layers = cells[i / (int)GRID_X][i % (int)GRID_X];
@@ -687,8 +694,9 @@ static Truth openings(void)
             const Shape *shape = &shapes[k];
             const bool trace = (bool)(shape->net == (int)SIGNAL && shape->kind != CORNERED
                                       && (shape->layers == 1U || shape->layers == 8U));
-            for (size_t step = 0U; trace && step < steps_of(shape); ++step) {
-                const Point at = step_of(shape, step);
+            const size_t count = steps_of(shape);
+            for (size_t step = 0U; trace && step < count; ++step) {
+                const Point at = step_of(shape, step, count);
                 const double x = fmin(at.x - hole->points[0].x, hole->points[2].x - at.x);
                 const double y = fmin(at.y - hole->points[0].y, hole->points[2].y - at.y);
                 deepest = fmax(deepest, fmin(x, y));
