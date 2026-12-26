@@ -59,6 +59,20 @@ export function readList(text) {
 const isInput = (path, list) =>
   !list.some(entry => entry.endsWith('/') ? path.startsWith(entry) : path === entry);
 
+// Windows and macOS give two names that differ only in capital letters one file.
+// unit_script_policy lists the files to find such names, but it cannot see the files that
+// are not in the checkout. So this compares all names of the commit.
+function refuseEqualNames(paths) {
+  const names = new Map();
+  for (const path of paths) {
+    const name = path.toLowerCase();
+    if (names.has(name)) {
+      throw new Error(`two names differ only in capital letters: ${names.get(name)} ${path}`);
+    }
+    names.set(name, path);
+  }
+}
+
 // The mode, the type, the hash and the path of each file that is an input.
 export function treeKey(git, commit) {
   const entries = git(['ls-tree', '-r', '-z', '--full-tree', commit]).split('\0').filter(Boolean)
@@ -67,12 +81,14 @@ export function treeKey(git, commit) {
       || !entries.some(({ path }) => path === listFile)) {
     throw new Error(`${commit} has no workflow or no list`);
   }
+  refuseEqualNames(entries.map(({ path }) => path));
   // The list is an input. So two equal keys always come from two equal lists.
   const list = readList(git(['cat-file', 'blob', `${commit}:${listFile}`]));
   return sha256(entries.filter(({ path }) => isInput(path, list)).map(({ line }) => line).join('\0'));
 }
 
 export function removeOtherFiles(git, list, exists = existsSync) {
+  refuseEqualNames(git(['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD']).split('\0').filter(Boolean));
   git(['sparse-checkout', 'set', '--no-cone', '/*', ...list.map(entry => `!/${entry}`)]);
   const left = list.filter(entry => exists(entry));
   if (left.length > 0) throw new Error(`these files are still in the checkout: ${left.join(' ')}`);

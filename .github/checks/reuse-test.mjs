@@ -3,7 +3,7 @@
 // kind, one after the other, and requires a complete run each time.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync,
   rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -151,6 +151,22 @@ await changed('a new name', false, () =>
   renameSync(join(work, 'engine/src/main.c'), join(work, 'engine/src/other.c')));
 await changed('a source in the list of the documents', false, () =>
   appendFileSync(join(work, '.github/checks/not-inputs.txt'), 'engine/src/main.c\n'));
+// unit_script_policy lists the files and refuses two names that differ only in capital
+// letters. A list has no error if a file is absent, so the removal of the documents hid
+// this fault, and the key was equal. The index can have such names on each system.
+async function twoNames(label, ...paths) {
+  git(work, 'reset', '-q', '--hard', base);
+  const blob = git(work, 'rev-parse', 'HEAD:docs/HANDOFF.md').trim();
+  for (const path of paths) git(work, 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+  git(work, 'commit', '-q', '-m', 'names');
+  const next = git(work, 'rev-parse', 'HEAD').trim();
+  await check(label, [next], false);
+  assert.throws(() => removeOtherFiles(args => git(work, ...args), readList(list), () => false),
+    /capital letters/, label);
+}
+await twoNames('two document names that differ only in capital letters', 'docs/adr/probe.md', 'docs/adr/PROBE.md');
+await twoNames('a new name of an old document in capital letters', 'docs/Handoff.md');
+await twoNames('a document and an input that differ only in capital letters', 'changelog.md');
 if (process.platform !== 'win32') {
   await changed('another file mode', false, () => chmodSync(join(work, '.github/checks/verify.sh'), 0o755));
   await changed('a link', false, () => {
@@ -302,6 +318,21 @@ mkdirSync(join(local, 'mingw-w64-ucrt-x86_64-jq-1.8-1'));
 assert.equal(changedPackages(local, Date.now() + 60_000), true);
 assert.throws(() => changedPackages(join(root, 'none'), 0));
 pass('a job that changed the MSYS2 packages is found');
+
+// A check that lists files does not fail if a file is absent. In these directories, only
+// unit_script_policy makes a list, and reuse.mjs examines the same names. A new list
+// needs a decision: docs/agents/result-reuse.md.
+const repository_root = join(checks, '..', '..');
+const lists = [];
+for (const directory of ['.github/checks', 'engine/tests', 'engine/cmake', 'engine/parts', '.']) {
+  for (const name of readdirSync(join(repository_root, directory))) {
+    if (!/[.]cmake$|^CMakeLists[.]txt$/.test(name)) continue;
+    const text = readFileSync(join(repository_root, directory, name), 'utf8');
+    if (/\$\{(CMAKE_|CP_PARTS_)?(SOURCE_DIR|ROOT)\}\/((docs|[.]agents|[.]pi)\/[^"\n]*)?[*]/.test(text)) lists.push(name);
+  }
+}
+assert.deepEqual(lists, ['case_script_policy.cmake']);
+pass('only one check lists the files in a directory with documents');
 
 // No check can read a file that is no input, and the checkout stays clean.
 git(work, 'reset', '-q', '--hard', base);

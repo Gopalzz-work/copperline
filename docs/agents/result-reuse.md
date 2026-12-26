@@ -15,7 +15,8 @@ A change of documents only does not change the result of a check. If each input 
 | Input | How it is compared |
 | --- | --- |
 | Source, tests, test data, thresholds, scripts, workflow, versions of actions, Bun, npm packages and KiCad | The Git tree: the mode, the type, the hash and the path of each file. Only the files in [not-inputs.txt](../../.github/checks/not-inputs.txt) are left out. |
-| Files that are no input | Each job removes them from its checkout before it starts. A check that reads one of them fails, also in the first complete run. So the list cannot hide an input. A new file is an input until the list names it. |
+| Files that are no input | Each job removes them from its checkout before it starts. A check that reads one of them fails, also in the first complete run. A new file is an input until the list names it. |
+| The names of all files, also of those that are no input | A check that lists a directory does not fail if a file is absent. It only finds fewer files. `unit_script_policy` is the only such check for these directories: it refuses two names that differ only in capital letters. So `reuse.mjs` compares all names of the commit itself, in each job and before the decision. Two such names stop each job, and no result is used. `reuse-test.mjs` finds a new CMake list of these directories. For another program that makes such a list, only a review finds it. |
 | The merge commit and the base of a pull request | `portable` uses the merge commit, and `performance` compares with the base. Their inputs must also be equal. |
 | Runner image, with its compilers, CMake, Node.js, Xcode and Visual Studio | `ImageOS` and `ImageVersion` |
 | Ubuntu packages | The version and the SHA256 of each package that the jobs can install, with all dependencies. A job also compares each package that it installed with this list. |
@@ -45,7 +46,7 @@ There is no cache and no stored mark. A cache entry is a statement of the job th
 - **The repository checks itself.** A commit can change `reuse.mjs` or the workflow so that a check does not run. This was also true before. `unit_workflow_policy` compares the complete text of the job, its conditions and the last job, but a review must look at each change of these files.
 - **New tools.** If a job gets a tool from a new source, add its version to `environmentKey`. For Ubuntu, a package that is not in the list gives an unknown environment. For another source, only a review finds this.
 
-- **The compiler cache of the MSVC jobs.** It comes from an earlier run, also of another commit. Its key has the content of all inputs of the compiler, and `ccache-test.ps1` proves this. So it is no input here.
+- **The compiler cache of the MSVC jobs.** It comes from an earlier run, also of another commit, and the decision does not compare it. Its key has the content of all inputs of the compiler, and `ccache-test.ps1` proves this. But a commit can change the scripts, write a wrong object with a correct key, and then remove its change. A later run of the same branch can then use this object, and a reuse can use the result of that run. Two rules limit this. GitHub gives a cache only to the same branch, to its pull requests and, if it is from `main`, to all branches. `main` never uses the cache, so its run after the merge compiles all files.
 
 ## Remove it
 
