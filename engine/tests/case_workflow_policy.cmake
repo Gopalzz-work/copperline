@@ -278,17 +278,23 @@ endfunction()
 # must be in one step with this job and this condition. So a changed matrix value,
 # "|| true" or another end of the line removes the check.
 set(workflow_checks
-  "portable~matrix.mode == 'Release'~cmake --build checker"
-  "portable~matrix.mode == 'Release'~CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json <continue>"
+  "portable~~cmake --build checker"
+  "portable~~CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json <continue>"
+  "portable~~ctest --test-dir native --no-tests=error --output-on-failure <continue>"
+  "portable~~bun --no-install .github/checks/ctest.mjs native/functional.xml"
+  "portable~runner.os == 'Linux'~-DCMAKE_BUILD_TYPE=Debug"
+  "portable~runner.os == 'Linux'~ctest --test-dir native-debug --no-tests=error --output-on-failure <continue>"
+  "portable~runner.os == 'Linux'~bun --no-install .github/checks/ctest.mjs native-debug/functional.xml"
   "engine~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
   "macos~~bash .github/checks/engine-matrix.sh \${{ matrix.run }}"
-  "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }}/4"
+  "msvc~~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }} -Part \${{ matrix.part }}"
   "macos~matrix.run == 'Debug 1/3'~ctest --test-dir native --no-tests=error --output-on-failure <continue>"
   "macos~matrix.run == 'Debug 1/3'~bun --no-install .github/checks/ctest.mjs native/functional.xml"
   "windows~matrix.mode == 'ASan'~./.github/checks/ccache-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-test.ps1"
   "windows~matrix.mode == 'ASan'~./.github/checks/revision-guard-wrapper-test.ps1"
   "windows~~./.github/checks/msvc.ps1 -Mode \${{ matrix.mode }} -Build native"
+  "windows~matrix.mode == 'ASan'~./.github/checks/msvc.ps1 -Mode Debug -Build native-debug"
   "windows~matrix.mode == 'Release'~./.github/checks/kicad.ps1"
   "engineering~startsWith(matrix.check, 'verify')~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify-diagnostics-test.sh"
@@ -301,8 +307,8 @@ set(workflow_checks
   "engineering~matrix.check == 'verify'~bun --no-install .agents/skills/copperline-spec/eligibility-test.mjs"
   "engineering~matrix.check == 'verify'~clang-tidy .github/checks/native-time.c --config-file=.clang-tidy <continue>"
   "engineering~matrix.check == 'verify'~cppcheck --std=c11 --enable=warning,performance,portability <continue>"
-  "engineering~matrix.check == 'coverage'~bash .github/checks/coverage.sh"
-  "engineering~matrix.check == 'fuzz'~bash .github/checks/fuzz.sh"
+  "engineering~matrix.check == 'engine-qualify-and-coverage'~bash .github/checks/coverage.sh"
+  "engineering~matrix.check == 'simulate-and-fuzz'~bash .github/checks/fuzz.sh"
   "engineering~matrix.check == 'performance'~bun --no-install .github/checks/performance-test.mjs"
   "engineering~matrix.check == 'performance'~bun --no-install .github/checks/performance.mjs"
   "engineering~matrix.check == 'performance'~bash .github/checks/kicad-linux.sh"
@@ -310,9 +316,9 @@ set(workflow_checks
   "engineering~matrix.check == 'engine-handoff'~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'engine-handoff'~bash .github/checks/kicad-earlier.sh \"\$RUNNER_TEMP/kicad-10.0.8\""
   "engineering~matrix.check == 'engine-handoff'~bash .github/checks/engine-handoff.sh --earlier \"\$RUNNER_TEMP/kicad-10.0.8\""
-  "engineering~matrix.check == 'simulate'~bash .github/checks/simulate.sh"
-  "engineering~matrix.check == 'simulate'~bash .github/checks/engine-simulate-system-test.sh"
-  "engineering~matrix.check == 'simulate'~bash .github/checks/engine-simulate-system.sh --require-offline"
+  "engineering~matrix.check == 'simulate-and-fuzz'~bash .github/checks/simulate.sh"
+  "engineering~matrix.check == 'simulate-and-fuzz'~bash .github/checks/engine-simulate-system-test.sh"
+  "engineering~matrix.check == 'simulate-and-fuzz'~bash .github/checks/engine-simulate-system.sh --require-offline"
   "engineering~matrix.check == 'engine-static-1'~bash .github/checks/engine-static.sh --part 1/3"
   "engineering~matrix.check == 'engine-static-2'~bash .github/checks/engine-static.sh --part 2/3"
   "engineering~matrix.check == 'engine-static-3'~bash .github/checks/engine-static.sh --part 3/3"
@@ -330,11 +336,10 @@ set(workflow_checks
   "measurement~~bash .github/checks/engine-coverage.sh --part \${{ matrix.part }}/2"
   "coverage~~bash .github/checks/engine-coverage.sh --merge evidence/coverage-parts"
   "engineering~matrix.check == 'engine-static-3'~bash .github/checks/engine-fuzz-test.sh"
-  "engineering~matrix.check == 'engine-fuzz-1'~bash .github/checks/engine-fuzz.sh --part 1/4"
-  "engineering~matrix.check == 'engine-fuzz-2'~bash .github/checks/engine-fuzz.sh --part 2/4"
-  "engineering~matrix.check == 'engine-fuzz-3'~bash .github/checks/engine-fuzz.sh --part 3/4"
-  "engineering~matrix.check == 'engine-fuzz-4'~bash .github/checks/engine-fuzz.sh --part 4/4"
-  "engineering~matrix.check == 'engine-qualify'~bash .github/checks/engine-qualify.sh"
+  "engineering~matrix.check == 'engine-fuzz-1'~bash .github/checks/engine-fuzz.sh --part 1/3"
+  "engineering~matrix.check == 'engine-fuzz-2'~bash .github/checks/engine-fuzz.sh --part 2/3"
+  "engineering~matrix.check == 'engine-fuzz-3'~bash .github/checks/engine-fuzz.sh --part 3/3"
+  "engineering~matrix.check == 'engine-qualify-and-coverage'~bash .github/checks/engine-qualify.sh"
   "acceptance~~bash .github/checks/kicad-linux.sh"
   "acceptance~~bash .github/checks/verify.sh production-part \${{ matrix.part }}"
   "acceptance~matrix.part == 4~bash .github/checks/parts.sh hosted build/verify/copperline"
@@ -382,12 +387,17 @@ function(cp_missing_checks text out_var)
     endif()
   endforeach()
   # Each value of a matrix makes a job.
-  set(matrix_portable "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>clang, gcc<close>\n        mode: <open>Debug, Release<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n          - os: macos-15\n            mode: Debug\n    runs-on:")
+  set(matrix_portable "        os: <open>ubuntu-24.04, macos-15<close>\n        compiler: <open>clang, gcc<close>\n        exclude:\n          - os: macos-15\n            compiler: gcc\n    runs-on:")
   set(matrix_engine "        os: <open>ubuntu-24.04<close>\n        compiler: <open>gcc, clang<close>\n        run: <open>Debug 1/2, Debug 2/2, Release 1/1<close>\n    runs-on:")
   # Each part of test-parts.cmake has a job, and the check gives their number.
   set(matrix_macos "        run: <open>Debug 1/3, Debug 2/3, Debug 3/3, Release 1/1<close>\n    env:\n")
-  set(matrix_msvc "        mode: <open>Debug, Release<close>\n        part: <open>1, 2, 3, 4<close>\n    env:\n")
-  set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
+  set(matrix_msvc "        include:\n")
+  foreach(part IN ITEMS "Debug, part: 1/4" "Debug, part: 2/4" "Debug, part: 3/4" "Debug, part: 4/4"
+      "Release, part: 1/3" "Release, part: 2/3" "Release, part: 3/3")
+    string(APPEND matrix_msvc "          - { mode: ${part} }\n")
+  endforeach()
+  string(APPEND matrix_msvc "    env:\n")
+  set(matrix_windows "        mode: <open>Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
   set(matrix_acceptance "        part: <open>1, 2, 3, 4<close>\n    env:\n")
   set(matrix_engineering "        check:\n")
@@ -395,7 +405,8 @@ function(cp_missing_checks text out_var)
       engine-static-1 engine-static-2 engine-static-3
       engine-sanitize-1 engine-sanitize-2 engine-sanitize-3 engine-sanitize-4
       engine-tsan-1 engine-tsan-2 engine-tsan-3 engine-tsan-4 engine-tsan-5
-      engine-fuzz-1 engine-fuzz-2 engine-fuzz-3 engine-fuzz-4 engine-qualify coverage fuzz performance simulate
+      engine-fuzz-1 engine-fuzz-2 engine-fuzz-3
+      engine-qualify-and-coverage performance simulate-and-fuzz
       engine-handoff)
     string(APPEND matrix_engineering "          - ${check}\n")
   endforeach()
@@ -467,7 +478,7 @@ if(missing)
   message(FATAL_ERROR "The workflow does not run: ${missing}")
 endif()
 # A changed text and a part of the expected answer.
-set(fuzz_line "          bash .github/checks/engine-fuzz.sh --part 1/4\n")
+set(fuzz_line "          bash .github/checks/engine-fuzz.sh --part 1/3\n")
 set(guard_step "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'ASan'\n")
 set(sanitize_step "      - if: matrix.check == 'engine-sanitize-1'\n        run: bash .github/checks/engine-sanitize.sh --part 1/4\n")
 function(cp_policy_proof label from to expected)
@@ -481,14 +492,18 @@ function(cp_policy_proof label from to expected)
   endif()
   message(STATUS "PASS workflow check proof ${label}")
 endfunction()
-cp_policy_proof("no ASan" "mode: [Debug, Release, ASan]" "mode: [Debug, Release]" "matrix:windows")
-cp_policy_proof("no Debug" "mode: [Debug, Release, ASan]" "mode: [Release, ASan]" "matrix:windows")
+cp_policy_proof("no ASan" "mode: [Release, ASan]" "mode: [Release]" "matrix:windows")
+cp_policy_proof("no Release" "mode: [Release, ASan]" "mode: [ASan]" "matrix:windows")
+cp_policy_proof("no Debug" "-Mode Debug -Build native-debug" "-Mode Release -Build native-debug" "windows:.*-Mode Debug")
+cp_policy_proof("Debug in no job" "if: matrix.mode == 'ASan'\n        run: ./.github/checks/msvc.ps1" "if: matrix.mode == 'Debug'\n        run: ./.github/checks/msvc.ps1" "windows:.*-Mode Debug")
+cp_policy_proof("no portable Debug" "if: runner.os == 'Linux'\n        run: |\n          cmake" "if: runner.os == 'Windows'\n        run: |\n          cmake" "portable:.*native-debug")
+cp_policy_proof("portable Debug is Release" "-DCMAKE_BUILD_TYPE=Debug\n          cmake --build native-debug" "-DCMAKE_BUILD_TYPE=Release\n          cmake --build native-debug" "portable:-DCMAKE_BUILD_TYPE=Debug")
 cp_policy_proof("guard in no mode" "${guard_step}" "      - name: Test revision guard failure proofs\n        if: matrix.mode == 'Asan2'\n" "windows:.*revision-guard-test.ps1")
 cp_policy_proof("guard without a condition" "${guard_step}" "      - name: Test revision guard failure proofs\n" "windows:.*revision-guard-test.ps1")
 foreach(change IN ITEMS " || true" " || :" " | cat" " &" " && true" " --detect-only x")
-  cp_policy_proof("line${change}" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh --part 1/4${change}\n" "engineering:.*engine-fuzz.sh")
+  cp_policy_proof("line${change}" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh --part 1/3${change}\n" "engineering:.*engine-fuzz.sh")
 endforeach()
-cp_policy_proof("semicolon" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh --part 1/4; true\n" "engineering:.*engine-fuzz.sh")
+cp_policy_proof("semicolon" "${fuzz_line}" "          bash .github/checks/engine-fuzz.sh --part 1/3; true\n" "engineering:.*engine-fuzz.sh")
 foreach(line IN ITEMS "set +e" "exit 0" "trap 'exit 0' EXIT" "if false" "bash() { true" "false || true")
   cp_policy_proof("before: ${line}" "${fuzz_line}" "          ${line}\n${fuzz_line}" "status:.*engine-fuzz")
 endforeach()
@@ -498,7 +513,7 @@ cp_policy_proof("defaults" "\njobs:\n" "\ndefaults:\n  run:\n    shell: bash {0}
 cp_policy_proof("job condition" "\n  production:\n" "\n  production:\n    if: false\n" "condition:production")
 cp_policy_proof("other matrix value" "matrix.check == 'engine-sanitize-1'" "matrix.check == 'coverage'" "engineering:.*engine-sanitize.sh")
 # Without one part, or with one part two times, some tests do not run.
-foreach(run IN ITEMS "static.sh 3" "sanitize.sh 4" "tsan.sh --force 5" "fuzz.sh 4")
+foreach(run IN ITEMS "static.sh 3" "sanitize.sh 4" "tsan.sh --force 5" "fuzz.sh 3")
   string(REGEX REPLACE "[.].*" "" name "${run}")
   string(REGEX REPLACE "^(.*) ([0-9]+)$" "\\1;\\2" run "${run}")
   list(GET run 1 count)
@@ -509,15 +524,15 @@ foreach(run IN ITEMS "static.sh 3" "sanitize.sh 4" "tsan.sh --force 5" "fuzz.sh 
   endforeach()
   cp_policy_proof("other number of parts: ${name}" "engine-${run} --part 1/${count}" "engine-${run} --part 1/9" "engine-${run} --part 1/${count}")
 endforeach()
-cp_policy_proof("no part 4: msvc" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:msvc")
-cp_policy_proof("part 1 two times: msvc" "part: [1, 2, 3, 4]" "part: [1, 1, 3, 4]" "matrix:msvc")
-cp_policy_proof("more parts: msvc" "matrix.part }}/4" "matrix.part }}/5" "msvc:.*-Part ")
-cp_policy_proof("one part in each msvc job" "-Part \${{ matrix.part }}/4" "-Part 1/4" "msvc:.*-Part ")
-cp_policy_proof("no msvc Debug" "        mode: [Debug, Release]\n        part:" "        mode: [Release]\n        part:" "matrix:msvc")
+cp_policy_proof("no part 4: msvc" "          - { mode: Debug, part: 4/4 }\n" "" "matrix:msvc")
+cp_policy_proof("part 1 two times: msvc" "{ mode: Release, part: 2/3 }" "{ mode: Release, part: 1/3 }" "matrix:msvc")
+cp_policy_proof("other number of parts: msvc" "{ mode: Release, part: 3/3 }" "{ mode: Release, part: 3/4 }" "matrix:msvc")
+cp_policy_proof("one part in each msvc job" "-Part \${{ matrix.part }}" "-Part 1/4" "msvc:.*-Part ")
+cp_policy_proof("no msvc Debug" "{ mode: Debug, part" "{ mode: Release, part" "matrix:msvc")
 cp_policy_proof("no part 2: macos" "Debug 1/3, Debug 2/3" "Debug 1/3" "matrix:macos")
 cp_policy_proof("no macos Release" ", Release 1/1]" "]" "matrix:macos")
 cp_policy_proof("no macos contracts" "if: matrix.run == 'Debug 1/3'\n        run: |" "if: matrix.run == 'Debug 1/2'\n        run: |" "macos:.*native")
-cp_policy_proof("no portable macos Release" "            mode: Debug\n    runs-on" "            mode: Release\n    runs-on" "matrix:portable")
+cp_policy_proof("no portable macos Release" "os: [ubuntu-24.04, macos-15]" "os: [ubuntu-24.04]" "matrix:portable")
 foreach(name IN ITEMS MACOS MSVC)
   string(TOLOWER "${name}" job)
   cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
@@ -541,7 +556,7 @@ foreach(name IN ITEMS MEASUREMENT COVERAGE ACCEPTANCE)
   string(TOLOWER "${name}" job)
   cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
 endforeach()
-cp_policy_proof("no matrix value" "          - engine-qualify\n" "" "matrix:engineering")
+cp_policy_proof("no matrix value" "          - engine-qualify-and-coverage\n" "" "matrix:engineering")
 cp_policy_proof("comment" "run: bash .github/checks/verify.sh production-join" "run: \"\" # bash .github/checks/verify.sh production-join" "production:.*verify.sh production")
 cp_policy_proof("other scope" "verify.sh local-other" "verify.sh production" "engineering:.*verify.sh local")
 # Each part of the Debug tests has its job on Linux.
@@ -553,7 +568,7 @@ cp_policy_proof("one part in each engine job" "engine-matrix.sh \${{ matrix.run 
 cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = success\n" "" "required:windows")
 cp_policy_proof("result is changed" "WINDOWS: \${{ needs.windows.result }}" "WINDOWS: success" "required:windows")
 foreach(more IN ITEMS "exclude:\n          - mode: ASan" "include:\n          - mode: Other")
-  cp_policy_proof("windows matrix ${more}" "mode: [Debug, Release, ASan]\n" "mode: [Debug, Release, ASan]\n        ${more}\n" "matrix:windows")
+  cp_policy_proof("windows matrix ${more}" "mode: [Release, ASan]\n" "mode: [Release, ASan]\n        ${more}\n" "matrix:windows")
 endforeach()
 set(parts_step "      - name: Run the hosted scripts of engine/parts\n")
 foreach(name IN ITEMS "production-parts" "production_parts" "\"parts2\"")
