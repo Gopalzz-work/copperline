@@ -288,7 +288,9 @@ static void test_clearances(void)
         /* The clearance of the hole is larger than that of an edge. */
         {PAD("np_thru_hole oval (at 0 0) (size 3 1) (drill oval 3 1) (layers \"*.Cu\")"
              " (clearance 0.8)"), -1, MM(0.8)},
-        /* A slot without plating is an edge of the board. */
+        /* An oval hole with equal sizes is not an edge of the board. A slot is one. */
+        {PAD("np_thru_hole oval (at 0 0) (size 3 3) (drill oval 3 3) (layers \"*.Cu\")"), -1,
+         MM(0.25)},
         {PAD("np_thru_hole oval (at 0 0) (size 3 1) (drill oval 3 1) (layers \"*.Cu\")"), -1,
          MM(0.5)},
         /* The same with a ring of 0.2 mm. */
@@ -361,7 +363,8 @@ static void test_clearances(void)
               cases[i].part);
         /* A round hole has one area without vias. A slot has none, as in KiCad. */
         const bool round = (bool)(strstr(cases[i].part, "(drill ") != NULL
-                                  && strstr(cases[i].part, "(drill oval") == NULL);
+                                  && (strstr(cases[i].part, "(drill oval") == NULL
+                                      || strstr(cases[i].part, "(drill oval 3 3)") != NULL));
         check((bool)(count_areas(false) == (round ? 1U : 0U)
                      && (hole_area(20, 10) > 0) == round), cases[i].part);
     }
@@ -384,6 +387,9 @@ static void test_holes(void)
     check((bool)(board.job.pad_count == 1U && pad_has(0U, 0U, 20.9, 10)
                  && pad_has(0U, 1U, 20.9, 10) && pad_has(0U, 3U, 20.9, 10)
                  && count_areas(true) == 0U && hole_area(20, 10) > 0), "the layers of the pad");
+    /* Copper that KiCad can remove connects only at the hole. */
+    check((bool)(board.job.pads[0].hole.width == MM(1) && board.job.pads[0].hole.point_count == 1U
+                 && board.job.copper[1].hole_only), "the hole of the pad");
     check(make(OUTLINE PART("20 10 90", "(pad \"\" np_thru_hole oval (at 0 0 90) (size 3 1)"
                             " (drill oval 3 1) (layers \"*.Cu\"))")), "a slot");
     check((bool)(areas_at(0U, 20, 11.499) == 1U && areas_at(0U, 20, 11.501) == 0U
@@ -1230,6 +1236,13 @@ static void test_hole_distance(void)
              " (backdrill (size 1.4) (layers \"B.Cu\" \"In2.Cu\")) (net \"C\")"), 20, 10, 1.4, 0.35},
         {PAD("thru_hole oval (at 0 0) (size 3 2) (drill oval 2 1) (layers \"*.Cu\")"), 20, 10, 0,
          0.35},
+        /* KiCad compares the two sizes of an oval hole. Equal sizes are a round hole. */
+        {PAD("thru_hole oval (at 0 0) (size 3 2) (drill oval 0.8 0.8) (layers \"*.Cu\")"), 20, 10,
+         0.8, 0.35},
+        {PAD("np_thru_hole oval (at 0 0) (size 1 1) (drill oval 1 1) (layers \"*.Cu\")"), 20, 10, 1,
+         0.35},
+        {PAD("thru_hole oval (at 0 0) (size 3 2) (drill oval 0.8 0.8001) (layers \"*.Cu\")"), 20, 10,
+         0, 0.35},
         {PAD("smd rect (at 0 0) (size 2 2) (layers \"F.Cu\") (net \"A\")"), 20, 10, 0, 0.35},
         {VIA("9 9", "(locked yes)"), 9, 9, 0.4, 0.35},
         {VIA("9 9", ""), 9, 9, 0, 0.35},
@@ -1675,6 +1688,14 @@ static void test_limits(void)
     expect_reason(OUTLINE PAD("np_thru_hole circle (at 0 0) (size 1 1) (drill 1)"
                               " (layers \"*.Cu\") (clearance 1000.1)"), "limit_exceeded",
                   "a large clearance of a hole");
+    expect_reason(OUTLINE PAD("thru_hole circle (at 0 0) (size 1 1) (drill 1000.000001)"
+                              " (layers \"*.Cu\") (net \"A\") (remove_unused_layers yes)"
+                              " (keep_end_layers yes)"),
+                  "limit_exceeded", "a hole that is too large");
+    expect_reason(OUTLINE "(via (at 9 9) (size 1) (drill 1000.000001) (layers \"F.Cu\" \"B.Cu\")"
+                          " (net \"A\"))", "limit_exceeded", "a via hole that is too large");
+    expect_reason(OUTLINE "(via (at 9 9) (size 1000.000001) (drill 1) (layers \"F.Cu\" \"B.Cu\")"
+                          " (net \"A\"))", "limit_exceeded", "a via that is too large");
     expect_reason(OUTLINE PAD("thru_hole circle (at 0 0) (size 1 1) (drill oval 1.5"
                               " -2147.483637) (layers \"*.Cu\") (remove_unused_layers yes)"),
                   "limit_exceeded", "a very large negative slot");
@@ -1696,14 +1717,14 @@ static void test_limits(void)
     build.steps = 10U;
     check((bool)(cp_dsn_edges(&build) && build.steps == 1U), "sufficient work for the lines");
     /* The search for an equal via type uses the work too. */
-    CpDsnViaType types[4] = {{0, {{0U, 0U}}}};
+    CpDsnViaType types[4] = {{0, {{0U, 0U}}, 0}};
     int32_t drills[4] = {0};
     build.via_types = types;
     build.drills = drills;
     build.steps = 6U;
     for (int32_t i = 1; i <= 4; ++i) {
-        const CpDsnViaType type = {i, {{3U, 0U}}};
-        check((bool)(cp_dsn_via_type(&build, type, 1) == (i < 4 ? (uint32_t)i - 1U : 0U)
+        const CpDsnViaType type = {i, {{3U, 0U}}, 1};
+        check((bool)(cp_dsn_via_type(&build, type) == (i < 4 ? (uint32_t)i - 1U : 0U)
                      && build.via_type_count == (i < 4 ? (uint32_t)i : 3U)), "a new via type");
     }
     check(build.steps == 0U, "too much work for the via types");
@@ -1851,6 +1872,16 @@ static void test_classes(void)
     check((bool)(make(OUTLINE PAD("thru_hole rect (at 0 0) (size 1.6 1.2)"
                                   " (drill 1 (offset 0.5 0)) (layers \"*.Cu\") (net \"B1\")"))
                  && board.job.pads[0].clearance == MM(0.8)), "the hole of a pad in a net class");
+    /* An area with the clearance 0 is not copper. So copper of a class with the clearance 0
+     * has a very small one. */
+    static const char zero[] = "{\"net_settings\":{\"meta\":{\"version\":4},\"classes\":["
+        "{\"name\":\"Default\",\"clearance\":0,\"track_width\":0.25,\"via_diameter\":0.7,"
+        "\"via_drill\":0.3,\"priority\":2147483647}]}}";
+    check((bool)(cp_dsn_rules_read(&rules, zero, sizeof zero - 1U, &error)
+                 && make(OUTLINE PAIR "(gr_line (start 10 10) (end 20 10) (stroke (width 0.4)"
+                         " (type solid)) (layer \"F.Cu\"))")
+                 && count_areas(true) == 1U && board.job.keepouts[0].clearance == 100),
+          "copper in a class with the clearance 0");
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "a new project");
 }
 

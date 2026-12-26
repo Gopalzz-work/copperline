@@ -133,8 +133,9 @@ bool cp_dsn_too_complex(const CpDsnBuild *build)
 
 int32_t cp_dsn_net_clearance(const CpDsnBuild *build, uint32_t net)
 {
-    return build->rules[net < build->index->net_count ? net : build->index->net_count]
-        .clearance;
+    const int32_t clearance =
+        build->rules[net < build->index->net_count ? net : build->index->net_count].clearance;
+    return clearance > (int32_t)CP_DSN_GRID_NM ? clearance : (int32_t)CP_DSN_GRID_NM;
 }
 
 CpBoardLayerSet cp_dsn_all_layers(const CpDsnBuild *build)

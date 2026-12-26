@@ -1,4 +1,6 @@
 #include "ses_check.h"
+#include "ses_space.h"
+#include "text.h"
 
 typedef struct {
     const CpDsnJob *job;
@@ -11,6 +13,8 @@ typedef struct {
     /* The work that is left, so that no board or session needs a very long time. */
     uint64_t *steps;
     uint64_t areas;
+    /* The session is the board without a change. Only the work is of interest. */
+    bool trial;
 } Check;
 
 /* A step is about 5 nanoseconds, so one count or check needs some seconds at most. */
@@ -22,7 +26,12 @@ enum {
     /* The work for two edges, for two tracks that can touch, and for two discs. */
     STEPS_PER_EDGE = 8,
     STEPS_PER_TRACK = 16,
-    STEPS_PER_DISC = 4
+    STEPS_PER_DISC = 4,
+    /* The work for one point of an area or of the outline. */
+    STEPS_PER_POINT = 3,
+    /* The tracks and vias of the router for one connection. The largest number that we
+     * measured is 7. */
+    PIECES_PER_CONNECTION = 8
 };
 
 static bool spend(const Check *check, uint64_t steps)
@@ -95,6 +104,101 @@ static bool track_at(const Check *check, TrackSource source, uint32_t index, // 
     Track found = {wire->ends, wire->net, wire->width, wire->layer};
     *track = found;
     return wire->fixed;
+}
+
+/* ---- Tracks of one net -------------------------------------------------- */
+
+/* Most work of the check is to compare tracks of one net. So order has the numbers of the
+ * tracks of the board, sorted by their nets, and then those of the session. The pieces of
+ * copper use this memory later. The tracks of one net keep their order. */
+typedef struct {
+    const uint32_t *list;
+    uint32_t count;
+} Tracks;
+
+static uint32_t net_of(const Check *check, bool session, uint32_t index)
+{
+    return session ? check->session->wires[index].net : check->job->wires[index].net;
+}
+
+static bool before(const Check *check, bool session, uint32_t left, uint32_t right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const uint32_t one = net_of(check, session, left);
+    const uint32_t two = net_of(check, session, right);
+    return (bool)(one < two || (one == two && left < right));
+}
+
+/* Move one entry down in the heap of the nets. */
+static void sift_net(const Check *check, bool session, uint32_t *list, uint32_t start, // NOLINT(bugprone-easily-swappable-parameters)
+                     uint32_t count)
+{
+    uint32_t at = start;
+    while (at < count / 2U) {
+        uint32_t child = 2U * at + 1U;
+        if (child + 1U < count && before(check, session, list[child], list[child + 1U])) {
+            child++;
+        }
+        if (!before(check, session, list[at], list[child])) {
+            return;
+        }
+        const uint32_t moved = list[at];
+        list[at] = list[child];
+        list[child] = moved;
+        at = child;
+    }
+}
+
+static void sort_nets(const Check *check, bool session, uint32_t *list, uint32_t count)
+{
+    for (uint32_t i = 0U; i < count; ++i) {
+        list[i] = i;
+    }
+    for (uint32_t i = count / 2U; i > 0U; --i) {
+        sift_net(check, session, list, i - 1U, count);
+    }
+    for (uint32_t i = count; i > 1U; --i) {
+        const uint32_t moved = list[0];
+        list[0] = list[i - 1U];
+        list[i - 1U] = moved;
+        sift_net(check, session, list, 0U, i - 1U);
+    }
+}
+
+static void sort_tracks(const Check *check)
+{
+    sort_nets(check, false, check->work->order, check->job->wire_count);
+    sort_nets(check, true, &check->work->order[check->job->wire_count],
+              check->session->wire_count);
+}
+
+/* The number of tracks with a smaller net than this one. */
+static uint32_t tracks_below(const Check *check, bool session, const uint32_t *list, // NOLINT(bugprone-easily-swappable-parameters)
+                             uint32_t count, uint64_t net)
+{
+    uint32_t low = 0U;
+    uint32_t high = count;
+    while (low < high) {
+        const uint32_t middle = low + (high - low) / 2U;
+        if (net_of(check, session, list[middle]) < net) {
+            low = middle + 1U;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+/* Without sufficient work that is left, there are no tracks. */
+static Tracks tracks_of(const Check *check, TrackSource source, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const bool session = (bool)(source == FROM_SESSION);
+    const uint32_t *list = &check->work->order[session ? check->job->wire_count : 0U];
+    const uint32_t all = track_count(check, source);
+    const uint32_t first = tracks_below(check, session, list, all, net);
+    const uint32_t end = tracks_below(check, session, list, all, (uint64_t)net + 1U);
+    const bool enough = spend(check, (uint64_t)STEPS_PER_TRACK + end - first);
+    const Tracks found = {&list[first], enough ? end - first : 0U};
+    return found;
 }
 
 static bool near_width(int32_t left, int32_t right)
@@ -194,11 +298,10 @@ static bool alike(const Track *left, const Track *right)
 static bool on_one(const Check *check, const Track *track, TrackSource source,
                    const CpBoardPoint ends[2])
 {
-    uint32_t count = track_count(check, source);
-    const bool enough = spend(check, count);
-    for (uint32_t i = 0U; enough && i < count; ++i) {
+    const Tracks near = tracks_of(check, source, track->net);
+    for (uint32_t i = 0U; i < near.count; ++i) {
         Track other;
-        if (track_at(check, source, i, &other) && alike(track, &other)
+        if (track_at(check, source, near.list[i], &other) && alike(track, &other)
             && spend(check, (uint64_t)STEPS_PER_TRACK)
             && on_track(ends[0], &other) && on_track(ends[1], &other)) {
             return true;
@@ -238,11 +341,11 @@ static bool reaches(const Check *check, const Track *track, double covered,
 static void add_tracks(const Check *check, const Track *track, TrackSource source,
                        bool backward, double *covered)
 {
-    uint32_t count = track_count(check, source);
-    const bool enough = spend(check, count);
-    for (uint32_t i = 0U; enough && i < count && *covered < 1.0; ++i) {
+    const Tracks near = tracks_of(check, source, track->net);
+    for (uint32_t i = 0U; i < near.count && *covered < 1.0; ++i) {
+        const uint32_t place = backward ? near.count - 1U - i : i;
         Track other;
-        if (track_at(check, source, backward ? count - 1U - i : i, &other)
+        if (track_at(check, source, near.list[place], &other)
             && alike(track, &other) && reaches(check, track, *covered, &other)) {
             extend(covered, track, &other);
         }
@@ -394,12 +497,13 @@ static bool stubs_from(const Check *check, const Track *track, uint32_t index,
     CpBoardPoint ends[2] = {centre_of(job, index, &net), {0, 0}};
     const CpBoardBox box = box_around(check, index);
     bool found = false;
-    if (!spend(check, 2U * (uint64_t)job->wire_count)) {
+    const Tracks near = tracks_of(check, FROM_BOARD, track->net);
+    if (!spend(check, near.count)) {
         return false;
     }
-    for (uint32_t k = 0U; k < 2U * job->wire_count; ++k) {
+    for (uint32_t k = 0U; k < 2U * near.count; ++k) {
         Track other;
-        if (!track_at(check, FROM_BOARD, k / 2U, &other) || !same_kind(track, &other)) {
+        if (!track_at(check, FROM_BOARD, near.list[k / 2U], &other) || !same_kind(track, &other)) {
             continue;
         }
         ends[1] = other.ends[k % 2U];
@@ -541,6 +645,7 @@ static bool mark_added(const Check *check)
     Track track;
     for (uint32_t i = 0U; i < check->session->wire_count; ++i) {
         CpSesWire *wire = &check->session->wires[i];
+        wire->kept = false;
         wire->added = (bool)!(track_at(check, FROM_SESSION, i, &track)
                               && is_covered(check, &track, FROM_BOARD));
         if (wire->added && wire->fixed) {
@@ -550,6 +655,7 @@ static bool mark_added(const Check *check)
     }
     for (uint32_t i = 0U; i < check->session->via_count; ++i) {
         CpSesVia *via = &check->session->vias[i];
+        via->kept = false;
         via->added = (bool)!(via->fixed && via_on_board(check, via));
         if (via->added && via->fixed) {
             return refuse_at(check, via->line, via->net, "session_locked", message);
@@ -594,10 +700,10 @@ static bool kept_out(const Check *check, uint32_t line, uint32_t net) // NOLINT(
 static bool old_width(const Check *check, const CpSesWire *wire)
 {
     const CpDsnJob *job = check->job;
-    const bool enough = spend(check, job->wire_count);
-    for (uint32_t i = 0U; enough && i < job->wire_count; ++i) {
-        const CpDsnWire *old = &job->wires[i];
-        if (!old->locked && old->net == wire->net && near_width(old->width, wire->width)) {
+    const Tracks near = tracks_of(check, FROM_UNLOCKED, wire->net);
+    for (uint32_t i = 0U; i < near.count; ++i) {
+        const CpDsnWire *old = &job->wires[near.list[i]];
+        if (!old->locked && near_width(old->width, wire->width)) {
             return true;
         }
     }
@@ -744,8 +850,12 @@ static bool check_wire(const Check *check, CpSesWire *wire)
     if (!rule->routed) {
         return foreign_net(check, wire->line, wire->net);
     }
-    if (is_covered(check, &track, FROM_UNLOCKED)) {
+    wire->kept = is_covered(check, &track, FROM_UNLOCKED);
+    if (wire->kept) {
         return true;
+    }
+    if (!spend(check, check->areas)) {
+        return false;
     }
     if (!cp_dsn_layer_has(&job->routed_layers, wire->layer)) {
         return check_layer(check, wire);
@@ -778,8 +888,12 @@ static bool check_via(const Check *check, CpSesVia *via)
         return refuse_at(check, via->line, via->net, "session_via",
             "The router session has a via that is not the via of its net class.");
     }
+    via->kept = same_place;
     if (same_place) {
         return true;
+    }
+    if (!spend(check, check->areas)) {
+        return false;
     }
     if (cp_ses_in_area(job, &shape, &type->layers, CP_SES_FOR_VIAS)) {
         return kept_out(check, via->line, via->net);
@@ -794,20 +908,30 @@ static bool check_via(const Check *check, CpSesVia *via)
 /* The work to compare one track or via with the areas and with the outline. */
 static uint64_t area_steps(const CpDsnJob *job)
 {
-    uint64_t points = 1U;
+    uint64_t steps = 1U;
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
-        points += job->keepouts[i].shape.point_count;
+        const uint32_t points = job->keepouts[i].shape.point_count;
+        steps += points == 1U ? 1U : (uint64_t)STEPS_PER_POINT * points;
     }
     for (uint32_t i = 0U; i < job->contour_count; ++i) {
-        points += job->contours[i].point_count;
+        steps += (uint64_t)STEPS_PER_POINT * job->contours[i].point_count;
     }
-    return points * (uint64_t)STEPS_PER_EDGE;
+    return steps;
+}
+
+/* The work for the new copper of a usual route: all unlocked tracks and vias change, or
+ * the router adds some tracks and vias for each missing connection. */
+static uint64_t route_steps(const Check *check)
+{
+    const uint64_t changed = (uint64_t)check->result->wires + check->result->vias;
+    const uint64_t added = (uint64_t)PIECES_PER_CONNECTION * check->result->connections;
+    return check->areas * (changed > added ? changed : added);
 }
 
 static bool check_added(Check *check)
 {
     check->areas = area_steps(check->job);
-    if (!spend(check, check->areas * (check->result->wires + (uint64_t)check->result->vias))) {
+    if (check->trial && !spend(check, route_steps(check))) {
         return false;
     }
     for (uint32_t i = 0U; i < check->session->wire_count; ++i) {
@@ -840,19 +964,40 @@ static void add_item(Check *check, const CpSesItem *item)
 static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSesShape none = {NULL, 0U, 0.0, false, false};
-    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, kind, net, 0U, 0U, false, false};
+    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, 0U, 0U, 0U, kind, net,
+                      CP_BOARD_NONE, 0U, 0U, false, false, false, false};
     return item;
 }
 
-static CpSesItem pad_item(const CpDsnJob *job, const CpDsnPad *pad, const CpDsnCopper *copper)
+static CpSesItem pad_item(const CpDsnJob *job, uint32_t index, const CpDsnCopper *copper)
 {
+    const CpDsnPad *pad = &job->pads[index];
     CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
+    item.pad = index;
     item.shape = shape_of(job, &copper->shape);
     if (copper->hole_only) {
         item.hole = shape_of(job, &pad->hole);
     }
     item.no_zone = pad->no_zone;
     return item;
+}
+
+/* A via that touches the pad on one layer can bring the copper back on a different layer.
+ * So the box of such copper contains all copper of the pad, which starts at first. */
+static void widen_rings(const Check *check, uint32_t first)
+{
+    CpSesItem *items = check->work->items;
+    CpBoardBox box = items[first].box;
+    for (uint32_t i = first; i < check->count; ++i) {
+        const CpBoardBox *one = &items[i].box;
+        box.min.x = one->min.x < box.min.x ? one->min.x : box.min.x;
+        box.min.y = one->min.y < box.min.y ? one->min.y : box.min.y;
+        box.max.x = one->max.x > box.max.x ? one->max.x : box.max.x;
+        box.max.y = one->max.y > box.max.y ? one->max.y : box.max.y;
+    }
+    for (uint32_t i = first; i < check->count; ++i) {
+        items[i].box = items[i].hole.count > 0U ? box : items[i].box;
+    }
 }
 
 static void add_pads(Check *check)
@@ -862,10 +1007,11 @@ static void add_pads(Check *check)
         const CpDsnPad *pad = &job->pads[i];
         uint32_t first = check->count;
         for (uint32_t k = 0U; k < pad->copper_count; ++k) {
-            const CpSesItem item = pad_item(job, pad, &job->copper[pad->first_copper + k]);
+            const CpSesItem item = pad_item(job, i, &job->copper[pad->first_copper + k]);
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
         }
+        widen_rings(check, first);
     }
 }
 
@@ -912,6 +1058,7 @@ static void add_session(Check *check)
         CpSesShape line = {wire->ends, 2U, (double)wire->width / 2.0, false, false};
         item.shape = line;
         item.line = wire->line;
+        item.fresh = (bool)!wire->kept;
         if (wire->added) {
             add_item(check, &item);
         }
@@ -923,6 +1070,7 @@ static void add_session(Check *check)
         CpSesShape disc = {&via->position, 1U, (double)type->size / 2.0, false, false};
         item.shape = disc;
         item.line = via->line;
+        item.fresh = (bool)!via->kept;
         if (via->added) {
             add_item(check, &item);
         }
@@ -991,39 +1139,10 @@ static uint64_t touch_steps(const CpSesItem *left, const CpSesItem *right)
     return (uint64_t)STEPS_PER_EDGE * left->shape.count * right->shape.count;
 }
 
-/* Is this via of the session an unlocked one of the board at its place? */
-static bool is_old_via(const Check *check, const Track *disc)
-{
-    const CpDsnJob *job = check->job;
-    const bool enough = spend(check, job->via_count);
-    for (uint32_t i = 0U; enough && i < job->via_count; ++i) {
-        const CpDsnVia *old = &job->vias[i];
-        if (!old->locked && old->net == disc->net
-            && near_width(job->via_types[old->type].size, disc->width)
-            && near_points(old->position, disc->ends[0])) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The same for a track or a via. */
-static bool is_old(const Check *check, const CpSesItem *item)
-{
-    const CpDsnJob *job = check->job;
-    Track track = {item->shape.points, item->net, (int32_t)(2.0 * item->shape.radius), 0U};
-    if (item->shape.count == 1U) {
-        return is_old_via(check, &track);
-    }
-    while (track.layer < job->layer_count && !cp_dsn_layer_has(&item->layers, track.layer)) {
-        track.layer++;
-    }
-    return is_covered(check, &track, FROM_UNLOCKED);
-}
-
 /* Is there a contact of two nets? KiCad removes the unused copper of a pad on a layer
- * where nothing connects to it. So an old track can be there, but not a new one. */
-static bool is_short(const Check *check, const CpSesItem *left, const CpSesItem *right)
+ * where nothing connects to it. So an old track can be there, but not a new one. A ring
+ * that comes back is examined later (cp_ses_rings). */
+static bool is_short(const CpSesItem *left, const CpSesItem *right)
 {
     const double overlap = -(double)CP_DSN_TOLERANCE_NM;
     if (!cp_ses_closer(&left->shape, &right->shape, overlap)) {
@@ -1032,7 +1151,7 @@ static bool is_short(const Check *check, const CpSesItem *left, const CpSesItem 
     const CpSesItem *pad = left->hole.count > 0U ? left : right;
     const CpSesItem *other = pad == left ? right : left;
     return (bool)(pad->hole.count == 0U || cp_ses_closer(&pad->hole, &other->shape, overlap)
-                  || !is_old(check, other));
+                  || other->fresh);
 }
 
 /* The copper that connects: only the hole, when KiCad can remove the other copper. */
@@ -1059,7 +1178,7 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
         return true;
     }
     if (!added || check->zones || !spend(check, touch_steps(left, right))
-        || !is_short(check, left, right)) {
+        || !is_short(left, right) || check->trial) {
         return true;
     }
     const CpSesItem *item = left->kind == CP_SES_ADDED ? left : right;
@@ -1199,7 +1318,7 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
@@ -1240,7 +1359,7 @@ bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
     uint64_t steps = steps_of(work);
-    Check check = {job, NULL, work, result, error, 0U, false, &steps, 0U};
+    Check check = {job, NULL, work, result, error, 0U, false, &steps, 0U, false};
     if (!start(&check) || !pads_in_board(&check)) {
         return false;
     }
@@ -1256,22 +1375,105 @@ bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
     return true;
 }
 
-bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
-                  CpSesResult *result, CpError *error)
+/* Has the session a track or via that was not on the board at its place? */
+static bool has_fresh(const CpRouterSession *session)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < session->wire_count; ++i) {
+        found = (bool)(found || (session->wires[i].added && !session->wires[i].kept));
+    }
+    for (uint32_t i = 0U; i < session->via_count; ++i) {
+        found = (bool)(found || (session->vias[i].added && !session->vias[i].kept));
+    }
+    return found;
+}
+
+/* Look at the distances that the router cannot know, after the pieces are complete. */
+static bool check_space(const Check *check)
+{
+    const CpSesSpace space = {check->job, check->work->items, check->work->order, check->count,
+                              check->steps};
+    CpSesResult *result = check->result;
+    result->near_vias = cp_ses_near_vias(check->job, check->session, check->steps);
+    const CpSesRings rings = cp_ses_rings(&space);
+    result->near_rings = rings.near;
+    result->distances_open = has_fresh(check->session);
+    return rings.shorted
+        ? refuse_at(check, rings.line, rings.net, "session_short",
+            "The router session connects a pad on a layer where KiCad removed its unused "
+            "copper. KiCad brings this copper back, and it is on copper of a different net.")
+        : true;
+}
+
+static bool check_session(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
+                          CpSesResult *result, CpError *error, bool trial)
 {
     uint64_t steps = steps_of(work);
-    Check check = {job, session, work, result, error, 0U, false, &steps, 0U};
+    Check check = {job, session, work, result, error, 0U, false, &steps, 0U, trial};
     session->line = 0U;
     session->net = CP_BOARD_NONE;
     if (!start(&check) || !cp_ses_count(job, work, result, error)) {
         return false;
     }
+    sort_tracks(&check);
     bool good = (bool)(check_locked(&check) && mark_added(&check) && check_added(&check));
     if (good) {
         add_board(&check);
         add_session(&check);
-        good = connect(&check, &result->unrouted);
+        good = (bool)(connect(&check, &result->unrouted) && check_space(&check));
     }
     /* Without work that is left, no answer of these functions has a meaning. */
     return steps == 0U ? session_too_large(&check) : good;
+}
+
+bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
+                  CpSesResult *result, CpError *error)
+{
+    return check_session(job, session, work, result, error, false);
+}
+
+/* Fill the session with the tracks and vias of the board. */
+static void copy_board(const CpDsnJob *job, CpRouterSession *session)
+{
+    for (uint32_t i = 0U; i < job->wire_count; ++i) {
+        const CpDsnWire *wire = &job->wires[i];
+        const CpSesWire copy = {{wire->ends[0], wire->ends[1]}, wire->net, wire->width, 0U,
+                                wire->layer, wire->locked, false, false};
+        session->wires[i] = copy;
+    }
+    for (uint32_t i = 0U; i < job->via_count; ++i) {
+        const CpDsnVia *via = &job->vias[i];
+        const CpSesVia copy = {via->position, via->net, via->type, 0U, via->locked, false, false};
+        session->vias[i] = copy;
+    }
+    session->wire_count = job->wire_count;
+    session->via_count = job->via_count;
+}
+
+bool cp_ses_trial(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
+                  CpError *error)
+{
+    CpSesResult result;
+    CpError problem;
+    cp_error_clear(&problem);
+    bool good = (bool)(job->wire_count <= session->wire_capacity
+                       && job->via_count <= session->via_capacity);
+    if (good) {
+        copy_board(job, session);
+        /* Only the limit is of interest. */
+        good = (bool)(check_session(job, session, work, &result, &problem, true)
+                      || (!cp_text_is(problem.reason, "session_limit")
+                          && !cp_text_is(problem.reason, "limit_exceeded")));
+    }
+    session->wire_count = 0U;
+    session->via_count = 0U;
+    session->line = 0U;
+    session->net = CP_BOARD_NONE;
+    if (!good) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+            "Copperline cannot check a route of this board: it has too many tracks, vias or "
+            "areas. The router did not start.",
+            "Route this board without the external router.");
+    }
+    return good;
 }

@@ -6,7 +6,7 @@
 enum {
     MS_PER_SECOND = 1000,
     SECONDS_PER_MINUTE = 60,
-    ROUTER_ARGS = 11,
+    ROUTER_ARGS = 14,
     NM_PER_UM = 1000,
     CRASH_CODE = 128
 };
@@ -130,7 +130,9 @@ static void add_time_limit(CpText *out, unsigned timeout_ms)
 
 /* Freerouting 2.6.0 always asks a server for a newer version. It has no setting
  * against that. The proxy address is this computer and a port without a
- * service, so no request leaves the computer.
+ * service, so no request leaves the computer. The router also gets these two
+ * settings and the result file as arguments, because a variable has priority
+ * over this file.
  * By default it can also use a via of a different net class, and tracks of 150
  * micrometres when a connection stays open. The check refuses both, so the
  * settings turn them off. */
@@ -315,6 +317,7 @@ typedef struct {
     char session[CP_PATH_CAP];
     char data[CP_PATH_CAP];
     char temporary[CP_PATH_CAP];
+    char result[CP_PATH_CAP];
     char java[CP_PATH_CAP + 256];
 } RouterPaths;
 
@@ -332,14 +335,18 @@ static bool join_text(char *out, size_t cap, const char *const *parts, size_t co
 static bool make_paths(const Stage *stage, RouterPaths *paths)
 {
     char private_path[CP_PATH_CAP];
+    char result_path[CP_PATH_CAP];
     const char *const data[] = {"--user_data_path=", stage->path};
     const char *const temporary[] = {"-Djava.io.tmpdir=", private_path};
+    const char *const result[] = {"--router.result_json=", result_path};
     const char *const java[] = {java_options, private_path, "\""};
     bool good = (bool)(cp_path_join(private_path, stage->path, temporary_name)
+        && cp_path_join(result_path, stage->path, result_name)
         && cp_path_join(paths->design, stage->path, design_name)
         && cp_path_join(paths->session, stage->path, session_name)
         && join_text(paths->data, sizeof paths->data, data, 2U)
         && join_text(paths->temporary, sizeof paths->temporary, temporary, 2U)
+        && join_text(paths->result, sizeof paths->result, result, 2U)
         && join_text(paths->java, sizeof paths->java, java, 3U));
     for (size_t i = 0U; good && private_path[i] != '\0'; ++i) {
         good = (bool)(private_path[i] != '"');
@@ -354,7 +361,8 @@ static bool run_router(const Route *route, const Stage *stage)
         route->request->program, "-de", paths.design, "-do", paths.session, paths.data,
         "--usage_and_diagnostic_data.disable_analytics=true",
         "--logging.console.level=ERROR", paths.temporary, memory_arguments[0],
-        memory_arguments[1], NULL
+        memory_arguments[1], "--network.proxy_url=http://127.0.0.1:9",
+        "--network.no_proxy=localhost", paths.result, NULL
     };
     uint64_t start = 0U;
     size_t length = 0U;
@@ -498,10 +506,10 @@ static bool route_in_stage(const Route *route)
     return routed;
 }
 
-/* These variables have priority over the settings file and send data or files to
- * a different place, or they change the network settings of Java. Freerouting
- * accepts more spellings of these names. Only an empty environment for the
- * process can stop all of them. */
+/* These variables have priority over the settings file, or they change the settings of
+ * Java. Freerouting accepts more spellings of its names than this list. The arguments
+ * have priority over all of them, so no spelling can change the network settings or the
+ * place of the result file (run_router). The list gives a clear error for the usual names. */
 static bool environment_ok(const Route *route)
 {
     static const char *const names[] = {
@@ -558,10 +566,15 @@ static bool route_job(const Route *route)
         report->outcome = CP_ROUTER_NOTHING;
         return true;
     }
-    if (!request_ok(route) || !route_in_stage(route)) {
+    if (!request_ok(route)
+        || !cp_ses_trial(route->job, &route->storage->session, &route->storage->work,
+                         route->error)
+        || !route_in_stage(route)) {
         return false;
     }
-    report->outcome = report->copper.unrouted == 0U && report->copper.outside == 0U
+    const CpSesResult *copper = &report->copper;
+    report->outcome = copper->unrouted == 0U && copper->outside == 0U
+            && copper->near_vias == 0U && copper->near_rings == 0U
         ? CP_ROUTER_COMPLETE : CP_ROUTER_PARTIAL;
     return true;
 }
@@ -571,7 +584,7 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpError *error)
 {
     Route route = {job, request, storage, report, error};
-    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U},
+    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false},
                             0U, 0U, 0, false};
     uint64_t start = 0U;
     uint64_t total = 0U;

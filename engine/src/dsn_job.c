@@ -129,7 +129,8 @@ static bool counts_ok(const CpDsnJob *job)
 static bool rules_ok(const CpDsnJob *job)
 {
     for (uint32_t i = 0U; i < job->via_type_count; ++i) {
-        if (!width_ok(job->via_types[i].size)
+        const int32_t drill = job->via_types[i].drill;
+        if (!width_ok(job->via_types[i].size) || drill <= 0 || !length_ok(drill)
             || !layers_ok(job, &job->via_types[i].layers)) {
             return false;
         }

@@ -37,6 +37,12 @@ typedef struct {
     double angle;
 } Hole;
 
+/* KiCad compares the two sizes. An oval drill with equal sizes is a round hole. */
+static bool is_slot(const CpBoardPad *pad)
+{
+    return (bool)(pad->drill_oval && pad->drill.x != pad->drill.y);
+}
+
 static Hole pad_hole(const CpBoardPad *pad)
 {
     Hole hole = {pad->position, pad->drill, pad->angle};
@@ -385,13 +391,13 @@ static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *lay
         hole.size.y = pad->drills.size;
     }
     int32_t needed = hole_clearance(build, pad->net, text->clearance);
-    if (pad->drill_oval && pad->type == CP_BOARD_PAD_NP_THRU_HOLE
+    if (is_slot(pad) && pad->type == CP_BOARD_PAD_NP_THRU_HOLE
         && build->minimums.edge_clearance > needed) {
         /* A slot without plating is an edge of the board. */
         needed = build->minimums.edge_clearance;
     }
     add_bare_hole(build, &hole, bare, needed);
-    if (hole.size.x > 0 && !pad->drill_oval) {
+    if (hole.size.x > 0 && !is_slot(pad)) {
         cp_dsn_via_area(build, pad->position, hole.size.x);
     }
     if (layers->present.bits[0] == 0U) {
@@ -450,7 +456,7 @@ bool cp_dsn_pads(CpDsnBuild *build)
 
 /* ---- Tracks and vias --------------------------------------------------- */
 
-uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type, int32_t drill)
+uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type)
 {
     if (!cp_dsn_spend(build, build->via_type_count)) {
         return 0U;
@@ -458,12 +464,12 @@ uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type, int32_t drill)
     for (uint32_t i = 0U; i < build->via_type_count; ++i) {
         const CpDsnViaType *one = &build->via_types[i];
         if (one->size == type.size && one->layers.bits[0] == type.layers.bits[0]
-            && build->drills[i] == drill) {
+            && one->drill == type.drill) {
             return i;
         }
     }
     build->via_types[build->via_type_count] = type;
-    build->drills[build->via_type_count] = drill;
+    build->drills[build->via_type_count] = type.drill;
     return build->via_type_count++;
 }
 
@@ -625,7 +631,7 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
 {
     const CpBoardVia *via = &build->index->vias[index];
     uint32_t net = net_slot(build, via->net);
-    CpDsnVia record = {via->position, net, cp_dsn_via_type(build, type, via->drill),
+    CpDsnVia record = {via->position, net, cp_dsn_via_type(build, type),
                        (bool)(via_stays(build, via) || !is_routed(build, net))};
     build->kept_vias[index] = record.locked;
     if (cp_dsn_points(build) == NULL) {
@@ -652,7 +658,7 @@ static bool add_via(CpDsnBuild *build, uint32_t index)
     const CpBoardVia *via = &build->index->vias[index];
     const CpBoardRef ref = {CP_BOARD_KIND_VIA, index};
     const Layers layers = find_layers(build, ref);
-    const CpDsnViaType type = {via->size, layers.present};
+    const CpDsnViaType type = {via->size, layers.present, via->drill};
     /* The others are pads. */
     build->kept_vias[index] = true;
     if (is_plain(build, via, &layers) && layers.present.bits[0] != 0U) {

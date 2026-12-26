@@ -21,10 +21,11 @@ typedef enum {
     CP_ROUTER_NOTHING = 1,
     /* Copperline accepted the session. The nets for the router have all
      * connections. copper.by_zones of them are true only if the zones
-     * connect. */
+     * connect. copper.distances_open says that KiCad must check the distances. */
     CP_ROUTER_COMPLETE = 2,
-    /* Copperline accepted the session. Some connections are still missing, or
-     * some copper of the session was not used (copper.outside). */
+    /* Copperline accepted the session. Some connections are still missing, some copper
+     * of the session was not used (copper.outside), or KiCad will report an error
+     * (copper.near_vias and copper.near_rings). */
     CP_ROUTER_PARTIAL = 3
 } CpRouterOutcome;
 
@@ -64,9 +65,8 @@ typedef struct {
 } CpRouterReport;
 
 /* Route a job with Freerouting: write the design file, run the router in its
- * own process, and check its session. The settings send each network request of
- * the router to a closed port of this computer. docs/freerouting.md has the
- * limits of that. Copperline changes nothing outside request->directory, and it
+ * own process, and check its session. The arguments send each network request of
+ * the router to a closed port of this computer. Copperline changes nothing outside request->directory, and it
  * removes its temporary directory. The router has its own temporary files there too.
  *
  * The caller can stop the route with cp_platform_set_interrupt. Then the router and its

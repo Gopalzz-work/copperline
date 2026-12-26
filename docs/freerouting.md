@@ -12,6 +12,7 @@ Copperline sends the ordinary nets of a board to Freerouting 2.6.0 and checks th
 | `dsn_write` | Write the design file (DSN) |
 | `ses_read` | Read the session file (SES). Refuse each unknown item, except in the parts `parser` and `library_out`: the reader skips them, because nothing uses them |
 | `ses_check`, `ses_geom` | Compare the session with the board. Count the missing connections |
+| `ses_space` | Find the unused copper that KiCad brings back, and new vias that are too near |
 | `freerouting_run`, `freerouting_result` | Run the router and read its result file |
 
 The caller supplies all memory. A job, a session and the result use whole nanometres.
@@ -94,7 +95,8 @@ KiCad must check the routed board, because the router does not know these rules:
 
 - Custom rules (`.kicad_dru`) and the layer `Margin`.
 - The clearance of a drawn shape in a footprint, and a local clearance that is smaller than the one of the net class.
-- The distance between the holes of two vias that the router makes or moves. KiCad reports it as `hole_to_hole`.
+- The distance between the holes of two vias that the router makes or moves. Copperline counts such vias (`near_vias`), and the result is then never complete. KiCad reports them as `hole_to_hole`.
+- The unused copper of a pad that KiCad brings back (see [Copper that comes back](#copper-that-comes-back)).
 - Openings in the solder mask that are not part of a pad. A new track can go through one.
 - The width of the thermal connections in a zone.
 
@@ -141,7 +143,7 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | --- | --- |
 | `session_locked` | Moves, changes, extends or removes a locked track or via, has a locked item that is not on the board, or puts copper of a different net on a locked item |
 | `session_net` | Has an unknown net, or new copper on a net that is not for the router |
-| `session_short` | Connects two nets |
+| `session_short` | Connects two nets, also through unused copper that KiCad brings back |
 | `session_layer` | Has an unknown layer, or a track on a layer without routing where its net has no zone |
 | `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted |
 | `session_keepout` | Has a track or via in an area where it is not permitted. A track can go over an area with a clearance, such as the box of a copper text, while it is completely in a pad of its own net |
@@ -165,6 +167,29 @@ An unlocked track or via that stays at its place is accepted, also on a layer wi
 
 An old track or via of a different net can be on the copper of a pad that KiCad removes, because nothing connects to it on that layer. The check accepts it only while it stays at its place and does not touch the hole. A new track there is a short circuit (`session_short`): a track of the net of the pad on that layer brings the copper back.
 
+### Copper that comes back
+
+A pad or via with `remove_unused_layers` has no copper on a layer where nothing connects to it. When the route connects it there, KiCad brings the copper back. Different copper can be in that place already, and the router does not know this.
+
+These items bring the copper back in KiCad 10.0.9:
+
+- A track of the same net that touches the hole, on the layer of the track.
+- A via, or a pad with all its copper, of the same net that touches the copper of the pad on one layer. The copper then comes back on each layer of that via or pad.
+- A zone of the same net over the hole, when the pad connects to zones.
+
+Copperline finds each such layer. It compares the copper with the tracks, vias and pads of other nets on that layer, with other copper that comes back, with the areas for drawn copper and holes, and with the edge of the board:
+
+- A contact that new copper makes is refused with `session_short`. The route does not have to change the other copper.
+- A smaller distance than the clearance is counted in `near_rings`, and the result is never complete. The same applies to an area, because it can be larger than its copper, and to copper that only a zone brings back.
+
+Copper that the board had before the route on that layer is not counted again. Zones of other nets are not compared, because KiCad fills them again with their distance.
+
+### Distances
+
+`distances_open` in the result is `true` when the session has a new or changed track or via. Then KiCad must check the distances, also after `CP_ROUTER_COMPLETE`. Copperline knows only two of them: `near_vias` is the number of new vias with a hole too near to another via, and `near_rings` is the number of pads with copper that comes back too near.
+
+KiCad must fill all zones again before it checks the board. With the old filling, a zone or a teardrop does not know the new tracks: the check can report errors that are not there, and miss a contact.
+
 Copperline counts the missing connections from the copper. It does not use the count of the router. Freerouting also counts nets that it was told to ignore.
 
 Two pieces of copper of one net are connected when they overlap, as in KiCad 10.0.9. The end of a track does not need to be in the other copper. KiCad does not see the contact of some arcs that are completely in a pad. Then it reports one more missing connection. On a layer where KiCad removes unused copper, only copper that touches the hole is connected to a pad or via.
@@ -179,9 +204,9 @@ After `CP_ROUTER_COMPLETE` or `CP_ROUTER_PARTIAL`, the tracks and vias with `add
 
 After `CP_ROUTER_NOTHING` there is no session. Change nothing on the board, and remove no track or via. The same applies after `CP_ROUTER_FAILED`.
 
-This check does not measure clearances. KiCad must check the board after the zones are filled again.
+This check does not measure the other clearances. KiCad must check the board after the zones are filled again.
 
-The count and the check each have a limit for their work. A board or session that needs more is refused with `limit_exceeded` or `session_limit`, and it has no result. [Time of the check](#time-of-the-check) has the measured times.
+The count and the check each have a limit for their work. A board that needs more is refused with `limit_exceeded` before the router starts. For this, Copperline checks the board without a change as if it was a session, and adds the work for the new copper of a usual route: 8 tracks and vias for each missing connection. The largest number that we measured is 7. A session that needs still more is refused with `session_limit`, and it has no result. [Time of the check](#time-of-the-check) has the measured times.
 
 ## The router process
 
@@ -197,13 +222,15 @@ The caller can stop the route at each moment with `cp_platform_set_interrupt`. C
 
 When a signal ends Copperline on Linux or macOS, for example Ctrl+C, it first stops the router and removes the directory. On Windows, the system ends the router with Copperline, and the directory can stay. The next route then gives `staging_exists`.
 
+No program can react to `SIGKILL` on Linux and macOS. When it ends Copperline, for example when the computer has no more memory, the directory stays there too. The router then continues until its own time limit. Stop it and remove the directory before the next route.
+
 ### Results
 
 | Outcome | Meaning |
 | --- | --- |
 | `CP_ROUTER_NOTHING` | No connection of the examined nets is missing, except possibly those in `by_zones`. The router did not run |
-| `CP_ROUTER_COMPLETE` | The session is accepted and has all connections of the examined nets, except possibly those in `by_zones` |
-| `CP_ROUTER_PARTIAL` | The session is accepted. Some connections are missing, or some copper over the edge was not used |
+| `CP_ROUTER_COMPLETE` | The session is accepted and has all connections of the examined nets, except possibly those in `by_zones`. With `distances_open`, KiCad must check the distances |
+| `CP_ROUTER_PARTIAL` | The session is accepted. Some connections are missing, some copper over the edge was not used, or `near_vias` or `near_rings` is not 0 |
 | `CP_ROUTER_FAILED` | No safe result. The error has the reason |
 
 A failure has one of these reasons: `router_missing`, `router_environment`, `router_start`, `router_error`, `router_crashed`, `router_timeout`, `router_stopped`, `router_output`, `router_no_result`, `router_result`, `router_result_unreadable`, `router_version`, or a session reason. After the time limit Copperline stops the router and its child processes. A child process that leaves the process group of the router can continue on Linux and macOS. Freerouting starts no such process.
@@ -227,10 +254,13 @@ The report gives the time of the router process and the time of Copperline separ
 Freerouting 2.6.0 has no offline setting. The setting `offline_mode` in its current documentation is newer. Copperline does this:
 
 - `disable_analytics` stops the usage data. It is in the settings file and on the command line.
-- Freerouting always asks a server for a newer version. No setting stops that. The proxy address `127.0.0.1:9` points to this computer and a port without a service, so the request fails here.
-- Environment variables have priority over the settings file. Copperline refuses to start the router when one of these is set: `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, or the usual `FREEROUTING__` names for the proxy, the log file, the result file and the two servers.
+- Freerouting always asks a server for a newer version. No setting stops that. The proxy address `127.0.0.1:9` points to this computer and a port without a service, so the request fails here. It is in the settings file and on the command line.
+- Environment variables have priority over the settings file, and arguments have priority over both. Freerouting accepts more spellings of its variable names than Copperline can examine. So the proxy, its exceptions and the place of the result file are arguments (`--network.proxy_url`, `--network.no_proxy` and `--router.result_json`), and no spelling changes them.
+- For the usual names, a clear error is better. Copperline refuses to start the router when one of these is set: `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, or the usual `FREEROUTING__` names for the proxy, the log file, the result file and the two servers.
 
-**Known gap:** Freerouting accepts more spellings of its variable names than Copperline can examine. An unusual spelling can still change the proxy or a file location. Do not set variables that start with `FREEROUTING__`. An empty environment can close this gap. The process runner cannot make one yet: it can set and remove a variable with a known name, but it has no list of all variables.
+Other settings can still change with an unusual spelling, for example the place of a log file. Do not set variables that start with `FREEROUTING__`.
+
+On 2026-12-27 we tested this with the native Linux program in a network without other computers, with a proxy and a name server of our own. Without the arguments, 5 of 7 spellings of the proxy variable reached our proxy, and 5 variables with an empty or different value caused a search for the name of a server. With the command line of Copperline, 20 runs with these and other variables had no connection to our proxy and no search for a name. No server was started.
 
 Without such variables, a trace of the system calls on Linux showed connections to `127.0.0.1:9` only (Java build). On 2026-12-26 we recorded the connections of the native Linux program in the test with `real`: also only `127.0.0.1:9`, and no name of a server was looked up. The same program without the settings of Copperline connected to two servers.
 
@@ -277,15 +307,17 @@ The times of Copperline in the table are from a build with sanitizers. The board
 
 ### Time of the check
 
-The time limit of the router does not include the time to count connections and to check the session. These are the times on 2026-12-26 (GCC, `-O2`, on a computer with other work):
+The time limit of the router does not include the time to count connections and to check the session. These are the times on 2026-12-27 (GCC, `-O2`, on a computer with other work):
 
-| Board | Time | Part of the work limit |
-| --- | --- | --- |
-| 20,000 locked tracks of one net on one layer | 2 s | 75 % |
-| One track of the session for 20,000 short locked tracks in line, in a mixed order | 4 s | 50 % |
-| 5,000 pads of one net, each with a short track beside its centre | 1 s | 29 % |
-| 80,000 overlapping locked tracks | Refused after 7 s | |
-| 20,000 overlapping locked tracks, all in the session | Refused after 6 s | |
+| Board | Check of the session | Part of the work limit | Check before the start |
+| --- | --- | --- | --- |
+| 20,000 locked tracks of one net on one layer | 2 s | 76 % | 2 s |
+| One track of the session for 20,000 short locked tracks in line, in a mixed order | 1 s | 18 % | 2 s |
+| 5,000 pads of one net, each with a short track beside its centre | 1 s | 29 % | 0.1 s |
+| `vme-wren` with its 24,849 tracks | Less than 2 s | 28 % | Accepted, 84 % of the limit |
+| `jetson-agx-thor-baseboard` with its 18,144 tracks | Less than 2 s | 16 % | Accepted, 22 % of the limit |
+| 80,000 overlapping locked tracks | | | Refused after 10 s |
+| 20,000 overlapping locked tracks, all in the session | Refused after 7 s | | Refused after 7 s |
 
 Overlapping means that each track crosses many others or is over them. A usual board does not have this.
 
@@ -340,7 +372,6 @@ The clearance errors and short circuits that KiCad reports are where the demonst
 
 | Missing | Waits for |
 | --- | --- |
-| An empty environment for the router | A list of all variables in the process runner, T3 (#55) |
 | Apply the accepted tracks to a board | Board edits, T10 (#62) |
-| Check clearances after routing | KiCad proof, T3 (#55), and copper geometry, T6 (#58) |
+| Check the other clearances after routing | KiCad proof, T3 (#55), and copper geometry, T6 (#58) |
 | A command and the report for a user | The parts above |

@@ -312,7 +312,7 @@ bool cp_platform_stdout_write(const char *data, size_t len);
 enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
 /* The most arguments of a child with its own name, and the longest time for
  * one that captures its output. A check of a large board needs some minutes. */
-enum { CP_CHILD_MAX_ARGS = 12, CP_CHILD_MAX_TIMEOUT_MS = 1800000 };
+enum { CP_CHILD_MAX_ARGS = 16, CP_CHILD_MAX_TIMEOUT_MS = 1800000 };
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to

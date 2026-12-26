@@ -17,10 +17,15 @@
 - A net with a tuning profile stays with KiCad.
 - The check refuses a new track of a different net on the unused copper of a pad. Its work limit counts all searches, and it is lower.
 - A pad or area can have a clearance of its own, and a pad can say that zones do not connect it.
+- The check finds unused copper that KiCad brings back because of the route. A contact with a different net is refused. A distance that is too small is counted in `near_rings`.
+- New vias with holes that are too near to another via are counted in `near_vias`. A result with `near_vias` or `near_rings` is never complete. `distances_open` says that KiCad must check the other distances.
+- A board that needs too much work for the check is refused before the router starts. The check needs less work for boards with many tracks.
+- The proxy settings and the place of the result file are arguments of the router, so no environment variable changes them. A child process can have 16 arguments.
+- An oval hole with two equal sizes is a round hole, as in KiCad. A drill that is wider than 1 metre gives `limit_exceeded`.
 
 ## Manual C review
 
-This review is for the 17 sources in `engine/parts/freerouting.cmake`. No human review is recorded.
+This review is for the 18 sources in `engine/parts/freerouting.cmake`. No human review is recorded.
 
 | Subject | Review result |
 | --- | --- |

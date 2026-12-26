@@ -142,8 +142,8 @@ static uint32_t find_class(CpDsnBuild *build, const CpDsnNetRule *rule, bool rou
 {
     CpDsnClass wanted = {rule->track_width, rule->clearance, CP_BOARD_NONE, routed};
     if (routed) {
-        CpDsnViaType type = {rule->via_size, cp_dsn_all_layers(build)};
-        wanted.via = cp_dsn_via_type(build, type, rule->via_drill);
+        CpDsnViaType type = {rule->via_size, cp_dsn_all_layers(build), rule->via_drill};
+        wanted.via = cp_dsn_via_type(build, type);
     }
     const bool compare = cp_dsn_spend(build, build->class_count);
     for (uint32_t i = 0U; compare && i < build->class_count; ++i) {
@@ -282,7 +282,11 @@ static bool within_limits(const CpDsnJob *job)
         small = (bool)(small && counts[i] <= (uint32_t)CP_DSN_MAX_RECORDS);
     }
     for (uint32_t i = 0U; small && i < job->pad_count; ++i) {
-        small = (bool)(job->pads[i].clearance <= CP_DSN_MAX_NM);
+        small = (bool)(job->pads[i].clearance <= CP_DSN_MAX_NM && is_small(&job->pads[i].hole));
+    }
+    for (uint32_t i = 0U; small && i < job->via_type_count; ++i) {
+        small = (bool)(job->via_types[i].size <= CP_DSN_MAX_NM
+                       && job->via_types[i].drill <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->copper_count; ++i) {
         small = is_small(&job->copper[i].shape);

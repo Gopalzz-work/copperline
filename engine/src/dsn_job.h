@@ -54,10 +54,11 @@ typedef struct {
     uint32_t net_class;
 } CpDsnNet;
 
-/* A kind of via, round on every layer of the set. */
+/* A kind of via, round on every layer of the set. The router does not get the drill. */
 typedef struct {
     int32_t size;
     CpBoardLayerSet layers;
+    int32_t drill;
 } CpDsnViaType;
 
 /* The pads of one footprint are the records from first_pad. */

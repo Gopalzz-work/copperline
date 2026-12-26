@@ -124,7 +124,8 @@ bool cp_dsn_spend(CpDsnBuild *build, uint64_t steps);
 bool cp_dsn_too_complex(const CpDsnBuild *build);
 
 /* The clearance of the net class of copper. Copper without a net has the class
- * "Default". */
+ * "Default". A class can have the clearance 0. Then the result is one step of the router
+ * grid, because an area with the clearance 0 is not copper (CpDsnKeepout). */
 int32_t cp_dsn_net_clearance(const CpDsnBuild *build, uint32_t net);
 
 /* All copper layers of the board, and the part of a set with copper layers. */
@@ -219,6 +220,6 @@ bool cp_dsn_keep_fixed(CpDsnBuild *build, CpDsnJob *job);
 bool cp_dsn_areas(CpDsnBuild *build);
 
 /* Find or add a via type. */
-uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type, int32_t drill);
+uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type);
 
 #endif

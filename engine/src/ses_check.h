@@ -24,13 +24,24 @@ typedef struct {
     /* For the copper of a pad that KiCad removes when nothing connects to it: its
      * hole. All others have no points here. */
     CpSesShape hole;
+    /* The layers where such copper comes back after the route: because of copper that was
+     * there before, of new copper, or possibly of a zone. */
+    uint64_t old_layers;
+    uint64_t fresh_layers;
+    uint64_t zone_layers;
     CpSesKind kind;
     uint32_t net;
+    /* The pad of the job, or CP_BOARD_NONE. */
+    uint32_t pad;
     uint32_t parent;
     uint32_t line;
     bool seen;
     /* Zones do not connect this pad. */
     bool no_zone;
+    /* A track or via of the session that was not on the board at this place. */
+    bool fresh;
+    /* The copper that comes back is too near to different copper. */
+    bool crowded;
 } CpSesItem;
 
 /* Working memory of the check, owned by the caller. items and order need one
@@ -64,7 +75,14 @@ typedef struct {
  * the board outline or enter a hole. It is always 0 without drop_outside.
  * zone_tracks is the number of tracks that are not used, because they are on a
  * layer without routing where their net has a zone. These tracks and vias have
- * added = false, and the counts are without them. */
+ * added = false, and the counts are without them.
+ *
+ * near_vias is the number of new vias with a hole that is too near to the hole of a
+ * different via (hole_to_hole). near_rings is the number of unused copper rings that
+ * KiCad brings back because of the route, too near to copper of a different net, to a
+ * hole or to the edge. A result with one of them is not complete: KiCad reports an error.
+ * distances_open is true when the session has a new or changed track or via. Then all
+ * other distances are not checked, and only KiCad can check them. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -75,6 +93,9 @@ typedef struct {
     uint32_t skipped_nets;
     uint32_t outside;
     uint32_t zone_tracks;
+    uint32_t near_vias;
+    uint32_t near_rings;
+    bool distances_open;
 } CpSesResult;
 
 /* Compare a session with the board that the router got. The session is refused
@@ -83,7 +104,9 @@ typedef struct {
  *   - has a locked track or via that is not on the board (session_locked),
  *   - puts copper on a locked track or via of a different net (session_locked),
  *   - connects two nets (session_short). An unlocked track or via that stays at its
- *     place can go over the unused copper of a pad: KiCad removes that copper,
+ *     place can go over the unused copper of a pad: KiCad removes that copper. But when
+ *     the session connects the pad there, KiCad brings the copper back. Then it must not
+ *     touch copper of a different net, also not a locked track,
  *   - adds copper to a net that is not for the router (session_net),
  *   - uses a layer without routing where its net has no zone (session_layer),
  *   - uses a different via or a narrower track than the net class (session_via,
@@ -92,7 +115,7 @@ typedef struct {
  * The last rules are not for an unlocked track or via that stays at its place.
  * A locked track that has no length on the grid can be missing: the router
  * cannot return it. It stays on the board.
- * This is not a check of clearances: KiCad does that.
+ * This is not a check of all clearances: KiCad does that. See distances_open.
  * A session or board that needs too much work is refused (session_limit,
  * limit_exceeded).
  *
@@ -104,6 +127,13 @@ typedef struct {
  * session->net say where a refused item is. */
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error);
+
+/* Check the board without a change as a session, before the router starts. Return false
+ * when the work limit is not sufficient for it (limit_exceeded). The router usually
+ * returns most tracks of a board, so its session needs about the same work. This uses the
+ * memory of the session, and leaves it empty. */
+bool cp_ses_trial(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
+                  CpError *error);
 
 /* Count the missing connections of the board without a session. A pad that is so
  * near the edge that a track to its position leaves the board is an error

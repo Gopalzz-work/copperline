@@ -255,15 +255,31 @@ static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
     return result;
 }
 
+/* Is the disc farther from the box of the points than the radius? Most areas are discs that are far away, so this test must
+ * be fast. */
+static bool disc_apart(const CpDsnJob *job, const CpDsnShape *disc, const CpBoardBox *box,
+                       double radius)
+{
+    if (disc->point_count != 1U) {
+        return false;
+    }
+    const CpBoardPoint at = job->points[disc->first_point];
+    const int64_t reach = (int64_t)disc->width / 2 + (int64_t)radius + 2;
+    return (bool)((int64_t)at.x + reach < box->min.x || (int64_t)at.x - reach > box->max.x
+                  || (int64_t)at.y + reach < box->min.y || (int64_t)at.y - reach > box->max.y);
+}
+
 bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
                     const CpBoardLayerSet *layers, CpSesAreaUse use)
 {
+    const CpBoardBox box = box_of(shape);
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
         const CpDsnKeepout *area = &job->keepouts[i];
         CpSesShape other = shape_of(job, &area->shape);
         bool wanted = use == CP_SES_FOR_VIAS ? area->vias : area->tracks;
         if (wanted && (use != CP_SES_FOR_RULES || area->clearance == 0)
             && cp_dsn_layers_overlap(&area->layers, layers)
+            && !disc_apart(job, &area->shape, &box, shape->radius)
             && cp_ses_closer(&other, shape, -(double)CP_DSN_TOLERANCE_NM)) {
             return true;
         }

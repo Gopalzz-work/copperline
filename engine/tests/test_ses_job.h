@@ -40,8 +40,8 @@ static const CpDsnClass job_classes[] = {
 };
 static const CpDsnNet job_nets[JOB_NETS] = {{0U}, {0U}, {0U}, {1U}};
 static const CpDsnViaType job_via_types[] = {
-    {MM(0.6), {{7U, 0U}}},
-    {MM(0.8), {{7U, 0U}}}
+    {MM(0.6), {{7U, 0U}}, MM(0.3)},
+    {MM(0.8), {{7U, 0U}}, MM(0.4)}
 };
 static const CpDsnComponent job_components[] = {{0U, 4U}, {4U, 4U}};
 static const CpDsnPad job_pads[JOB_PADS] = {

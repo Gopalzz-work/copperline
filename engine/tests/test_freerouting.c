@@ -46,6 +46,8 @@ static CpRouterReport report;
 static CpError error;
 static const char *work_dir;
 static CpRouterRequest request;
+/* The work limit of the check, or 0 for the usual one. */
+static uint64_t work_steps;
 
 static void check(bool ok, const char *label)
 {
@@ -85,7 +87,7 @@ static bool route(const CpDsnJob *job)
 {
     const CpRouterStorage fresh = {
         text, sizeof text, log_text, sizeof log_text, {links, ITEM_CAP},
-        {items, order, ITEM_CAP, open_nets, SES_CAP, 0U},
+        {items, order, ITEM_CAP, open_nets, SES_CAP, work_steps},
         {wires, SES_CAP, 0U, vias, SES_CAP, 0U, components, SES_CAP, 0U, 0U}
     };
     storage = fresh;
@@ -180,6 +182,74 @@ static void test_outside(void)
     check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.copper.outside == 1U
                  && report.copper.unrouted == 0U && report.copper.connections == 3U
                  && report.copper.vias == 4U), "the report without the via");
+}
+
+/* L1 of the fifth review: a result with an error that Copperline knows is never complete,
+ * and each result says that KiCad must check the other distances. */
+static void test_distances(void)
+{
+    static const char via[] = "(via v0 258267 -100000\n        )";
+    CpDsnJob job = test_job();
+    const char *at = strstr(session_text, via);
+    if (at == NULL) {
+        check(false, "the session has the expected via");
+        return;
+    }
+    save("session.ses", session_text);
+    save("router-mode.txt", "complete");
+    check((bool)(route(&job) && report.outcome == CP_ROUTER_COMPLETE && report.copper.distances_open
+                 && report.copper.near_vias == 0U), "a complete result has distances to check");
+    int written = snprintf(changed, sizeof changed, "%.*s%s (via v0 262000 -100000)%s",
+                           (int)(at - session_text), session_text, via, at + strlen(via));
+    check(written > 0, "make a session with two near vias");
+    save("session.ses", changed);
+    check((bool)(route(&job) && report.outcome == CP_ROUTER_PARTIAL
+                 && report.copper.unrouted == 0U && report.copper.near_vias == 2U),
+          "two new vias that are too near");
+    /* KiCad brings the copper of pad 6 back, 0.15 mm from drawn copper. */
+    static CpBoardPoint points[COUNT_OF(job_points) + 1U];
+    static CpDsnCopper copper[COUNT_OF(job_copper)];
+    static CpDsnPad pads[JOB_PADS];
+    const CpDsnKeepout area = {{{1U, 0U}}, {COUNT_OF(job_points), 1U, MM(0.6), false}, true, true,
+                               MM(0.1)};
+    memcpy(points, job_points, sizeof job_points);
+    points[COUNT_OF(job_points)] = (CpBoardPoint){MM(26.2), MM(15)};
+    memcpy(copper, job_copper, sizeof copper);
+    copper[6].hole_only = true;
+    memcpy(pads, job_pads, sizeof pads);
+    pads[6].hole = copper[6].shape;
+    pads[6].hole.width = MM(0.4);
+    job.points = points;
+    job.point_count = COUNT_OF(points);
+    job.copper = copper;
+    job.pads = pads;
+    job.keepouts = &area;
+    save("session.ses", session_text);
+    save("router-mode.txt", "complete");
+    /* The stub looks at the settings only. */
+    check((bool)(route(&job) && report.outcome == CP_ROUTER_PARTIAL
+                 && report.copper.unrouted == 0U && report.copper.near_rings == 1U),
+          "copper that comes back too near");
+}
+
+/* L3 of the fifth review: a board that is too large for the check never starts the router. */
+static void test_large_board(void)
+{
+    CpDsnJob job = test_job();
+    uint32_t refused = 0U;
+    save("session.ses", session_text);
+    save("router-mode.txt", "complete");
+    bool routed = false;
+    for (work_steps = 64U; !routed && work_steps < 100000000U; work_steps += work_steps / 4U) {
+        routed = route(&job);
+        check((bool)(routed || (cp_text_is(error.reason, "limit_exceeded")
+                                && error.status == CP_STATUS_INPUT && report.router_ms == 0U)
+                     || cp_text_is(error.reason, "session_limit")), "a small work limit");
+        refused += !routed && strstr(error.message, "did not start") != NULL ? 1U : 0U;
+        check(only(2U), "no file stays after a small work limit");
+    }
+    work_steps = 0U;
+    check((bool)(routed && refused > 0U), "the router did not start for some limits");
 }
 
 static void test_failures(void)
@@ -529,7 +599,9 @@ static void test_real_classes(int32_t width)
     const CpDsnClass classes[] = {
         {width, MM(0.15), 0U, true}, {width + MM(0.05), MM(0.2), 1U, true}
     };
-    static const CpDsnViaType types[] = {{MM(0.6), {{3U, 0U}}}, {MM(0.8), {{3U, 0U}}}};
+    static const CpDsnViaType types[] = {
+        {MM(0.6), {{3U, 0U}}, MM(0.3)}, {MM(0.8), {{3U, 0U}}, MM(0.4)}
+    };
     static const CpDsnContour outline = {0U, 4U, false};
     static CpBoardPoint points[8 + 4 * FINE_PADS] = {
         {0, 0}, {MM(40), 0}, {MM(40), MM(40)}, {0, MM(40)},
@@ -621,6 +693,8 @@ int main(int argc, char **argv)
         test_success();
         test_partial();
         test_outside();
+        test_distances();
+        test_large_board();
         test_failures();
         test_timeout();
         test_stop();

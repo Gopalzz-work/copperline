@@ -109,6 +109,18 @@ static bool memory_ok(char **argv)
                   && strcmp(argv[10], "-Xmx2048m") == 0);
 }
 
+/* A variable has priority over the settings file, and an argument over the variable. */
+static bool offline_ok(char **argv, const char *data)
+{
+    static const char option[] = "--router.result_json=";
+    const char *path = argv[13] + strlen(option);
+    return (bool)(strcmp(argv[11], "--network.proxy_url=http://127.0.0.1:9") == 0
+                  && strcmp(argv[12], "--network.no_proxy=localhost") == 0
+                  && strncmp(argv[13], option, strlen(option)) == 0
+                  && strncmp(path, data, strlen(data)) == 0
+                  && strcmp(path + strlen(data) + 1U, "result.json") == 0);
+}
+
 /* Leave a file in the private directory for temporary files, as Freerouting does when it
  * is stopped. Java gets the same directory in quotation marks. */
 static bool leave_temporary(const char *argument, const char *data)
@@ -241,7 +253,7 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "--child") == 0) {
         return live(argv[2]);
     }
-    if (argc != 11 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
+    if (argc != 14 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
         || strncmp(argv[5], data_option, strlen(data_option)) != 0
         || strcmp(argv[6], "--usage_and_diagnostic_data.disable_analytics=true") != 0) {
         return 9;
@@ -254,7 +266,7 @@ int main(int argc, char **argv)
         return 8;
     }
     memcpy(mode, text, strlen(text) + 1U);
-    if (!memory_ok(argv) || !leave_temporary(argv[8], data) || !inputs_ok(argv[2], data)) {
+    if (!memory_ok(argv) || !offline_ok(argv, data) || !leave_temporary(argv[8], data) || !inputs_ok(argv[2], data)) {
         return 7;
     }
     if (strcmp(mode, "crash") == 0) {

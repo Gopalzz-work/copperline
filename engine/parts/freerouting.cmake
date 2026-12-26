@@ -16,6 +16,7 @@ copperline_part(freerouting
     engine/src/ses_geom.c
     engine/src/ses_read.c
     engine/src/ses_check.c
+    engine/src/ses_space.c
     engine/src/freerouting_result.c
     engine/src/freerouting_run.c
 
