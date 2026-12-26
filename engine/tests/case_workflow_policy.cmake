@@ -18,7 +18,7 @@ set(base "${WORK}/workflow-policy")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 file(READ "${workflow}" original)
-set(expected_jobs "portable,engine,windows,engineering,measurement,coverage,production,authoring")
+set(expected_jobs "portable,engine,windows,engineering,measurement,coverage,acceptance,production,authoring")
 
 set(proof_cases "")
 set(proof_ok TRUE)
@@ -115,12 +115,12 @@ string(REPLACE "persist-credentials: false" "" mutated "${original}")
 cp_check_policy("missing_credential_isolation" "${mutated}" FALSE "credentials")
 
 # Aggregate gate missing a required job dependency.
-set(needs_all "needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]")
+set(needs_all "needs: [portable, engine, windows, engineering, measurement, coverage, acceptance, production, authoring]")
 string(FIND "${original}" "${needs_all}" needs_found)
 if(needs_found EQUAL -1)
   message(FATAL_ERROR "Cannot locate the aggregate needs list for mutation")
 endif()
-foreach(job IN ITEMS engine measurement coverage authoring)
+foreach(job IN ITEMS engine measurement coverage acceptance authoring)
   string(REGEX REPLACE ", ${job}([],])" "\\1" needs_fewer "${needs_all}")
   string(REPLACE "${needs_all}" "${needs_fewer}" mutated "${original}")
   cp_check_policy("missing_required_${job}" "${mutated}" FALSE "required")
@@ -286,11 +286,14 @@ set(workflow_checks
   "windows~~./.github/checks/msvc.ps1 -Mode \${{ matrix.mode }} -Build native"
   "windows~matrix.mode != 'ASan'~./.github/checks/msvc-engine.ps1 -Mode \${{ matrix.mode }}"
   "windows~matrix.mode == 'Release'~./.github/checks/kicad.ps1"
-  "engineering~matrix.check == 'verify'~bash .github/checks/kicad-linux.sh"
+  "engineering~startsWith(matrix.check, 'verify')~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify-diagnostics-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/revision-guard-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/packages-test.sh"
-  "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local"
+  "engineering~matrix.check == 'verify'~bash .github/checks/production-parts-test.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local-other"
+  "engineering~matrix.check == 'verify-real-kicad'~bash .github/checks/verify.sh local-real-kicad"
+  "engineering~matrix.check == 'verify-real-schematic'~bash .github/checks/verify.sh local-real-schematic"
   "engineering~matrix.check == 'verify'~bun --no-install .agents/skills/copperline-spec/eligibility-test.mjs"
   "engineering~matrix.check == 'verify'~clang-tidy .github/checks/native-time.c --config-file=.clang-tidy <continue>"
   "engineering~matrix.check == 'verify'~cppcheck --std=c11 --enable=warning,performance,portability <continue>"
@@ -318,9 +321,10 @@ set(workflow_checks
   "engineering~matrix.check == 'engine-fuzz'~bash .github/checks/engine-fuzz-test.sh"
   "engineering~matrix.check == 'engine-fuzz'~bash .github/checks/engine-fuzz.sh"
   "engineering~matrix.check == 'engine-qualify'~bash .github/checks/engine-qualify.sh"
-  "production~~bash .github/checks/kicad-linux.sh"
-  "production~~bash .github/checks/verify.sh production"
-  "production~~bash .github/checks/parts.sh hosted build/verify/copperline"
+  "acceptance~~bash .github/checks/kicad-linux.sh"
+  "acceptance~~bash .github/checks/verify.sh production-part \${{ matrix.part }}"
+  "acceptance~matrix.part == 4~bash .github/checks/parts.sh hosted build/verify/copperline"
+  "production~~bash .github/checks/verify.sh production-join evidence/production-parts"
   "production~~test \"\$(git rev-parse HEAD)\" = \"\$CANDIDATE_REVISION\""
   "production~~-P .github/checks/production-evidence.cmake"
   "authoring~~bash .github/checks/authoring.sh")
@@ -369,8 +373,9 @@ function(cp_missing_checks text out_var)
   string(REPLACE "ORDER" "gcc, clang" matrix_engine "${linux_and_mac}")
   set(matrix_windows "        mode: <open>Debug, Release, ASan<close>\n    steps:\n")
   set(matrix_measurement "        part: <open>1, 2<close>\n    env:\n")
+  set(matrix_acceptance "        part: <open>1, 2, 3, 4<close>\n    env:\n")
   set(matrix_engineering "        check:\n")
-  foreach(check IN ITEMS verify engine-static engine-sanitize-1 engine-sanitize-2
+  foreach(check IN ITEMS verify verify-real-kicad verify-real-schematic engine-static engine-sanitize-1 engine-sanitize-2
       engine-tsan-1 engine-tsan-2 engine-fuzz engine-qualify coverage fuzz performance simulate
       engine-handoff)
     string(APPEND matrix_engineering "          - ${check}\n")
@@ -381,7 +386,11 @@ function(cp_missing_checks text out_var)
       OR NOT body_coverage MATCHES "\n          pattern: engine-coverage-part-[*]\n          path: evidence/coverage-parts\n")
     list(APPEND missing "parts:coverage")
   endif()
-  foreach(job IN ITEMS portable engine windows engineering measurement)
+  if(NOT header_production MATCHES "(^|\n)    needs: <open>acceptance<close>\n"
+      OR NOT body_production MATCHES "\n          pattern: production-part-[*]\n          path: evidence\n          merge-multiple: true\n")
+    list(APPEND missing "parts:production")
+  endif()
+  foreach(job IN ITEMS portable engine windows engineering measurement acceptance)
     string(FIND "${header_${job}}" "      matrix:\n${matrix_${job}}" at)
     if(at EQUAL -1)
       list(APPEND missing "matrix:${job}")
@@ -481,13 +490,22 @@ cp_policy_proof("one part in each coverage job" "--part \${{ matrix.part }}" "--
 cp_policy_proof("the coverage gates run a part" "--merge evidence/coverage-parts" "--part 1" "coverage:.*--merge")
 cp_policy_proof("the coverage gates do not wait" "    needs: [measurement]\n" "" "parts:coverage")
 cp_policy_proof("the coverage gates get other files" "pattern: engine-coverage-part-*" "pattern: engine-coverage-part-1" "parts:coverage")
-foreach(name IN ITEMS MEASUREMENT COVERAGE)
+cp_policy_proof("no part 4: acceptance" "part: [1, 2, 3, 4]" "part: [1, 2, 3]" "matrix:acceptance")
+cp_policy_proof("part 1 in each acceptance job" "production-part \${{ matrix.part }}" "production-part 1" "acceptance:.*production-part")
+cp_policy_proof("the hosted scripts of the parts do not run" "matrix.part == 4" "matrix.part == 5" "acceptance:.*parts.sh hosted")
+cp_policy_proof("production does not wait" "    needs: [acceptance]\n" "" "parts:production")
+cp_policy_proof("production gets other files" "pattern: production-part-*" "pattern: production-part-1" "parts:production")
+foreach(kind IN ITEMS kicad schematic)
+  cp_policy_proof("no local part ${kind}" "          - verify-real-${kind}\n" "" "matrix:engineering")
+  cp_policy_proof("other local part ${kind}" "verify.sh local-real-${kind}" "verify.sh local-other" "engineering:.*local-real-${kind}")
+endforeach()
+foreach(name IN ITEMS MEASUREMENT COVERAGE ACCEPTANCE)
   string(TOLOWER "${name}" job)
   cp_policy_proof("result not tested: ${job}" "          test \"\$${name}\" = success\n" "" "required:${job}")
 endforeach()
 cp_policy_proof("no matrix value" "          - engine-static\n" "" "matrix:engineering")
-cp_policy_proof("comment" "run: bash .github/checks/verify.sh production" "run: \"\" # bash .github/checks/verify.sh production" "production:.*verify.sh production")
-cp_policy_proof("other scope" "verify.sh local" "verify.sh production" "engineering:.*verify.sh local")
+cp_policy_proof("comment" "run: bash .github/checks/verify.sh production-join" "run: \"\" # bash .github/checks/verify.sh production-join" "production:.*verify.sh production")
+cp_policy_proof("other scope" "verify.sh local-other" "verify.sh production" "engineering:.*verify.sh local")
 cp_policy_proof("result not tested" "          test \"\$WINDOWS\" = success\n" "" "required:windows")
 cp_policy_proof("result is changed" "WINDOWS: \${{ needs.windows.result }}" "WINDOWS: success" "required:windows")
 foreach(more IN ITEMS "exclude:\n          - mode: ASan" "include:\n          - mode: Other")

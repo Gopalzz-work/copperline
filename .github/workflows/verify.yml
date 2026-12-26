@@ -400,6 +400,8 @@ jobs:
       matrix:
         check:
           - verify
+          - verify-real-kicad
+          - verify-real-schematic
           - engine-static
           # Each part has other tests: .github/checks/sanitizer-parts.cmake.
           - engine-sanitize-1
@@ -434,7 +436,7 @@ jobs:
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.9 for production verification
-        if: matrix.check == 'verify'
+        if: startsWith(matrix.check, 'verify')
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
         if: matrix.check == 'verify'
@@ -449,6 +451,9 @@ jobs:
       - name: Test the limits for slow package mirrors
         if: matrix.check == 'verify'
         run: bash .github/checks/packages-test.sh
+      - name: Test that the parts of the production tests are complete
+        if: matrix.check == 'verify'
+        run: bash .github/checks/production-parts-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
@@ -458,7 +463,16 @@ jobs:
           cppcheck --std=c11 --enable=warning,performance,portability \
             --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
             .github/checks/native-time.c
-          bash .github/checks/verify.sh local
+          bash .github/checks/verify.sh local-other
+      # The other two parts of the tests of the local verifier.
+      - if: matrix.check == 'verify-real-kicad'
+        run: |
+          bash .github/checks/packages.sh ngspice
+          bash .github/checks/verify.sh local-real-kicad
+      - if: matrix.check == 'verify-real-schematic'
+        run: |
+          bash .github/checks/packages.sh ngspice
+          bash .github/checks/verify.sh local-real-schematic
       - if: matrix.check == 'coverage'
         run: |
           bash .github/checks/packages.sh llvm
@@ -628,12 +642,16 @@ jobs:
           path: evidence/
           if-no-files-found: error
 
-  production:
+  # The production build and its tests with the real KiCad. Each part runs other tests,
+  # see .github/checks/production-parts.sh. One job for all tests needed 1130 seconds
+  # (run 51890938850).
+  acceptance:
     runs-on: ubuntu-24.04
-    # The job needed 29 minutes with the local verifier and two runs of the tests of
-    # the parts (run 51660951512). The job "engineering (verify)" now has the local
-    # verifier, and the tests of the parts run one time.
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     env:
       CC: gcc
       CANDIDATE_REVISION: >-
@@ -648,11 +666,43 @@ jobs:
       - name: Prepare production build tools
         run: |
           bash .github/checks/packages.sh ninja-build jq libjq-dev ngspice openssh-client
-      - name: Build, install and verify the production inspection CLI
-        run: bash .github/checks/verify.sh production
+      - name: Build, install and test the production inspection CLI
+        run: bash .github/checks/verify.sh production-part ${{ matrix.part }}
       - name: Run the hosted scripts of engine/parts
+        if: matrix.part == 4
         timeout-minutes: 15
         run: bash .github/checks/parts.sh hosted build/verify/copperline
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: production-part-${{ matrix.part }}
+          path: |
+            evidence/production-parts/
+            evidence/parts/
+          if-no-files-found: error
+
+  # This job requires all parts of this revision, and it makes the evidence of the
+  # complete run.
+  production:
+    needs: [acceptance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: production-part-*
+          path: evidence
+          merge-multiple: true
+      - name: Join the parts and require the complete production evidence
+        run: bash .github/checks/verify.sh production-join evidence/production-parts
       - name: Confirm production evidence names the candidate revision
         run: |
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
@@ -698,7 +748,7 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, measurement, coverage, production, authoring]
+    needs: [portable, engine, windows, engineering, measurement, coverage, acceptance, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -711,6 +761,7 @@ jobs:
           ENGINEERING: ${{ needs.engineering.result }}
           MEASUREMENT: ${{ needs.measurement.result }}
           COVERAGE: ${{ needs.coverage.result }}
+          ACCEPTANCE: ${{ needs.acceptance.result }}
           PRODUCTION: ${{ needs.production.result }}
           AUTHORING: ${{ needs.authoring.result }}
         run: |
@@ -720,5 +771,6 @@ jobs:
           test "$ENGINEERING" = success
           test "$MEASUREMENT" = success
           test "$COVERAGE" = success
+          test "$ACCEPTANCE" = success
           test "$PRODUCTION" = success
           test "$AUTHORING" = success

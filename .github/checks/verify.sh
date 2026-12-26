@@ -1,18 +1,42 @@
 #!/usr/bin/env bash
-# Check the production engine. Usage: verify.sh [all|local|production]
+# Check the production engine. Usage: verify.sh [<scope>]
 #   local       Run the local verifier on this project and on the pinned prototype.
 #   production  Build and install the program, run all tests, and make the evidence.
 #   all         Do both. This is the default.
-# In the workflow, the job "engineering (verify)" does "local" and the job
-# "production" does "production". Together they do each check one time.
+# The workflow divides each of the two scopes, so that the parts run at one time:
+#   local-other, local-real-kicad, local-real-schematic
+#               Run the local verifier with one part of the tests. The jobs
+#               "engineering" do this. The first one also checks the prototype.
+#   production-part <part>
+#               Build and install the program and run one part of the tests. The jobs
+#               "acceptance" do this.
+#   production-join <directory>
+#               Require the evidence of all parts, and make the evidence of the
+#               complete run. The job "production" does this.
 set -euo pipefail
 scope="${1:-all}"
+part=""
+local_parts=(other real-kicad real-schematic)
+usage() {
+  echo "Usage: verify.sh [all|local|local-other|local-real-kicad|local-real-schematic|production|production-part <part>|production-join <directory>]" >&2
+  exit 2
+}
 case "$scope" in
-  all|local|production) ;;
-  *)
-    echo "Usage: verify.sh [all|local|production]" >&2
-    exit 2
+  all|local|production) [[ $# -le 1 ]] || usage ;;
+  local-other|local-real-kicad|local-real-schematic)
+    [[ $# -eq 1 ]] || usage
+    local_parts=("${scope#local-}")
+    scope=local
     ;;
+  production-part)
+    [[ $# -eq 2 && "$2" =~ ^[1-9]$ ]] || usage
+    part="$2"
+    ;;
+  production-join)
+    [[ $# -eq 2 && -d "$2" ]] || usage
+    parts_dir="$(cd -P "$2" && pwd)"
+    ;;
+  *) usage ;;
 esac
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Only the three runs of the local verifier use a part of the tests.
@@ -284,12 +308,14 @@ parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
 
 # The property test reads required_cases from the start of a line, so the lines in
 # this condition and in the next one have no indentation.
-if [[ "$scope" != production ]]; then
+if [[ "$scope" != production* ]]; then
 # 1. Build the bundled verifier and prove .c-cpp.json uses the production host.
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
-ctest --test-dir build/checker --no-tests=error --output-on-failure
+if [[ "${local_parts[0]}" = other ]]; then
+  ctest --test-dir build/checker --no-tests=error --output-on-failure
+fi
 rm -f -- evidence/local.err evidence/local-diagnostics.log \
   evidence/local-other.json evidence/local-real-kicad.json \
   evidence/local-real-schematic.json
@@ -326,7 +352,7 @@ run_local_part() {
   cp evidence/local.json "evidence/local-${part}.json"
 }
 test_logs=()
-for test_part in other real-kicad real-schematic; do
+for test_part in "${local_parts[@]}"; do
   run_local_part "$test_part"
   test_logs+=("$test_log")
 done
@@ -458,7 +484,23 @@ required_cases=(production_install production_cleanup unit_path_join \
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
+# With one part, the other jobs check the cases of the other parts. The names give
+# the part. unit_test_parts proves that the parts are together the complete list. A
+# case that has another part than its name must be in the wrong log, so it fails.
+part_of_case() {
+  case "$1" in
+    installed_schematic_real_*) echo real-schematic ;;
+    *_real|*_real_*) echo real-kicad ;;
+    *) echo other ;;
+  esac
+}
+checked_cases=0
 for case in "${required_cases[@]}"; do
+  if [[ "${#local_parts[@]}" -eq 1 && "$case" != production_* \
+      && "$(part_of_case "$case")" != "${local_parts[0]}" ]]; then
+    continue
+  fi
+  checked_cases=$((checked_cases + 1))
   pattern="Test[[:space:]]+#[0-9]+:"
   pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
   if ! grep -Eq "$pattern" "${test_logs[@]}"; then
@@ -467,10 +509,12 @@ for case in "${required_cases[@]}"; do
   fi
 done
 
+echo "c-cpp local: ${checked_cases} of ${#required_cases[@]} mandatory cases are in the parts: ${local_parts[*]}"
+
 bash .github/checks/parts.sh not-run "$normal_log" "${test_logs[@]}"
 fi
 
-if [[ "$scope" != local ]]; then
+if [[ "$scope" != local && "$scope" != production-join ]]; then
 
 # 2. Build the production target from clean output directories, then install it
 #    outside the build and source trees and test the installed executable.
@@ -549,6 +593,8 @@ if [[ ! -f "$exe" || ! -x "$exe" ]]; then
 fi
 "$exe" --version
 
+# The parts have the same program, so only the first one does these checks.
+if [[ -z "$part" || "$part" = 1 ]]; then
 fixture_copy="$work/fixture"
 clean_cwd="$work/cwd"
 mkdir -p "$fixture_copy" "$clean_cwd" "$work/empty"
@@ -637,14 +683,45 @@ jq -e '.schema == "copperline.circuit-json.v1" and .ok and
   find . -type f -print0 | sort -z | xargs -0 sha256sum
 ) > "$work/circuit.sha256.after"
 cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
+fi
+fi
 
 # 3. Run the named production CTest cases and require the exact mandatory set.
+if [[ "$scope" != local ]]; then
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
 binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
 rm -f -- "$binding_src"
-CTEST_PARALLEL_LEVEL="$parallel_level" \
-  ctest --test-dir build/verify --no-tests=error --output-on-failure \
-  --output-junit "$junit"
+ctest_command="ctest --test-dir build/verify --no-tests=error --output-on-failure"
+if [[ "$scope" = production-part ]]; then
+  part_dir="$PWD/evidence/production-parts/$part"
+  mkdir -p "$part_dir"
+  ctest --test-dir build/verify --show-only > "$part_dir/tests.txt"
+  selection="$(bash .github/checks/production-parts.sh select "$part" "$part_dir/tests.txt")"
+  mapfile -t selection <<< "$selection"
+  cp evidence/production/*.* build/verify/CMakeCache.txt \
+    build/verify/compile_commands.json "$part_dir/"
+  cp "$exe" "$part_dir/copperline"
+  CTEST_PARALLEL_LEVEL="$parallel_level" $ctest_command "${selection[@]}" \
+    --output-junit "$(native_dir "$part_dir")/junit.xml"
+  cp "$binding_src" "$part_dir/executable.sha256"
+  echo "PASS part $part of the production tests. The job \"production\" joins the parts."
+  exit 0
+elif [[ "$scope" = production-join ]]; then
+  # The parts did these runs. This directory gets only the files that the checks
+  # below read.
+  bash .github/checks/production-parts.sh join "$parts_dir" "$expected_revision" "$junit"
+  mkdir -p "$(dirname "$binding_src")"
+  cp "$parts_dir/1/CMakeCache.txt" "$parts_dir/1/compile_commands.json" build/verify/
+  cp "$parts_dir/1/executable.sha256" "$binding_src"
+  cp "$parts_dir"/1/installed-*.json evidence/production/
+  # An artifact does not keep the permission to run a file.
+  exe="$work/copperline"
+  cp "$parts_dir/1/copperline" "$exe"
+  chmod +x "$exe"
+  ctest_command="$ctest_command (in parts, joined by production-parts.sh)"
+else
+  CTEST_PARALLEL_LEVEL="$parallel_level" $ctest_command --output-junit "$junit"
+fi
 # The local verifier does not build or test engine/parts. The complete run has
 # their tests. Require each part source in the build and each case in the report.
 bash .github/checks/parts.sh check build/verify "$junit"
@@ -682,7 +759,7 @@ gate_result="$(native_dir "$PWD/evidence/production")/gate.json"
 cmake -DMODE=record -DEXE="$(native_path "$retained_exe")" -DREPORT="$junit" \
   -DBINDING="$(native_path "$evidence_binding")" \
   -DMANIFEST="$manifest" -DREVISION="$expected_revision" \
-  -DCOMMAND_TEXT="CTEST_PARALLEL_LEVEL=$parallel_level ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
+  -DCOMMAND_TEXT="CTEST_PARALLEL_LEVEL=$parallel_level $ctest_command --output-junit evidence/production/junit.xml" \
   -P .github/checks/production-evidence.cmake
 cmake -DMODE=check -DMANIFEST="$manifest" \
   -DEXPECTED_REVISION="$expected_revision" -DRESULT="$gate_result" \
@@ -720,7 +797,7 @@ fi
 
 # Keep the prototype analyzer regression gate when its pinned fixture is present.
 # It is additional evidence, never a substitute for the production gate above.
-if [[ "$scope" != production && -d .ci-fixture/prototype ]]; then
+if [[ "$scope" != production* && "${local_parts[0]}" = other && -d .ci-fixture/prototype ]]; then
   cp .clang-tidy .ci-fixture/prototype/.clang-tidy
   status=0
   ./build/checker/c-cpp verify --project .ci-fixture/prototype --json > evidence/verification.json || status=$?
