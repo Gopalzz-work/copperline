@@ -14,15 +14,24 @@
  * docs/layout-measurements.md. CP_OBL_CURRENT_VOLTAGE_DROP is in no list, because it needs a
  * constant time for each net. */
 
-/* The limits are for a build with optimisation. Another build only runs the same steps. */
+/* The limits are for a build with optimisation. Another build has larger limits, and one with a
+ * sanitizer has none: it only runs the same steps and compares the results. */
 enum {
+    COMPARED = 8, /* The number of answers that are compared with a new measurement. */
+#if defined(MT_SANITIZER)
+    TRIES = 1,
+    SLOW_CELLS = 1,
+    MOVES = 4,
+    SLOW_MOVES = 1,
+    FACTOR = 0 /* A time limit has no meaning with a sanitizer. */
+#elif !defined(NDEBUG)
     TRIES = 3,
-#if defined(MT_SANITIZER) || !defined(NDEBUG)
     SLOW_CELLS = 2,
     MOVES = 10,
     SLOW_MOVES = 1,
     FACTOR = 10
 #else
+    TRIES = 3,
     /* The cells with an obligation for each rule in slow. All cells need too long for a test. */
     SLOW_CELLS = 5,
     MOVES = 60,
@@ -226,10 +235,12 @@ void test_measure_speed(void)
         full_good = (bool)(time_full() <= full_limit || full_good);
         moves_good = (bool)(time_moves() <= move_limit || moves_good);
     }
-    CHECK(full_good, "the time of a full check");
-    CHECK(moves_good, "the time after a move");
+    CHECK(full_good || FACTOR == 0, "the time of a full check");
+    CHECK(moves_good || FACTOR == 0, "the time after a move");
     /* The results are the same as without the earlier boards. */
-    (void)mt_judge(1U);
+    for (uint32_t i = 1U; i <= obligations; i += obligations / COMPARED) {
+        (void)mt_judge(i);
+    }
 }
 
 /* ---- The rules that are slower --------------------------------------------------------- */

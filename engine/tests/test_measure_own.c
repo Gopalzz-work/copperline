@@ -11,6 +11,8 @@
 enum {
 #ifdef MT_SANITIZER
     FACTOR = 10,
+#elif !defined(NDEBUG)
+    FACTOR = 3, /* A build without optimisation. */
 #else
     FACTOR = 1,
 #endif
@@ -581,8 +583,8 @@ static void test_time_of_pour(void)
     CHECK(mt_open(), "open a large area");
     (void)mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C0 R:=GND", -1, 3 * MM);
     const double time = mt_time_all();
-    CHECK(time <= (double)LIMIT * (double)FACTOR, "the time of one check");
     printf("one check on a large area: %.2f s\n", time);
+    CHECK(time <= (double)LIMIT * (double)FACTOR, "the time of one check");
 }
 
 /* ---- The width of the connections -------------------------------------------------------- */
