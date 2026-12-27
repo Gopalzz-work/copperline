@@ -22,7 +22,7 @@
 
 enum {
 #if defined(MT_SANITIZER)
-    BOARDS = 2,
+    BOARDS = 3, /* One for each group. */
 #elif !defined(NDEBUG)
     BOARDS = 12,
 #else
