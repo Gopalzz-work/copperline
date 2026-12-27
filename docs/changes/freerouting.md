@@ -18,10 +18,14 @@
 - The check refuses a new track of a different net on the unused copper of a pad. Its work limit counts all searches, and it is lower.
 - A pad or area can have a clearance of its own, and a pad can say that zones do not connect it.
 - The check finds unused copper that KiCad brings back because of the route. A contact with a different net is refused. A distance that is too small is counted in `near_rings`.
-- The check makes the decision of KiCad if the unused copper of a pad was there before the route and is there after it. Before, it could call a route complete when KiCad found a short circuit.
+- The check assumes that unused copper of a pad or via is possibly there, before and after the route. It is absent only when no copper that can connect is near. It is certain only with the exact rule of KiCad, and only then a session or board is refused. Before, the check could call a route complete when KiCad found a short circuit.
+- `near_rings` counts the places that the route can have changed. The new field `old_rings` counts the places where it changed nothing, and it does not prevent a complete result.
+- A rule area without vias or without pads is compared with copper that comes back.
+- A net with a pad without plating on two or more layers stays with KiCad, because such a pad does not connect its layers. The same applies to a net with an arc whose contacts KiCad possibly does not see.
+- Only the connections that KiCad sees with certainty are counted. KiCad 10.0.9 does not see each contact of an arc, of a pad with a circle in its outline, or in the tolerance. So a result can be partial where an arc ends in a rectangular pad.
 - New vias with holes that are too near to another via, or to the hole of a pad, are counted in `near_vias`. A result with `near_vias` or `near_rings` is never complete. `distances_open` says that KiCad must check the other distances.
 - `refill_zones` in the result says that new copper is in or near a zone of a different net, so KiCad must fill the zones again.
-- A board that already has a short circuit is refused with `board_short` before the router starts.
+- A board that already has a short circuit is refused with `board_short` before the router starts, also when only unlocked tracks cause it. The maintainer decided this on 2026-12-27.
 - A board that needs too much work for the check is refused before the router starts. The check needs less work for boards with many tracks.
 - The proxy settings and the place of the result file are arguments of the router, so no environment variable changes them. A child process can have 16 arguments.
 - An oval hole with two equal sizes is a round hole, as in KiCad. A drill that is wider than 1 metre gives `limit_exceeded`.
