@@ -51,7 +51,7 @@ enum {
     CP_ROUTE_MAX_ENDS = 2048,
     CP_ROUTE_MAX_GROUPS = 64,
     /* The largest width, distance and via size. */
-    CP_ROUTE_MAX_SIZE_NM = 20000000,
+    CP_ROUTE_MAX_SIZE_NM = 20 * 1000000,
     /* The number of objects in the way that a result can name. */
     CP_ROUTE_MAX_BLOCKERS = 32,
     /* A good size of the memory for boards with four layers. With less, down to
