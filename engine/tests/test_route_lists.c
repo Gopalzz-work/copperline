@@ -521,13 +521,15 @@ static bool is_true_result(void)
     }
     uint32_t groups = 0U;
     for (uint32_t i = 0U; i < maze.scene.end_count; ++i) {
-        groups += top(i) == i ? 1U : 0U;
+        /* The root of a set can be a track, so count each set at its first end. */
+        bool first = true;
+        for (uint32_t k = 0U; k < i; ++k) {
+            first = first && top(k) != top(i);
+        }
+        groups += first ? 1U : 0U;
     }
-    bool one = true;
-    for (uint32_t i = 1U; i < maze.scene.end_count; ++i) {
-        one = one && top(i) == top(0U);
-    }
-    return one == (result->outcome == CP_ROUTE_COMPLETE) && one == (result->missing == 0U);
+    return (groups == 1U) == (result->outcome == CP_ROUTE_COMPLETE)
+        && result->missing == groups - 1U;
 }
 
 /* Take the listed objects away, and route the board again. */
