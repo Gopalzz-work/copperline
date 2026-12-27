@@ -787,10 +787,11 @@ static void test_pad_over_zone(void)
     /* A small contact is sufficient, because KiCad must confirm the connections of zones. */
     static const double sides[2][2] = {{5.495, 29}, {4.9, 24.505}};
     for (size_t i = 0U; i < COUNT_OF(sides); ++i) {
+        /* The zone is not an upright rectangle. */
         more_points[COUNT_OF(job_points)].x = MM(sides[i][0]);
-        more_points[COUNT_OF(job_points) + 3U].x = MM(sides[i][0]);
+        more_points[COUNT_OF(job_points) + 3U].x = MM(sides[i][0] - 0.001);
         more_points[COUNT_OF(job_points) + 1U].x = MM(sides[i][1]);
-        more_points[COUNT_OF(job_points) + 2U].x = MM(sides[i][1]);
+        more_points[COUNT_OF(job_points) + 2U].x = MM(sides[i][1] + 0.001);
         check((bool)(cp_ses_count(&job, &work, &result, &error) && open_nets[1] == 0U
                      && result.by_zones == 1U), "a small contact with a zone");
     }
