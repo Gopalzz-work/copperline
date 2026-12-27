@@ -128,13 +128,15 @@ uint32_t add_wall(CpBoardPoint low, CpBoardPoint high, uint32_t layers)
 
 TestTurn board_turn = TURN_NONE;
 
+/* The board also gets another place, so that x and y have different ranges. To turn a point two
+ * times gives the same point again. */
 static CpBoardPoint turned(CpBoardPoint point)
 {
     switch (board_turn) {
     case TURN_AROUND:
-        return at(-point.x, -point.y);
+        return at(500 * MM - point.x, -200 * MM - point.y);
     case TURN_MIRROR:
-        return at(point.y, point.x);
+        return at(point.y + 400 * MM, point.x - 400 * MM);
     case TURN_NONE:
     default:
         return point;

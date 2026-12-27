@@ -381,6 +381,7 @@ static void test_links(void)
     static CpBoardPoint middles[16];
     uint32_t count = 0U;
     uint32_t wrong = 0U;
+    uint32_t sides = 0U;
     for (uint64_t seed = 1U; seed <= 12U; ++seed) {
         CHECK(start_grid(seed), "memory for a grid");
         const CpBoardPoint first = run.grid.origin;
@@ -405,7 +406,26 @@ static void test_links(void)
         for (uint32_t i = 0U; i < run.search.link_count; ++i) {
             wrong += link_is_correct(&links[i]) ? 0U : 1U;
         }
+        for (uint32_t i = 0U; i < run.search.link_count; ++i) {
+            const uint32_t columns = (uint32_t)run.grid.columns;
+            const uint32_t column = links[i].point % columns;
+            const uint32_t row = links[i].point / columns;
+            sides |= (column == 0U ? 1U : 0U) | (row == 0U ? 2U : 0U)
+                | (column + 1U == columns ? 4U : 0U)
+                | (row + 1U == (uint32_t)run.grid.rows ? 8U : 0U);
+        }
         count += run.search.link_count;
+        /* A search through the items also has the closed links. They end on the grid too. */
+        run.through = true;
+        run.search.link_count = 0U;
+        cp_route_links(&run, 1U);
+        for (uint32_t i = 0U; i < run.search.link_count; ++i) {
+            const CpBoardPoint end = cp_route_at(&run.grid, links[i].point % run.grid.points);
+            const bool same = end.x == links[i].corner.x && end.y == links[i].corner.y;
+            wrong += links[i].point < run.grid.points
+                && (same || cp_route_direction(links[i].corner, end) == links[i].in) ? 0U : 1U;
+        }
+        run.through = false;
     }
     /* The last place of the list, and no place. */
     for (uint32_t i = 0U; i < 2U; ++i) {
@@ -415,7 +435,7 @@ static void test_links(void)
         CHECK(run.search.link_count == CP_ROUTE_MAX_LINKS && run.search.full, "a full list");
     }
     CHECK(wrong == 0U, "each link is clear and ends on the grid");
-    CHECK(count > 1000U, "the pads have links");
+    CHECK(count > 1000U && sides == 15U, "the pads have links, also to each side of the grid");
 }
 
 /* The number of the first via of a path that is too near to a later via. A corner is no via. */

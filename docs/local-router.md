@@ -121,8 +121,9 @@ The nets without a complete route are those that earlier nets have closed. The r
 | Narrow openings | Boards with one opening of a known size, which only the finest grid has. The router finds each one that fits into its memory, and never says that there is no way. |
 | Violations | `unit_route_check` has the exact limit for each kind of item: at the limit, copper is permitted, and 3 nm nearer, it is refused. 10,000 random tracks and 10,000 random vias also have the same answer from the calculation of the test. |
 | The same tracks everywhere | 40 random boards have a fixed check number in `unit_route_same`. GCC, Clang and MSVC on x64 give it. GCC on emulated ARM64 gave it for the version of 2026-12-23. |
-| The same outcome in each direction | The scenes of the tests have the same outcome with x and y exchanged, and with the last corner and the last layer first. |
+| The same outcome in each direction | The scenes of the tests have the same outcome with x and y exchanged, and with the last corner and the last layer first. The board is then also at another place. |
 | The marks of the grid | On 12 random boards, each mark of the grid agrees with the measurement of the single distance, for both widths and for vias, also beside new vias. |
-| Deliberate faults | About 170 faults were put into the code, one at a time. A test failed for most of them. About 30 made no test fail. By reading the code, they change only the speed or the length of a track, or they cannot happen. |
+| Programs of an independent reviewer | 2,730 more random boards have no difference in the clearances, corners, connections and objects in the way. On 304 small scenes, a separate search on a fine grid found no way where the router said that there is none. |
+| Deliberate faults | 1,048 faults were put into the code, one at a time. A test fails for 887 of them. By reading the code, we found that the other 161 have no effect, change only the speed or the length of a track, use more memory, or are in a path that cannot happen. One of them removes the call of `cp_route_is_joined`: the search never gives a wrong path, so only the test of the function itself finds a fault there. |
 
 No route of this part was opened in KiCad yet. This follows with the part that reads and writes boards.
