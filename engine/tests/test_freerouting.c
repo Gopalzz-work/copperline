@@ -115,7 +115,8 @@ static void expect_failure(const char *mode, CpStatus status, const char *reason
     check((bool)(!routed && error.status == status && cp_text_is(error.reason, reason)), mode);
     check((bool)(report.outcome == CP_ROUTER_FAILED && storage.session.wire_count == 0U
                  && storage.session.via_count == 0U && report.copper.nets == 0U
-                 && report.copper.connections == 0U), "no tracks after a failure");
+                 && report.copper.connections == 0U
+                 && report.copper.custom_rules == CP_DSN_CUSTOM_UNKNOWN), "no tracks after a failure");
     check((bool)(status != CP_STATUS_TOOL || strncmp(reason, "router_", 7U) != 0
                  || (storage.session.line == 0U && storage.session.net == CP_BOARD_NONE)),
           "no position without a session");
@@ -130,7 +131,15 @@ static void test_success(void)
     check(route(&job), "a complete route");
     check((bool)(report.outcome == CP_ROUTER_COMPLETE && !report.stopped
                  && report.copper.connections == 3U && report.copper.wires == 9U
-                 && report.copper.vias == 4U), "the report of a complete route");
+                 && report.copper.vias == 4U
+                 && report.copper.custom_rules == CP_DSN_CUSTOM_UNKNOWN), "the report of a complete route");
+    /* L3 of the eighth review: the report says that the project has custom rules. */
+    job.custom_rules = CP_DSN_CUSTOM_NOT_USED;
+    check((bool)(route(&job) && report.copper.custom_rules == CP_DSN_CUSTOM_NOT_USED),
+          "the report of a project with custom rules");
+    job.custom_rules = CP_DSN_CUSTOM_NONE;
+    check((bool)(route(&job) && report.copper.custom_rules == CP_DSN_CUSTOM_NONE),
+          "the report of a project without custom rules");
     check(only(2U), "no file stays after a route");
     /* The variables for the router do not stay in this process. */
     char value[64];
@@ -658,7 +667,7 @@ static void test_real_classes(int32_t width)
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
         NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points), false,
-        0, CP_BOARD_NONE
+        0, CP_BOARD_NONE, CP_DSN_CUSTOM_UNKNOWN
     };
     request.timeout_ms = 60000U;
     check(route(&job), "Freerouting routes a board with two net classes");

@@ -110,40 +110,37 @@ if(NOT name_count EQUAL different_count OR name_count LESS 500)
     "Some of ${name_count} files have names that differ only in capital letters: ${different_count} different names")
 endif()
 
-# Tests run at the same time. A test program with a fixed name in the common
-# directory for temporary files must be the only one with that name. CMake scripts
-# have their own directory (unit_test_parts).
-function(cp_temporary_names out_var)
-  set(places "")
+# Tests run at the same time, also two runs of one test from two builds. So a test
+# program has no fixed name in the common directory for temporary files: cp_unit_root
+# makes a new directory for each run. test_expectation.c only reads the name of the
+# common directory. CMake scripts have their own directory (unit_test_parts).
+function(cp_fixed_places fixed_var own_var)
+  set(fixed "")
+  set(own 0)
   foreach(source IN LISTS ARGN)
     file(READ "${source}" text)
-    if(NOT text MATCHES "cp_platform_temp_directory[(]")
-      continue()
-    endif()
-    string(REGEX MATCHALL "\"copperline-[a-z-]+-(unit|faults)\"" found "${text}")
     get_filename_component(name "${source}" NAME)
-    if(found STREQUAL "" AND NOT name STREQUAL "test_expectation.c")
-      list(APPEND places "none:${name}" "none:${name}")
+    if(text MATCHES "cp_platform_temp_directory[(]"
+        AND NOT name STREQUAL "test_expectation.c")
+      list(APPEND fixed "${name}")
     endif()
-    list(APPEND places ${found})
+    if(text MATCHES "cp_unit_root[(]")
+      math(EXPR own "${own} + 1")
+    endif()
   endforeach()
-  set(${out_var} "${places}" PARENT_SCOPE)
+  set(${fixed_var} "${fixed}" PARENT_SCOPE)
+  set(${own_var} "${own}" PARENT_SCOPE)
 endfunction()
 file(GLOB programs "${SOURCE_DIR}/engine/tests/*.c")
-cp_temporary_names(places ${programs})
-list(LENGTH places place_count)
-list(REMOVE_DUPLICATES places)
-list(LENGTH places different_count)
-if(NOT place_count EQUAL different_count OR place_count LESS 9)
-  message(FATAL_ERROR "Two test programs have one temporary name: ${places}")
+cp_fixed_places(fixed own ${programs})
+if(NOT fixed STREQUAL "" OR own LESS 7)
+  message(FATAL_ERROR
+    "Test programs without a directory for each run: '${fixed}' (${own} have one)")
 endif()
 file(WRITE "${base}/other.c" "cp_platform_temp_directory(root); \"copperline-tx-unit\"\n")
-cp_temporary_names(places ${programs} "${base}/other.c")
-list(LENGTH places place_count)
-list(REMOVE_DUPLICATES places)
-list(LENGTH places different_count)
-if(place_count EQUAL different_count)
-  message(FATAL_ERROR "A repeated temporary name is not found.")
+cp_fixed_places(fixed own ${programs} "${base}/other.c")
+if(NOT fixed STREQUAL "other.c")
+  message(FATAL_ERROR "A fixed temporary name is not found: '${fixed}'")
 endif()
 
 # Behavioral proof: variables named supported and ok collide with the quoted

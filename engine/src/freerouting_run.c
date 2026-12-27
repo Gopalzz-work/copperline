@@ -581,8 +581,8 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpError *error)
 {
     Route route = {job, request, storage, report, error};
-    CpRouterReport empty = {CP_ROUTER_FAILED,
-                            {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false, false},
+    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false,
+                             CP_DSN_CUSTOM_UNKNOWN, false},
                             0U, 0U, 0, false};
     uint64_t start = 0U;
     uint64_t total = 0U;

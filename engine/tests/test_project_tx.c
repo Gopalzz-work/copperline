@@ -6,6 +6,7 @@
 #include "../src/text.h"
 #include "../src/tx_cli.h"
 #include "../src/tx_journal.h"
+#include "unit_root.h"
 
 /* The transaction of a project. The program copperline-tx-fault-tests has the
  * same source with the test faults: it stops the transaction at each step. */
@@ -1420,19 +1421,10 @@ static void test_renames_during_read(void)
 
 int main(void)
 {
-    if (!cp_platform_temp_directory(project)
-#ifdef COPPERLINE_TEST_FAULTS
-        || !cp_path_join(root, project, "copperline-tx-faults")
-#else
-        || !cp_path_join(root, project, "copperline-tx-unit")
-#endif
+    if (!cp_unit_root(root, "copperline-tx")
         || !cp_path_join(project, root, "p")
         || !cp_path_join(content, root, "c")
         || !cp_path_join(state, root, "p.copperline")) {
-        return 1;
-    }
-    clear(root);
-    if (cp_platform_mkdir(root) != CP_DIR_OK) {
         return 1;
     }
 #ifdef _WIN32

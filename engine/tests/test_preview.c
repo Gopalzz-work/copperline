@@ -4,6 +4,7 @@
 #include "../src/preview_binding.h"
 #include "../src/project_files.h"
 #include "../src/text.h"
+#include "unit_root.h"
 
 /* The digest functions, the list of the project files and the binding of a
  * preview. */
@@ -205,18 +206,16 @@ static void test_changed_binding(const char *root)
 
 int main(void)
 {
-    char root[CP_PATH_CAP];
     char path[CP_PATH_CAP];
+    char second[CP_PATH_CAP];
     test_sha256();
     test_sha256_lengths();
-    if (!cp_platform_temp_directory(root)
-        || !cp_path_join(path, root, "copperline-preview-unit")) {
+    /* Two runs at the same time never have the same directory. */
+    if (!cp_unit_root(path, "copperline-preview") || !cp_unit_root(second, "copperline-preview")) {
         return 1;
     }
-    (void)cp_platform_rmdir(path);
-    if (cp_platform_mkdir(path) != CP_DIR_OK) {
-        return 1;
-    }
+    check((bool)(!cp_text_is(path, second) && cp_platform_entry_kind(path) == CP_ENTRY_DIR
+                 && cp_platform_rmdir(second)), "a directory for each run", second);
     test_files(path);
     test_binding(path);
     test_changed_binding(path);

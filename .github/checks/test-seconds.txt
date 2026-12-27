@@ -11,7 +11,8 @@
 # installed_fab_limits, installed_fab_limits_kicad, installed_fab_mutations_cuts,
 # installed_fab_mutations_moves and installed_fab_pieces have estimated times, from a local run and the tests near them.
 # The times of unit_dsn_board, unit_dsn_changes, unit_dsn_rules, unit_freerouting and unit_ses
-# are estimates from local runs with GCC, ASan and MSVC.
+# are estimates from local runs with GCC, ASan and MSVC. The Linux times of unit_review are also from
+# local runs, with its directory in memory.
 # "production" is the time multiplied by the processors that ctest reserves.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
 circuit_builder_contract 2 3 1 1 1 4 1 1 1 1
@@ -225,7 +226,7 @@ unit_coverage_gate 4 11 9 9 9 35 7 22 47 15
 unit_decision 1 1 2 3 1 1 1 1 2 1
 unit_decision_faults 1 1 3 2 1 1 1 1 2 1
 unit_drawings 3 2 27 32 4 2 4 2 9 2
-unit_dsn_board 1 1 4 4 1 1 1 1 1 1
+unit_dsn_board 6 3 17 17 6 3 6 3 18 5
 unit_dsn_changes 8 2 45 45 12 3 10 3 15 4
 unit_dsn_rules 1 1 2 2 1 1 1 1 1 1
 unit_eval 1 1 1 1 1 1 1 1 1 1
@@ -272,7 +273,7 @@ unit_requirements_fixtures 1 1 1 1 1 1 1 1 1 1
 unit_requirements_json 1 1 1 1 1 1 1 1 1 1
 unit_requirements_operation 1 1 1 3 1 1 1 1 1 1
 unit_requirements_operation_fixtures 1 1 1 1 1 1 1 1 1 1
-unit_review 5 7 22 29 8 7 10 8 21 10
+unit_review 2 2 5 5 2 2 10 8 21 10
 unit_rule_inputs 1 1 1 1 1 1 1 1 1 1
 unit_schematic 1 1 5 5 1 1 1 1 1 1
 unit_schematic_index 2 1 16 34 5 1 3 1 6 1

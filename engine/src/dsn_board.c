@@ -416,6 +416,7 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
         return cp_dsn_refuse(&build, "internal_error", "The router job is not complete.");
     }
     fill_job(&build, &board->job);
+    board->job.custom_rules = rules->custom;
     board->uses = build.uses;
     board->drills = build.drills;
     board->kept_tracks = build.kept_tracks;

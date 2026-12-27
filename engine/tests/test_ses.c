@@ -1797,7 +1797,8 @@ static void test_near_holes(void)
 static void test_complete(void)
 {
     CpDsnJob job = test_job();
-    const CpSesResult nothing = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false, false};
+    const CpSesResult nothing = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false,
+                                 CP_DSN_CUSTOM_NONE, false};
     check((bool)!cp_ses_complete(&nothing), "a result without a check");
     check((bool)(cp_ses_count(&job, &work, &result, &error) && !result.checked
                  && !cp_ses_complete(&result)), "a count is not a check");
@@ -1827,6 +1828,7 @@ static void test_complete(void)
     other.skipped_nets = 9U;
     other.distances_open = true;
     other.refill_zones = true;
+    other.custom_rules = CP_DSN_CUSTOM_NOT_USED;
     check(cp_ses_complete(&other), "facts that are for KiCad");
     /* A refusal after a complete session leaves no complete result. */
     change(original, "(net n0", "(net n0", "(net n1");
@@ -2645,6 +2647,46 @@ static void test_polygon_joins(void)
     check((bool)(only_extras(&job, empty) && apart > 1U && result.unrouted == apart), "a pad in an angle");
 }
 
+/* L4 of the eighth review: the margins at a pad 5 with a different size in each direction. */
+static void test_ring_lengths(void)
+{
+    static const Extra beside[EXTRAS] = {CORNER, NOTHING, NOTHING};
+    static const struct {
+        double y;
+        /* Half of the width and of the height. */
+        double wide;
+        double high;
+        bool vague;
+        uint32_t near;
+        const char *label;
+    } cases[] = {
+        /* The box of a pad with a circle gets the longer side of the pad, here 3 mm. */
+        {9.7, 0.5, 1.5, true, 1U, "a high pad with a circle"},
+        {9.6, 0.5, 1.5, true, 0U, "such a high pad far away"},
+        {10.7, 1.5, 0.5, true, 1U, "a wide pad with a circle"},
+        {10.6, 1.5, 0.5, true, 0U, "such a wide pad far away"},
+        /* A different net at the hole of the ring. The outline of a polygon has an error. */
+        {16.21, 1.5, 1, false, 1U, "0.01 mm from the hole"},
+        {16.23, 1.5, 1, false, 0U, "0.03 mm from the hole"}
+    };
+    const uint32_t spare = COUNT_OF(job_points) + 2U;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = pair_job(cases[i].y);
+        const int32_t x[2] = {MM(25 - cases[i].wide), MM(25 + cases[i].wide)};
+        const int32_t y[2] = {MM(cases[i].y - cases[i].high), MM(cases[i].y + cases[i].high)};
+        const CpBoardPoint area[4] = {{x[0], y[0]}, {x[1], y[0]}, {x[1], y[1]}, {x[0], y[1]}};
+        keep_copper();
+        memcpy(&extra_points[spare], area, sizeof area);
+        /* Only its copper on the last layer, where the ring is. */
+        ring_pads[5].first_copper += 1U;
+        ring_pads[5].copper_count = 1U;
+        ring_pads[5].net = cases[i].vague ? 0U : 1U;
+        ring_pads[5].vague = cases[i].vague;
+        ring_copper[ring_pads[5].first_copper].shape = (CpDsnShape){spare, 4U, 0, true};
+        check((bool)(only_extras(&job, beside) && rings() == cases[i].near), cases[i].label);
+    }
+}
+
 /* B1 and B2 of the seventh review, and the margin of the proof that a ring is not there. */
 static void test_ring_margin(void)
 {
@@ -2715,6 +2757,7 @@ static void test_ring_margin(void)
         check((bool)(only_extras(&job, beside) && rings() == pads[i].near), pads[i].label);
         check(!shorted(&job), pads[i].label);
     }
+    test_ring_lengths();
     /* Only the copper that can go is so large. The pad then starts at 23.5 mm. */
     static const Extra at_large[EXTRAS] = {OWN(LOCKED, 23.45), CORNER, NOTHING};
     CpDsnJob large = pair_job(0.0);
@@ -3521,7 +3564,15 @@ static void bad_zone_clearance(CpDsnJob *job) { bad_plane.clearance = -1; job->p
 static void bad_area_drill(CpDsnJob *job) { bad_area.drill = -1; job->keepouts = &bad_area; }
 static void joined_nothing(CpDsnJob *job) { bad_plane.net = CP_BOARD_NONE; job->planes = &bad_plane; }
 static void bare_routed(CpDsnJob *job) { job->bare_net = 0U; }
-static void bare_missing(CpDsnJob *job) { job->bare_net = JOB_NETS; }
+/* The record after the last net has good values, but it is not a net of the job. */
+static void bare_missing(CpDsnJob *job)
+{
+    static CpDsnNet nets[JOB_NETS + 1];
+    memcpy(nets, job_nets, sizeof job_nets);
+    nets[JOB_NETS] = job_nets[JOB_NETS - 1];
+    job->nets = nets;
+    job->bare_net = JOB_NETS;
+}
 static void bad_opening(CpDsnJob *job) { bad_wires[0].opening = -1; job->wires = bad_wires; }
 static void bad_margin(CpDsnJob *job) { job->contact_margin = -1; }
 static void area_net(CpDsnJob *job) { bad_area.net = JOB_NETS; job->keepouts = &bad_area; }

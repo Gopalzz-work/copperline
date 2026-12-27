@@ -49,7 +49,6 @@ typedef struct {
     bool seen;
     /* Zones do not connect this pad, or this zone connects no pad. */
     bool no_zone;
-    CpDsnPlaneUse use;
     /* A part of an arc of the board, and its track in the job. */
     bool arc;
     uint32_t wire;
@@ -112,7 +111,13 @@ typedef struct {
  * other distances are not checked, and only KiCad can check them.
  * refill_zones is true when new copper is in or near a zone or teardrop of a different net,
  * or a zone without a net. The filling of that zone in the board file is then old, and it
- * can touch the new copper. Fill the zones again before you use or check the board.
+ * can touch the new copper. Always fill the zones again before each check with KiCad, also when
+ * refill_zones is false. A pad in the board file can have an old connection to a zone
+ * (zone_layer_connections), also when that zone does not exist any more. Copperline does not
+ * use this field, and KiCad corrects it only when it fills the zones. Without that, KiCad can report
+ * a short circuit (shorting_items) that is not there.
+ * custom_rules is the value of the job. When it is not CP_DSN_CUSTOM_NONE, the route can break a
+ * custom rule of the project, and the user must know that. Only KiCad checks these rules.
  *
  * checked is true only after cp_ses_check accepted a session. After a count or a refusal it is
  * false, and then unrouted, outside and the distances are not an answer. Use cp_ses_complete
@@ -132,6 +137,7 @@ typedef struct {
     uint32_t old_rings;
     bool distances_open;
     bool refill_zones;
+    CpDsnCustomRules custom_rules;
     bool checked;
 } CpSesResult;
 

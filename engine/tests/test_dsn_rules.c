@@ -427,8 +427,42 @@ static void test_work(void)
     }
 }
 
+/* L3 of the eighth review: a project with custom rules is known, and no other text hides them. */
+static void test_custom(void)
+{
+    static const struct {
+        const char *text;
+        CpDsnCustomRules custom;
+    } files[] = {
+        {NULL, CP_DSN_CUSTOM_NONE}, {"", CP_DSN_CUSTOM_NONE}, {" \r\n\t", CP_DSN_CUSTOM_NONE},
+        {"(version 1)", CP_DSN_CUSTOM_NONE}, {"(version 1)\r\n", CP_DSN_CUSTOM_NONE},
+        {"# (rule x)\n ( version\n1 ) \n  # (rule y)", CP_DSN_CUSTOM_NONE},
+        {"(version 1)\n(rule x (constraint clearance (min 1mm)))", CP_DSN_CUSTOM_NOT_USED},
+        {"# a comment\n(rule x)", CP_DSN_CUSTOM_NOT_USED},
+        {"#\n#\n\n(version 1)\n#\n(rule x)\n#", CP_DSN_CUSTOM_NOT_USED},
+        {"(version 1) # (rule x)", CP_DSN_CUSTOM_NOT_USED},
+        {"(rule x)", CP_DSN_CUSTOM_NOT_USED}, {"(version x)", CP_DSN_CUSTOM_NOT_USED},
+        {"(version)", CP_DSN_CUSTOM_NOT_USED}, {"(version 1", CP_DSN_CUSTOM_NOT_USED},
+        {"(version 1)(rule x)", CP_DSN_CUSTOM_NOT_USED}, {"(version 1))", CP_DSN_CUSTOM_NOT_USED},
+        {"(version 1234567890123456789012345678901234567890)", CP_DSN_CUSTOM_NOT_USED}, {"x", CP_DSN_CUSTOM_NOT_USED},
+        /* The first 32 characters look like a version. */
+        {"(version 12345678901234567890123)(rule x)", CP_DSN_CUSTOM_NOT_USED}
+    };
+    for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
+        const char *text = files[i].text;
+        check((bool)(cp_dsn_rules_read(&rules, "", 0U, &error)
+                     && rules.custom == CP_DSN_CUSTOM_UNKNOWN), "nobody looked for custom rules");
+        cp_dsn_rules_custom(&rules, text, text == NULL ? 0U : strlen(text));
+        check(rules.custom == files[i].custom, text == NULL ? "no file" : text);
+    }
+    /* The length is the limit, not the end of the text. */
+    cp_dsn_rules_custom(&rules, "(version 1)(rule x)", 11U);
+    check(rules.custom == CP_DSN_CUSTOM_NONE, "the length of the file");
+}
+
 int main(void)
 {
+    test_custom();
     test_matches();
     test_classes();
     test_links();

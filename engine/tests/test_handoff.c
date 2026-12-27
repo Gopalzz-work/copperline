@@ -3,6 +3,7 @@
 #include "../src/handoff_internal.h"
 #include "../src/table_write.h"
 #include "../src/text.h"
+#include "unit_root.h"
 
 /* The package of a review. The test writes a small design with each necessary
  * file, and it states what each change must do to the package. */
@@ -1191,23 +1192,10 @@ static void test_page(void)
     remove_tree("out");
 }
 
-static bool make_root(void)
-{
-    char temporary[CP_PATH_CAP];
-    CpDirIdentity identity;
-    if (!cp_platform_temp_directory(temporary)
-        || !cp_path_join(root, temporary, "copperline-handoff-unit")) {
-        return false;
-    }
-    return (bool)((!cp_platform_dir_identity(root, &identity)
-                   || cp_platform_remove_owned_tree(root, &identity))
-                  && cp_platform_mkdir(root) == CP_DIR_OK);
-}
-
 int main(void)
 {
     CpDirIdentity identity;
-    if (!make_root()) {
+    if (!cp_unit_root(root, "copperline-handoff")) {
         return 1;
     }
     test_draft();

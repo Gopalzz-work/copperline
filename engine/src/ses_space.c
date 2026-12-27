@@ -55,11 +55,15 @@ static CpSesShape shape_at(const CpDsnJob *job, const CpDsnShape *shape)
     return result;
 }
 
+/* All pieces of a pad have the box of the pad. So most pieces of two pads that are near each other
+ * are far apart, and the first test finds that with little work. */
 static bool near_shapes(const CpSesSpace *space, const CpSesShape *left,
                         const CpSesShape *right, double gap)
 {
-    return (bool)(spend(space->steps, (uint64_t)STEPS_PER_EDGE * left->count * right->count)
-                  && cp_ses_closer(left, right, gap));
+    const bool apart = cp_ses_apart(left, right, gap);
+    const uint64_t steps = apart ? (uint64_t)left->count + right->count
+        : (uint64_t)STEPS_PER_EDGE * left->count * right->count;
+    return (bool)(spend(space->steps, steps) && !apart && cp_ses_closer(left, right, gap));
 }
 
 /* The space between two boxes is not less than the limit. This test is fast. */
@@ -124,18 +128,16 @@ static int32_t reach_of(const CpDsnJob *job)
     return (int32_t)CP_DSN_CONTACT_NM + job->contact_margin;
 }
 
-/* Is it possible that KiCad finds a connection between this ring and this piece? This is
- * wider than the rule of KiCad, so that an error in our knowledge of that rule gives no
- * missing copper. The box of a ring contains all copper of its pad and its holes. */
+/* Is it possible that KiCad finds a connection between the pad of this ring and this piece? This
+ * is wider than the rule of KiCad, so that an error in our knowledge of that rule gives no
+ * missing copper. The box of a ring contains all copper of its pad and its holes. The caller
+ * knows that the two boxes are near each other. */
 static bool can_connect(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item)
 {
     const uint32_t net = net_of(space, item);
     const uint32_t own = net_of(space, ring);
     /* KiCad can give each net to a via without one. A pad keeps its net. */
     const bool any = (bool)(own == CP_BOARD_NONE && space->job->pads[ring->pad].via);
-    if (far_away(&ring->box, &item->box, reach_of(space->job))) {
-        return false;
-    }
     if (net != CP_BOARD_NONE && net != own && !any) {
         return (bool)(item->kind != CP_SES_PLANE && touches(space, ring, item, false));
     }
@@ -149,7 +151,7 @@ static bool can_connect(const CpSesSpace *space, const CpSesItem *ring, const Cp
     return near_shapes(space, &around, &item->shape, (double)reach_of(space->job));
 }
 
-/* The layers on which the ring is there with certainty, because of this piece. This is the
+/* The layers on which the pad of the ring is there with certainty, because of this piece. This is the
  * exact rule of KiCad (see ses_space.h), for forms that the job knows exactly. */
 static uint64_t sure_layers(const CpSesSpace *space, const CpSesItem *ring,
                             const CpSesItem *item)
@@ -166,14 +168,12 @@ static uint64_t sure_layers(const CpSesSpace *space, const CpSesItem *ring,
     return pad == NULL || pad->plated ? span : span & (~span + 1U);
 }
 
-static void connect_ring(const CpSesSpace *space, CpSesItem *ring, const CpSesItem *item)
+/* The item can connect to this ring on its layers. certain has the layers where the pad is
+ * there with certainty. */
+static void connect_ring(CpSesItem *ring, const CpSesItem *item, uint64_t certain)
 {
     const uint64_t layers = ring->layers.bits[0] & item->span.bits[0];
-    if (!is_ring(ring) || item->pad == ring->pad || layers == 0U
-        || !can_connect(space, ring, item)) {
-        return;
-    }
-    const uint64_t sure = layers & sure_layers(space, ring, item);
+    const uint64_t sure = layers & certain;
     ring->maybe |= layers;
     /* KiCad fills each zone again after the route, so its copper can be new too. */
     ring->changed |= item->fresh || item->kind == CP_SES_PLANE ? layers : 0U;
@@ -184,14 +184,50 @@ static void connect_ring(const CpSesSpace *space, CpSesItem *ring, const CpSesIt
     }
 }
 
+/* The pieces of a pad are one after the other. Return their number for the first one, and 0 for
+ * each other piece and for copper that is not of a pad. */
+static uint32_t pad_pieces(const CpSesSpace *space, uint32_t index)
+{
+    const uint32_t pad = space->items[index].pad;
+    return pad == CP_BOARD_NONE || (index > 0U && space->items[index - 1U].pad == pad)
+        ? 0U : space->job->pads[pad].copper_count;
+}
+
+/* Connect all rings of a pad with one other piece. All pieces of the pad have the same box, net
+ * and part. Thus the contact is examined one time, at the first piece of the pad. A curve in a
+ * pad can have hundreds of pieces, so the work must not grow with a pad for each of them. */
+static void connect_pad(const CpSesSpace *space, uint32_t first, const CpSesItem *item)
+{
+    CpSesItem *pieces = &space->items[first];
+    const uint32_t count = pad_pieces(space, first);
+    uint64_t rings = 0U;
+    if (count == 0U || item->pad == pieces->pad
+        || far_away(&pieces->box, &item->box, reach_of(space->job)) || !spend(space->steps, count)) {
+        return;
+    }
+    for (uint32_t i = 0U; i < count; ++i) {
+        rings |= is_ring(&pieces[i]) ? pieces[i].layers.bits[0] : 0U;
+    }
+    if ((rings & item->span.bits[0]) == 0U || !can_connect(space, pieces, item)) {
+        return;
+    }
+    const uint64_t certain = sure_layers(space, pieces, item);
+    for (uint32_t i = 0U; i < count; ++i) {
+        if (is_ring(&pieces[i])) {
+            connect_ring(&pieces[i], item, certain);
+        }
+    }
+}
+
 static void find_rings(const CpSesSpace *space)
 {
     for (uint32_t i = 0U; i < space->count; ++i) {
-        CpSesItem *left = &space->items[space->order[i]];
-        for (uint32_t k = i + 1U; in_reach(space, left, k, reach_of(space->job)); ++k) {
-            CpSesItem *right = &space->items[space->order[k]];
-            connect_ring(space, left, right);
-            connect_ring(space, right, left);
+        const uint32_t left = space->order[i];
+        for (uint32_t k = i + 1U;
+             in_reach(space, &space->items[left], k, reach_of(space->job)); ++k) {
+            const uint32_t right = space->order[k];
+            connect_pad(space, left, &space->items[right]);
+            connect_pad(space, right, &space->items[left]);
         }
     }
 }
