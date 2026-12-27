@@ -13,7 +13,9 @@ enum {
     LAST_VERSION = 5,
     /* A class without a priority comes before all others. */
     NO_PRIORITY = -1,
-    MAX_WHOLE_DIGITS = 10
+    MAX_WHOLE_DIGITS = 10,
+    /* More characters than "(version N)" needs. */
+    MAX_VERSION_TEXT = 32
 };
 
 /* Each object or array of the file that has values for the router. */
@@ -499,6 +501,7 @@ bool cp_dsn_rules_read(CpDsnRules *rules, const char *json, size_t len,
     rules->class_count = 0U;
     rules->link_count = 0U;
     rules->text_len = 0U;
+    rules->custom = CP_DSN_CUSTOM_UNKNOWN;
     rules->fallback = STANDARD;
     standard_minimums(&rules->minimums);
     if (len == 0U) {
@@ -510,6 +513,50 @@ bool cp_dsn_rules_read(CpDsnRules *rules, const char *json, size_t len,
         return too_large(&reader);
     }
     return read_tokens(&reader);
+}
+
+/* ---- Custom rules ------------------------------------------------------ */
+
+static bool is_space(char c)
+{
+    return (bool)(c == ' ' || c == '\t' || c == '\r');
+}
+
+/* Is this text, without spaces, only "(version N)"? found is the number of its characters. */
+static bool is_version(const char *text, size_t found)
+{
+    static const char start[] = "(version";
+    const size_t first = sizeof start - 1U;
+    bool good = (bool)(found > first + 1U && memcmp(text, start, first) == 0
+                       && text[found - 1U] == ')');
+    for (size_t i = first; good && i + 1U < found; ++i) {
+        good = (bool)(text[i] >= '0' && text[i] <= '9');
+    }
+    return good;
+}
+
+void cp_dsn_rules_custom(CpDsnRules *rules, const char *text, size_t len)
+{
+    char kept[MAX_VERSION_TEXT] = {0};
+    size_t found = 0U;
+    /* The line has no other text until now, or it is a comment. */
+    bool empty = true;
+    bool comment = false;
+    for (size_t i = 0U; text != NULL && i < len && found < sizeof kept; ++i) {
+        comment = (bool)(comment || (empty && text[i] == '#'));
+        if (text[i] == '\n') {
+            empty = true;
+            comment = false;
+        } else if (!comment && !is_space(text[i])) {
+            kept[found] = text[i];
+            found++;
+            empty = false;
+        } else {
+            /* This character has no meaning. */
+        }
+    }
+    rules->custom = found == 0U || (found < sizeof kept && is_version(kept, found))
+        ? CP_DSN_CUSTOM_NONE : CP_DSN_CUSTOM_NOT_USED;
 }
 
 /* ---- The class of a net ------------------------------------------------ */
