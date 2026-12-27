@@ -147,6 +147,11 @@ static bool rules_ok(const CpDsnJob *job)
     if (job->class_count > 0U && job->default_class >= job->class_count) {
         return false;
     }
+    if (job->bare_net != CP_BOARD_NONE
+        && (!net_ok(job, job->bare_net) || job->nets[job->bare_net].net_class >= job->class_count
+            || job->classes[job->nets[job->bare_net].net_class].routed)) {
+        return false;
+    }
     for (uint32_t i = 0U; i < job->net_count; ++i) {
         if (job->nets[i].net_class >= job->class_count) {
             return false;
@@ -285,6 +290,7 @@ static bool tracks_ok(const CpDsnJob *job)
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
         const CpDsnWire *wire = &job->wires[i];
         if (!lock_ok(job, wire->net, wire->locked) || !width_ok(wire->width)
+            || !length_ok(wire->opening)
             || wire->layer >= job->layer_count
             || !place_ok(job, &box, wire->ends[0]) || !place_ok(job, &box, wire->ends[1])) {
             return false;
@@ -305,8 +311,9 @@ static bool areas_ok(const CpDsnJob *job)
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
         const CpDsnKeepout *area = &job->keepouts[i];
         if (!layers_ok(job, &area->layers) || !shape_ok(job, &area->shape)
-            || (!area->tracks && !area->vias) || !length_ok(area->clearance)
-            || !length_ok(area->drill)) {
+            || (!area->tracks && !area->vias && !area->pads) || !length_ok(area->clearance)
+            || !length_ok(area->drill) || (area->net != CP_BOARD_NONE && !net_ok(job, area->net))
+            || (area->span.bits[0] != 0U && !layers_ok(job, &area->span))) {
             return false;
         }
     }
@@ -354,7 +361,7 @@ bool cp_dsn_job_check(const CpDsnJob *job, CpError *error)
             "The router job has a point more than 600 millimetres from its origin.");
     }
     if (!length_ok(job->edge_clearance) || !length_ok(job->hole_clearance)
-        || !length_ok(job->hole_to_hole) || !rules_ok(job)) {
+        || !length_ok(job->hole_to_hole) || !length_ok(job->contact_margin) || !rules_ok(job)) {
         return fail(error, "invalid_route_rules",
             "The router job has an incomplete net class, via or clearance.");
     }

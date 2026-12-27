@@ -166,6 +166,9 @@ static void write_keepout(const CpDsnJob *job, uint32_t index, CpText *out)
     const CpDsnKeepout *area = &job->keepouts[index];
     const char *name = area->tracks ? "    (wire_keepout a" : "    (via_keepout a";
     name = area->tracks && area->vias ? "    (keepout a" : name;
+    if (!area->tracks && !area->vias) {
+        return;
+    }
     for (uint32_t layer = 0U; layer < job->layer_count; ++layer) {
         if (cp_dsn_layer_has(&area->layers, layer)) {
             add_id(out, name, index);

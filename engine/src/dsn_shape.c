@@ -281,6 +281,7 @@ void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *drawn)
     bool area = (bool)(shape.fill == CP_BOARD_FILL_SOLID
                        && (shape.kind == CP_BOARD_SHAPE_RECT
                            || shape.kind == CP_BOARD_SHAPE_POLYGON));
+    build->has_curve = (bool)(build->has_curve || has_arc(&shape));
     if (!cp_dsn_graphic_path(build, &shape)) {
         return;
     }

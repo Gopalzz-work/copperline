@@ -44,15 +44,17 @@ static bool never_connects(const CpDsnBuild *build, const CpBoardZone *zone)
     return cp_board_text_is(build->index, mode.value, "no");
 }
 
-/* An area without tracks or vias. A hole in it is closed too. */
+/* An area without tracks, vias or pads. A hole in it is closed too. */
 static void add_rule_area(CpDsnBuild *build, const CpBoardZone *zone,
                           CpBoardLayerSet layers)
 {
     bool tracks = (bool)((zone->keepout & (uint32_t)CP_BOARD_KEEPOUT_TRACKS) != 0U);
     bool vias = (bool)((zone->keepout & (uint32_t)CP_BOARD_KEEPOUT_VIAS) != 0U);
-    if ((tracks || vias) && zone_path(build, zone)) {
+    bool pads = (bool)((zone->keepout & (uint32_t)CP_BOARD_KEEPOUT_PADS) != 0U);
+    if ((tracks || vias || pads) && zone_path(build, zone)) {
         CpDsnShape shape = {build->path.first, cp_dsn_path_corners(build), 0, true};
-        CpDsnKeepout area = {layers, shape, tracks, vias, 0, 0};
+        CpDsnKeepout area = {layers, shape, tracks, vias, 0, 0, pads, CP_BOARD_NONE,
+                             {{0U, 0U}}};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
 }
@@ -170,6 +172,7 @@ static void close_pads(CpDsnBuild *build, uint32_t first)
 static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
 {
     CpBoardShape solid = *shape;
+    CpDsnField margin = {"solder_mask_margin", {0U, 0U}};
     if (shape->parent.kind == CP_BOARD_KIND_PAD
         || shape->layer >= build->index->copper_count) {
         return;
@@ -180,6 +183,10 @@ static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
     build->target = CP_DSN_TARGET_KEEPOUT;
     build->area_clearance = cp_dsn_net_clearance(build, shape->net);
     build->layers = cp_dsn_layer_only(shape->layer);
+    build->area_net = shape->net;
+    build->area_span = build->layers;
+    cp_dsn_fields(build, &shape->source, &margin, 1U);
+    cp_dsn_mask_margin(build, &margin);
     const uint32_t first = build->lists[CP_DSN_LIST_KEEPOUTS].count;
     cp_dsn_graphic(build, &solid);
     if (shape->net == CP_BOARD_NONE) {
@@ -271,6 +278,8 @@ static bool add_text(CpDsnBuild *build, const CpBoardLabel *label)
     build->target = CP_DSN_TARGET_KEEPOUT;
     build->area_clearance = cp_dsn_net_clearance(build, CP_BOARD_NONE);
     build->layers = cp_dsn_layer_only(label->layer);
+    build->area_net = CP_BOARD_NONE;
+    build->area_span = build->layers;
     cp_dsn_path_area(build);
     return true;
 }
@@ -282,6 +291,11 @@ bool cp_dsn_areas(CpDsnBuild *build)
         /* The tracks of a tuning pattern have their own records. A point is not
          * copper. */
         CpBoardText type = index->others[i].type;
+        if (index->others[i].footprint == CP_BOARD_NONE && cp_board_text_is(index, type, "setup")) {
+            CpDsnField margin = {"pad_to_mask_clearance", {0U, 0U}};
+            cp_dsn_fields(build, &index->others[i].source, &margin, 1U);
+            cp_dsn_mask_margin(build, &margin);
+        }
         if (index->others[i].layer < index->copper_count
             && !cp_board_text_is(index, type, "generated")
             && !cp_board_text_is(index, type, "point")) {

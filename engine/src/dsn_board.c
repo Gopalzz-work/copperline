@@ -277,7 +277,7 @@ static bool within_limits(const CpDsnJob *job)
         job->wire_count, job->via_count, job->keepout_count, job->contour_count,
         job->plane_count, job->point_count
     };
-    bool small = true;
+    bool small = (bool)(job->contact_margin <= CP_DSN_MAX_NM);
     for (size_t i = 0U; i < sizeof counts / sizeof counts[0]; ++i) {
         small = (bool)(small && counts[i] <= (uint32_t)CP_DSN_MAX_RECORDS);
     }
@@ -296,7 +296,8 @@ static bool within_limits(const CpDsnJob *job)
                        && job->keepouts[i].clearance <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->wire_count; ++i) {
-        small = (bool)(job->wires[i].width <= CP_DSN_MAX_NM);
+        small = (bool)(job->wires[i].width <= CP_DSN_MAX_NM
+                       && job->wires[i].opening <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->plane_count; ++i) {
         small = (bool)(job->planes[i].point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS
@@ -332,6 +333,8 @@ static void fill_job(const CpDsnBuild *build, CpDsnJob *job)
     job->edge_clearance = build->minimums.edge_clearance;
     job->hole_clearance = build->minimums.hole_clearance;
     job->hole_to_hole = build->minimums.hole_to_hole;
+    job->contact_margin = build->contact_margin;
+    job->bare_net = build->index->net_count;
     job->classes = build->classes;
     job->class_count = build->class_count;
     job->nets = build->nets;

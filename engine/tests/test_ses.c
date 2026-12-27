@@ -313,9 +313,9 @@ static void test_missing_locked(void)
         {4900000, 9900000}, {5050000, 9900000}, {5050000, 10300000}, {5150000, 10300000},
         {5150000, 9900000}, {5300000, 9900000}, {5300000, 10400000}, {4900000, 10400000}
     };
-    CpDsnWire in_pad = {{{MM(5), MM(5)}, {MM(5.3), MM(5)}}, 0U, MM(0.25), 0U, true, false};
-    CpDsnWire dot = {{{MM(12), MM(8)}, {MM(12), MM(8)}}, 0U, MM(0.5), 2U, true, false};
-    CpDsnWire step = {{{MM(12), MM(8)}, {12000100, MM(8)}}, 0U, MM(0.5), 2U, true, false};
+    CpDsnWire in_pad = {{{MM(5), MM(5)}, {MM(5.3), MM(5)}}, 0U, MM(0.25), 0U, true, false, 0};
+    CpDsnWire dot = {{{MM(12), MM(8)}, {MM(12), MM(8)}}, 0U, MM(0.5), 2U, true, false, 0};
+    CpDsnWire step = {{{MM(12), MM(8)}, {12000100, MM(8)}}, 0U, MM(0.5), 2U, true, false, 0};
     CpDsnJob job = job_with_wire(in_pad);
     expect_job(&job, original, "session_locked", "a missing locked track in a pad");
     job = job_with_wire(dot);
@@ -344,7 +344,7 @@ static void test_unlocked(void)
     static const char via[] = "(net n2 (via v1 90000 -150000)";
     static const char power[] = "(net n2 (wire (path l1 2500 90000 -150000 90000 -160000))";
     static const char moved[] = "(net n2 (wire (path l1 2500 95000 -150000 95000 -160000))";
-    CpDsnWire old = {{{MM(9), MM(15)}, {MM(9), MM(16)}}, 2U, MM(0.25), 1U, false, false};
+    CpDsnWire old = {{{MM(9), MM(15)}, {MM(9), MM(16)}}, 2U, MM(0.25), 1U, false, false, 0};
     CpDsnJob job = job_with_wire(old);
     memcpy(more_vias, job_vias, sizeof job_vias);
     more_vias[1] = job_vias[0];
@@ -371,7 +371,7 @@ static void test_unlocked(void)
     expect_job(&job, changed, "session_layer", "a moved track on a layer without routing");
     /* The old via stays in an area without vias. */
     static const CpDsnKeepout area = {{{7U, 0U}}, {COUNT_OF(job_points), 1U, MM(2), false},
-                                      true, true, 0, 0};
+                                      true, true, 0, 0, AREA_REST};
     memcpy(more_points, job_points, sizeof job_points);
     more_points[COUNT_OF(job_points)] = more_vias[1].position;
     CpDsnJob closed = job;
@@ -498,19 +498,19 @@ static void test_two_stubs(void)
         CpDsnWire second;
         const char *tracks;
     } cases[] = {
-        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false},
-         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false},
+        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0},
+         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false, 0},
          "(net n2 (wire (path l0 2500 54000 -150000 80000 -150000) (type protect))"
          " (wire (path l0 2500 54000 -150000 50000 -150000) (type protect))"
          " (wire (path l0 2500 52000 -150000 52000 -175000) (type protect))"
          " (wire (path l0 2500 52000 -150000 50000 -150000) (type protect))"},
-        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true, false},
-         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true, false},
+        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0},
+         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true, false, 0},
          "(net n2 (wire (path l0 2500 30000 -150000 46000 -150000) (type protect))"
          " (wire (path l0 2500 50000 -150000 46000 -150000) (type protect))"
          " (wire (path l0 2500 48000 -150000 48000 -170000) (type protect))"},
-        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true, false},
-         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false},
+        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true, false, 0},
+         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false, 0},
          "(net n2 (wire (path l0 2500 70000 -170000 50000 -150000) (type protect))"
          " (wire (path l0 2500 52000 -152000 52000 -175000) (type protect))"}
     };
@@ -536,7 +536,7 @@ static void test_split_stub(void)
         " (wire (path l0 2500 54000 -150000 52500 -150000) (type protect))"
         " (wire (path l0 2500 50000 -150000 52500 -150000) (type protect))"
         " (wire (path l0 2500 52500 -150000 52500 -152000))";
-    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false};
+    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0};
     CpDsnJob job = job_with_wire(wire);
     change(original, "(net n2", "(net n2", split);
     expect_job(&job, changed, NULL, "a split track to a pad centre");
@@ -637,7 +637,7 @@ static void test_oval_stub(void)
     };
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const CpDsnWire wire = {{{7000500, cases[i].from}, {7000500, MM(14)}},
-                                3U, 400300, 0U, true, false};
+                                3U, 400300, 0U, true, false, 0};
         CpDsnJob job = job_with_wire(wire);
         change(original, "(net n3", "(net n3", cases[i].tracks);
         expect_job(&job, changed, cases[i].reason, "a track beside an oval pad");
@@ -662,7 +662,7 @@ static void test_row(void)
     }
     for (uint32_t i = 0U; i + 1U < (uint32_t)JOB_PADS; ++i) {
         /* The last track comes first. */
-        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true, false};
+        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true, false, 0};
         track.ends[0].x += MM(0.3);
         track.ends[1].x -= MM(0.3);
         tracks[(uint32_t)JOB_PADS - 2U - i] = track;
@@ -688,7 +688,7 @@ static void test_row(void)
 /* A track in the session at the other side of the tolerance: 0.14 micrometres. */
 static void test_tolerance(void)
 {
-    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true, false};
+    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true, false, 0};
     CpDsnJob job = job_with_wire(wire);
     change(original, "(net n2", "(net n2", "(net n2 (wire (path l0 2500 80000 -180002"
            " 50000 -180002) (type protect))");
@@ -743,7 +743,7 @@ static void test_edge_pads(void)
 
 /* As in KiCad 10.0.9, copper that overlaps other copper of its net is a connection,
  * also without the end of a track in it. The pad ends at 5.5 mm, and the track has
- * a round end of 0.125 mm. */
+ * a round end of 0.125 mm. The outline of the pad has an error of 0.01 mm. */
 static void test_touch(void)
 {
     static const char end[] = "50000 -50000\n            58267";
@@ -753,7 +753,8 @@ static void test_touch(void)
     } cases[] = {
         {"54000 -50000\n            58267", 0U},
         {"55001 -50000\n            58267", 0U},
-        {"56240 -50000\n            58267", 0U},
+        {"56040 -50000\n            58267", 0U},
+        {"56160 -50000\n            58267", 1U},
         {"56250 -50000\n            58267", 1U},
         {"57000 -50000\n            58267", 1U}
     };
@@ -868,7 +869,7 @@ static void test_joined_centre(void)
 /* Unlocked copper is not a connection, because the router can remove it. */
 static void test_count(void)
 {
-    CpDsnWire old = {{{MM(5), MM(5)}, {MM(25), MM(15)}}, 0U, MM(0.25), 0U, false, false};
+    CpDsnWire old = {{{MM(5), MM(5)}, {MM(25), MM(15)}}, 0U, MM(0.25), 0U, false, false, 0};
     CpDsnJob job = job_with_wire(old);
     memcpy(more_vias, job_vias, sizeof job_vias);
     more_vias[1] = job_vias[0];
@@ -1060,7 +1061,7 @@ static void test_far_tracks(void)
         {MM(3), MM(20) + 100}
     };
     for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
-        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true, false};
+        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true, false, 0};
         CpDsnJob job = job_with_wire(wire);
         check(cp_dsn_job_check(&job, &error) == (i == 0U), "the end of a locked track");
         more_wires[JOB_WIRES].ends[0] = places[i];
@@ -1136,7 +1137,7 @@ static void test_area_on_pad(void)
     memcpy(more_points, job_points, sizeof job_points);
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const CpDsnKeepout area = {{{1U, 0U}}, {COUNT_OF(job_points), 2U, MM(0.1), false},
-                                   true, true, cases[i].clearance, 0};
+                                   true, true, cases[i].clearance, 0, AREA_REST};
         CpDsnJob job = test_job();
         more_points[COUNT_OF(job_points)] = cases[i].line[0];
         more_points[COUNT_OF(job_points) + 1U] = cases[i].line[1];
@@ -1393,7 +1394,7 @@ static void test_unused_copper(void)
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpDsnJob job = test_job();
         const int32_t x = MM(cases[i].x);
-        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false, false};
+        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false, false, 0};
         copper[COUNT_OF(job_copper) + 1U].hole_only = cases[i].unused;
         old_wires[JOB_WIRES] = old;
         job.copper = copper;
@@ -1431,6 +1432,9 @@ static CpDsnVia extra_vias[1 + EXTRAS];
 static CpBoardPoint extra_points[COUNT_OF(job_points) + SPARE_POINTS];
 static CpDsnCopper ring_copper[COUNT_OF(job_copper) + 4U];
 static CpDsnPad ring_pads[JOB_PADS];
+/* The line of the extra track that is an arc, and the opening of the first one. */
+static uint32_t arc_line;
+static int32_t arc_opening;
 
 static void add_extra(CpDsnJob *job, const Extra *extra, uint32_t line)
 {
@@ -1449,7 +1453,9 @@ static void add_extra(CpDsnJob *job, const Extra *extra, uint32_t line)
         session.via_count++;
     } else {
         extra_wires[job->wire_count] = (CpDsnWire){{from, to}, extra->net, MM(extra->width),
-                                                   extra->layer, extra->source == LOCKED, false};
+                                                   extra->layer, extra->source == LOCKED,
+                                                   (bool)(line == arc_line),
+                                                   line == (uint32_t)EXTRA_LINE ? arc_opening : 0};
         job->wire_count += extra->source == NEW ? 0U : 1U;
         session.wires[session.wire_count] = (CpSesWire){{from, to}, extra->net, MM(extra->width),
             line, extra->layer, extra->source == LOCKED, false, false};
@@ -1502,6 +1508,7 @@ static CpDsnJob ring_job(double other)
         pad->hole = ring_copper[first + 2U * i].shape;
         pad->hole.width = MM(0.4);
         pad->span.bits[0] = 7U;
+        pad->plated = true;
         pad->removes = true;
         pad->position = extra_points[ring_copper[first + 2U * i].shape.first_point];
     }
@@ -1511,6 +1518,14 @@ static CpDsnJob ring_job(double other)
     job.copper_count = COUNT_OF(ring_copper);
     job.pads = ring_pads;
     return job;
+}
+
+/* The board has a short circuit before the route. */
+static bool shorted(CpDsnJob *job)
+{
+    reset();
+    return (bool)(!cp_ses_trial(job, &session, &work, &error)
+                  && cp_text_is(error.reason, "board_short"));
 }
 
 /* The copper that connects the pad on the last layer. */
@@ -1536,18 +1551,20 @@ static void test_rings(void)
         {{BESIDE(OLD, 2U, 25.55), OWN(NEW, 25), NOTHING}, "session_short", 0U, "unlocked track"},
         {{OWN_VIA(NEW, 24.2), BESIDE(LOCKED, 2U, 25.55), NOTHING}, "session_short", 0U,
          "a via that touches only the ring"},
-        {{OWN_VIA(NEW, 23.9), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U, "a via beside the pad"},
+        /* The pad starts at 24.25 mm. Copper at less than 0.1 mm from it can connect. */
+        {{OWN_VIA(NEW, 23.86), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 1U, "a via beside the pad"},
+        {{OWN_VIA(NEW, 23.84), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U, "a via farther away"},
         {{NOTHING, BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U, "a pad without a connection"},
         {{{NEW, 0U, {25, 15, 22, 15}, 0.25, 0U}, BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U,
          "a connection on a different layer"},
         /* The end of the track has a radius of 0.125 mm, and the hole starts at 24.8 mm. */
-        {{OWN(NEW, 24.6), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U, "only in the ring"},
-        {{OWN(NEW, 24.674), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U, "almost at the hole"},
+        {{OWN(NEW, 24.6), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 1U, "only in the ring"},
+        {{OWN(NEW, 24.674), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 1U, "almost at the hole"},
         {{OWN(NEW, 24.676), BESIDE(LOCKED, 2U, 25.55), NOTHING}, "session_short", 0U, "at the hole"},
-        /* The ring was there before, so the route changes nothing. */
+        /* The ring was there before the route, and the route changes nothing at the pad. */
         {{OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING}, NULL, 0U, "an old locked contact"},
         {{OWN(OLD, 25), BESIDE(OLD, 2U, 25.55), NOTHING}, NULL, 0U, "an old contact"},
-        {{OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 25.55), OWN_VIA(NEW, 24.2)}, NULL, 0U,
+        {{OWN_VIA(NEW, 24.2), BESIDE(LOCKED, 2U, 25.55), OWN(LOCKED, 25)}, "session_short", 0U,
          "a new and an old contact"},
         /* The ring ends at 25.75 mm, and the clearance is 0.2 mm, or 0.3 mm for n3. */
         {{OWN(NEW, 25), BESIDE(LOCKED, 2U, 26), NOTHING}, NULL, 1U, "too near"},
@@ -1574,6 +1591,12 @@ static void test_rings(void)
     }
 }
 
+/* All rings that are too near, also when the route changed nothing there. */
+static uint32_t rings(void)
+{
+    return result.near_rings + result.old_rings;
+}
+
 /* Pads with other forms. */
 static void test_ring_forms(void)
 {
@@ -1582,11 +1605,11 @@ static void test_ring_forms(void)
     static const Extra connected[EXTRAS] = {OWN(NEW, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING};
     static const Extra far[EXTRAS] = {OWN(NEW, 25), BESIDE(LOCKED, 2U, 27.2), NOTHING};
     const uint32_t first = COUNT_OF(job_copper);
-    /* The pad can lose its copper on each layer. The via touches only this copper, and that
-     * is no connection. */
+    /* The pad can lose its copper on each layer. The via touches only this copper. That is no
+     * connection in KiCad, but it is not certain. */
     CpDsnJob job = ring_job(0.0);
     ring_copper[first].hole_only = true;
-    check((bool)(with_extras(&job, locked) && result.near_rings == 0U), "a via that touches no hole");
+    check((bool)(with_extras(&job, locked) && rings() == 1U), "a via that touches no hole");
     /* A via touches only the large copper on the first layer. KiCad brings the copper of
      * the last layer back too. */
     job = ring_job(0.0);
@@ -1633,16 +1656,14 @@ static void test_ring_places(void)
     check((bool)(!with_extras(&job, overlap) && cp_text_is(error.reason, "session_short")),
           "two rings on each other");
     /* An area for copper at 26.2 mm, with its edge 0.15 mm from the ring. */
-    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.1), 0};
+    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.1), 0,
+                         AREA_REST};
     job = ring_job(0.0);
     job.keepouts = &area;
     check((bool)(with_extras(&job, connected) && result.near_rings == 1U), "a ring near an area");
     area.clearance = 0;
     check((bool)(with_extras(&job, connected) && result.near_rings == 0U), "an area without copper");
     area.clearance = MM(0.1);
-    area.tracks = false;
-    check((bool)(with_extras(&job, connected) && result.near_rings == 0U), "an area for vias");
-    area.tracks = true;
     area.layers.bits[0] = 3U;
     check((bool)(with_extras(&job, connected) && result.near_rings == 0U), "a different layer");
     /* The pad or the area can have a larger clearance than the class. */
@@ -1667,6 +1688,7 @@ static void test_ring_places(void)
     job.planes = planes;
     job.plane_count = 2U;
     check((bool)(with_extras(&job, locked) && result.near_rings == 1U), "a ring in a zone");
+    check(!shorted(&job), "a zone is no proof");
     ring_pads[6].no_zone = true;
     check((bool)(with_extras(&job, locked) && result.near_rings == 1U), "a pad without a zone");
     /* A zone of a different net does not bring the copper back, and it keeps its distance. */
@@ -1801,7 +1823,7 @@ static void load_track(Load *l, const double at[4], uint32_t net, bool board, bo
 {
     const CpBoardPoint ends[2] = {{MM(at[0]), MM(at[1])}, {MM(at[2]), MM(at[3])}};
     if (board) {
-        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true, false};
+        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true, false, 0};
         l->wires[l->job.wire_count] = wire;
         l->job.wire_count++;
     } else {
@@ -1827,7 +1849,8 @@ static void load_clear(Load *l)
         {MM(49), MM(49)}, {MM(51), MM(49)}, {MM(51), MM(51)}, {MM(49), MM(51)}};
     memset(l, 0, sizeof *l);
     memcpy(l->points, corners, sizeof corners);
-    l->area = (CpDsnKeepout){{{1U, 0U}}, {4U, 4U, 0, true}, true, true, MM(0.2), 0};
+    l->area = (CpDsnKeepout){{{1U, 0U}}, {4U, 4U, 0, true}, true, true, MM(0.2), 0,
+                              AREA_REST};
     l->job.layer_count = 2U;
     l->job.routed_layers.bits[0] = 3U;
     l->job.classes = classes;
@@ -2039,7 +2062,8 @@ static void test_trial(void)
         load_clear(l);
         cases[i].fill(l);
         for (uint32_t k = 0U; k < cases[i].areas; ++k) {
-            areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0, 0};
+            areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0, 0,
+                                       AREA_REST};
         }
         l->job.keepouts = areas;
         l->job.keepout_count = cases[i].areas;
@@ -2109,44 +2133,53 @@ static void keep_copper(void)
     ring_pads[5].hole.point_count = 0U;
 }
 
-/* B1 of the sixth review: which copper of the same net proves that the ring of pad 6 was
- * there before the route? When it was there, the route does not cause the short circuit with
- * the locked track. Each result is from KiCad 10.0.9. */
+/* Different copper on the ring of pad 6, and not on pad 5. */
+#define CORNER {LOCKED, 2U, {25.55, 13, 25.55, 14.4}, 0.25, 2U}
+
+/* B1 of the sixth review: which copper of the same net proves that the ring of pad 6 is there,
+ * and which copper only makes it possible? A track of a different net is in that place. Each
+ * certain contact is from KiCad 10.0.9. */
 static void test_ring_pairs(void)
 {
-    static const Extra extras[EXTRAS] = {OWN(NEW, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING};
-    enum { TWO_RINGS, HOLES, VIA_HOLES, KEPT, FIRST_ONLY, LAST_ONLY, SURFACE };
+    static const Extra extras[EXTRAS] = {CORNER, NOTHING, NOTHING};
+    enum { TWO_RINGS, HOLES, VIA_HOLES, RING_VIA, KEPT, FIRST_ONLY, LAST_ONLY, SURFACE, UNPLATED };
+    enum { GONE, POSSIBLE, CERTAIN };
     static const struct {
         double y;
         int form;
         bool one_part;
-        bool before;
+        int state;
         const char *label;
     } cases[] = {
         /* The radius is 0.75 mm, and 0.2 mm for the hole. */
-        {15.6, TWO_RINGS, false, false, "two pads that can lose their copper"},
-        {15.39, HOLES, false, false, "the holes of two such pads"},
-        {15.39, VIA_HOLES, false, true, "the holes of a pad and a via"},
-        {15.41, VIA_HOLES, false, false, "a via beside the hole"},
-        {15.3997, VIA_HOLES, false, true, "a contact that is certain"},
-        {15.3999, VIA_HOLES, false, false, "a contact that is not certain"},
-        {15.9, KEPT, false, true, "a pad at the hole"},
-        {15.9, KEPT, true, false, "a pad of the same footprint"},
-        {16.4, KEPT, false, true, "a contact only on the first layer"},
-        {16.55, KEPT, false, false, "a pad that touches nothing"},
-        {15.9, LAST_ONLY, false, true, "a pad on the last layer at the hole"},
-        {16.4, LAST_ONLY, false, false, "a pad on the last layer beside the hole"},
-        {15.9, FIRST_ONLY, false, true, "a plated pad with copper on the first layer"},
-        {15.9, SURFACE, false, false, "a pad that is only on the first layer"}
+        {15.6, TWO_RINGS, false, POSSIBLE, "two pads that can lose their copper"},
+        {15.39, HOLES, false, POSSIBLE, "the holes of two such pads"},
+        {15.39, VIA_HOLES, false, CERTAIN, "the holes of a pad and a via"},
+        {15.39, RING_VIA, false, CERTAIN, "the holes of a via and a pad"},
+        {15.41, VIA_HOLES, false, POSSIBLE, "a via beside the hole"},
+        {15.3997, VIA_HOLES, false, CERTAIN, "a contact that is certain"},
+        {15.3999, VIA_HOLES, false, POSSIBLE, "a contact that is not certain"},
+        {15.9, KEPT, false, CERTAIN, "a pad at the hole"},
+        {15.9, KEPT, true, POSSIBLE, "a pad of the same footprint"},
+        {16.4, KEPT, false, CERTAIN, "a contact only on the first layer"},
+        {16.55, KEPT, false, POSSIBLE, "a pad beside the pad"},
+        {16.599, KEPT, false, POSSIBLE, "a pad at 0.099 mm"},
+        {16.601, KEPT, false, GONE, "a pad at 0.101 mm"},
+        {15.9, LAST_ONLY, false, CERTAIN, "a pad on the last layer at the hole"},
+        {16.4, LAST_ONLY, false, POSSIBLE, "a pad on the last layer beside the hole"},
+        {15.9, FIRST_ONLY, false, CERTAIN, "a plated pad with copper on the first layer"},
+        {15.9, SURFACE, false, GONE, "a pad that is only on the first layer"},
+        {15.9, UNPLATED, false, POSSIBLE, "a pad on two layers without plating"}
     };
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpDsnJob job = pair_job(cases[i].y);
         const int form = cases[i].form;
         CpDsnPad *pad = &ring_pads[5];
-        if (form == HOLES || form == VIA_HOLES) {
+        if (form == HOLES || form == VIA_HOLES || form == RING_VIA) {
             ring_copper[ring_pads[6].first_copper].hole_only = true;
             ring_copper[pad->first_copper].hole_only = true;
             pad->via = (bool)(form == VIA_HOLES);
+            ring_pads[6].via = (bool)(form == RING_VIA);
         } else if (form != TWO_RINGS) {
             keep_copper();
         } else {
@@ -2157,40 +2190,55 @@ static void test_ring_pairs(void)
             pad->first_copper += form == LAST_ONLY ? 1U : 0U;
             pad->span.bits[0] = form == FIRST_ONLY ? 7U : ring_copper[pad->first_copper].layers.bits[0];
         }
+        pad->plated = (bool)(form != UNPLATED && form != SURFACE);
         if (cases[i].one_part) {
             job.components = job_components;
             job.component_count = COUNT_OF(job_components);
         }
-        if (form == VIA_HOLES) {
-            /* The part of a via has no footprint. */
-            check(ring_pads[5].via, "a via as a pad");
-        }
-        const bool ok = only_extras(&job, extras);
-        check((bool)(ok == cases[i].before
-                     && (ok ? result.near_rings == 0U : cp_text_is(error.reason, "session_short"))),
-              cases[i].label);
+        check((bool)(only_extras(&job, extras)
+                     && rings() == (cases[i].state == GONE ? 0U : 1U)), cases[i].label);
+        check(shorted(&job) == (cases[i].state == CERTAIN), cases[i].label);
     }
 }
 
-/* Contacts that are possible, so the ring counts, but the route is not refused. */
+/* Contacts that are not certain. The ring counts, and the board or route is not refused. */
 static void test_ring_doubts(void)
 {
-    static const Extra beside[EXTRAS] = {BESIDE(LOCKED, 2U, 26), NOTHING, NOTHING};
-    static const Extra arc[EXTRAS] = {OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING};
-    static const Extra track[EXTRAS] = {OWN(LOCKED, 24.1), BESIDE(LOCKED, 2U, 26), NOTHING};
-    static const Extra fresh[EXTRAS] = {BESIDE(NEW, 2U, 26), NOTHING, NOTHING};
-    static const Extra doubt[EXTRAS] = {OWN(NEW, 24.1), BESIDE(LOCKED, 2U, 25.55), NOTHING};
+    static const Extra beside[EXTRAS] = {CORNER, NOTHING, NOTHING};
+    static const Extra arc[EXTRAS] = {OWN(LOCKED, 25), CORNER, NOTHING};
+    static const Extra track[EXTRAS] = {OWN(LOCKED, 23.95), CORNER, NOTHING};
+    static const Extra doubt[EXTRAS] = {OWN(NEW, 23.95), CORNER, NOTHING};
+    static const Extra across[EXTRAS] = {{LOCKED, 0U, {22, 14.4, 24.6, 11.8}, 0.25, 2U}, CORNER, NOTHING};
+    /* This track is on the copper with a radius of 1.5 mm, and outside the hole. */
+    static const Extra outside[EXTRAS] = {
+        {LOCKED, 2U, {23.6, 14, 23.6, 16}, 0.25, 2U}, NOTHING, NOTHING
+    };
+    static const Extra at_arc[][EXTRAS] = {
+        {OWN(NEW, 25), BESIDE(LOCKED, 2U, 25.854), NOTHING},
+        {OWN(NEW, 25), BESIDE(LOCKED, 2U, 25.856), NOTHING}
+    };
     static const struct {
         double overlap;
-        uint32_t near;
-    } corners[] = {{-0.03, 0U}, {-0.01, 1U}, {0.01, 1U}, {0.03, 0U}};
+        bool certain;
+    } corners[] = {{-0.03, false}, {-0.01, false}, {0.01, false}, {0.03, true}};
     const uint32_t spare = COUNT_OF(job_points);
     /* KiCad does not see each contact of a short arc. */
     CpDsnJob job = pair_job(0.0);
-    check((bool)(only_extras(&job, arc) && result.near_rings == 0U), "an old track");
-    extra_wires[0].arc = true;
-    check((bool)(cp_ses_check(&job, &session, &work, &result, &error) && result.near_rings == 1U),
-          "an old arc");
+    check((bool)(only_extras(&job, arc) && rings() == 1U && shorted(&job)), "an old track");
+    arc_line = (uint32_t)EXTRA_LINE;
+    check((bool)(only_extras(&job, arc) && rings() == 1U && !shorted(&job)), "an old arc");
+    /* The different copper can be an arc. Its place is certain, but not for 0.02 mm. */
+    arc_line++;
+    check((bool)(only_extras(&job, arc) && shorted(&job)), "an arc of a different net on the ring");
+    check((bool)(!only_extras(&job, at_arc[0]) && cp_text_is(error.reason, "session_short")),
+          "a new contact and such an arc");
+    check((bool)(only_extras(&job, at_arc[1]) && rings() == 1U), "a small overlap with an arc");
+    /* A track is compared with its line, and an arc with its box. */
+    arc_line = 0U;
+    check((bool)(only_extras(&job, across) && rings() == 0U), "a track at the corner");
+    arc_line = (uint32_t)EXTRA_LINE;
+    check((bool)(only_extras(&job, across) && rings() == 1U), "an arc at the corner");
+    arc_line = 0U;
     /* The outline of a polygon has an error of 0.02 mm. The corner is 1.204159 mm from the
      * middle of the pad. */
     for (size_t i = 0U; i < sizeof corners / sizeof corners[0]; ++i) {
@@ -2202,50 +2250,311 @@ static void test_ring_doubts(void)
         ring_copper[ring_pads[5].first_copper].shape = (CpDsnShape){spare + 6U, 3U, 0, true};
         ring_pads[5].position = (CpBoardPoint){MM(26.5), MM(15)};
         ring_pads[6].hole.width = MM(2.0 * (1.204159 + corners[i].overlap));
-        check((bool)(only_extras(&job, beside) && result.near_rings == corners[i].near),
-              "the corner of a polygon");
+        ring_copper[ring_pads[6].first_copper + 1U].shape.width = MM(3);
+        check((bool)(only_extras(&job, outside) && rings() == 1U
+                     && shorted(&job) == corners[i].certain), "the corner of a polygon");
     }
     /* The hole of a back drill connects. The copper of the pad has a radius of 0.2 mm. */
-    job = pair_job(16.0);
+    job = pair_job(16.2);
     keep_copper();
     ring_copper[ring_pads[5].first_copper].shape.width = MM(0.4);
     ring_pads[5].copper_count = 1U;
-    ring_pads[5].drilled.bits[0] = 6U;
-    check((bool)(only_extras(&job, beside) && result.near_rings == 0U), "no back drill");
+    check((bool)(only_extras(&job, beside) && rings() == 0U), "no back drill");
     ring_pads[5].drill = (CpDsnShape){spare, 1U, MM(1.8), false};
-    check((bool)(only_extras(&job, beside) && result.near_rings == 1U), "a back drill at the hole");
-    /* The discs of two back drills touch, but not the copper. */
-    extra_points[spare].y = MM(16.5);
-    ring_pads[5].position = extra_points[spare];
-    ring_pads[5].drill.width = MM(1.4);
-    ring_pads[6].drilled.bits[0] = 2U;
-    check((bool)(only_extras(&job, beside) && result.near_rings == 0U), "one back drill");
-    ring_pads[6].drill = (CpDsnShape){job_copper[6].shape.first_point, 1U, MM(1.7), false};
-    check((bool)(only_extras(&job, beside) && result.near_rings == 1U), "two back drills");
+    check((bool)(only_extras(&job, beside) && rings() == 1U), "a back drill near the pad");
     job = pair_job(0.0);
-    check((bool)(only_extras(&job, track) && result.near_rings == 0U), "a track beside the hole");
-    ring_pads[6].drilled.bits[0] = 4U;
+    check((bool)(only_extras(&job, track) && rings() == 0U), "a track beside the pad");
     ring_pads[6].drill = (CpDsnShape){job_copper[6].shape.first_point, 1U, MM(1.8), false};
-    check((bool)(only_extras(&job, track) && result.near_rings == 1U), "a track at the back drill");
-    /* A new track at the back drill does not prove a short circuit. */
-    check((bool)(only_extras(&job, doubt) && result.near_rings == 1U), "a new track at the back drill");
-    /* At the solder mask, the ring has its hole and the other pad has its copper. */
-    for (uint32_t i = 0U; i < 2U; ++i) {
-        job = pair_job(15.0);
-        keep_copper();
-        extra_points[spare].x = i == 0U ? MM(26.9) : MM(27.1);
-        ring_pads[5].position = extra_points[spare];
-        ring_pads[5].copper_count = 1U;
-        ring_copper[ring_pads[5].first_copper].shape.width = MM(1.2);
-        ring_pads[6].hole.first_point = spare + 1U;
-        check((bool)(only_extras(&job, beside) && result.near_rings == 1U - i), "at the solder mask");
+    check((bool)(only_extras(&job, track) && rings() == 1U), "a track at the back drill");
+    check((bool)(only_extras(&job, doubt) && rings() == 1U), "a new track at the back drill");
+}
+
+/* A contact in the tolerance is not a connection, because KiCad possibly does not see it. KiCad
+ * also does not see an arc that is completely in a round pad. The result is 1 more open
+ * connection. */
+static void test_sure_joins(void)
+{
+    static const struct {
+        double from;
+        double to;
+        double y;
+        bool arc;
+        uint32_t open;
+        const char *label;
+    } cases[] = {
+        /* Pad 0 is a polygon and ends at 5.5 mm. */
+        {5.614, 9, 5, false, 0U, "0.011 mm in a polygon"},
+        {5.616, 9, 5, false, 1U, "0.009 mm in a polygon"},
+        /* Pad 6 is round and ends at 25.75 mm. */
+        {25.8749, 28, 15, false, 0U, "a contact with a disc"},
+        {25.8751, 28, 15, false, 1U, "no contact with a disc"},
+        {25.8735, 28, 15, true, 0U, "an arc 1.5 um in a disc"},
+        {25.8745, 28, 15, true, 1U, "an arc 0.5 um in a disc"},
+        {24.8, 25.2, 15, false, 0U, "a track in a disc"},
+        {24.8, 25.2, 15, true, 1U, "an arc in a disc"},
+        {24.8, 25.65, 15, true, 0U, "an arc over the edge of a disc"}
+    };
+    static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
+    CpDsnJob bare = pair_job(0.0);
+    check(only_extras(&bare, empty), "a board without tracks");
+    const uint32_t before = result.unrouted;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const Extra extras[EXTRAS] = {
+            {LOCKED, 0U, {cases[i].from, cases[i].y, cases[i].to, cases[i].y}, 0.25, 0U}, NOTHING, NOTHING
+        };
+        CpDsnJob job = pair_job(0.0);
+        arc_line = cases[i].arc ? (uint32_t)EXTRA_LINE : 0U;
+        check((bool)(only_extras(&job, extras) && result.unrouted == before + cases[i].open), cases[i].label);
+        /* A larger box of the arc changes the order of the pieces. */
+        arc_opening = MM(2);
+        check((bool)(only_extras(&job, extras) && result.unrouted == before + cases[i].open), cases[i].label);
+        arc_opening = 0;
     }
-    /* Pads without a net have no connection. */
-    job = pair_job(15.9);
-    keep_copper();
-    ring_pads[5].net = CP_BOARD_NONE;
+    arc_line = 0U;
+}
+
+/* B1 and B2 of the seventh review, and the margin of the proof that a ring is not there. */
+static void test_ring_margin(void)
+{
+    static const Extra beside[EXTRAS] = {CORNER, NOTHING, NOTHING};
+    static const struct {
+        Extra own;
+        double margin;
+        double opening;
+        bool bare;
+        uint32_t near;
+        const char *label;
+    } tracks[] = {
+        /* The pad starts at 24.25 mm. */
+        {OWN(LOCKED, 24.026), 0.0, 0.0, false, 1U, "a track at 0.099 mm"},
+        {OWN(LOCKED, 24.024), 0.0, 0.0, false, 0U, "a track at 0.101 mm"},
+        {OWN(LOCKED, 23.976), 0.05, 0.0, false, 1U, "the margin of the solder mask"},
+        {OWN(LOCKED, 23.974), 0.05, 0.0, false, 0U, "beside this margin"},
+        {OWN(LOCKED, 23.8), 0.0, 0.25, false, 1U, "the opening of an arc"},
+        {OWN(LOCKED, 23.7), 0.0, 0.25, false, 0U, "beside this opening"},
+        {{LOCKED, 3U, {24.1, 15, 22, 15}, 0.25, 2U}, 0.0, 0.0, true, 1U, "a track without a net"},
+        {{LOCKED, 3U, {24.1, 15, 22, 15}, 0.25, 2U}, 0.0, 0.0, false, 0U, "a track of a different net"},
+        {{LOCKED, 3U, {24.4, 15, 22, 15}, 0.25, 0U}, 0.0, 0.0, false, 0U, "a contact on a different layer"},
+        {{LOCKED, 3U, {24.8, 15, 22, 15}, 0.25, 2U}, 0.0, 0.0, false, 1U, "a different net at the hole"}
+    };
+    for (size_t i = 0U; i < sizeof tracks / sizeof tracks[0]; ++i) {
+        const Extra extras[EXTRAS] = {tracks[i].own, CORNER, NOTHING};
+        CpDsnJob job = pair_job(0.0);
+        job.contact_margin = MM(tracks[i].margin);
+        job.bare_net = tracks[i].bare ? 3U : CP_BOARD_NONE;
+        arc_opening = MM(tracks[i].opening);
+        arc_line = arc_opening > 0 ? (uint32_t)EXTRA_LINE : 0U;
+        check((bool)(only_extras(&job, extras) && rings() == tracks[i].near), tracks[i].label);
+        arc_opening = 0;
+        arc_line = 0U;
+        check(!shorted(&job), "no certain contact");
+    }
+    static const struct {
+        double y;
+        uint32_t ring;
+        uint32_t other;
+        bool via;
+        bool vague;
+        bool vague_ring;
+        uint32_t near;
+        const char *label;
+    } pads[] = {
+        {15.9, CP_BOARD_NONE, CP_BOARD_NONE, false, false, false, 1U, "two pads without a net"},
+        {16.55, CP_BOARD_NONE, CP_BOARD_NONE, false, false, false, 1U, "two near pads without a net"},
+        {16.55, 0U, CP_BOARD_NONE, false, false, false, 1U, "a pad without a net"},
+        {16.55, CP_BOARD_NONE, 1U, false, false, false, 0U, "a ring without a net"},
+        {16.55, CP_BOARD_NONE, 1U, true, false, false, 1U, "a via without a net"},
+        {16.55, 0U, 1U, true, false, false, 0U, "a via of a different net"},
+        /* The box of the pad gets 1.5 mm on each side. */
+        {18.05, 0U, 0U, false, true, false, 1U, "a pad with a circle"},
+        {18.15, 0U, 0U, false, true, false, 0U, "such a pad far away"},
+        {18.05, 0U, 0U, false, false, true, 1U, "a ring with a circle"},
+        {15.9, 0U, 0U, false, true, false, 1U, "a contact with such a pad"},
+        {15.9, 0U, 0U, false, false, true, 1U, "a contact with such a ring"}
+    };
+    for (size_t i = 0U; i < sizeof pads / sizeof pads[0]; ++i) {
+        CpDsnJob job = pair_job(pads[i].y);
+        keep_copper();
+        ring_pads[6].net = pads[i].ring;
+        ring_pads[5].net = pads[i].other;
+        ring_pads[6].via = pads[i].via;
+        ring_pads[5].vague = pads[i].vague;
+        ring_pads[6].vague = pads[i].vague_ring;
+        check((bool)(only_extras(&job, beside) && rings() == pads[i].near), pads[i].label);
+        check(!shorted(&job), pads[i].label);
+    }
+    /* Only the copper that can go is so large. The pad then starts at 23.5 mm. */
+    static const Extra at_large[EXTRAS] = {OWN(LOCKED, 23.45), CORNER, NOTHING};
+    CpDsnJob large = pair_job(0.0);
+    ring_copper[ring_pads[6].first_copper + 1U].shape.width = MM(3);
+    check((bool)(only_extras(&large, at_large) && rings() == 1U), "a track at the large copper");
+    /* Two pieces of one pad without a net. The clearance is 0.01 mm. */
+    static const Extra bare[EXTRAS] = {{LOCKED, 3U, {24.075, 15, 22, 15}, 0.25, 2U}, NOTHING, NOTHING};
+    CpDsnClass thin[2];
+    memcpy(thin, job_classes, sizeof thin);
+    thin[0].clearance = thin[1].clearance = MM(0.01);
+    CpDsnJob job = pair_job(0.0);
+    job.classes = thin;
+    job.bare_net = 3U;
+    ring_copper[COUNT_OF(job_copper) + 2U] = ring_copper[COUNT_OF(job_copper) + 1U];
+    ring_pads[6].copper_count = 3U;
     ring_pads[6].net = CP_BOARD_NONE;
-    check((bool)(only_extras(&job, fresh) && result.near_rings == 0U), "pads without a net");
+    check((bool)(only_extras(&job, bare) && rings() == 0U), "the pieces of one pad");
+}
+
+/* A ring that is too near counts as a new error when the route can have changed something there.
+ * KiCad reports all others before the route too. */
+static void test_ring_changes(void)
+{
+    enum { NO_ZONE, SAME_ZONE, OTHER_ZONE };
+    static const struct {
+        Extra own;
+        Extra other;
+        int zone;
+        uint32_t near;
+        uint32_t old;
+        const char *label;
+    } cases[] = {
+        {OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 26), NO_ZONE, 0U, 1U, "nothing is new"},
+        {OWN(OLD, 25), BESIDE(OLD, 2U, 26), NO_ZONE, 0U, 1U, "old tracks"},
+        {OWN(LOCKED, 25), BESIDE(NEW, 2U, 26), NO_ZONE, 1U, 0U, "new copper beside the ring"},
+        {OWN(NEW, 25), BESIDE(LOCKED, 2U, 26), NO_ZONE, 1U, 0U, "a new contact"},
+        {OWN(NEW, 24.1), BESIDE(LOCKED, 2U, 26), NO_ZONE, 1U, 0U, "a new contact that is possible"},
+        {NOTHING, BESIDE(LOCKED, 2U, 26), SAME_ZONE, 1U, 0U, "a zone of the net"},
+        {OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 26), OTHER_ZONE, 0U, 1U, "a zone of a different net"}
+    };
+    const uint32_t spare = COUNT_OF(job_points);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const Extra extras[EXTRAS] = {cases[i].own, cases[i].other, NOTHING};
+        const CpDsnPlane zone = {cases[i].zone == SAME_ZONE ? 0U : 1U, 2U, spare + 2U, 4U, 0,
+                                 CP_DSN_PLANE_JOINS};
+        CpDsnJob job = pair_job(0.0);
+        job.planes = &zone;
+        job.plane_count = cases[i].zone == NO_ZONE ? 0U : 1U;
+        check((bool)(only_extras(&job, extras) && result.near_rings == cases[i].near
+                     && result.old_rings == cases[i].old), cases[i].label);
+    }
+    /* Two rings. Pad 5 is 0.1 mm from pad 6. New copper is possibly on one of them or on none. */
+    static const struct {
+        Source first;
+        Source second;
+        uint32_t near;
+        uint32_t old;
+    } pairs[] = {{LOCKED, LOCKED, 0U, 2U}, {NEW, LOCKED, 2U, 0U}, {LOCKED, NEW, 2U, 0U}, {NEW, NEW, 2U, 0U}};
+    for (size_t i = 0U; i < sizeof pairs / sizeof pairs[0]; ++i) {
+        const Extra extras[EXTRAS] = {OWN(pairs[i].first, 25),
+            {pairs[i].second, 1U, {25, 13.4, 22, 13.4}, 0.25, 2U}, NOTHING};
+        CpDsnJob job = pair_job(13.4);
+        ring_pads[5].net = 1U;
+        check((bool)(only_extras(&job, extras) && result.near_rings == pairs[i].near
+                     && result.old_rings == pairs[i].old), "the changes of two rings");
+    }
+    /* The hole of the other pad is always there, and the edge and the areas too. */
+    static const Extra hole[EXTRAS] = {OWN(LOCKED, 25), NOTHING, NOTHING};
+    static const Extra new_hole[EXTRAS] = {OWN(NEW, 25), NOTHING, NOTHING};
+    const CpDsnKeepout rule = {{{4U, 0U}}, {spare + 1U, 1U, MM(1), false}, false, false, 0, 0, true,
+                               CP_BOARD_NONE, {{0U, 0U}}};
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        CpDsnJob job = pair_job(i == 0U ? 13.4 : 0.0);
+        ring_pads[5].net = 1U;
+        job.hole_clearance = i == 0U ? MM(0.66) : job.hole_clearance;
+        job.edge_clearance = i == 1U ? MM(4.26) : job.edge_clearance;
+        job.keepouts = i == 2U ? &rule : job.keepouts;
+        check((bool)(only_extras(&job, hole) && result.near_rings == 0U && result.old_rings == 1U),
+              "an old ring near a hole, the edge or a rule area");
+        check((bool)(only_extras(&job, new_hole) && result.near_rings == 1U && result.old_rings == 0U),
+              "a new ring there");
+    }
+}
+
+/* Areas that connect, and rule areas (L3 of the seventh review). */
+static void test_ring_areas(void)
+{
+    static const Extra left[EXTRAS] = {{LOCKED, 2U, {24.45, 14, 24.45, 16}, 0.25, 2U}, NOTHING, NOTHING};
+    static const Extra connected[EXTRAS] = {OWN(LOCKED, 25), NOTHING, NOTHING};
+    static const struct {
+        double width;
+        uint32_t net;
+        uint64_t span;
+        uint32_t near;
+        const char *label;
+    } copper[] = {
+        /* The area is at 26.2 mm, and the ring ends at 25.75 mm. */
+        {0.8, 0U, 4U, 1U, "an area of the same net"},
+        {0.6, 0U, 4U, 0U, "such an area at 0.15 mm"},
+        {0.8, 0U, 0U, 0U, "an area that connects nothing"},
+        {0.8, 0U, 3U, 0U, "an area on different layers"},
+        {0.8, 2U, 4U, 0U, "an area of a different net"},
+        {0.8, CP_BOARD_NONE, 4U, 1U, "an area without a net"}
+    };
+    static const struct {
+        double width;
+        bool vias;
+        bool pads;
+        bool via;
+        uint32_t near;
+        const char *label;
+    } rules[] = {
+        {1.0, false, true, false, 1U, "a pad in an area without pads"},
+        {0.8, false, true, false, 0U, "a pad beside such an area"},
+        {1.0, true, false, false, 0U, "a pad in an area without vias"},
+        {1.0, true, false, true, 1U, "a via in an area without vias"},
+        {1.0, false, true, true, 0U, "a via in an area without pads"}
+    };
+    const uint32_t spare = COUNT_OF(job_points);
+    for (size_t i = 0U; i < sizeof copper / sizeof copper[0]; ++i) {
+        const CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(copper[i].width), false}, true, true,
+                                   MM(0.1), 0, false, copper[i].net, {{copper[i].span, 0U}}};
+        CpDsnJob job = pair_job(0.0);
+        job.keepouts = &area;
+        check((bool)(only_extras(&job, left) && rings() == copper[i].near), copper[i].label);
+        check(!shorted(&job), copper[i].label);
+    }
+    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+        const CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(rules[i].width), false}, false,
+                                   rules[i].vias, 0, 0, rules[i].pads, CP_BOARD_NONE, {{0U, 0U}}};
+        CpDsnJob job = pair_job(0.0);
+        job.keepouts = &area;
+        ring_pads[6].via = rules[i].via;
+        check((bool)(only_extras(&job, connected) && rings() == rules[i].near), rules[i].label);
+    }
+    /* An area can be larger than its copper, so a contact with it is not certain. */
+    static const Extra fresh[EXTRAS] = {OWN(NEW, 25), NOTHING, NOTHING};
+    const CpDsnKeepout on_ring = {{{4U, 0U}}, {spare + 1U, 1U, MM(1.4), false}, true, true, MM(0.1), 0,
+                                  AREA_REST};
+    CpDsnJob job = pair_job(0.0);
+    job.keepouts = &on_ring;
+    check((bool)(only_extras(&job, fresh) && rings() == 1U), "an area on the ring");
+    /* The clearance of an area is larger than that of all other copper. */
+    const CpDsnKeepout wide = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.1), false}, true, true, MM(0.5), 0,
+                               AREA_REST};
+    job = pair_job(0.0);
+    job.keepouts = &wide;
+    check((bool)(only_extras(&job, connected) && rings() == 1U), "a large clearance of an area");
+    /* A via with a narrow ring: the hole needs more space than the copper. The hole starts at
+     * 26.11 mm, which is 0.36 mm from the ring. */
+    static const Extra via[EXTRAS] = {OWN(LOCKED, 25), {LOCKED, 2U, {26.26, 15, 26.26, 15}, 0.6, 0U},
+                                      NOTHING};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        job = pair_job(0.0);
+        job.hole_clearance = i == 0U ? MM(0.37) : MM(0.35);
+        check((bool)(only_extras(&job, via) && rings() == 1U - i), "the hole of a via");
+    }
+    /* The check needs one piece for each area, but only when a pad can lose copper. */
+    CpSesWork small = work;
+    small.item_capacity = COUNT_OF(ring_copper) + job.plane_count + 2U;
+    job = pair_job(0.0);
+    (void)only_extras(&job, connected);
+    small.item_capacity = job.copper_count + job.plane_count + 1U + 1U + 1U;
+    check(cp_ses_check(&job, &session, &small, &result, &error), "space for the areas");
+    small.item_capacity--;
+    check((bool)(!cp_ses_check(&job, &session, &small, &result, &error)
+                 && cp_text_is(error.reason, "session_limit")), "no space for the areas");
+    /* Without such copper, the areas need no space. */
+    for (uint32_t i = 0U; i < job.copper_count; ++i) {
+        ring_copper[i].hole_only = false;
+    }
+    check(cp_ses_check(&job, &session, &small, &result, &error), "a board without such copper");
 }
 
 /* L1 of the sixth review: a contact at each side of the pad, also outside the copper of the
@@ -2275,7 +2584,7 @@ static void test_ring_sides(void)
     ring_pads[6].hole.first_point = COUNT_OF(job_points) + 1U;
     check((bool)(!only_extras(&job, hole) && cp_text_is(error.reason, "session_short")),
           "a hole outside the copper");
-    check((bool)(only_extras(&job, outside) && result.near_rings == 0U), "beside such a hole");
+    check((bool)(only_extras(&job, outside) && result.near_rings == 1U), "beside such a hole");
 }
 
 /* The limits of each distance to a ring. */
@@ -2306,7 +2615,7 @@ static void test_ring_limits(void)
     /* An area at 0.15 mm, and the edge at 4.25 mm. */
     for (size_t i = 0U; i < sizeof gaps / sizeof gaps[0]; ++i) {
         CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true,
-                             MM(gaps[i].copper), 0};
+                             MM(gaps[i].copper), 0, AREA_REST};
         CpDsnClass thin[2];
         memcpy(thin, job_classes, sizeof thin);
         thin[0].clearance = MM(0.1);
@@ -2318,11 +2627,13 @@ static void test_ring_limits(void)
         check((bool)(only_extras(&job, connected) && result.near_rings == gaps[i].near),
               "the tolerance of an area and of the edge");
     }
-    /* The board was so before the route. */
-    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.2), 0};
+    /* The route changed nothing here. */
+    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.2), 0,
+                         AREA_REST};
     CpDsnJob job = pair_job(0.0);
     job.keepouts = &area;
-    check((bool)(only_extras(&job, before) && result.near_rings == 0U), "an old ring near an area");
+    check((bool)(only_extras(&job, before) && result.near_rings == 0U && result.old_rings == 1U),
+          "an old ring near an area");
     /* A hole in the board is 0.454 mm from the ring. */
     CpDsnContour lines[2] = {job_contours[0], {spare + 6U, 3U, true}};
     job = pair_job(0.0);
@@ -2352,11 +2663,13 @@ static void test_ring_limits(void)
     check((bool)(only_extras(&job, connected) && result.near_rings == 1U), "a hole far to the right");
     job.hole_clearance = MM(0.64);
     check((bool)(only_extras(&job, connected) && result.near_rings == 0U), "a hole farther away");
-    /* When both rings come back, their copper has 0.5 mm, and the holes do not count. */
+    /* When both rings come back, their copper has 0.5 mm. A hole is 1.05 mm from the ring. */
     job = pair_job(13.0);
     ring_pads[5].net = 1U;
     job.hole_clearance = MM(1.1);
-    check((bool)(only_extras(&job, both) && result.near_rings == 0U), "two rings and their holes");
+    check((bool)(only_extras(&job, both) && result.near_rings == 2U), "two rings and their holes");
+    job.hole_clearance = MM(1.04);
+    check((bool)(only_extras(&job, both) && result.near_rings == 0U), "two rings far from the holes");
 }
 
 /* L4 of the sixth review: new copper near a filled zone of a different net. */
@@ -2400,13 +2713,13 @@ static void test_refill(void)
         check((bool)(only_extras(&job, extras) && result.refill_zones == cases[i].refill),
               cases[i].label);
     }
-    /* The pad had its copper before the route. */
+    /* The pad has its copper, but the filling in the file can be older. */
     static const Extra before[EXTRAS] = {OWN(LOCKED, 25), NOTHING, NOTHING};
     const CpDsnPlane around = {1U, 2U, spare + 2U, 4U, 0, CP_DSN_PLANE_JOINS};
     CpDsnJob old = pair_job(0.0);
     old.planes = &around;
     old.plane_count = 1U;
-    check((bool)(only_extras(&old, before) && !result.refill_zones), "an old ring in a zone");
+    check((bool)(only_extras(&old, before) && result.refill_zones), "an old ring in a zone");
     /* The zone starts at 25.8 mm. Only the ring is near it. */
     CpDsnPlane zone = {1U, 2U, spare + 2U, 4U, 0, CP_DSN_PLANE_JOINS};
     CpDsnJob job = pair_job(0.0);
@@ -2415,6 +2728,19 @@ static void test_refill(void)
     extra_points[spare + 2U].x = MM(25.8);
     extra_points[spare + 5U].x = MM(25.8);
     check((bool)(only_extras(&job, ring) && result.refill_zones), "a ring near a zone");
+    /* The clearance of the pad, and copper without a net. */
+    extra_points[spare + 2U].x = MM(26);
+    extra_points[spare + 5U].x = MM(26);
+    check((bool)(only_extras(&job, ring) && !result.refill_zones), "a ring at 0.25 mm");
+    ring_pads[6].clearance = MM(0.3);
+    check((bool)(only_extras(&job, ring) && result.refill_zones), "the clearance of the ring");
+    zone.net = CP_BOARD_NONE;
+    zone.use = CP_DSN_PLANE_APART;
+    ring_pads[6].net = CP_BOARD_NONE;
+    check((bool)(only_extras(&job, before) && result.refill_zones), "a ring and a zone without a net");
+    zone.net = 1U;
+    zone.use = CP_DSN_PLANE_JOINS;
+    ring_pads[6].net = 0U;
     ring_copper[COUNT_OF(job_copper) + 1U].layers.bits[0] = 2U;
     zone.layer = 0U;
     check((bool)(only_extras(&job, ring) && !result.refill_zones), "copper that was there before");
@@ -2473,7 +2799,7 @@ static void test_hole_limits(void)
     /* The round hole of a pad at 26.2 mm, 15 mm. */
     for (size_t i = 0U; i < sizeof areas / sizeof areas[0]; ++i) {
         const CpDsnKeepout hole = {{{7U, 0U}}, {COUNT_OF(job_points) + 1U, 1U, 1000, false}, false,
-                                   true, 0, MM(areas[i].drill)};
+                                   true, 0, MM(areas[i].drill), AREA_REST};
         job = pair_job(0.0);
         job.keepouts = &hole;
         job.keepout_count = 1U;
@@ -2563,7 +2889,8 @@ static CpDsnKeepout count_areas[COUNT_AREAS];
 static void load_areas(Load *l, uint32_t count)
 {
     for (uint32_t k = 0U; k < count; ++k) {
-        count_areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0, 0};
+        count_areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0, 0,
+                                       AREA_REST};
     }
     l->job.keepouts = count_areas;
     l->job.keepout_count = count;
@@ -2666,7 +2993,9 @@ static void test_board_short(void)
         {{BESIDE(LOCKED, 2U, 25.55), NOTHING, NOTHING}, 0, true, "a pad without its copper"},
         {{BESIDE(LOCKED, 2U, 25.05), NOTHING, NOTHING}, 0, false, "a track on the hole"},
         {{OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING}, 0, false, "a pad with its copper"},
-        {{OWN(OLD, 25), BESIDE(OLD, 2U, 25.8751), NOTHING}, 0, true, "beside such a pad"}
+        {{OWN(OLD, 25), BESIDE(OLD, 2U, 25.8751), NOTHING}, 0, true, "beside such a pad"},
+        {{OWN(OLD, 25), BESIDE(OLD, 2U, 25.856), NOTHING}, 0, true, "0.019 mm on such a pad"},
+        {{OWN(OLD, 25), BESIDE(OLD, 2U, 25.854), NOTHING}, 0, false, "0.021 mm on such a pad"}
     };
 #undef ACROSS
 #undef ALONG
@@ -2683,6 +3012,19 @@ static void test_board_short(void)
         check((bool)(session.wire_count == 0U && session.via_count == 0U && session.line == 0U),
               "the session is empty");
     }
+    /* The net of the message is the one that has a name. */
+    static const Extra on_pad[EXTRAS] = {{LOCKED, 2U, {22, 15, 25, 15}, 0.25, 0U}, NOTHING, NOTHING};
+    CpDsnJob job = pair_job(0.0);
+    ring_pads[6].net = CP_BOARD_NONE;
+    (void)only_extras(&job, on_pad);
+    check((bool)(shorted(&job) && session.net == 2U), "a pad without a net on a track");
+    /* A small overlap with new copper is refused. The tracks have 0.005 mm in common. */
+    static const Extra overlap[EXTRAS] = {
+        {LOCKED, 0U, {12, 8, 16, 8}, 0.25, 2U}, {NEW, 2U, {12, 8.245, 16, 8.245}, 0.25, 2U}, NOTHING
+    };
+    job = pair_job(0.0);
+    check((bool)(!only_extras(&job, overlap) && cp_text_is(error.reason, "session_locked")),
+          "a small overlap with new copper");
 }
 
 /* The board can have more tracks or vias than the memory of the session. */
@@ -2825,6 +3167,12 @@ static void bad_drill(CpDsnJob *job)
 static void bad_zone_clearance(CpDsnJob *job) { bad_plane.clearance = -1; job->planes = &bad_plane; }
 static void bad_area_drill(CpDsnJob *job) { bad_area.drill = -1; job->keepouts = &bad_area; }
 static void joined_nothing(CpDsnJob *job) { bad_plane.net = CP_BOARD_NONE; job->planes = &bad_plane; }
+static void bare_routed(CpDsnJob *job) { job->bare_net = 0U; }
+static void bare_missing(CpDsnJob *job) { job->bare_net = JOB_NETS; }
+static void bad_opening(CpDsnJob *job) { bad_wires[0].opening = -1; job->wires = bad_wires; }
+static void bad_margin(CpDsnJob *job) { job->contact_margin = -1; }
+static void area_net(CpDsnJob *job) { bad_area.net = JOB_NETS; job->keepouts = &bad_area; }
+static void area_layers(CpDsnJob *job) { bad_area.span.bits[0] = 8U; job->keepouts = &bad_area; }
 static void odd_origin(CpDsnJob *job) { job->origin.x = 50; }
 static void far_origin(CpDsnJob *job) { job->origin.y = CP_DSN_REACH_NM + CP_DSN_GRID_NM; }
 
@@ -2854,6 +3202,7 @@ static void many_points(CpDsnJob *job)
 static void test_jobs(void)
 {
     static const JobChange changes[] = {
+        bare_routed, bare_missing, bad_opening, bad_margin, area_net, area_layers,
         bad_span, bad_drill, bad_zone_clearance, bad_area_drill, joined_nothing,
         no_outline, no_layer, many_layers, unknown_layer, no_routed_layer, no_array,
         negative_edge, missing_pads, missing_class, wrong_default, missing_via, missing_point,
@@ -2957,6 +3306,10 @@ int main(int argc, char **argv)
     test_trial();
     test_ring_pairs();
     test_ring_doubts();
+    test_sure_joins();
+    test_ring_margin();
+    test_ring_areas();
+    test_ring_changes();
     test_ring_sides();
     test_ring_limits();
     test_refill();

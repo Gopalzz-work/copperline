@@ -96,6 +96,19 @@ bool cp_dsn_field_length(const CpDsnBuild *build, const CpDsnField *field, int32
                                         field->value.len, nm));
 }
 
+void cp_dsn_contact_margin(CpDsnBuild *build, int32_t margin)
+{
+    build->contact_margin = margin > build->contact_margin ? margin : build->contact_margin;
+}
+
+void cp_dsn_mask_margin(CpDsnBuild *build, const CpDsnField *field)
+{
+    int32_t margin = 0;
+    if (cp_dsn_field_length(build, field, &margin)) {
+        cp_dsn_contact_margin(build, margin);
+    }
+}
+
 bool cp_dsn_has_list(const CpDsnBuild *build, const CpBoardSource *source,
                      const char *name)
 {

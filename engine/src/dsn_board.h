@@ -33,8 +33,9 @@ typedef enum {
     CP_DSN_NET_DRAWN = 2,
     /* A footprint connects this net to another net. */
     CP_DSN_NET_TIED = 3,
-    /* A pad of the net has no position that the router can use, or a locked track
-     * or via of the net is outside the board. */
+    /* A pad of the net has no position that the router can use, no copper, or copper on two
+     * layers without plating. Or a locked track or via of the net is outside the board, or an
+     * arc of the net is larger than half of a circle. */
     CP_DSN_NET_PAD = 4,
     /* The last net of the job: the tracks and vias without a net. */
     CP_DSN_NET_NONE = 5,

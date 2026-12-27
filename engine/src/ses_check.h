@@ -13,7 +13,9 @@ typedef enum {
     CP_SES_PAD = 0,
     CP_SES_LOCKED = 1,
     CP_SES_PLANE = 2,
-    CP_SES_ADDED = 3
+    CP_SES_ADDED = 3,
+    /* An area of the job. */
+    CP_SES_AREA = 4
 } CpSesKind;
 
 /* One piece of copper in the check. parent joins the pieces that touch. */
@@ -24,15 +26,20 @@ typedef struct {
     /* For the copper of a pad that KiCad removes when nothing connects to it: its
      * hole. All others have no points here. */
     CpSesShape hole;
-    /* The layers where such copper comes back after the route: because of copper that was
-     * there before, of new copper, or possibly of a zone or of a contact that is not
-     * certain. */
-    uint64_t old_layers;
-    uint64_t fresh_layers;
-    uint64_t zone_layers;
+    /* The layers that the piece goes through for its connections in KiCad. It is empty for
+     * an area that cannot connect. */
+    CpBoardLayerSet span;
+    /* The layers where such copper is possibly there, where it is there with certainty, and
+     * where new copper is the reason for that. */
+    uint64_t maybe;
+    uint64_t sure;
+    uint64_t fresh_sure;
+    /* The layers of maybe where new copper or a zone is one of the reasons. */
+    uint64_t changed;
     CpSesKind kind;
     uint32_t net;
-    /* The clearance of the pad or zone itself, or 0. */
+    /* The clearance of the pad, zone or area itself, or what the hole of a via needs around
+     * its copper. It is 0 when the net class is sufficient. */
     int32_t clearance;
     /* The pad of the job and its footprint, or CP_BOARD_NONE. A via has no footprint. */
     uint32_t pad;
@@ -45,15 +52,23 @@ typedef struct {
     CpDsnPlaneUse use;
     /* A part of an arc of the board. */
     bool arc;
+    /* KiCad possibly sees a different form of this piece. So it is no proof of copper. */
+    bool vague;
+    /* A rule area without vias or without pads. */
+    bool no_vias;
+    bool no_pads;
     /* A track or via of the session that was not on the board at this place. */
     bool fresh;
-    /* The copper that comes back is too near to different copper. */
+    /* The copper that is possibly there is too near to different copper. The route can have
+     * changed one of the two, or it was so before the route. */
     bool crowded;
+    bool crowded_before;
 } CpSesItem;
 
 /* Working memory of the check, owned by the caller. items and order need one
  * entry for each copper record, zone, locked track and locked via of the job,
- * and for each track and via of the session. open needs one entry for each net.
+ * and for each track and via of the session. A job with copper that KiCad can remove also
+ * needs one entry for each area. open needs one entry for each net.
  * steps is the largest work of one count or check. 0 is the usual limit: some seconds.
  * A larger value has no effect. */
 typedef struct {
@@ -85,9 +100,12 @@ typedef struct {
  * added = false, and the counts are without them.
  *
  * near_vias is the number of new vias with a hole that is too near to the hole of a
- * different via or of a pad (hole_to_hole). A slot is not compared, as in KiCad. near_rings is the number of unused copper rings that
- * KiCad brings back because of the route, too near to copper of a different net, to a
- * hole or to the edge. A result with one of them is not complete: KiCad reports an error.
+ * different via or of a pad (hole_to_hole). A slot is not compared, as in KiCad. near_rings is
+ * the number of copper rings that KiCad can remove, that are possibly there after the route, and
+ * that are too near to copper of a different net, to a hole or to the edge, or in a rule area. The
+ * route can have changed one of the two. A result with one of them is not complete: KiCad can
+ * report a new error. old_rings is the number of other such rings: the route changed no copper
+ * that has an effect on them, so KiCad reports the same as before the route.
  * distances_open is true when the session has a new or changed track or via. Then all
  * other distances are not checked, and only KiCad can check them.
  * refill_zones is true when new copper is in or near a zone or teardrop of a different net,
@@ -105,6 +123,7 @@ typedef struct {
     uint32_t zone_tracks;
     uint32_t near_vias;
     uint32_t near_rings;
+    uint32_t old_rings;
     bool distances_open;
     bool refill_zones;
 } CpSesResult;

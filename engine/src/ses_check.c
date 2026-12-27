@@ -972,9 +972,9 @@ static void add_item(Check *check, const CpSesItem *item)
 static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSesShape none = {NULL, 0U, 0.0, false, false};
-    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, 0U, 0U, 0U, kind, net, 0,
+    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, layers, 0U, 0U, 0U, 0U, kind, net, 0,
                       CP_BOARD_NONE, CP_BOARD_NONE, 0U, 0U, false, false,
-                      CP_DSN_PLANE_JOINS, false, false, false};
+                      CP_DSN_PLANE_JOINS, false, false, false, false, false, false, false};
     return item;
 }
 
@@ -989,31 +989,57 @@ static CpSesItem pad_item(const CpDsnJob *job, uint32_t index, const CpDsnCopper
         item.hole = shape_of(job, &pad->hole);
     }
     item.no_zone = pad->no_zone;
+    item.span = pad->span;
+    item.vague = pad->vague;
     return item;
 }
 
+static int32_t limited(int64_t value)
+{
+    const int64_t least = value < INT32_MIN ? INT32_MIN : value;
+    return (int32_t)(least > INT32_MAX ? INT32_MAX : least);
+}
+
+static CpBoardBox wider_box(const CpBoardBox *box, int64_t grow)
+{
+    const CpBoardBox wide = {{limited(box->min.x - grow), limited(box->min.y - grow)},
+                             {limited(box->max.x + grow), limited(box->max.y + grow)}};
+    return wide;
+}
+
+/* The longer side of a box. */
+static int64_t side_of(const CpBoardBox *box)
+{
+    const int64_t wide = (int64_t)box->max.x - box->min.x;
+    const int64_t high = (int64_t)box->max.y - box->min.y;
+    return wide > high ? wide : high;
+}
+
 /* A via that touches the pad on one layer can bring the copper back on a different layer.
- * So the box of such copper contains all copper of the pad, which starts at first, and its
- * holes. A part of a hole can be outside the copper. */
-static void widen_rings(const Check *check, uint32_t first, const CpDsnShape *drill)
+ * So all pieces of a pad with a hole have one box. It contains all copper of the pad, which
+ * starts at first, and its holes. A part of a hole can be outside the copper. For a pad with a
+ * form that KiCad possibly sees in a different way, the box is larger by its longer side. */
+static void widen_pad(const Check *check, uint32_t first, const CpDsnPad *pad)
 {
     CpSesItem *items = check->work->items;
-    const bool drilled = (bool)(drill->point_count > 0U);
+    const CpDsnShape *const holes[2] = {&pad->hole, &pad->drill};
     CpBoardBox box = items[first].box;
-    for (uint32_t i = first; i < check->count; ++i) {
+    if (pad->hole.point_count == 0U && pad->drill.point_count == 0U && !pad->vague) {
+        return;
+    }
+    for (uint32_t i = first + 1U; i < check->count; ++i) {
         box = both_boxes(&box, &items[i].box);
-        if (items[i].hole.count > 0U) {
-            const CpBoardBox hole = box_of(&items[i].hole);
-            box = both_boxes(&box, &hole);
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (holes[i]->point_count > 0U) {
+            const CpSesShape hole = shape_of(check->job, holes[i]);
+            const CpBoardBox around = box_of(&hole);
+            box = both_boxes(&box, &around);
         }
     }
-    if (drilled) {
-        const CpSesShape hole = shape_of(check->job, drill);
-        const CpBoardBox around = box_of(&hole);
-        box = both_boxes(&box, &around);
-    }
+    box = wider_box(&box, pad->vague ? side_of(&box) : 0);
     for (uint32_t i = first; i < check->count; ++i) {
-        items[i].box = items[i].hole.count > 0U || drilled ? box : items[i].box;
+        items[i].box = box;
     }
 }
 
@@ -1034,8 +1060,22 @@ static void add_pads(Check *check)
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
         }
-        widen_rings(check, first, &pad->drill);
+        widen_pad(check, first, pad);
     }
+}
+
+/* A via has the same copper on each of its layers. A narrow ring needs more space around it, for
+ * the hole. */
+static CpSesItem via_item(const CpDsnJob *job, CpSesKind kind, const CpBoardPoint *position,
+                          uint32_t net, uint32_t index) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpDsnViaType *type = &job->via_types[index];
+    const CpSesShape disc = {position, 1U, (double)type->size / 2.0, false, false};
+    const int32_t rest = job->hole_clearance - (type->size - type->drill) / 2;
+    CpSesItem item = make_item(kind, net, type->layers);
+    item.shape = disc;
+    item.clearance = rest > 0 ? rest : 0;
+    return item;
 }
 
 static void add_board(Check *check)
@@ -1051,6 +1091,8 @@ static void add_board(Check *check)
         item.clearance = plane->clearance;
         item.use = plane->use;
         item.no_zone = (bool)(plane->use != CP_DSN_PLANE_JOINS);
+        /* KiCad fills the zone again, so its copper is not known. */
+        item.vague = true;
         add_item(check, &item);
     }
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
@@ -1062,14 +1104,13 @@ static void add_board(Check *check)
         item.arc = wire->arc;
         if (wire->locked) {
             add_item(check, &item);
+            CpBoardBox *box = &check->work->items[check->count - 1U].box;
+            *box = wider_box(box, wire->opening);
         }
     }
     for (uint32_t i = 0U; i < job->via_count; ++i) {
         const CpDsnVia *via = &job->vias[i];
-        const CpDsnViaType *type = &job->via_types[via->type];
-        CpSesItem item = make_item(CP_SES_LOCKED, via->net, type->layers);
-        CpSesShape disc = {&via->position, 1U, (double)type->size / 2.0, false, false};
-        item.shape = disc;
+        const CpSesItem item = via_item(job, CP_SES_LOCKED, &via->position, via->net, via->type);
         if (via->locked) {
             add_item(check, &item);
         }
@@ -1092,13 +1133,42 @@ static void add_session(Check *check)
     }
     for (uint32_t i = 0U; i < check->session->via_count; ++i) {
         const CpSesVia *via = &check->session->vias[i];
-        const CpDsnViaType *type = &check->job->via_types[via->type];
-        CpSesItem item = make_item(CP_SES_ADDED, via->net, type->layers);
-        CpSesShape disc = {&via->position, 1U, (double)type->size / 2.0, false, false};
-        item.shape = disc;
+        CpSesItem item = via_item(check->job, CP_SES_ADDED, &via->position, via->net, via->type);
         item.line = via->line;
         item.fresh = (bool)!via->kept;
         if (via->added) {
+            add_item(check, &item);
+        }
+    }
+}
+
+/* Has the job copper that KiCad can remove? */
+static bool has_rings(const CpDsnJob *job)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < job->copper_count; ++i) {
+        found = job->copper[i].hole_only;
+    }
+    return found;
+}
+
+/* Add the areas with copper or a hole, and the rule areas. Only the copper that KiCad can
+ * remove is compared with them. */
+static void add_areas(Check *check)
+{
+    const CpDsnJob *job = check->job;
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        const bool rule = (bool)(area->clearance == 0 && area->drill == 0);
+        CpSesItem item = make_item(CP_SES_AREA, area->net, area->layers);
+        item.shape = shape_of(job, &area->shape);
+        item.span = area->span;
+        item.clearance = area->clearance;
+        /* An area can be larger than its copper. */
+        item.vague = true;
+        item.no_vias = (bool)(rule && area->vias);
+        item.no_pads = (bool)(rule && area->pads);
+        if (area->clearance > 0 || item.no_vias || item.no_pads) {
             add_item(check, &item);
         }
     }
@@ -1203,6 +1273,29 @@ static const CpSesShape *contact_of(const CpSesItem *item)
     return item->hole.count > 0U ? &item->hole : &item->shape;
 }
 
+/* KiCad compares an arc with the edge of a round pad or via. So it does not see a contact when
+ * the arc is completely in it. A longer arc has a part at the edge. */
+static bool is_hidden(const CpSesItem *arc, const CpSesItem *round)
+{
+    return (bool)(arc->arc && contact_of(round)->count == 1U
+                  && cp_ses_contains(contact_of(round), &arc->shape));
+}
+
+/* The outlines of a polygon and of an arc have an error. So they must overlap by more than it,
+ * because a connection that KiCad does not see would make a result complete. */
+static bool are_joined(const CpSesItem *left, const CpSesItem *right)
+{
+    const CpSesShape *one = contact_of(left);
+    const CpSesShape *two = contact_of(right);
+    double least = left->arc || right->arc ? 2.0 * (double)CP_DSN_ARC_ERROR_NM : 0.0;
+    /* The error of one polygon is half of the sum. */
+    least = one->solid || two->solid ? (double)CP_DSN_OUTLINE_ERROR_NM / 2.0 : least;
+    /* Two polygons have no width, so only their contact is known. */
+    least = one->radius + two->radius < least ? one->radius + two->radius : least;
+    return (bool)(cp_ses_closer(one, two, -least) && !is_hidden(left, right)
+                  && !is_hidden(right, left));
+}
+
 /* Look at two pieces of copper that can touch. */
 static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bugprone-easily-swappable-parameters)
                           uint32_t right_index)
@@ -1214,7 +1307,7 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
         uint32_t right_root = root_of(check->work->items, right_index);
         /* As in KiCad, copper that touches is connected. */
         if (left_root != right_root && spend(check, touch_steps(left, right))
-            && cp_ses_closer(contact_of(left), contact_of(right), 0.0)) {
+            && are_joined(left, right)) {
             check->work->items[right_root].parent = left_root;
         }
         return true;
@@ -1359,6 +1452,7 @@ static bool fits(const Check *check)
         + job->wire_count + job->via_count;
     if (check->session != NULL) {
         needed += (uint64_t)check->session->wire_count + check->session->via_count;
+        needed += has_rings(job) ? job->keepout_count : 0U;
     }
     return (bool)(needed <= check->work->item_capacity
                   && job->net_count <= check->work->open_capacity);
@@ -1366,7 +1460,7 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
@@ -1437,14 +1531,19 @@ static bool has_fresh(const CpRouterSession *session)
 }
 
 /* Look at the distances that the router cannot know, after the pieces are complete. */
-static bool check_space(const Check *check)
+static bool check_space(Check *check)
 {
+    if (has_rings(check->job)) {
+        add_areas(check);
+        sort_items(check->work->items, check->work->order, check->count);
+    }
     const CpSesSpace space = {check->job, check->work->items, check->work->order, check->count,
                               check->steps, check->trial};
     CpSesResult *result = check->result;
     result->near_vias = cp_ses_near_vias(check->job, check->session, check->steps);
     const CpSesRings rings = cp_ses_rings(&space);
     result->near_rings = rings.near;
+    result->old_rings = rings.old;
     result->distances_open = has_fresh(check->session);
     result->refill_zones = rings.refill;
     if (check->trial) {

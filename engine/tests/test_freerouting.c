@@ -212,7 +212,7 @@ static void test_distances(void)
     static CpDsnCopper copper[COUNT_OF(job_copper)];
     static CpDsnPad pads[JOB_PADS];
     const CpDsnKeepout area = {{{1U, 0U}}, {COUNT_OF(job_points), 1U, MM(0.6), false}, true, true,
-                               MM(0.1), 0};
+                               MM(0.1), 0, AREA_REST};
     memcpy(points, job_points, sizeof job_points);
     points[COUNT_OF(job_points)] = (CpBoardPoint){MM(26.2), MM(15)};
     memcpy(copper, job_copper, sizeof copper);
@@ -652,11 +652,13 @@ static void test_real_classes(int32_t width)
         parts[i] = part;
         nets[pad.net].net_class = pad.net % 2U;
     }
-    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0, 0};
+    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0, 0,
+                                      AREA_REST};
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
-        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points), false
+        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points), false,
+        0, CP_BOARD_NONE
     };
     request.timeout_ms = 60000U;
     check(route(&job), "Freerouting routes a board with two net classes");

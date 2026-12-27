@@ -9,7 +9,10 @@ enum {
     /* The places in a pad where the router can end a track, in each direction. */
     PLACES = 17,
     /* The number 1 in the file, read as a length. */
-    NUMBER_ONE = 1000000
+    NUMBER_ONE = 1000000,
+    /* KiCad does not see the contact of an arc larger than half of a circle, when the distance
+     * between its ends is less than half of the width of the other track. */
+    SMALL_OPENING_NM = 1000000
 };
 
 /* The layers where a pad or via has copper, or gets it with a connection. */
@@ -110,7 +113,8 @@ void cp_dsn_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill)
     const CpDsnShape disc = {build->path.first, 1U,
                              width > (int32_t)CP_DSN_MIN_WIDTH_NM
                                  ? width : (int32_t)CP_DSN_MIN_WIDTH_NM, false};
-    const CpDsnKeepout area = {cp_dsn_all_layers(build), disc, false, true, 0, drill};
+    const CpDsnKeepout area = {cp_dsn_all_layers(build), disc, false, true, 0, drill, false,
+                               CP_BOARD_NONE, {{0U, 0U}}};
     cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
 }
 
@@ -129,6 +133,9 @@ typedef struct {
     CpBoardLayerSet span;
     bool via;
     CpDsnShape drill;
+    bool plated;
+    /* The first area of the pad. */
+    uint32_t first_area;
 } PadText;
 
 /* The value 0 is no connection. KiCad reads a whole number. */
@@ -144,17 +151,15 @@ static bool zone_mode(const CpDsnBuild *build, const CpDsnField *field, bool *no
 
 /* A pad can have a clearance of its own, and a rule for the zones. If not, it has
  * the values of its footprint. */
-static PadText read_pad_text(const CpDsnBuild *build, const CpBoardPad *pad)
+static PadText read_pad_text(CpDsnBuild *build, const CpBoardPad *pad)
 {
-    CpDsnField fields[2] = {{"clearance", {0U, 0U}}, {"zone_connect", {0U, 0U}}};
-    const CpBoardLayerSet copper = cp_dsn_copper_layers(build, pad->layers);
-    PadText text = {0, build->part_no_zone, {0U, 0U, 0, false}, copper, false,
-                    {0U, 0U, 0, false}};
-    if (pad->type != CP_BOARD_PAD_THRU_HOLE) {
-        /* KiCad uses only the first layer of a pad without a plated hole. */
-        text.span.bits[0] = copper.bits[0] & (~copper.bits[0] + 1U);
-    }
-    cp_dsn_fields(build, &pad->source, fields, 2U);
+    CpDsnField fields[3] = {{"clearance", {0U, 0U}}, {"zone_connect", {0U, 0U}},
+                            {"solder_mask_margin", {0U, 0U}}};
+    PadText text = {0, build->part_no_zone, {0U, 0U, 0, false},
+                    cp_dsn_copper_layers(build, pad->layers), false, {0U, 0U, 0, false},
+                    (bool)(pad->type == CP_BOARD_PAD_THRU_HOLE), 0U};
+    cp_dsn_fields(build, &pad->source, fields, 3U);
+    cp_dsn_mask_margin(build, &fields[2]);
     if (!cp_dsn_field_length(build, &fields[0], &text.clearance)) {
         text.clearance = build->part_clearance;
     }
@@ -284,14 +289,25 @@ static bool find_landing(CpDsnBuild *build, const Landing *landing,
     return (bool)(best >= 0.0);
 }
 
+static int32_t longer_side(const CpBoardBox *box)
+{
+    const double wide = (double)box->max.x - (double)box->min.x;
+    const double high = (double)box->max.y - (double)box->min.y;
+    return cp_dsn_whole(wide > high ? wide : high);
+}
+
 /* A pad without a place for a track is an area for the router. */
-static void close_pad(CpDsnBuild *build, uint32_t first, int32_t clearance)
+static void close_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first, int32_t clearance)
 {
     CpDsnList *copper = &build->lists[CP_DSN_LIST_COPPER];
+    if (build->has_curve) {
+        cp_dsn_contact_margin(build, longer_side(&pad->box));
+    }
     build->target = CP_DSN_TARGET_KEEPOUT;
     for (uint32_t i = first; i < copper->count; ++i) {
         const CpDsnCopper *part = pad_copper(build, i);
-        CpDsnKeepout area = {part->layers, part->shape, true, true, clearance, 0};
+        CpDsnKeepout area = {part->layers, part->shape, true, true, clearance, 0, false,
+                             build->area_net, build->area_span};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
     copper->count = first;
@@ -321,6 +337,28 @@ static uint64_t landing_steps(const CpDsnBuild *build, uint32_t first)
     return steps;
 }
 
+/* Has the pad copper on more than one layer? Without plating, KiCad connects only its first
+ * layer, and the router and the check use a pad as one piece of copper. */
+static bool joins_layers(const CpDsnBuild *build, uint32_t first)
+{
+    uint64_t layers = 0U;
+    for (uint32_t i = first; cp_dsn_points(build) != NULL
+         && i < build->lists[CP_DSN_LIST_COPPER].count; ++i) {
+        layers |= pad_copper(build, i)->layers.bits[0];
+    }
+    return (bool)((layers & (layers - 1U)) != 0U);
+}
+
+/* The areas of a pad with a record connect nothing: the record does it. first is the first area
+ * of the pad. */
+static void part_areas(CpDsnBuild *build, uint32_t first)
+{
+    CpDsnKeepout *areas = build->lists[CP_DSN_LIST_KEEPOUTS].bytes;
+    for (uint32_t i = first; areas != NULL && i < build->lists[CP_DSN_LIST_KEEPOUTS].count; ++i) {
+        areas[i].span.bits[0] = 0U;
+    }
+}
+
 /* Add the pad record, after its copper. */
 static void finish_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first,
                        const PadText *text)
@@ -332,14 +370,17 @@ static void finish_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first,
                        text->no_zone, text->hole, text->span,
                        (bool)(pad->unused == CP_BOARD_UNUSED_REMOVE_ALL
                               || pad->unused == CP_BOARD_UNUSED_KEEP_ENDS), text->via,
-                       cp_dsn_copper_layers(build, pad->drills.layers), text->drill};
+                       text->drill, text->plated,
+                       (bool)(build->has_curve || text->drill.point_count > 0U)};
     Landing landing = {first, count, routed ? build->rules[pad->net].track_width : 0,
                        landing_steps(build, first)};
     if (text->clearance == cp_dsn_net_clearance(build, pad->net)) {
         record.clearance = 0;
     }
-    if (count == 0U) {
+    if (count == 0U || (!text->plated && joins_layers(build, first))) {
         close_net(build, pad->net);
+    }
+    if (count == 0U) {
         return;
     }
     if (cp_dsn_points(build) == NULL) {
@@ -358,8 +399,9 @@ static void finish_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first,
     if (found) {
         cp_dsn_put(build, CP_DSN_LIST_PADS, &record);
         cp_dsn_put(build, CP_DSN_LIST_BOXES, &pad->box);
+        part_areas(build, text->first_area);
     } else {
-        close_pad(build, first, text->clearance);
+        close_pad(build, pad, first, text->clearance);
     }
 }
 
@@ -423,7 +465,11 @@ static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *lay
         return cp_dsn_refuse(build, "unsupported_board_copper",
             "A pad or via has a counterbore or a countersink.");
     }
-    if (layers->with_connection.bits[0] != 0U) {
+    text->first_area = build->lists[CP_DSN_LIST_KEEPOUTS].count;
+    build->has_curve = false;
+    build->area_net = pad->net;
+    build->area_span = text->span;
+    if (layers->with_connection.bits[0] != 0U || short_side(hole.size) > 0) {
         hole_path(build, &hole);
         core.first_point = build->path.first;
         core.point_count = build->path.count;
@@ -448,6 +494,10 @@ static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *lay
         cp_dsn_via_area(build, pad->position, hole.size.x);
     }
     if (layers->present.bits[0] == 0U) {
+        if (text->span.bits[0] != 0U) {
+            /* KiCad needs a connection to this pad, but there is no copper for it. */
+            close_net(build, pad->net);
+        }
         return true;
     }
     add_copper(build, pad, layers);
@@ -474,8 +524,10 @@ static bool add_footprint(CpDsnBuild *build, const CpBoardFootprint *footprint)
 {
     CpDsnComponent part = {build->lists[CP_DSN_LIST_PADS].count, 0U};
     /* A footprint can have a long text, so read it one time for all its pads. */
-    CpDsnField fields[2] = {{"clearance", {0U, 0U}}, {"zone_connect", {0U, 0U}}};
-    cp_dsn_fields(build, &footprint->source, fields, 2U);
+    CpDsnField fields[3] = {{"clearance", {0U, 0U}}, {"zone_connect", {0U, 0U}},
+                            {"solder_mask_margin", {0U, 0U}}};
+    cp_dsn_fields(build, &footprint->source, fields, 3U);
+    cp_dsn_mask_margin(build, &fields[2]);
     build->part_clearance = 0;
     build->part_no_zone = false;
     (void)cp_dsn_field_length(build, &fields[0], &build->part_clearance);
@@ -572,6 +624,33 @@ static bool is_far(const CpDsnBuild *build, CpBoardPoint point)
                   || point.y > box->max.y);
 }
 
+/* The angle between the lines from a point of an arc to its ends is 90 degrees for half of a
+ * circle, and smaller for a larger arc. These are limits for its cosine: for an arc that is
+ * half of a circle or almost, and for one that is certainly larger. */
+static const double ALMOST_HALF = -0.2;
+static const double MORE_THAN_HALF = 0.01;
+
+/* The distance between the ends of an arc that is larger than this limit, or 0. */
+static int32_t opening_of(const CpBoardSegment *arc, double limit)
+{
+    const double x = (double)arc->start.x - (double)arc->mid.x;
+    const double y = (double)arc->start.y - (double)arc->mid.y;
+    const double to_x = (double)arc->end.x - (double)arc->mid.x;
+    const double to_y = (double)arc->end.y - (double)arc->mid.y;
+    const bool large = (bool)(x * to_x + y * to_y
+                              > limit * length_of(x, y) * length_of(to_x, to_y));
+    return large ? cp_dsn_whole(length_of(x - to_x, y - to_y)) + 1 : 0;
+}
+
+/* KiCad does not see each contact of an arc that is larger than half of a circle, or of a small
+ * arc that is almost so large. */
+static bool is_doubtful(const CpBoardSegment *arc)
+{
+    const int32_t opening = opening_of(arc, ALMOST_HALF);
+    return (bool)((opening > 0 && opening < (int32_t)SMALL_OPENING_NM)
+                  || opening_of(arc, MORE_THAN_HALF) > 0);
+}
+
 void cp_dsn_far_tracks(CpDsnBuild *build)
 {
     const CpBoardIndex *index = build->index;
@@ -582,7 +661,8 @@ void cp_dsn_far_tracks(CpDsnBuild *build)
         const CpBoardSegment *track = &index->tracks[i];
         bool far = (bool)(is_far(build, track->start) || is_far(build, track->end)
                           || (track->arc && is_far(build, track->mid)));
-        if (far && (track->arc || stays(build, track->locked, track->source.uuid))) {
+        if ((track->arc && is_doubtful(track))
+            || (far && (track->arc || stays(build, track->locked, track->source.uuid)))) {
             close_net(build, track->net);
         }
     }
@@ -625,6 +705,9 @@ static void put_wire(CpDsnBuild *build, const CpDsnWire *wire)
         build->target = CP_DSN_TARGET_KEEPOUT;
         build->area_clearance = cp_dsn_net_clearance(build, wire->net);
         build->layers.bits[0] = (uint64_t)1U << wire->layer;
+        build->area_net = wire->net;
+        build->area_span = build->layers;
+        cp_dsn_contact_margin(build, wire->opening);
         cp_dsn_path_start(build, wire->ends[0]);
         cp_dsn_path_line(build, wire->ends[1]);
         cp_dsn_path_lines(build, wire->width);
@@ -662,12 +745,16 @@ static void add_track(CpDsnBuild *build, uint32_t index)
         ? (int32_t)CP_DSN_MIN_WIDTH_NM : track->width;
     CpDsnWire wire = {{track->start, track->end}, net, width, track->layer,
                       (bool)(stays(build, track->locked, track->source.uuid)
-                             || !is_routed(build, net)), false};
+                             || !is_routed(build, net)), false,
+                      track->arc ? opening_of(track, ALMOST_HALF) : 0};
+    CpDsnField margin = {"solder_mask_margin", {0U, 0U}};
     build->kept_tracks[index] = (bool)(track->arc || wire.locked
                                        || track->layer >= build->index->copper_count);
     if (track->layer >= build->index->copper_count) {
         return;
     }
+    cp_dsn_fields(build, &track->source, &margin, 1U);
+    cp_dsn_mask_margin(build, &margin);
     if (track->arc) {
         add_arc(build, arc, wire);
     } else {
@@ -693,6 +780,8 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
         build->target = CP_DSN_TARGET_KEEPOUT;
         build->area_clearance = cp_dsn_net_clearance(build, net);
         build->layers = type.layers;
+        build->area_net = net;
+        build->area_span = type.layers;
         cp_dsn_path_start(build, via->position);
         cp_dsn_path_lines(build, type.size);
     } else {
@@ -730,7 +819,7 @@ static bool add_via_pad(CpDsnBuild *build, uint32_t index)
     const Layers layers = find_layers(build, ref, via->unused, via_ends(via));
     CpBoardPad pad = {0};
     PadText text = {0, false, {0U, 0U, 0, false}, cp_dsn_copper_layers(build, via->layers), true,
-                     {0U, 0U, 0, false}};
+                     {0U, 0U, 0, false}, true, 0U};
     CpBoardLayerSet bare = cp_dsn_all_layers(build);
     if (is_plain(build, via, &layers) && !via->drills.machined) {
         return true;

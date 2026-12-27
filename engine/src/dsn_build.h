@@ -72,8 +72,15 @@ typedef struct {
     /* The smallest distance between an area and the hole of a new via: the copper ring
      * of the via and the clearance of its net. */
     int32_t via_space;
-    /* The clearance of new areas. */
+    /* The clearance of new areas, their net, and the layers that they connect in KiCad. */
     int32_t area_clearance;
+    uint32_t area_net;
+    CpBoardLayerSet area_span;
+    /* The open pad has a circle, an arc or a curve in its outline. */
+    bool has_curve;
+    /* The largest margin of the solder mask of the board and of its objects, or the size of an
+     * area with a form that KiCad possibly sees in a different way. */
+    int32_t contact_margin;
     /* The clearance of the open footprint, or 0. */
     int32_t part_clearance;
     /* Zones do not connect the pads of the open footprint. */
@@ -105,8 +112,6 @@ typedef struct {
 } CpDsnBuild;
 
 enum {
-    /* The largest distance between an arc and its short straight parts. */
-    CP_DSN_ARC_ERROR_NM = 500,
     CP_DSN_ARC_PARTS = 1024,
     /* The first pass counts some points that the job does not have. */
     CP_DSN_DRAFT_POINTS = 4 * CP_DSN_MAX_RECORDS,
@@ -170,6 +175,10 @@ void cp_dsn_fields(const CpDsnBuild *build, const CpBoardSource *source,
                    CpDsnField *fields, size_t count);
 /* Read a value in millimetres. Return false when there is none. */
 bool cp_dsn_field_length(const CpDsnBuild *build, const CpDsnField *field, int32_t *nm);
+/* Read the margin of the solder mask from this field. Keep the largest one. */
+void cp_dsn_mask_margin(CpDsnBuild *build, const CpDsnField *field);
+/* Keep this margin when it is the largest one. */
+void cp_dsn_contact_margin(CpDsnBuild *build, int32_t margin);
 /* Is a list with this name anywhere in the text of the object? */
 bool cp_dsn_has_list(const CpDsnBuild *build, const CpBoardSource *source,
                      const char *name);
@@ -209,7 +218,8 @@ bool cp_dsn_pads(CpDsnBuild *build);
 bool cp_dsn_via_pads(CpDsnBuild *build);
 /* Add an area without vias for a round hole that stays on the board. */
 void cp_dsn_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill);
-/* Close the nets with locked tracks or vias beyond the box of the outline. */
+/* Close the nets with locked tracks or vias beyond the box of the outline, and with an arc whose
+ * contacts KiCad possibly does not see. */
 void cp_dsn_far_tracks(CpDsnBuild *build);
 /* Add the tracks and vias. The classes of the nets must be complete. */
 bool cp_dsn_tracks(CpDsnBuild *build);
