@@ -102,7 +102,7 @@ static const CpSesShape *joint_of(const CpSesItem *item)
 
 /* Does this piece touch the pad of the ring on one of its layers? Where the copper can be
  * removed, a pad has only its hole. */
-static bool touches(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item,
+static bool touches(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item, // NOLINT(bugprone-easily-swappable-parameters)
                     bool sure)
 {
     const CpDsnPad *pad = &space->job->pads[ring->pad];
