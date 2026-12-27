@@ -100,14 +100,37 @@ static void path_of(const char *name, char out[CP_PATH_CAP])
     check(cp_path_join(out, root, name), "path", name);
 }
 
+/* Has the file exactly this text? */
+static bool has_text(const char *path, const char *text, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char part[4096];
+    size_t at = 0U;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    size_t count = fread(part, 1U, sizeof part, file);
+    while (count > 0U && count <= length - at && memcmp(part, &text[at], count) == 0) {
+        at += count;
+        count = fread(part, 1U, sizeof part, file);
+    }
+    const bool same = (bool)(count == 0U && at == length && ferror(file) == 0);
+    return (bool)(fclose(file) == 0 && same);
+}
+
+/* A file that has the text is not written again: Windows examines each new file, and that needs
+ * most of the time of this test. */
 static void write_file(const char *name, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
 {
     char path[CP_PATH_CAP];
+    const size_t length = strlen(text);
     path_of(name, path);
+    if (has_text(path, text, length)) {
+        return;
+    }
     FILE *file = fopen(path, "wb");
     check((bool)(file != NULL), "write", name);
     if (file != NULL) {
-        const size_t length = strlen(text);
         const bool wrote = (bool)(fwrite(text, 1U, length, file) == length);
         check((bool)(fclose(file) == 0 && wrote), "write", name);
     }
@@ -2664,8 +2687,22 @@ typedef enum {
     BLOCK_NO_START
 } Block;
 
+/* Move the history to another name, or back. False if there is none. */
+static bool move_history(const char *old_name, const char *new_name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char from[CP_PATH_CAP];
+    char to[CP_PATH_CAP];
+    path_of(old_name, from);
+    path_of(new_name, to);
+    if (cp_platform_entry_kind(from) == CP_ENTRY_NONE) {
+        return false;
+    }
+    check(cp_platform_rename(from, to), "move", old_name);
+    return true;
+}
+
 /* Fill the history: records with a rejection, and the last one with the action
- * for each item. */
+ * for each item. The records of the last full history are used again. */
 static void fill_history(CpDecisionAction action)
 {
     static CpDecision d;
@@ -2673,7 +2710,9 @@ static void fill_history(CpDecisionAction action)
     char hash[CP_SHA256_CAP] = {0};
     CpError error;
     cp_zero_bytes(&d, sizeof d);
-    make_directory("amp.decisions");
+    if (!move_history("full", "amp.decisions")) {
+        make_directory("amp.decisions");
+    }
     (void)cp_copy(d.review, sizeof d.review, "amp.review.json");
     (void)cp_copy(d.manifest, sizeof d.manifest, review.manifest);
     (void)cp_copy(d.reviewer, sizeof d.reviewer, "test.person");
@@ -2788,10 +2827,12 @@ static void block_history(Block block, bool on)
     } else if (block == BLOCK_CHANGED_RECORD) {
         set_text("amp.decisions/0001.json", "amp.review", "bmp.review", on);
     } else if (block == BLOCK_FULL || block == BLOCK_FULL_BUT_OPEN) {
-        clear_history();
         if (on) {
+            clear_history();
             fill_history(block == BLOCK_FULL ? CP_DECISION_APPROVE
                                              : CP_DECISION_REOPEN);
+        } else {
+            check(move_history("amp.decisions", "full"), "block", "history");
         }
     }
 }
@@ -2932,6 +2973,9 @@ static void expect_blocked(char *project, char *name, char *digest,
     path_of("away/amp.decisions", to);
     check(cp_platform_rename(from, to), label, "move the history");
     undo_command(project, name, digest, 0);
+    if (item->block == BLOCK_FULL) {
+        check(move_history("away/amp.decisions", "full"), "away", "history");
+    }
     remove_tree("away");
 }
 
