@@ -180,5 +180,8 @@ MkWhy mk_why(const MkBoard *board, const MkFindings *findings, uint32_t check, M
 
 /* Write a generated board. Return false for an unknown name. */
 bool mk_make_board(const char *name, const char *path, uint32_t seed);
+/* The results of the board that KiCad filled are also right without a fill, or not checked (measure_kicad_fills.c). other is
+ * the path for the boards without a fill. Return 0 or 1 for the program. */
+int mk_compare_fills(const char *path, const char *other);
 
 #endif

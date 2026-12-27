@@ -373,6 +373,8 @@ bool mk_make_board(const char *name, const char *path, uint32_t seed)
         mk_make_power();
     } else if (strcmp(name, "parts") == 0) {
         mk_make_parts();
+    } else if (strcmp(name, "fills") == 0) {
+        mk_make_fills();
     } else {
         printf("There is no board %s.\n", name);
         return false;

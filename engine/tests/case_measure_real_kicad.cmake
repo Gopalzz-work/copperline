@@ -105,6 +105,16 @@ elseif(PART STREQUAL "walls")
     "mechanics.courtyard_overlaps: 109 objects, 0 compared, 0 limits, 109 not checked"
     "general.trace_length: 48 objects, 48 compared, 144 limits, 0 not checked"
     "general.via_count: 48 objects, 48 compared, 132 limits, 0 not checked")
+  # On this board, KiCad also names a net without copper on the layer of the narrow place: other-net.
+  compare_board(walls 105
+    "matching.group_spread: 16 objects, 16 compared, 32 limits, 0 not checked"
+    "matching.via_difference: 16 objects, 16 compared, 32 limits, 0 not checked"
+    "impedance.trace_width: 48 objects, 48 compared, 144 limits, 0 not checked"
+    "critical.spacing: 60 objects, 60 compared, 120 limits, 0 not checked"
+    "current.copper_width: 48 objects, 48 compared, 96 limits, 0 not checked, 29 track, 12 branch, 1 other-net"
+    "mechanics.courtyard_overlaps: 109 objects, 0 compared, 0 limits, 109 not checked"
+    "general.trace_length: 48 objects, 48 compared, 144 limits, 0 not checked"
+    "general.via_count: 48 objects, 48 compared, 132 limits, 0 not checked")
 elseif(PART STREQUAL "pairs")
   compare_board(pairs 28
     "matching.group_spread: 23 objects, 23 compared, 46 limits, 0 not checked"
@@ -136,6 +146,21 @@ elseif(PART STREQUAL "power")
 elseif(PART STREQUAL "parts")
   compare_board(parts 1
     "mechanics.courtyard_overlaps: 145 objects, 145 compared, 192 limits, 0 not checked")
+elseif(PART STREQUAL "fills")
+  # KiCad fills the zones. Without the fill of one zone or of all, no result is different.
+  set(dir "${base}/fills")
+  file(MAKE_DIRECTORY "${dir}/home" "${dir}/temporary")
+  run_tool(make name=fills seed=1 "out=${dir}/b.kicad_pcb")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+      "HOME=${dir}/home" "XDG_CONFIG_HOME=${dir}/home" "KICAD_CONFIG_HOME=${dir}/home"
+      "TMPDIR=${dir}/temporary" "TEMP=${dir}/temporary" "TMP=${dir}/temporary" "LC_ALL=C"
+      "${REAL_KICAD_CLI}" pcb drc --refill-zones --save-board --format=json -o report.json b.kicad_pcb
+    WORKING_DIRECTORY "${dir}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+  cp_assert_eq("${result}" "0" "fill the zones with KiCad: ${output}${error}")
+  run_tool(fills "board=${dir}/b.kicad_pcb" "other=${dir}/other.kicad_pcb")
+  cp_assert_eq("${tool_output}" "9 zones, 20 checks: 8 pass and 10 fail. Without a fill: 0 wrong\n"
+    "the results without a fill")
 elseif(PART STREQUAL "fixtures")
   # A pad of GND has a counterbore, so the width and the length of its copper are not
   # known. One part is not fitted, so its courtyard does not count.

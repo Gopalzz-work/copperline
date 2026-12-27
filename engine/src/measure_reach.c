@@ -65,6 +65,7 @@ void cp_measure_reach_start(CpMeasure *m, const CpMeasureReach *start)
         }
     }
     if (m->reach.set) {
+        m->reach.named = m->reach.box;
         m->reach.box = cp_measure_larger_box(m->reach.box, start->near);
     }
 }
@@ -84,6 +85,11 @@ static bool is_own(const CpMeasure *m, uint32_t net)
         ground = (bool)(ground || (same && reference));
     }
     return (bool)(own && !ground);
+}
+
+bool cp_measure_reach_owns(const CpMeasure *m, uint32_t net)
+{
+    return is_own(m, net);
 }
 
 void cp_measure_reach_to(CpMeasure *m, int64_t distance)

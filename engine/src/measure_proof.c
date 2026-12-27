@@ -1,3 +1,4 @@
+#include "measure_isolation.h"
 #include "measure_text.h"
 #include "measure_work.h"
 
@@ -73,7 +74,7 @@ static void add_holes(CpMeasure *m)
         if (cp_measure_is_machined(m->index, ref) && cp_board_facts(m->index, ref, &facts)) {
             const CpMeasureStrange hole = {
                 CP_MEASURE_STRANGE_CUT, ref, CP_BOARD_NONE, CP_BOARD_NONE, facts.layers,
-                cp_measure_larger_box(facts.box, (int64_t)CP_MEASURE_MACHINED_MORE), false};
+                cp_measure_larger_box(facts.box, (int64_t)CP_MEASURE_MACHINED_MORE), false, false};
             add_strange(&m->stranges, &hole);
             add_cut(m, &hole);
         }
@@ -114,7 +115,7 @@ static void add_open(CpMeasure *m, CpBoardRef ref)
     if (cp_board_facts(m->index, ref, &facts) && on_copper(m, facts.layers)
         && is_open(m, ref, facts.layers)) {
         const CpMeasureStrange open = {CP_MEASURE_STRANGE_OPEN, ref, facts.net, CP_BOARD_NONE,
-                                       facts.layers, facts.box, false};
+                                       facts.layers, facts.box, false, false};
         add_strange(&m->stranges, &open);
     }
 }
@@ -129,7 +130,7 @@ static void add_texts(CpMeasure *m)
         if (!label->hidden && label->layer < (CpBoardLayer)index->copper_count) {
             const CpMeasureStrange text = {
                 CP_MEASURE_STRANGE_TEXT, {CP_BOARD_KIND_LABEL, i}, CP_BOARD_NONE, CP_BOARD_NONE,
-                cp_measure_layer_set(1U << label->layer), cp_measure_text_box(index, label), false};
+                cp_measure_layer_set(1U << label->layer), cp_measure_text_box(index, label), false, false};
             add_strange(&m->stranges, &text);
         }
     }
@@ -138,7 +139,7 @@ static void add_texts(CpMeasure *m)
         if (cp_measure_has_copper(index, other)) {
             const CpMeasureStrange object = {
                 CP_MEASURE_STRANGE_TEXT, {CP_BOARD_KIND_OTHER, i}, CP_BOARD_NONE, CP_BOARD_NONE,
-                cp_measure_layer_set(1U << other->layer), all, false};
+                cp_measure_layer_set(1U << other->layer), all, false, false};
             add_strange(&m->stranges, &object);
         }
     }
@@ -201,22 +202,28 @@ enum {
     COPPER = CP_MEASURE_STEP_COPPER
 };
 
-/* What a rule compares, and thus which copper without a known shape has no effect on it. */
+/* What a rule compares, and thus which copper without a known shape has no effect on it. A zone without a fill is not in
+ * this list: for each rule, zone_proof says which proof there is for it. OPEN is a hatched drawing here. */
 typedef enum {
     /* Each copper has an effect. */
     TAKES_NONE = 0,
     /* Only copper with a net. A text or another drawing without a net is not in the definition of the
      * rule, and the fill of a zone in the file already goes around it. */
     NETS = TEXT,
-    /* The planes and the vias of the nets that it reads. A zone of another net has no effect on this
-     * copper. */
+    /* The planes and the vias of the nets that it reads. A drawing of another net has no effect on this
+     * copper. But a zone of another net can be the plane at a place, or an island in an opening. */
     PLANES = TEXT | OPEN,
-    /* The rule itself looks for zones without a fill and for texts, at the place that has an effect and
-     * not in all of the area that it reads. */
+    /* The rule itself looks for drawings and for texts, at the place that has an effect and not in all of the area
+     * that it reads. */
     LOOKS = PLANES,
-    /* No copper: values, marks, and the bodies and the sides of parts. Or the rule itself looks at each
-     * object of each kind: see measure_isolation_known.c. */
+    /* The same, but only at a distance that is not larger than the value. */
+    NEAREST = PLANES | 128,
+    /* The copper of the nets that it reads, from one end to the other one, and nothing beside it. */
+    WAYS = PLANES | 256,
+    /* No copper: values, marks, and the bodies and the sides of parts. */
     TAKES_ALL = TEXT | OPEN | CUT,
+    /* The rule itself looks at each object of each kind: see measure_isolation_known.c. */
+    SIDES = TAKES_ALL | 64,
     /* Only the layers that are planes. The rule itself compares the size of each zone without a fill and of all
      * counterbores, so a small one has no effect, also when its net has a name in the answer. */
     LAYERS_ONLY = TAKES_ALL | 8,
@@ -233,7 +240,10 @@ typedef enum {
                * length is that of KiCad: it comes from the tracks and the vias, and not from a zone. */
     UP = 1,   /* Only to a larger value. */
     DOWN = 2, /* Only to a smaller value. */
-    ANY = UP | DOWN
+    ANY = UP | DOWN,
+    /* The rule itself looks for zones without a fill and hatched drawings, and it gives a value that they cannot change.
+     * But a new fill of an old zone can change the value in each direction. */
+    SEEN = 4
 } Change;
 
 enum {
@@ -244,8 +254,7 @@ enum {
 
 /* The condition for one rule. more is the effect of copper that is there and that the reader does not know:
  * a zone without a fill, a hatched drawing or a text. less is the effect of copper that is not there, near
- * a counterbore. steps are the shared steps that must be complete for a value. A rule with 0 has only
- * steps of its own, and its file gives no value without them.
+ * a counterbore. steps are the shared steps that must be complete for a value. A rule with 0 has only steps of its own, and its file gives no value without them.
  *
  * near is the distance around the objects of the obligation in which a plane or a ground net has an effect.
  * A longer way or a farther copper than the value has no effect on a value in millimetres that this
@@ -265,7 +274,7 @@ static const Condition conditions[] = {
     {CP_OBL_CRITICAL_GUARD_RING_GAPS, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_CRITICAL_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE},
     {CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)ROUTED | (unsigned)EDGE, WHOLE},
-    {CP_OBL_CRITICAL_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
+    {CP_OBL_CRITICAL_SPACING, NEAREST, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
     {CP_OBL_CURRENT_COPPER_WIDTH, NETS, UP, DOWN, (unsigned)COPPER, WHOLE},
     {CP_OBL_CURRENT_DENSITY, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
     /* The value is the temperature of the air, and copper has no effect on it. */
@@ -273,7 +282,7 @@ static const Condition conditions[] = {
     {CP_OBL_CURRENT_VOLTAGE_DROP, NETS, DOWN, UP, (unsigned)COPPER, WHOLE},
     {CP_OBL_CURRENT_VIA_COUNT, NETS, ANY, ANY, (unsigned)COPPER, WHOLE},
     {CP_OBL_DECOUPLING_LOOP_INDUCTANCE, PLANES, ANY, ANY, (unsigned)LOOP | (unsigned)COPPER, WHOLE},
-    {CP_OBL_DECOUPLING_OWN_GROUND_VIA, PLANES, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
+    {CP_OBL_DECOUPLING_OWN_GROUND_VIA, WAYS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
     {CP_OBL_DECOUPLING_PIN_DISTANCE, NETS, DOWN, UP, (unsigned)NEAR, WHOLE},
     {CP_OBL_DECOUPLING_THIN_CONNECTION, NETS, ANY, ANY, 0U, WHOLE},
     {CP_OBL_DECOUPLING_VALUE_ORDER, TAKES_ALL, NO, NO, (unsigned)NEAR, WHOLE},
@@ -291,9 +300,9 @@ static const Condition conditions[] = {
     {CP_OBL_IMPEDANCE_SINGLE, LOOKS, ANY, ANY,
      (unsigned)ROUTED | (unsigned)PLANE | (unsigned)LAYERS, FIELD},
     {CP_OBL_IMPEDANCE_TRACE_WIDTH, NETS, NO, ANY, (unsigned)ROUTED, FIELD},
-    {CP_OBL_ISOLATION_BRIDGES, TAKES_ALL, ANY, ANY, 0U, WHOLE},
-    {CP_OBL_ISOLATION_CLEARANCE, TAKES_ALL, DOWN, UP, 0U, WHOLE},
-    {CP_OBL_ISOLATION_CREEPAGE, TAKES_ALL, DOWN, ANY, (unsigned)EDGE, WHOLE},
+    {CP_OBL_ISOLATION_BRIDGES, SIDES, ANY, ANY, 0U, WHOLE},
+    {CP_OBL_ISOLATION_CLEARANCE, SIDES, DOWN, UP, 0U, WHOLE},
+    {CP_OBL_ISOLATION_CREEPAGE, SIDES, DOWN, ANY, (unsigned)EDGE, WHOLE},
     {CP_OBL_MATCHING_GROUP_SPREAD, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MATCHING_LAYERS, NETS, UP, DOWN, (unsigned)ROUTED, WHOLE},
     {CP_OBL_MATCHING_PAIR_SKEW, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
@@ -302,7 +311,7 @@ static const Condition conditions[] = {
     {CP_OBL_MECHANICS_HEIGHT, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_MECHANICS_LOCK_OFFSET, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_MECHANICS_POLARITY, TAKES_ALL, NO, NO, 0U, WHOLE},
-    {CP_OBL_MECHANICS_TEST_ACCESS, NETS, DOWN, UP, 0U, WHOLE},
+    {CP_OBL_MECHANICS_TEST_ACCESS, PADS, DOWN, UP, 0U, WHOLE},
     {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)EDGE, 0},
     {CP_OBL_OSCILLATOR_CHIP_DISTANCE, PADS, DOWN, UP, (unsigned)NEAR, 10},
     {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, NETS, DOWN, UP, 0U, 0},
@@ -312,16 +321,16 @@ static const Condition conditions[] = {
     {CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, NETS, ANY, ANY, 0U, 0},
     {CP_OBL_OSCILLATOR_SIGNALS_BENEATH, NETS, ANY, ANY, 0U, 5},
     {CP_OBL_PAIR_GAP, NETS, ANY, ANY, (unsigned)ROUTED | (unsigned)PAIR, WHOLE},
-    {CP_OBL_PAIR_SPACING, LOOKS, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
+    {CP_OBL_PAIR_SPACING, NEAREST, DOWN, UP, (unsigned)ROUTED | (unsigned)NEAR, 0},
     {CP_OBL_PAIR_UNCOUPLED_LENGTH, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PAIR_UNPAIRED_VIAS, COUNTS, NO, NO, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PAIR_WIDTH, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, PLANES, NO, UP, 0U, WHOLE},
+    {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, WAYS, SEEN, UP, 0U, WHOLE},
     {CP_OBL_PROTECTION_FILTER_COUPLING, LOOKS, ANY, ANY, (unsigned)PART, WHOLE},
-    {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, PLANES, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
-    {CP_OBL_PROTECTION_PATH_ORDER, PLANES, ANY, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PROTECTION_SIDE_BRANCH, PLANES, ANY, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PROTECTION_TRACE_WIDTH, PLANES, UP, DOWN, (unsigned)LAYERS | (unsigned)COPPER, WHOLE},
+    {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, WAYS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
+    {CP_OBL_PROTECTION_PATH_ORDER, WAYS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PROTECTION_SIDE_BRANCH, WAYS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PROTECTION_TRACE_WIDTH, WAYS, UP, DOWN, (unsigned)LAYERS | (unsigned)COPPER, WHOLE},
     {CP_OBL_RETURN_GROUND_SPLITS, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, WHOLE},
     {CP_OBL_RETURN_GROUND_VIA_DISTANCE, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS, WHOLE},
     {CP_OBL_RETURN_MISSING_GROUND_VIA, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS, WHOLE},
@@ -346,6 +355,31 @@ static Condition condition_of(CpOblRuleId rule)
         found = conditions[i].rule == rule ? conditions[i] : found;
     }
     return found;
+}
+
+/* The proof for a zone without a fill. A rule with another value has no proof: see measure_unfilled.c. */
+static CpMeasureZoneProof zone_proof(Takes takes)
+{
+    switch (takes) {
+    case NETS:
+        return CP_MEASURE_ZONE_NETS;
+    case WAYS:
+        return CP_MEASURE_ZONE_NAMES;
+    case NEAREST:
+        return CP_MEASURE_ZONE_DISTANCE;
+    case SIDES:
+        return CP_MEASURE_ZONE_SIDES;
+    case LAYERS_ONLY:
+        return CP_MEASURE_ZONE_LAYERS;
+    case TAKES_ALL:
+    case PADS:
+    case COUNTS:
+        return CP_MEASURE_ZONE_NOTHING;
+    case TAKES_NONE:
+    case PLANES:
+    default:
+        return CP_MEASURE_ZONE_COUNTS;
+    }
 }
 
 /* ---- The comparison ---------------------------------------------------------------------------- */
@@ -376,10 +410,9 @@ void cp_measure_reads_strange(CpMeasure *m, uint32_t net, CpBoardLayerSet layers
 {
     for (uint32_t i = 0U; i < m->stranges.count; ++i) {
         CpMeasureStrange *strange = &m->stranges.list[i];
-        strange->read = (bool)(strange->read
-                               || ((net == CP_BOARD_NONE || strange->net == net)
-                                   && cp_board_layer_overlap(layers, strange->layers)
-                                   && cp_measure_boxes_touch(box, strange->box)));
+        const bool here = (bool)(cp_board_layer_overlap(layers, strange->layers) && cp_measure_boxes_touch(box, strange->box));
+        strange->read = (bool)(strange->read || (here && (net == CP_BOARD_NONE || strange->net == net)));
+        strange->named = (bool)(strange->named || (here && net != CP_BOARD_NONE && strange->net == net));
     }
 }
 
@@ -407,13 +440,18 @@ bool cp_measure_open_near(const CpMeasure *m, uint32_t layer, CpBoardBox box)
     return near;
 }
 
-/* The kinds of all copper without a known shape that can have an effect on this answer. */
-static unsigned kinds_of_answer(const CpMeasure *m, Takes takes)
+/* The kinds of all copper without a known shape that can have an effect on this answer. zone is true if one of them
+ * is a zone without a fill. */
+static unsigned kinds_of_answer(CpMeasure *m, Takes takes, bool *zone)
 {
+    const CpMeasureZoneProof proof = zone_proof(takes);
     unsigned kinds = m->stranges.full & ~(unsigned)takes;
+    kinds |= proof != CP_MEASURE_ZONE_NOTHING ? m->stranges.full & (unsigned)OPEN : 0U;
+    *zone = cp_measure_zones_count(m, proof);
+    kinds |= *zone ? (unsigned)OPEN : 0U;
     for (uint32_t i = 0U; i < m->stranges.count; ++i) {
         const CpMeasureStrange *strange = &m->stranges.list[i];
-        kinds |= has_effect(m, strange, takes) ? strange->kind : 0U;
+        kinds |= !cp_measure_is_unfilled(strange) && has_effect(m, strange, takes) ? strange->kind : 0U;
     }
     return kinds | m->unknown;
 }
@@ -456,16 +494,14 @@ static void say_kinds(CpMeasure *m, unsigned kinds, bool whole)
 
 /* The file can mark a zone as filled that has no copper. KiCad writes this if the zone has no space for copper, but
  * other programs write it for a zone that nobody filled, so it proves nothing. The note says what to do. */
-static void say_empty(CpMeasure *m, Takes takes)
+static void say_empty(CpMeasure *m, bool zone)
 {
-    bool zone = false;
-    for (uint32_t i = 0U; !zone && i < m->stranges.count; ++i) {
-        const CpMeasureStrange *strange = &m->stranges.list[i];
-        zone = (bool)(strange->kind == (unsigned)OPEN && strange->ref.kind == CP_BOARD_KIND_ZONE
-                      && ((m->unknown & (unsigned)OPEN) != 0U || has_effect(m, strange, takes)));
+    bool found = zone;
+    for (uint32_t i = 0U; (m->unknown & (unsigned)OPEN) != 0U && !found && i < m->stranges.count; ++i) {
+        found = cp_measure_is_unfilled(&m->stranges.list[i]);
     }
-    if (zone) {
-        cp_measure_say(m, "If KiCad filled a zone and it has no copper, there is no space for it. Remove this zone.");
+    if (found) {
+        cp_measure_say(m, "Fill the zones in KiCad first. If KiCad filled a zone and it has no copper, there is no space for it. Remove this zone.");
     }
 }
 
@@ -503,6 +539,7 @@ static void check_area(CpMeasure *m, const Condition *condition)
     const CpOblMeasurement *value = &m->answer->value;
     const bool length = (bool)(cp_obl_rule(condition->rule)->quantity == CP_OBL_LENGTH);
     /* If a rule found nothing, it looked only between its objects, and all these places are in the area. */
+    m->reach.to_value = (bool)(m->reach.set && condition->near > 0 && length && value->has_value && !value->absent);
     if (value->absent || (condition->near > 0 && !value->has_value && !value->none_found)) {
         m->reach.set = false;
     } else if (condition->near > 0 && length) {
@@ -517,7 +554,8 @@ void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
     const Condition condition = condition_of(rule);
     check_area(m, &condition);
     const CpOblMeasurement *value = &m->answer->value;
-    const unsigned kinds = kinds_of_answer(m, condition.takes);
+    bool zone = false;
+    const unsigned kinds = kinds_of_answer(m, condition.takes, &zone);
     const bool said = value->incomplete;
     if ((value->has_value || value->none_found) && !value->incomplete && value->skipped == 0U
         && value->examined > 0U && !has_steps(m, &condition)) {
@@ -530,7 +568,7 @@ void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
         say_kinds(m, kinds, (bool)(condition.near == (int32_t)WHOLE));
     }
     if ((kinds & (unsigned)OPEN) != 0U) {
-        say_empty(m, condition.takes);
+        say_empty(m, zone);
     }
     if (can_repair(&condition, change_of(&condition, kinds))) {
         cp_measure_give_up(m, "");
@@ -543,7 +581,12 @@ void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
 bool cp_measure_old_fill_repairs(CpOblRuleId rule)
 {
     const Condition condition = condition_of(rule);
-    return can_repair(&condition, (unsigned)condition.more | (unsigned)condition.less);
+    if (condition.more == NO && condition.less == NO) {
+        return false; /* No copper has an effect. */
+    }
+    /* A new fill has more copper at one place and less copper at another one. */
+    return can_repair(&condition, condition.more == SEEN ? (unsigned)ANY
+                                                         : (unsigned)condition.more | (unsigned)condition.less);
 }
 
 void cp_measure_prove_start(CpMeasure *m)
@@ -554,5 +597,6 @@ void cp_measure_prove_start(CpMeasure *m)
     m->unread = 0U;
     for (uint32_t i = 0U; i < m->stranges.count; ++i) {
         m->stranges.list[i].read = false;
+        m->stranges.list[i].named = false;
     }
 }

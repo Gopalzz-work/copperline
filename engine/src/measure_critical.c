@@ -131,9 +131,10 @@ static CpBoardRef first_on_layer(CpMeasure *m, const CpBoardNet *record, CpBoard
     return none;
 }
 
-/* Count the layers of one net, and name them. */
+/* Count the layers of one net, and name them. The search can say that copper is not known, so the names come after it. */
 static size_t net_layers(CpMeasure *m, uint32_t net)
 {
+    CpBoardLayer layers[CP_GEOM_MAX_LAYERS] = {(CpBoardLayer)0};
     size_t count = 0U;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         const CpBoardRef ref = first_on_layer(m, &m->index->nets[net], (CpBoardLayer)i);
@@ -143,16 +144,18 @@ static size_t net_layers(CpMeasure *m, uint32_t net)
         const CpMeasurePlace place = {m->shapes.shapes[0].points[0], (CpBoardLayer)i, ref,
                                       {CP_BOARD_KIND_NONE, 0U}};
         cp_measure_place(m, &place);
-        if (count == 0U) {
-            cp_measure_say_net(m, net);
-        }
-        cp_measure_say(m, count == 0U ? " uses " : ", ");
-        cp_measure_say_layer(m, (CpBoardLayer)i);
+        layers[count] = (CpBoardLayer)i;
         count++;
     }
-    if (count > 0U) {
-        cp_measure_say(m, ".");
+    if (count == 0U) {
+        return 0U;
     }
+    cp_measure_say_net(m, net);
+    for (size_t i = 0U; i < count; ++i) {
+        cp_measure_say(m, i == 0U ? " uses " : ", ");
+        cp_measure_say_layer(m, layers[i]);
+    }
+    cp_measure_say(m, ".");
     return count;
 }
 

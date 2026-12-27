@@ -42,5 +42,7 @@ void mk_zone(const char *net, const char *layer, const CpBoardPoint *points, siz
 void mk_make_sides(void);
 void mk_make_power(void);
 void mk_make_parts(void);
+/* The board of measure_kicad_fills.c, without the fills. */
+void mk_make_fills(void);
 
 #endif

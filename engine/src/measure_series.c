@@ -1,4 +1,6 @@
 #include "measure_current.h"
+#include "board_index.h"
+#include "recognise_name.h"
 
 /* A part in series that is not fitted, between two named ends of a current.
  *
@@ -8,8 +10,8 @@
  *
  * The search goes from net to net through the fitted parts. A capacitor carries no such current. A net between
  * two parts that the obligation does not name counts only if its parts have at most two nets, as in a chain of
- * resistors. So the search does not go through the ground net or through the supply of a chip. It also does not go
- * through the parts at the ends of the current. */
+ * resistors, and if its name is not that of a ground. So the search does not go through a ground net or through the supply
+ * of a chip. It also does not go through the parts at the ends of the current. */
 
 enum {
     PATH = (1 << CP_OBL_ROLE_SUBJECT) | (1 << CP_OBL_ROLE_SERVES),
@@ -21,6 +23,7 @@ enum {
 typedef struct {
     uint32_t nets[SIDE_NETS];
     uint32_t count;
+    bool full; /* A net had no space. */
 } Side;
 
 /* With all, the parts that are not fitted also count. No current goes through the part skip. */
@@ -41,7 +44,12 @@ static bool has_net(const Side *side, uint32_t net)
 
 static void add_net(Side *side, uint32_t net)
 {
-    if (side->count < (uint32_t)SIDE_NETS && !has_net(side, net)) {
+    const bool space = (bool)(side->count < (uint32_t)SIDE_NETS);
+    if (has_net(side, net)) {
+        return;
+    }
+    side->full = (bool)(side->full || !space);
+    if (space) {
         side->nets[side->count] = net;
         side->count++;
     }
@@ -73,25 +81,42 @@ static bool has_two_nets(const CpMeasure *m, uint32_t part)
     return good;
 }
 
-static bool can_pass(const CpMeasure *m, uint32_t net)
+/* The obligation does not have to name the ground net. */
+static bool has_ground_name(const CpMeasure *m, uint32_t net)
 {
-    if (net == CP_BOARD_NONE || net == cp_measure_ground(m)) {
-        return false;
+    enum { NAME_CAP = 256 }; /* A longer name is that of a signal in a deep sheet. */
+    char name[NAME_CAP];
+    return (bool)(cp_board_text_copy(m->index, m->index->nets[net].name, name, sizeof name) && cp_rc_name_ground(name));
+}
+
+/* The net is between parts with two nets, as in a chain. This is the same for all obligations, so the board keeps it. */
+static bool is_chain(CpMeasure *m, uint32_t net)
+{
+    enum { UNKNOWN = 0, YES = 1, NOT = 2 };
+    CpMeasureChains *kept = &m->chains;
+    if (kept->round != m->history.round) {
+        cp_measure_zero(kept->nets, sizeof kept->nets);
+        kept->round = m->history.round;
     }
-    const CpBoardNet *record = &m->index->nets[net];
-    bool good = true;
-    if (is_named(m, net)) {
-        return true;
+    if (kept->nets[net] == (uint8_t)UNKNOWN) {
+        const CpBoardNet *record = &m->index->nets[net];
+        bool good = (bool)!has_ground_name(m, net);
+        for (uint32_t i = 0U; good && i < record->pad_count; ++i) {
+            const uint32_t pad = m->index->net_items[record->first_item + i].index;
+            good = has_two_nets(m, m->index->pads[pad].footprint);
+        }
+        kept->nets[net] = good ? (uint8_t)YES : (uint8_t)NOT;
     }
-    for (uint32_t i = 0U; good && i < record->pad_count; ++i) {
-        const uint32_t pad = m->index->net_items[record->first_item + i].index;
-        good = has_two_nets(m, m->index->pads[pad].footprint);
-    }
-    return good;
+    return (bool)(kept->nets[net] == (uint8_t)YES);
+}
+
+static bool can_pass(CpMeasure *m, uint32_t net)
+{
+    return (bool)(net != CP_BOARD_NONE && net != cp_measure_ground(m) && (is_named(m, net) || is_chain(m, net)));
 }
 
 /* Add the other nets of a part. */
-static void add_part(const CpMeasure *m, uint32_t part, Side *side)
+static void add_part(CpMeasure *m, uint32_t part, Side *side)
 {
     const CpBoardFootprint *record = &m->index->footprints[part];
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
@@ -120,7 +145,7 @@ static bool is_end(const CpMeasure *m, uint32_t part)
 }
 
 /* Add the nets behind each part of a net. */
-static void add_behind(const CpMeasure *m, const From *from, uint32_t net, Side *side)
+static void add_behind(CpMeasure *m, const From *from, uint32_t net, Side *side)
 {
     const CpBoardNet *record = &m->index->nets[net];
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
@@ -133,9 +158,10 @@ static void add_behind(const CpMeasure *m, const From *from, uint32_t net, Side 
     }
 }
 
-static void reach(const CpMeasure *m, const From *from, Side *side)
+static void reach(CpMeasure *m, const From *from, Side *side)
 {
     side->count = 0U;
+    side->full = false;
     add_net(side, from->start);
     for (uint32_t at = 0U; at < side->count; ++at) {
         add_behind(m, from, side->nets[at], side);
@@ -158,6 +184,20 @@ static uint32_t end_of(const CpMeasure *m, const Side *side, const Side *other)
     return end;
 }
 
+/* No named end is behind a net of the part, also with the other parts that are not fitted. Most such nets are short, for
+ * example that between a resistor and an LED. */
+static bool is_dead_end(CpMeasure *m, uint32_t part, uint32_t net)
+{
+    static const Side none = {.count = 0U};
+    const From from = {net, part, true};
+    Side side;
+    if (is_named(m, net)) {
+        return false;
+    }
+    reach(m, &from, &side);
+    return (bool)(!side.full && end_of(m, &side, &none) == CP_BOARD_NONE);
+}
+
 /* Say it if no fitted part connects these two nets of a part, and if a named end is on each side. */
 static bool is_open(CpMeasure *m, uint32_t part, const uint32_t nets[2])
 {
@@ -166,11 +206,19 @@ static bool is_open(CpMeasure *m, uint32_t part, const uint32_t nets[2])
     Side two;
     const From first = {nets[0], CP_BOARD_NONE, false};
     const From second = {nets[1], part, true};
+    if (is_dead_end(m, part, nets[0]) || is_dead_end(m, part, nets[1])) {
+        return false;
+    }
     reach(m, &first, &one);
     if (has_net(&one, nets[1])) {
         return false;
     }
     reach(m, &second, &two);
+    if (one.full || two.full) {
+        cp_measure_skipped(m, 1U);
+        cp_measure_incomplete(m, "The current goes through too many nets to find each part that is not fitted.");
+        return true;
+    }
     const uint32_t from = end_of(m, &one, &none);
     const uint32_t to = end_of(m, &two, &one);
     if (from == CP_BOARD_NONE || to == CP_BOARD_NONE) {
@@ -197,16 +245,34 @@ static void check_part(CpMeasure *m, uint32_t part)
     for (uint32_t i = 0U; !open && i < own.count; ++i) {
         for (uint32_t k = i + 1U; !open && k < own.count; ++k) {
             const uint32_t nets[2] = {own.nets[i], own.nets[k]};
-            cp_measure_reads(m, (unsigned)CP_MEASURE_READ_PARTS);
             open = is_open(m, part, nets);
         }
     }
 }
 
+/* No current goes through a capacitor, so it cannot open a way. */
+static bool can_open(const CpMeasure *m, uint32_t part)
+{
+    return (bool)(!cp_measure_is_fitted(m, part) && !cp_measure_reference_is(m, part, "C,"));
+}
+
+/* The answer for a current names no other parts if all are fitted. So with the first part that is not fitted, each answer
+ * before this round is old. */
+void cp_measure_read_unfitted(CpMeasure *m)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < m->index->counts.footprints; ++i) {
+        found = can_open(m, i);
+    }
+    m->history.start = found && !m->chains.unfitted ? m->history.round : m->history.start;
+    m->chains.unfitted = found;
+}
+
 void cp_measure_series(CpMeasure *m)
 {
     for (uint32_t i = 0U; i < m->index->counts.footprints; ++i) {
-        if (!cp_measure_is_fitted(m, i) && !cp_measure_reference_is(m, i, "C,")) {
+        if (can_open(m, i)) {
+            cp_measure_reads(m, (unsigned)CP_MEASURE_READ_PARTS);
             check_part(m, i);
         }
     }

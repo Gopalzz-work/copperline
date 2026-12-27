@@ -363,6 +363,14 @@ CpGeomStatus cp_geom_part_at(const CpGeomMesh *mesh, CpBoardPoint point,
  * does not have gives CP_GEOM_BAD_INPUT. */
 CpGeomStatus cp_geom_part_area(const CpGeomMesh *mesh, int32_t part, int64_t *area);
 
+/* The connected copper of a mesh without the copper in a box. groups has space for each vertex of the mesh.
+ * cp_geom_cut_group gives the group of a point: two points of one piece with different groups are only connected through
+ * the box. It gives CP_GEOM_NONE, -1, for a point in the box or without copper. cp_geom_cut_largest gives the group with
+ * more than a half of the copper of a piece, or CP_GEOM_NONE if this is not certain. */
+void cp_geom_cut(const CpGeomMesh *mesh, CpBoardBox box, int32_t *groups);
+int32_t cp_geom_cut_group(const CpGeomMesh *mesh, CpBoardBox box, int32_t *groups, CpBoardPoint at);
+int32_t cp_geom_cut_largest(const CpGeomMesh *mesh, CpBoardBox box, int32_t *groups, int32_t part);
+
 /* The shortest line from a shape to the copper. from is on the shape and to is on
  * the copper. distance is 0 when they touch. Return CP_GEOM_NOT_CONNECTED for a
  * mesh without copper: nothing was examined. */

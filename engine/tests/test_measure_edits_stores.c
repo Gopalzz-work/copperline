@@ -271,7 +271,7 @@ static void test_objects_behind_nearest(void)
             mt_track("F.Cu", at_um(20000, 20600 + far), at_um(40000, 20600 + far), 200 * UM, "D0");
             mt_track("F.Cu", at_um(20000, 21600), at_um(40000, 21600), 200 * UM, "D1");
         } else {
-            zone_at("D0", 20500 + far, (bool)(i < 4));
+            zone_at("D0", 21500 + far, (bool)(i < 4)); /* Not on the copper of D1. */
             zone_at("D1", 21500, true);
         }
         CHECK(mt_open(), "open the board");

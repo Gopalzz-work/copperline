@@ -94,7 +94,8 @@ typedef enum {
 /* The board that a call measures. hash is cp_obl_board_hash for these bytes and the
  * settings. fills_old means that an edit can have changed the zones since KiCad
  * filled them (CpBoardBatch.refill_needed). Set it until the next fill: each
- * measurement that reads filled copper is then incomplete. groove is
+ * measurement that reads filled copper is then incomplete. The engine cannot find an
+ * old fill itself, apart from a new zone on the copper of another net. groove is
  * rules.min_groove_width of the .kicad_pro file, in nanometres: a creepage path crosses
  * a slot that is narrower. 0 is the value of a new project, and means that it is not
  * known. If heights is not known, a length is incomplete where the two settings give
@@ -147,7 +148,7 @@ typedef struct {
 typedef struct {
     uint32_t number;
     uint64_t basis;
-    bool fills;     /* The answer depends on filled copper. */
+    bool fills;     /* The answer depends on filled copper, so it is only correct if no edit came after the last fill. */
     bool fills_old; /* CpMeasureRevision.fills_old at that time. */
     bool vias;      /* The answer depends on the height of vias. */
     CpMeasureHeights heights; /* CpMeasureRevision.heights at that time. */
@@ -243,6 +244,8 @@ typedef struct {
     uint32_t layers; /* All plane layers of the board. */
     uint32_t planes; /* Those with a plane of this net. */
     uint32_t unsure; /* Those on which a zone without a fill can change which area is the largest one. */
+    bool divided;    /* A counterbore can divide a largest area: see measure_plane_cut.c. */
+    uint64_t strange; /* CpMeasureStranges.hash. */
     uint32_t first[CP_GEOM_MAX_LAYERS + 1];
     uint32_t group[CP_MEASURE_AREAS];
     uint32_t main[CP_MEASURE_AREAS]; /* The layers on which this group has a largest area. */
@@ -285,6 +288,7 @@ typedef struct {
 typedef struct {
     uint64_t name;
     uint64_t text; /* Of the net, or 0. */
+    uint64_t strange; /* CpMeasurePlanes.strange. */
     uint32_t layers;
     uint32_t pad_count;
     uint32_t start_count;
@@ -520,12 +524,14 @@ typedef struct {
     uint32_t part; /* The same. */
     CpBoardLayerSet layers;
     CpBoardBox box;
-    bool read; /* The current measurement read an area at this place. */
+    bool read;  /* The current measurement read an area at this place. */
+    bool named; /* The same, and it wanted only the copper of this net. */
 } CpMeasureStrange;
 typedef struct {
     CpMeasureStrange list[CP_MEASURE_STRANGES];
     uint32_t count;
     unsigned full; /* The kinds that had no space. */
+    bool newer;    /* A zone without a fill is newer than the fills: see measure_overlap.c. */
     uint64_t hash;
 } CpMeasureStranges;
 
@@ -536,7 +542,16 @@ typedef struct {
     bool nets;  /* The rule follows the complete net of each subject, and not only the named copper. */
     int64_t near;
     CpBoardBox box;
+    CpBoardBox named; /* Without the distance near. */
+    bool to_value;    /* The value is a distance from named, so farther copper has no effect on it. */
 } CpMeasureReach;
+
+/* The nets of a chain of parts in series, for one round of the board: see measure_series.c. */
+typedef struct {
+    uint32_t round;
+    uint8_t nets[CP_MEASURE_NETS];
+    bool unfitted; /* A part is not fitted. */
+} CpMeasureChains;
 
 /* Everything that the measurements share: about 580 MiB, so keep it in the static
  * storage that the commands share. All fields belong to the measurements. */
@@ -550,6 +565,7 @@ typedef struct {
     unsigned unknown; /* CP_MEASURE_STRANGE_ bits of the copper that the rule found without a shape. */
     unsigned unread;  /* The same bits: copper of these kinds has no effect on the rule, also in its nets. */
     CpMeasureReach reach;
+    bool known_pieces; /* counted[0] has all copper without a side: see cp_iso_zones_start. */
     CpMeasureStack stack;
     CpMeasureOutline outline;
     uint32_t stack_round;
@@ -643,6 +659,7 @@ typedef struct {
     CpGeomStop kept[CP_MEASURE_STOPS]; /* A copy of stops, for the search of a second way. */
     CpMeasurePassages passages; /* The ways of a current. */
     CpMeasureKept once;
+    CpMeasureChains chains;
     /* The caller sets this before cp_measure_init, and that function keeps it. With NULL,
      * CP_OBL_CURRENT_VOLTAGE_DROP is not checked. All other rules do not need it. */
     struct CpMeasureFlow *flow;

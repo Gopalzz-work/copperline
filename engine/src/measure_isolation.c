@@ -28,13 +28,44 @@ static bool read_both(CpMeasure *m, int64_t distance)
     return cp_iso_read_pair(m, &pair);
 }
 
+/* The error of a pair of shapes, or 0 if it is farther apart than most. */
+static int64_t error_of_pair(const CpMeasure *m, const CpIsoGap *pair, double most)
+{
+    const CpMeasureCounted *one = &m->counted[0];
+    const CpMeasureCounted *two = &m->counted[1];
+    CpGeomGap gap = {0, {0, 0}, {0, 0}};
+    if (cp_measure_box_gap(one->boxes[pair->one], two->boxes[pair->two]) > most
+        || cp_geom_distance(&one->shapes[pair->one], &two->shapes[pair->two], &gap) != CP_GEOM_OK
+        || (double)gap.distance > most) {
+        return 0;
+    }
+    const bool exact = cp_geom_exact(&one->shapes[pair->one], &two->shapes[pair->two], pair->gap.distance);
+    return cp_measure_pair_error(m, one->refs[pair->one], two->refs[pair->two], exact);
+}
+
+/* The error of the distance. A curve that is not much farther away can be the nearest copper too, so the distance is only
+ * exact if no such pair is there. */
+static int64_t error_of(const CpMeasure *m, const CpIsoGap *nearest)
+{
+    const double most = (double)nearest->gap.distance + 2.0 * (double)CP_GEOM_ROUND_ERROR_NM;
+    CpIsoGap pair = *nearest;
+    int64_t error = 0;
+    for (pair.one = 0U; pair.one < m->counted[0].list.shape_count; ++pair.one) {
+        for (pair.two = 0U; pair.two < m->counted[1].list.shape_count; ++pair.two) {
+            const int64_t own = error_of_pair(m, &pair, most);
+            error = own > error ? own : error;
+        }
+    }
+    return error;
+}
+
 static CpMeasureGap gap_of(const CpMeasure *m, const CpIsoGap *nearest)
 {
     const CpBoardRef one = m->counted[0].refs[nearest->one];
     const CpBoardRef two = m->counted[1].refs[nearest->two];
     const CpMeasureGap gap = {true, nearest->gap.distance, nearest->gap.from, nearest->gap.to,
                               common_layer(m, one, two), one, two, false,
-                              nearest->gap.distance - cp_measure_curve_error(m, one, two)};
+                              nearest->gap.distance - error_of(m, nearest)};
     return gap;
 }
 

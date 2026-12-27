@@ -378,8 +378,8 @@ static void test_far_ground(void)
     }
 }
 
-/* A ground plane hides the switch net from the feedback net. The unknown copper is far from both, or at them. More
- * ground copper only hides more, but a countersink can open the plane. */
+/* A ground plane hides the switch net from the feedback net. The unknown copper is far from both, or at them. A
+ * zone without a fill near the feedback net gives no result, although more ground copper only hides more. */
 static void test_far_from_feedback(void)
 {
     mt_board();
@@ -404,7 +404,7 @@ static void test_far_from_feedback(void)
         }
         CHECK(mt_open(), "unknown ground copper and a feedback net");
         expect(mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1),
-               kind < 3 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, kind < 2 ? "far from the feedback net"
+               kind < 2 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, kind < 2 ? "far from the feedback net"
                                                                      : "at the feedback net", 0);
     }
 }

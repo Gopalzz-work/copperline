@@ -308,8 +308,9 @@ static bool are_exact(CpGeomSide a, CpGeomSide b, double distance)
 
 bool cp_geom_exact(const CpGeomShape *first, const CpGeomShape *second, int64_t distance)
 {
-    /* The error of the calculation is much smaller than this part of a nanometre. */
-    const double most = (double)distance + (double)first->radius + (double)second->radius + 0.001;
+    /* The distance is a rounded number, so a slanted line that is up to half a nanometre longer can be the nearest one. The
+     * error of the calculation is much smaller than the rest. */
+    const double most = (double)distance + (double)first->radius + (double)second->radius + 0.501;
     bool good = (bool)(distance > 0);
     for (uint32_t i = 0U; good && i < cp_geom_side_count(first); ++i) {
         const CpGeomSide side = cp_geom_shape_side(first, i);

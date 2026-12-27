@@ -88,6 +88,8 @@ void mt_two_pads(const char *name, const char *value, CpBoardPoint at, int angle
 void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *holes,
               size_t hole_count);
 /* The same with a fill that is another rectangle, or without a fill for NULL. The holes are in the fill. */
+/* The priority of the next mt_zone only. The others have 0. */
+void mt_priority(unsigned priority);
 void mt_zone(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *fill, const CpBoardBox *holes,
              size_t hole_count);
 /* A via from the top to the bottom, 0.6 mm wide with a hole of 0.3 mm. */
@@ -110,6 +112,8 @@ void mt_keep_file(void);
 bool mt_open(void);
 /* The same with a complete board file, which does not change. */
 bool mt_open_file(const char *path);
+/* Give the open board to a new measurement, without a memory of the last one. */
+bool mt_measure_again(void);
 /* The index of the open board. */
 const CpBoardIndex *mt_index(void);
 /* The zones are older than the last edit. */
@@ -227,6 +231,11 @@ void test_measure_holes(void);
 void test_measure_left_out(void);
 void test_measure_planes(void);
 void test_measure_small_planes(void);
+void test_measure_unfilled(unsigned part);
+void test_measure_sequence(void);
+void test_measure_zones(void);
+void test_measure_series(void);
+void test_measure_exact(void);
 void test_measure_far(unsigned part);
 void test_measure_boards(void);
 void test_measure_optional(void);

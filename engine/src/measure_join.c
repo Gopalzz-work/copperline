@@ -366,11 +366,12 @@ bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
         m->answer->fills = (bool)(m->answer->fills || m->index->nets[net].zone_count > 0U);
         return true;
     }
-    /* A result that is not complete must say so each time, so do not keep it. */
+    /* A result that is not complete must say so each time, so do not keep it. A rule that does not look at a zone without
+     * a fill does not see that the result is not complete. */
     const bool before = m->answer->value.incomplete;
     m->answer->value.incomplete = false;
     const bool done = cp_measure_join_net(m, net, joined);
-    if (done && slot != NULL && !m->answer->value.incomplete) {
+    if (done && slot != NULL && !m->answer->value.incomplete && m->unread == 0U) {
         joined->text = slot->text;
         *stored = *joined;
     }

@@ -964,7 +964,8 @@ static void test_gaps(void)
     circuit();
     CHECK(mt_open(), "open the board without a plane");
     mt_expect(item, CP_OBL_FAIL, 1 * CP_OBL_SCALE, 0);
-    CHECK(mt_note_has(item, "No other layer has a plane of GND."), "the note");
+    CHECK(mt_note_has(item, "No other layer has a plane of GND. So the result is at least one gap."), "the note");
+    CHECK(!mt_note_has(item, "not proven"), "the note gives the reason");
     plane_with(NULL, 0U);
     CHECK(mt_open(), "open the corrected board");
     mt_expect(item, CP_OBL_PASS, 0, 0);

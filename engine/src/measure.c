@@ -85,6 +85,8 @@ void cp_measure_init(CpMeasure *measure)
     measure->copper_count = 0U;
     measure->stack_round = 0U;
     measure->outline_round = 0U;
+    measure->chains.round = 0U;
+    measure->chains.unfitted = false;
     measure->net_kind_count = 0U;
     measure->stranges.count = 0U;
     measure->stranges.hash = 0U;
@@ -190,6 +192,8 @@ bool cp_measure_board(CpMeasure *measure, const CpBoardIndex *index,
     cp_measure_read_fills(measure);
     cp_measure_copper_round(measure);
     cp_measure_read_stranges(measure);
+    cp_measure_find_new_zones(measure);
+    cp_measure_read_unfitted(measure);
     return true;
 }
 
@@ -363,6 +367,10 @@ static void finish_answer(CpMeasure *measure)
     }
     if (answer->fills && measure->revision.fills_old) {
         cp_measure_incomplete(measure, "Fill the zones in KiCad again first.");
+        if (measure->stranges.newer) {
+            cp_measure_say(measure, "A zone without a fill is above the copper of another zone. If it stays without copper "
+                                    "after the fill, remove it.");
+        }
         measure->no_value = (bool)(measure->no_value || cp_measure_old_fill_repairs(measure->item->rule));
     }
     if (measure->no_value) {

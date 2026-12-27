@@ -123,6 +123,7 @@ void cp_osc_ground_gaps(CpMeasure *m)
     if (place.plane == (CpBoardLayer)CP_BOARD_NO_LAYER) {
         if (cp_measure_planes_known(m)) {
             cp_osc_say_no_plane(m, &place);
+            cp_measure_incomplete(m, "So the result is at least one gap.");
             cp_measure_count(m, 1U);
         }
         return;

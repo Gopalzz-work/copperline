@@ -633,6 +633,7 @@ static void test_layers_of_zones(void)
            " (thermal_bridge_width 0.3))\n(polygon (pts (xy 1 1) (xy 9 1) (xy 9 9) (xy 1 9))))\n");
     CHECK(mt_open(), "open the board with a zone without a fill");
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    CHECK(mt_note_has(item, "a hatched shape or a counterbore. NRST uses F.Cu. "), "two sentences");
 }
 
 /* ---- The guard ring ---------------------------------------------------------------- */

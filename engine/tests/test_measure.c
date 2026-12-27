@@ -121,6 +121,16 @@ static bool run_boards(const char *group)
         test_measure_planes();
     } else if (strcmp(group, "planes_2") == 0) {
         test_measure_small_planes();
+    } else if (strncmp(group, "unfilled_", 9U) == 0) {
+        test_measure_unfilled((unsigned)(group[9] - '1'));
+    } else if (strcmp(group, "exact") == 0) {
+        test_measure_exact();
+    } else if (strcmp(group, "series") == 0) {
+        test_measure_series();
+    } else if (strcmp(group, "zones") == 0) {
+        test_measure_zones();
+    } else if (strcmp(group, "sequence") == 0) {
+        test_measure_sequence();
     } else if (strcmp(group, "dropped") == 0) {
         test_measure_dropped();
     } else if (strncmp(group, "hide_", 5U) == 0) {

@@ -85,6 +85,7 @@ copperline_part(measure
     engine/src/measure_passage.c
     engine/src/measure_piece.c
     engine/src/measure_plane.c
+    engine/src/measure_plane_cut.c
     engine/src/measure_proof.c
     engine/src/measure_reach.c
     engine/src/measure_protection.c
@@ -125,6 +126,8 @@ copperline_part(measure
     engine/src/measure_trial.c
     engine/src/measure_trial_near.c
     engine/src/measure_triangle.c
+    engine/src/measure_overlap.c
+    engine/src/measure_unfilled.c
     engine/src/measure_value.c
     engine/src/measure_via.c
     engine/src/measure_viaplace.c
@@ -154,6 +157,11 @@ copperline_part(measure
       engine/tests/test_measure_left_out.c
       engine/tests/test_measure_planes.c
       engine/tests/test_measure_small_planes.c
+      engine/tests/test_measure_unfilled.c
+      engine/tests/test_measure_sequence.c
+      engine/tests/test_measure_zones.c
+      engine/tests/test_measure_series.c
+      engine/tests/test_measure_exact.c
       engine/tests/test_measure_hide.c
       engine/tests/test_measure_holes.c
       engine/tests/test_measure_edits.c
@@ -228,6 +236,7 @@ copperline_part(measure
       engine/tests/measure_kicad_arc.c
       engine/tests/measure_kicad_boards.c
       engine/tests/measure_kicad_draw.c
+      engine/tests/measure_kicad_fills.c
       engine/tests/measure_kicad_pair.c
       engine/tests/measure_kicad_plan.c
       engine/tests/measure_kicad_power.c
@@ -448,6 +457,34 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "planes_2" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_unfilled_1
+    RUN copperline-measure-tests
+    ARGS "unfilled_1" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_unfilled_2
+    RUN copperline-measure-tests
+    ARGS "unfilled_2" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_unfilled_3
+    RUN copperline-measure-tests
+    ARGS "unfilled_3" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_zones
+    RUN copperline-measure-tests
+    ARGS "zones" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_exact
+    RUN copperline-measure-tests
+    ARGS "exact" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_series
+    RUN copperline-measure-tests
+    ARGS "series" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_sequence
+    RUN copperline-measure-tests
+    ARGS "sequence" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_far_1
     RUN copperline-measure-tests
     ARGS "far_1" "@WORK@/board.kicad_pcb"
@@ -591,6 +628,11 @@ copperline_part(measure
   CASE installed_measure_kicad_power
     SCRIPT engine/tests/case_measure_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=power"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_fills
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=fills"
     REAL_KICAD
     TIMEOUT 120
   CASE installed_measure_kicad_parts

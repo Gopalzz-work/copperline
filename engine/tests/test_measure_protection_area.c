@@ -72,8 +72,8 @@ static void look_at(const Case *want, Kind kind)
         unknown_copper(kind, want->net, places[i]);
         mt_fills_old((bool)(kind == ZONE_WITH_OLD_FILL));
         CHECK(mt_open(), "open the board with one more object");
-        if (i == 1 && want->rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE) {
-            /* A nearer via is possibly there, so the distance is not known. */
+        if (i == 1 && (want->rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE || kind == ZONE_WITH_OLD_FILL)) {
+            /* A nearer via is possibly there, or a new fill makes the way shorter, so the distance is not known. */
             mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
         } else {
             mt_expect(item, i == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, want->value, 5 * UM);

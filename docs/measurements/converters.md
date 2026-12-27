@@ -19,7 +19,7 @@ No rule of this group has a fix, because a better loop, node or feedback trace n
 |---|---|
 | Length and layers of the loop | Two pads that follow each other are on one net with a way through known copper, or in one fitted part. Each zone of these nets near the loop has a fill. Near is up to 20 mm, or the complete board if the loop is longer. |
 | Area of the switch node | The net is completely routed, and each of its zones has a fill. |
-| Distance of the feedback net | The feedback net and the switch node are completely routed. Each ground zone near the two nets has a fill: a zone without a fill can hide the switch node. Near is up to 10 mm, or the complete board if the value is larger. The search compared all pairs of pieces up to the result, with all openings of each ground plane between them. |
+| Distance of the feedback net | The feedback net and the switch node are completely routed. Each zone near the two nets has a fill: a ground zone without a fill can hide the switch node, and a zone of another net can be an opening in the ground plane. Near is up to 10 mm, or the complete board if the value is larger. The search compared all pairs of pieces up to the result, with all openings of each ground plane between them. |
 
 **Known limits**
 
