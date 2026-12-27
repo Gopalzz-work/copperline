@@ -81,7 +81,8 @@ static bool add_pad(TrialJob *out, uint32_t net, CpBoardPoint at, const PadPlan 
     corner[2] = (CpBoardPoint){at.x + x, at.y + y};
     corner[3] = (CpBoardPoint){at.x - x, at.y + y};
     /* A pad on more than one layer has a hole. The board for KiCad has the same drill. */
-    const bool hole = layers.bits[0] != cp_dsn_layer_only(0U).bits[0];
+    const CpBoardLayerSet front = cp_dsn_layer_only(0U);
+    const bool hole = layers.bits[0] != front.bits[0];
     corner[4] = at;
     out->pads[index] = (CpDsnPad){.net = net, .position = at, .first_copper = index,
                                   .copper_count = 1U, .span = layers, .plated = hole};
