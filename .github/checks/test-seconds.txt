@@ -18,7 +18,8 @@
 # their times in this table. Some measurements are faster since then. Their times are
 # multiplied by the new processor time divided by the old one, both from one computer. The
 # groups far_1, far_2, hide_1 to hide_9, boards, kinds, planes_1, planes_2, left_out, holes and
-# doubts have no hosted run in this form yet. Their times come from the same computer.
+# doubts have no hosted run in this form yet. Their times come from the same computer. The same
+# is true for unfilled_1 to unfilled_3, zones, exact, series, sequence, kicad_fills and kicad_walls.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
 circuit_builder_contract 2 3 1 1 1 4 1 1 1 1
 circuit_json_focused 1 1 6 8 1 1 1 1 2 1
@@ -113,13 +114,14 @@ installed_k1_recorded_selection 1 1 1 1 1 2 1 1 1 1
 installed_limits 1 1 7 8 1 3 2 3 8 5
 installed_mcp 3 6 23 52 5 6 7 8 21 65
 installed_mcp_session 12 12 25 21 12 12 13 13 17 17
+installed_measure_kicad_fills - - - - - 20 - - - -
 installed_measure_kicad_fixtures - - - - - 8 - - - -
 installed_measure_kicad_pairs - - - - - 4 - - - -
 installed_measure_kicad_parts - - - - - 1 - - - -
 installed_measure_kicad_power - - - - - 3 - - - -
 installed_measure_kicad_routes - - - - - 17 - - - -
 installed_measure_kicad_sides - - - - - 6 - - - -
-installed_measure_kicad_walls - - - - - 4 - - - -
+installed_measure_kicad_walls - - - - - 9 - - - -
 installed_native 1 1 3 4 1 1 1 1 4 4
 installed_native_real_kicad - - - - - 35 - - - -
 installed_part_evidence 3 13 19 20 19 9 6 15 61 13
@@ -279,6 +281,7 @@ unit_measure_edits_more 11 4 30 27 15 4 10 4 52 5
 unit_measure_edits_stores 3 2 10 10 4 2 3 1 12 2
 unit_measure_empty 5 2 31 27 6 4 6 3 10 4
 unit_measure_empty_kinds 22 8 80 61 28 12 23 8 46 9
+unit_measure_exact 2 2 3 2 2 3 2 2 4 2
 unit_measure_far_1 16 6 32 29 30 7 15 5 56 9
 unit_measure_far_2 16 6 32 29 30 7 15 5 56 9
 unit_measure_feedback 12 4 43 34 14 4 10 3 44 7
@@ -325,11 +328,16 @@ unit_measure_samples 13 8 47 40 18 11 11 7 36 12
 unit_measure_samples_more 21 11 71 68 28 13 18 8 79 15
 unit_measure_search 28 13 109 83 37 19 23 9 46 15
 unit_measure_sense 1 1 5 4 1 1 1 1 4 1
+unit_measure_sequence 15 14 26 19 21 31 16 18 32 21
+unit_measure_series 1 1 1 1 1 1 1 1 1 1
 unit_measure_shapes 8 13 18 17 10 25 7 9 29 18
 unit_measure_speed 6 5 28 27 7 10 5 7 19 9
 unit_measure_speed_nets 9 4 62 46 11 7 9 4 27 7
 unit_measure_stackup 1 1 1 1 1 1 1 1 1 1
 unit_measure_switching 1 1 1 1 1 1 1 1 1 1
+unit_measure_unfilled_1 24 22 40 30 32 48 25 28 50 33
+unit_measure_unfilled_2 24 22 40 30 32 48 25 28 50 33
+unit_measure_unfilled_3 24 22 40 30 32 48 25 28 50 33
 unit_measure_unknown 5 1 32 28 6 2 5 1 10 2
 unit_measure_valid 8 3 23 20 10 4 6 2 22 4
 unit_measure_valid_drop 45 14 58 47 74 20 33 11 66 15
@@ -342,6 +350,7 @@ unit_measure_voltage_nets 11 4 75 61 13 6 12 5 19 6
 unit_measure_voltage_none 2 1 10 8 3 2 2 1 5 1
 unit_measure_voltage_pour 7 3 43 32 9 4 8 4 10 3
 unit_measure_worst 3 1 20 20 4 1 3 1 10 2
+unit_measure_zones 1 1 1 1 1 1 1 1 1 1
 unit_net_members 1 1 3 6 1 1 1 1 2 1
 unit_net_property 2 1 7 7 2 1 1 1 3 1
 unit_part_import 1 1 1 1 1 1 1 1 1 1

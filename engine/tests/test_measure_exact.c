@@ -294,6 +294,30 @@ static void test_steps(void)
     }
 }
 
+/* The two ends of the way have the same place in the store of the pads. */
+static void test_kept_pads(void)
+{
+    enum { PADS = 1023, ROW = 90 };
+    mt_board();
+    mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid J1) (at 5 70)\n"
+           "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.Fab\"))\n"
+           "(pad \"1\" smd rect (at 0 0) (size 0.8 0.8) (layers \"F.Cu\") (net \"WAY\") (uuid J1_1)))\n"
+           "(footprint \"T:P\" (layer \"F.Cu\") (uuid X1) (at 5 5)\n"
+           "(property \"Reference\" \"X1\" (at 0 0) (layer \"F.Fab\"))\n");
+    for (int i = 0; i < (int)PADS; ++i) {
+        mt_add("(pad \"%d\" smd rect (at %d %d) (size 0.5 0.5) (layers \"F.Cu\") (uuid X1_%d))\n", i + 1, i % (int)ROW,
+               i / (int)ROW, i);
+    }
+    mt_add(")\n(footprint \"T:P\" (layer \"F.Cu\") (uuid U1) (at 20 70)\n"
+           "(property \"Reference\" \"U1\" (at 0 0) (layer \"F.Fab\"))\n"
+           "(pad \"1\" smd rect (at 0 0) (size 0.8 0.8) (layers \"F.Cu\") (net \"WAY\") (uuid U1_1)))\n");
+    mt_track("F.Cu", at(5, 70), at(20, 70), 300 * UM, "WAY");
+    CHECK(mt_open(), "a part with many pads between the two ends");
+    const uint32_t item = mt_obligation(CP_OBL_CURRENT_COPPER_WIDTH, "S:=WAY V:J1.1 V:U1.1", MM / 5, -1);
+    expect(item, CP_OBL_PASS, "the pads at one place of the store");
+    CHECK(mt_answer(item)->value.high == 300 * UM, "the width of the track");
+}
+
 /* ---- The list of what a rule read ------------------------------------------------------------------- */
 
 /* A rule that is complete, and that read one more thing before its end. No rule has code for the zone. */
@@ -355,4 +379,5 @@ void test_measure_exact(void)
     test_equal_vias();
     test_hidden_track();
     test_kept_circles();
+    test_kept_pads();
 }
