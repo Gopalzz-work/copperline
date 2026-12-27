@@ -309,29 +309,51 @@ static void test_exact_limits(void)
 }
 
 /* The proof for the objects in the way needs a copy of all items. Without memory for it, the
- * objects are not known. */
+ * objects are not known. The work of the proof is a part of searched and checked: it is the work
+ * for the scene without the wall. */
 static void test_memory_of_proof(void)
 {
+    /* The least memory has no space to start the proof. With 2 MB more, there is none for its
+     * search. But each search before it is the same as with much memory, so that the numbers can be
+     * compared. */
+    enum { SCENES = 4, MUCH = CP_ROUTE_MIN_MEMORY * 4 };
+    static const size_t sizes[SCENES] = {CP_ROUTE_MIN_MEMORY, CP_ROUTE_MIN_MEMORY + 2000000, MUCH,
+                                         MUCH};
     static CpRouteItem items[CP_ROUTE_MAX_ITEMS];
-    static uint64_t work[CP_ROUTE_MIN_MEMORY / sizeof(uint64_t) * 4U];
+    static uint64_t work[MUCH / sizeof(uint64_t)];
+    CpRouteResult results[SCENES];
     board_start(2 * MM, MM, 1U);
     (void)add_pad(OWN, 0U, at(300 * UM, 500 * UM), at(200 * UM, 200 * UM), 1U);
     (void)add_pad(OWN, 1U, at(1700 * UM, 500 * UM), at(200 * UM, 200 * UM), 1U);
+    const uint32_t near = add_pad(OTHER, 0U, at(600 * UM, 100 * UM), at(100 * UM, 100 * UM), 1U);
     const uint32_t wall = add_track(OTHER, 0U, at(MM, 0), at(MM, MM), 0U);
-    for (uint32_t i = 0U; i < CP_ROUTE_MAX_ITEMS; ++i) {
+    items[0] = board.items[wall];
+    items[1] = board.items[near];
+    for (uint32_t i = 2U; i < CP_ROUTE_MAX_ITEMS; ++i) {
         /* Copper of the net closes nothing. */
-        items[i] = board.items[i == 0U ? wall : 0U];
+        items[i] = board.items[0];
     }
-    board.scene.items = items;
-    board.scene.item_count = CP_ROUTE_MAX_ITEMS;
-    for (uint32_t i = 0U; i < 2U; ++i) {
-        const CpRouteMemory memory = {work, i == 0U ? (size_t)CP_ROUTE_MIN_MEMORY : sizeof work};
-        CpRouteResult result = {.tracks = board.tracks, .track_capacity = TEST_TRACKS};
-        CHECK(cp_route_connect(&board.scene, &board.rule, &memory, &result) == CP_ROUTE_PARTIAL
-                  && result.reason == CP_ROUTE_NO_WAY && result.blockers_known == (i == 1U)
-                  && result.blocker_count == i && !result.more_blockers,
+    for (uint32_t i = 0U; i < SCENES; ++i) {
+        const CpRouteMemory memory = {work, sizes[i]};
+        /* The last scene starts after the wall. */
+        const uint32_t first = i == SCENES - 1U ? 1U : 0U;
+        board.scene.items = &items[first];
+        board.scene.item_count = (uint32_t)CP_ROUTE_MAX_ITEMS - first;
+        results[i] = (CpRouteResult){.tracks = board.tracks, .track_capacity = TEST_TRACKS};
+        const CpRouteOutcome outcome = cp_route_connect(&board.scene, &board.rule, &memory,
+                                                        &results[i]);
+        CHECK(outcome == (first == 0U ? CP_ROUTE_PARTIAL : CP_ROUTE_COMPLETE)
+                  && results[i].reason == (first == 0U ? CP_ROUTE_NO_WAY : CP_ROUTE_REASON_NONE)
+                  && results[i].blockers_known == (i == 2U)
+                  && results[i].blocker_count == (i == 2U ? 1U : 0U) && !results[i].more_blockers,
               "a list of objects only with memory for the proof");
     }
+    CHECK(results[3].searched > 0U
+              && results[2].searched == results[1].searched + results[3].searched,
+          "the searches of the proof count");
+    CHECK(results[3].checked > 0U
+              && results[2].checked == results[1].checked + results[3].checked,
+          "the measurements of the proof count");
 }
 
 void test_sizes(void)

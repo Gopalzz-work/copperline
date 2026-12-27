@@ -70,17 +70,23 @@ static void test_joined(void)
     start();
     path[1].at.x += 500 * UM + 2;
     CHECK(!cp_route_is_joined(&run), "the end is beside the copper");
+    /* The path stays on one layer, so that it has no gap. Only one of its pads is on this layer. */
     start();
     path[0].layer = 1U;
-    CHECK(!cp_route_is_joined(&run), "the start is on another layer");
-    start();
     path[1].layer = 1U;
+    ends[2].layers = 2U;
+    CHECK(!cp_route_is_joined(&run), "the start is on another layer");
+    ends[1].layers = 2U;
+    CHECK(cp_route_is_joined(&run), "the path and both pads are on the second layer");
+    ends[2].layers = 1U;
     CHECK(!cp_route_is_joined(&run), "the end is on another layer");
     start();
     path[1].at = at(2 * MM, 5 * MM);
     run.reached = 0U;
     CHECK(!cp_route_is_joined(&run), "both ends are in one group");
     start();
+    /* The start is on copper of its group, so only the group of the goal is wrong. */
+    ends[1].group = 1U;
     run.start_group = 1U;
     CHECK(!cp_route_is_joined(&run), "the path ends at the group of its start");
     start();

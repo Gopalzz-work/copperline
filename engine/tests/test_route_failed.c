@@ -359,31 +359,59 @@ static void test_far_way(void)
     CHECK(result_is_correct() && board.outcome == CP_ROUTE_COMPLETE, "a way in a larger region");
 }
 
-/* The two pads are not on one grid. The opening has a line of the grid of the first pad, but not
- * of the second one, whose box shows that there is no way. The list must name the wall. */
+/* Two pads that are not on one grid. The second one is in a box, and its opening has a line of the
+ * grid of the first pad, but not of the second one. */
+static void start_two_grids(int32_t place)
+{
+    const CpBoardPoint first = {5 * MM, 10 * MM};
+    const CpBoardPoint second = {9 * MM, place};
+    board_start(20 * MM, 20 * MM, 1U);
+    board.rule.via_size = 0;
+    add_end(0U, 1U, shape_of(&first, 1U, 100 * UM, false));
+    add_end(1U, 1U, shape_of(&second, 1U, 100 * UM, false));
+}
+
+static uint32_t add_thin_wall(const int32_t *line)
+{
+    const CpBoardPoint wall[2] = {at(line[0] * UM, line[1] * UM), at(line[2] * UM, line[3] * UM)};
+    const uint32_t item = add_item(CP_ROUTE_COPPER, OTHER, 1U, shape_of(wall, 2U, 50 * UM, false));
+    board.items[item].clearance = 0;
+    return item;
+}
+
+/* The walls of the box, and a wall between the two pads. */
+static const int32_t box_walls[6][4] = {{7000, 8000, 7000, 9695}, {7000, 10405, 7000, 12000},
+                                        {7000, 8000, 11000, 8000}, {11000, 8000, 11000, 12000},
+                                        {7000, 12000, 11000, 12000}, {6000, 0, 6000, 20000}};
+
+/* The box shows that there is no way. The list must name one of its walls. */
 static void test_pads_on_two_grids(void)
 {
-    static const int32_t lines[5][4] = {{7000, 8000, 7000, 9695}, {7000, 10405, 7000, 12000},
-                                        {7000, 8000, 11000, 8000}, {11000, 8000, 11000, 12000},
-                                        {7000, 12000, 11000, 12000}};
     static const int32_t places[4] = {10007500, 10012500, 10017500, 10032500};
     for (uint32_t i = 0U; i < 4U; ++i) {
-        const CpBoardPoint first = {5 * MM, 10 * MM};
-        const CpBoardPoint second = {9 * MM, places[i]};
-        board_start(20 * MM, 20 * MM, 1U);
-        board.rule.via_size = 0;
-        add_end(0U, 1U, shape_of(&first, 1U, 100 * UM, false));
-        add_end(1U, 1U, shape_of(&second, 1U, 100 * UM, false));
+        start_two_grids(places[i]);
         for (uint32_t k = 0U; k < 5U; ++k) {
-            const CpBoardPoint wall[2] = {at(lines[k][0] * UM, lines[k][1] * UM),
-                                          at(lines[k][2] * UM, lines[k][3] * UM)};
-            const uint32_t item = add_item(CP_ROUTE_COPPER, OTHER, 1U,
-                                           shape_of(wall, 2U, 50 * UM, false));
-            board.items[item].clearance = 0;
+            (void)add_thin_wall(box_walls[k]);
         }
         route_board();
         CHECK(result_is_correct() && (board.outcome == CP_ROUTE_COMPLETE || blockers_are_real()),
               "two pads that are not on one grid");
+    }
+}
+
+/* The first search names only the wall between the pads. The second run of the router must see each
+ * wall of the box, also when it is the last item of the scene, and then the list gets one more. */
+static void test_last_item(void)
+{
+    for (uint32_t last = 0U; last < 5U; ++last) {
+        start_two_grids(10012500);
+        const uint32_t between = add_thin_wall(box_walls[5]);
+        for (uint32_t k = 1U; k <= 5U; ++k) {
+            (void)add_thin_wall(box_walls[(last + k) % 5U]);
+        }
+        route_board();
+        CHECK(is_open(CP_ROUTE_NO_WAY) && names(between) && board.result.blocker_count == 2U
+                  && blockers_are_real(), "a list that needs the last item of the scene");
     }
 }
 
@@ -573,6 +601,7 @@ void test_failed_nets(void)
     }
     test_far_way();
     test_pads_on_two_grids();
+    test_last_item();
     test_walls_on_two_grids();
     test_many_objects();
     test_full_arrays();
