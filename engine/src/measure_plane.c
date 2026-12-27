@@ -135,7 +135,7 @@ static void say_doubt(CpMeasure *m, CpBoardLayer layer)
         cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A zone on ");
         if (first) {
             cp_measure_say_layer(m, layer);
-            cp_measure_say(m, " has no fill. Fill the zones in KiCad first.");
+            cp_measure_say(m, " has no fill.");
         }
     } else {
         cp_measure_unknown(m, CP_MEASURE_STRANGE_CUT, "Counterbores can cut so much copper that the plane layers are "

@@ -177,8 +177,9 @@ static void test_unfilled(void)
     const uint32_t other = symmetry_rule();
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
     mt_expect_reason(other, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    CHECK(mt_note_has(item, "A zone on In1.Cu has no fill. Fill the zones in KiCad first."),
+    CHECK(mt_note_has(item, "A zone on In1.Cu has no fill.") && mt_note_has(item, "Fill the zones in KiCad first."),
           "the note");
+    CHECK(!mt_note_has(item, "Fill the zones in KiCad first. Fill"), "one instruction in the note");
     mt_again();
     mt_track("F.Cu", at_mm(10, 20), at_mm(30, 20), 200 * UM, "SIG");
     mt_two_pads("R1", "10k", at_mm(10, 10), 0, "SIG", "GND");
