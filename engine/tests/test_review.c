@@ -8,6 +8,7 @@
 #include "../src/review_internal.h"
 #include "../src/text.h"
 #include "../src/tx_cli.h"
+#include "unit_root.h"
 
 /* The matrix, the staleness and the authority of a review. The test has its own
  * model of the review file, and it states what each change must do. */
@@ -1897,6 +1898,7 @@ static void test_dates_of_causes(void)
         {"\"requirement_sha256\":\"", NULL}, {"\"path\":\"", NULL},
         {"\"evidence\"", "\"sha256\":\""}, {"\"inputs\"", "\"sha256\":\""},
         {"\"value\":\"", NULL}};
+    static char original[MAX_TEXT];
     for (size_t i = 0U; i < sizeof causes / sizeof causes[0]; ++i) {
         const char *label = causes[i].reason;
         const char *key = numbered("R", causes[i].row, "/nominal/sim:a/b");
@@ -1907,16 +1909,19 @@ static void test_dates_of_causes(void)
         (void)cp_copy(requirement, sizeof requirement,
                       numbered("{\"requirement\":\"R", causes[i].row, "\""));
         const CpReviewRow *row = &review.rows[causes[i].row];
+        const char *expires = causes[i].dated ? "2999-12-31" : "revision";
+        make_cause(causes[i].cause);
+        memcpy(original, text_buffer, sizeof original);
+        read_good(label);
+        check(cp_text_is(row->reason, label), "cause", row->reason);
+        decide(CP_DECISION_WAIVE, row_key, "2999-12-31");
+        read_good(label);
+        check((bool)((row->waiver != NULL) == causes[i].dated), "date", label);
+        decide(CP_DECISION_WAIVE, row_key, expires);
         for (size_t k = 0U; k < sizeof changes / sizeof changes[0]; ++k) {
-            const char *expires = causes[i].dated ? "2999-12-31" : "revision";
-            make_cause(causes[i].cause);
-            read_good(label);
-            check(cp_text_is(row->reason, label), "cause", row->reason);
-            decide(CP_DECISION_WAIVE, row_key, "2999-12-31");
-            read_good(label);
-            check((bool)((row->waiver != NULL) == causes[i].dated), "date",
-                  label);
-            decide(CP_DECISION_WAIVE, row_key, expires);
+            /* The review file without the change. The waiver of the case applies again. */
+            memcpy(text_buffer, original, sizeof original);
+            write_file("amp.review.json", text_buffer);
             read_good(label);
             check((bool)(row->state == CP_EVIDENCE_WAIVED), "waived", label);
             if (!change_result(requirement, changes[k][0], changes[k][1])) {
@@ -3200,20 +3205,12 @@ static void test_affected_random(void)
 
 static bool make_root(void)
 {
-    char temporary[CP_PATH_CAP];
     char path[CP_PATH_CAP];
-    CpDirIdentity identity;
-    if (!cp_platform_temp_directory(temporary)
-        || !cp_path_join(root, temporary, "copperline-review-unit")) {
-        return false;
-    }
-    if (cp_platform_dir_identity(root, &identity)
-        && !cp_platform_remove_owned_tree(root, &identity)) {
+    if (!cp_unit_root(root, "copperline-review")) {
         return false;
     }
     path_of("amp", path);
-    if (cp_platform_mkdir(root) != CP_DIR_OK
-        || cp_platform_mkdir(path) != CP_DIR_OK) {
+    if (cp_platform_mkdir(path) != CP_DIR_OK) {
         return false;
     }
     path_of("next", path);

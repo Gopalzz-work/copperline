@@ -29,6 +29,7 @@
 #include "../src/review_decide.h"
 #include "../src/sha256.h"
 #include "../src/text.h"
+#include "unit_root.h"
 
 /* The proof of a person by an SSH signature. There are two programs from this
  * source. copperline-authority-tests has the objects of the product, and it
@@ -253,18 +254,6 @@ static void write_record(const char *name, const char *person) // NOLINT(bugpron
     put(name, text, text_length);
 }
 
-static bool start_root(const char *name)
-{
-    char temporary[CP_PATH_CAP];
-    CpDirIdentity old;
-    return (bool)(cp_platform_temp_directory(temporary)
-        && cp_path_join(root, temporary, name)
-        && (cp_platform_entry_kind(root) == CP_ENTRY_NONE
-            || (cp_platform_dir_identity(root, &old)
-                && cp_platform_remove_owned_tree(root, &old)))
-        && cp_platform_mkdir(root) == CP_DIR_OK);
-}
-
 static bool end_root(void)
 {
     CpDirIdentity id;
@@ -395,7 +384,7 @@ static void test_protected(void)
 
 static int run_tests(void)
 {
-    if (!start_root("copperline-authority-unit")) {
+    if (!cp_unit_root(root, "copperline-authority")) {
         check(false, "start", root);
         return 1;
     }
@@ -1952,7 +1941,7 @@ static void test_modes(void)
 
 static int run_tests(void)
 {
-    if (!start_root("copperline-authority-faults")
+    if (!cp_unit_root(root, "copperline-authority")
         || !cp_copy(list_path, sizeof list_path, at("approvers"))) {
         check(false, "start", root);
         return 1;
