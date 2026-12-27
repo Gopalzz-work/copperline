@@ -1301,26 +1301,51 @@ static CpBoardPoint middle_of(CpBoardPoint from, CpBoardPoint to)
     return middle;
 }
 
-/* Is a corner of the first polygon, or the middle of a side, deep in the second one? */
-static bool has_deep_point(const CpSesShape *from, const CpSesShape *into, double depth)
+/* Is a corner of the first polygon deep in the second one? */
+static bool has_deep_corner(const CpSesShape *from, const CpSesShape *into, double depth)
 {
     bool found = false;
     for (uint32_t i = 0U; !found && i < from->count; ++i) {
-        const CpBoardPoint middle = middle_of(from->points[i],
-                                              from->points[(i + 1U) % from->count]);
-        found = (bool)(is_deep(into, &from->points[i], depth) || is_deep(into, &middle, depth));
+        found = is_deep(into, &from->points[i], depth);
     }
     return found;
 }
 
-/* The outlines of two polygons have an error. So one point must be deep in both of them. */
+/* Is it a rectangle whose corners are the same in KiCad? Half of an odd size is rounded. */
+static bool is_exact(const CpSesShape *shape)
+{
+    const CpBoardBox box = box_of(shape);
+    bool exact = (bool)(shape->count == 4U
+                        && ((int64_t)box.max.x - box.min.x) % 2 == 0
+                        && ((int64_t)box.max.y - box.min.y) % 2 == 0);
+    for (uint32_t i = 0U; exact && i < shape->count; ++i) {
+        const CpBoardPoint to = shape->points[(i + 1U) % shape->count];
+        exact = (bool)((shape->points[i].x == to.x) != (shape->points[i].y == to.y));
+    }
+    return exact;
+}
+
+/* The outlines of two polygons have an error. So one point must be deep in both of them: the
+ * centre of the common part of their boxes, or a corner. Two exact rectangles can also have a
+ * part of a side in common, such as the parts of a thermal pad. */
 static bool overlap_deep(const CpSesShape *left, const CpSesShape *right, double depth)
 {
-    const CpBoardBox box = box_of(left);
-    const CpBoardPoint centre = middle_of(box.min, box.max);
+    const CpBoardBox one = box_of(left);
+    const CpBoardBox two = box_of(right);
+    const CpBoardPoint low = {one.min.x > two.min.x ? one.min.x : two.min.x,
+                              one.min.y > two.min.y ? one.min.y : two.min.y};
+    const CpBoardPoint high = {one.max.x < two.max.x ? one.max.x : two.max.x,
+                               one.max.y < two.max.y ? one.max.y : two.max.y};
+    const CpBoardPoint centre = middle_of(low, high);
+    if (is_exact(left) && is_exact(right)) {
+        /* Each box is 1 nm larger at each side. */
+        const double wide = (double)high.x - (double)low.x - 2.0;
+        const double tall = (double)high.y - (double)low.y - 2.0;
+        return (bool)(wide >= 0.0 && tall >= 0.0 && (wide > depth || tall > depth));
+    }
     return (bool)((is_deep(left, &centre, depth) && is_deep(right, &centre, depth))
-                  || has_deep_point(left, right, depth)
-                  || has_deep_point(right, left, depth));
+                  || has_deep_corner(left, right, depth)
+                  || has_deep_corner(right, left, depth));
 }
 
 /* Is this part of an arc the next part of the one before it? */

@@ -89,7 +89,8 @@ typedef struct {
  * connections is the number of missing connections on the nets for the router,
  * without its tracks and without the unlocked copper of the board. unrouted is
  * the number that is still missing with the copper of the session. These counts
- * are from the copper, not from the report of the router. The outline of a zone
+ * are from the copper, not from the report of the router. Only the contacts that KiCad sees
+ * with certainty are connections. The outline of a zone
  * counts as connected copper. by_zones is the number of connections that only a
  * zone makes. A slot, or a zone of a different net, can cut a zone. So KiCad
  * must confirm these connections after it fills the zones again.

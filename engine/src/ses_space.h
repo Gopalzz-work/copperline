@@ -25,9 +25,10 @@
  *     through the layer, is near the box of the complete pad. The box has the largest copper
  *     and the holes of the pad. Near is CP_DSN_CONTACT_NM and the largest margin of the solder
  *     mask. Copper of the same net or without a net can connect. Copper of a different net
- *     must touch the pad, but KiCad can give each net to a via without one. A pad with a circle, an arc or a curve in its outline, a pad with a
- *     back drill and an arc of more than half of a circle have a larger box. Thus this proof
- *     does not use the details of the rule of KiCad.
+ *     must touch the pad, but KiCad can give each net to a via without one. A pad with a
+ *     circle, an arc or a curve in its outline, a pad with a back drill and an arc of more
+ *     than half of a circle have a larger box. Thus this proof does not use the details of
+ *     the rule of KiCad.
  *   - It is there with certainty. This needs a proof too, and it is used only to refuse a
  *     board or a session.
  *

@@ -2525,22 +2525,42 @@ static void test_polygon_joins(void)
         bool joined;
         const char *label;
     } cases[] = {
+#define BOX(x0, y0, x1, y1) {{MM(x0), MM(y0)}, {MM(x1), MM(y0)}, {MM(x1), MM(y1)}, {MM(x0), MM(y1)}}
         {{SQUARE(5, 5)}, {SQUARE(5, 5)}, true, "two equal pads"},
-        {{SQUARE(5, 5)}, {SQUARE(5.5, 5)}, true, "the middle of a side"},
-        {{SQUARE(5, 5)}, {SQUARE(5.5, 5.5)}, true, "a corner"},
-        {{SQUARE(5, 5)}, {SQUARE(5.985, 5)}, true, "0.015 mm"},
-        {{SQUARE(5, 5)}, {SQUARE(5.995, 5)}, false, "0.005 mm"},
-        {{SQUARE(5, 5)}, {SQUARE(6.1, 5)}, false, "two pads that are apart"},
-        {{SQUARE(5, 5)}, {{MM(4), MM(4.9)}, {MM(6), MM(4.9)}, {MM(6), MM(5.1)}, {MM(4), MM(5.1)}}, true,
-         "a cross"},
+        {{SQUARE(5, 5)}, {SQUARE(5.5, 5.5)}, true, "two corners"},
+        /* KiCad sees each contact of two upright rectangles with even sizes. */
+        {{SQUARE(5, 5)}, {SQUARE(6, 5)}, true, "a common side"},
+        {{SQUARE(5, 5)}, {SQUARE(5, 6)}, true, "a common side above"},
+        {{SQUARE(5, 5)}, {SQUARE(6, 6)}, false, "a common corner"},
+        {{SQUARE(5, 5)}, {SQUARE(6, 5.985)}, true, "0.015 mm of a common side"},
+        {{SQUARE(5, 5)}, {SQUARE(6, 5.995)}, false, "0.005 mm of a common side"},
+        {{SQUARE(5, 5)}, {SQUARE(5.995, 6)}, false, "0.005 mm of a common side above"},
+        {{SQUARE(5, 5)}, {SQUARE(6.000002, 5)}, false, "two pads that are apart"},
+        {{SQUARE(5, 5)}, {SQUARE(5, 6.000002)}, false, "a pad above that is apart"},
+        /* The size of the second pad is odd, or it is not upright. */
+        {{SQUARE(5, 5)}, BOX(5.5, 4.5, 6.500001, 5.5), false, "an odd width"},
+        {{SQUARE(5, 5)}, BOX(5.5, 4.5, 6.5, 5.500001), false, "an odd height"},
+        {{SQUARE(5, 5)}, BOX(5.475, 4.5, 6.475001, 5.5), true, "0.025 mm"},
+        {{SQUARE(5, 5)}, BOX(5.485, 4.5, 6.485001, 5.5), false, "0.015 mm"},
+        {{SQUARE(5, 5)}, {{MM(5.485), MM(4.5)}, {MM(6.5), MM(4.6)}, {MM(6.5), MM(5.6)}, {MM(5.485), MM(5.5)}}, false,
+         "a pad that is not upright"},
+        {{{MM(4.5), MM(4.5)}, {MM(5.485), MM(4.4)}, {MM(5.485), MM(5.4)}, {MM(4.5), MM(5.5)}}, {SQUARE(5.978, 5)}, false,
+         "a first pad that is not upright"},
+        {{SQUARE(5, 5)}, BOX(4, 4.9, 6, 5.1), true, "a cross"},
+        {{SQUARE(5, 5)}, BOX(5.2, 5.2, 5.4, 5.4), true, "a small pad in a large one"},
+        /* The two parts of an angle have two common sides (vme-wren). */
+        {BOX(4.5, 4.5, 5.5, 4.8), BOX(4.5, 4.5, 4.7, 5.5), true, "an angle at the left"},
+        {BOX(4.5, 5.2, 5.5, 5.5), BOX(5.3, 4.5, 5.5, 5.5), true, "an angle at the right"},
+        /* A pad with an opening. */
         {{{MM(4.5), MM(4.5)}, {MM(5.5), MM(4.5)}, {MM(4.6), MM(4.6)}, {MM(4.5), MM(5.5)}},
-         {{MM(4.9), MM(4.9)}, {MM(5.1), MM(4.9)}, {MM(5.1), MM(5.1)}, {MM(4.9), MM(5.1)}}, false,
-         "a pad in the opening of a different one"},
-        {{SQUARE(5, 5)}, {{MM(5.2), MM(5.2)}, {MM(5.4), MM(5.2)}, {MM(5.4), MM(5.4)}, {MM(5.2), MM(5.4)}}, true,
-         "a small pad in a large one"},
+         BOX(4.9, 4.9, 5.1, 5.1), false, "a pad in the opening of a different one"},
         {{{MM(4.5), MM(4.5)}, {MM(5.5), MM(4.5)}, {MM(4.6), MM(4.6)}, {MM(4.5), MM(5.5)}},
-         {{MM(4.8), MM(4)}, {MM(6), MM(4)}, {MM(6), MM(4.9)}, {MM(4.8), MM(4.9)}}, true,
-         "a pad on the point of a different one"}
+         BOX(4.8, 4, 6, 4.9), true, "the corner of the first pad"},
+        {BOX(4, 4, 5.2, 4.9), {{MM(5.5), MM(4.5)}, {MM(5.5), MM(5.5)}, {MM(5.4), MM(4.6)}, {MM(4.5), MM(4.5)}},
+         true, "the corner of the second pad"},
+        {BOX(4.4, 4.9, 5.1, 5.1), {{MM(5.5), MM(4.5)}, {MM(5.5), MM(5.5)}, {MM(5.4), MM(4.6)}, {MM(4.5), MM(4.5)}},
+         false, "a pad in the opening of the second pad"}
+#undef BOX
     };
     static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
     for (size_t i = 0U; i < 2U * COUNT_OF(cases); ++i) {
@@ -2558,6 +2578,22 @@ static void test_polygon_joins(void)
         check((bool)(only_extras(&job, empty) && apart > 1U
                      && result.unrouted == apart - (cases[i / 2U].joined ? 1U : 0U)), cases[i / 2U].label);
     }
+    /* An angle has only upright sides, but it is not a rectangle. */
+    static const CpBoardPoint angle[6] = {{MM(4.5), MM(4.5)}, {MM(5.5), MM(4.5)}, {MM(5.5), MM(4.7)},
+                                          {MM(4.7), MM(4.7)}, {MM(4.7), MM(5.5)}, {MM(4.5), MM(5.5)}};
+    static const CpBoardPoint beside[4] = {{MM(5.2), MM(5.2)}, {MM(5.6), MM(5.2)}, {MM(5.6), MM(5.6)},
+                                           {MM(5.2), MM(5.6)}};
+    const uint32_t spare = COUNT_OF(job_points) + 2U;
+    CpDsnJob job = pair_job(0.0);
+    ring_pads[1].net = 0U;
+    const uint32_t apart = only_extras(&job, empty) ? result.unrouted : 0U;
+    memcpy(&extra_points[5], angle, sizeof angle);
+    ring_copper[0].shape.point_count = 6U;
+    ring_pads[0].position = (CpBoardPoint){MM(4.6), MM(4.6)};
+    memcpy(&extra_points[spare], beside, sizeof beside);
+    ring_copper[1].shape = (CpDsnShape){spare, 4U, 0, true};
+    ring_pads[1].position = (CpBoardPoint){MM(5.4), MM(5.4)};
+    check((bool)(only_extras(&job, empty) && apart > 1U && result.unrouted == apart), "a pad in an angle");
 }
 
 /* B1 and B2 of the seventh review, and the margin of the proof that a ring is not there. */
