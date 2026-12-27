@@ -3,6 +3,7 @@
 #include <string.h>
 #include "../src/board.h"
 #include "../src/board_workspace.h"
+#include "../src/platform/platform.h"
 #include "../src/text.h"
 
 enum {
@@ -74,6 +75,20 @@ static bool read_reserved(const char *path, CpError *error)
     return true;
 }
 
+/* Say if the project has custom rules. Only a file that does not exist means "none". file is
+ * the path of the project. */
+static bool read_custom(char *file, size_t path_len, CpError *error)
+{
+    size_t len = 0U;
+    (void)memcpy(file + path_len - 3U, "dru", 3U);
+    const CpFileKind kind = cp_platform_path_kind(file);
+    if (kind != CP_FS_NONE && (kind != CP_FS_FILE || !load(file, names, sizeof names, &len))) {
+        return fail(error, "The custom rules cannot be read.");
+    }
+    cp_dsn_rules_custom(&rules, kind == CP_FS_NONE ? NULL : names, len);
+    return true;
+}
+
 bool trial_kicad_open(const char *path, CpDsnBoard *board, CpError *error)
 {
     char file[CP_PATH_CAP];
@@ -91,7 +106,8 @@ bool trial_kicad_open(const char *path, CpDsnBoard *board, CpError *error)
         || !cp_board_workspace_open_indexed(&workspace, path, 0U, error)
         || !cp_board_read(workspace.data, workspace.len, NULL, &info, error)
         || !cp_board_index_build(&board_index, &workspace, error)
-        || !cp_dsn_rules_read(&rules, project, size, error) || !read_reserved(path, error)) {
+        || !cp_dsn_rules_read(&rules, project, size, error)
+        || !read_custom(file, len, error) || !read_reserved(path, error)) {
         return false;
     }
     const CpDsnBoardRequest request = {reserved, {{0U, 0U}}, false};

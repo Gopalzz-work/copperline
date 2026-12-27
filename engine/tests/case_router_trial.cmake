@@ -108,6 +108,28 @@ if(NOT "${group_0} ${group_1} ${group_2}" STREQUAL "${group_3} ${group_3} ${grou
   message(FATAL_ERROR "the tracks and the via are not two groups: ${groups}")
 endif()
 
+# The custom rules next to the board. The result repeats what the job says. A directory with
+# this name cannot be read, and that is not "none".
+file(WRITE "${WORK}/copperline.ses" "${session}")
+trial(generated_rules 0 "\"custom_rules\":\"none\"" check ${board} "${WORK}")
+trial(no_rules 0 "\"custom_rules\":\"none\"" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
+file(WRITE "${WORK}/separate.kicad_dru" "(version 1)\n# No rule.\n")
+trial(only_version 0 "\"custom_rules\":\"none\"" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
+file(WRITE "${WORK}/separate.kicad_dru" "(version 1)\n(rule a (constraint clearance (min 1mm)))\n")
+trial(rules 0 "\"custom_rules\":\"not_used\"" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
+# The same in the result of an accepted session, here one without tracks.
+kicad_board(plain "")
+file(WRITE "${WORK}/plain.kicad_dru" "(rule a (constraint clearance (min 1mm)))\n")
+file(WRITE "${WORK}/copperline.ses" "(session copperline
+  (base_design copperline)
+  (placement (resolution um 10) (component i0 (place c0 0 0 front 0)))
+  (was_is)
+  (routes (resolution um 10) (parser) (library_out) (network_out)))\n")
+trial(rules_result 0 "\"complete\":false,.*\"unrouted\":2,.*\"custom_rules\":\"not_used\"" check "${WORK}/plain.kicad_pcb" "${WORK}")
+file(REMOVE "${WORK}/separate.kicad_dru")
+file(MAKE_DIRECTORY "${WORK}/separate.kicad_dru")
+trial(unreadable_rules 1 "invalid_trial_board.*custom rules" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
+
 # The trial refuses a board that the engine refuses before the route, for both routers.
 string(REPLACE "(end 8 15)" "(end 5 5)" short "${copper}")
 kicad_board(short "${short}")

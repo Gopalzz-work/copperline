@@ -26,6 +26,8 @@ export function judge(run, drc, routedNets) {
     no_copper_outside: check.outside === 0,
     no_near_hole: check.near_vias === 0,
     no_near_ring: check.near_rings === 0,
+    // Only KiCad checks the custom rules of a project. An unknown value is a fault of the tool.
+    custom_rules_known: ["none", "not_used"].includes(check.custom_rules),
     nets_to_examine: routedNets.size > 0,
     kicad_checked: drc?.checked === true,
     kicad_rules_on: drc?.unchecked?.length === 0,
@@ -62,8 +64,9 @@ export function summary({ board, job, runs }) {
   const lines = runs.map((run) => `  ${run.router.padEnd(17)} ${run.complete ? "COMPLETE" : "not     "}`
     + ` ${String(run.ms).padStart(7)} ms  ${run.state}`
     + `  missing ${run.check.ok ? run.check.unrouted : "?"}/${job.connections}`
+    + `  custom rules ${run.check.custom_rules ?? "?"}`
     + `  kicad-open ${run.kicad ? run.open_nets.length : "?"}  failed ${JSON.stringify(run.failed)}`
     + `${run.kicad?.cut.length > 0 ? ` list cut: ${run.kicad.cut}` : ""}`
     + `${run.complete ? "" : `  because: ${run.not_complete}`} ${run.error ?? ""}`);
-  return [`${board}  pads ${job.pads}, layers ${job.layers}`, ...lines].join("\n");
+  return [`${board}  pads ${job.pads}, layers ${job.layers}, custom rules ${job.custom_rules}`, ...lines].join("\n");
 }

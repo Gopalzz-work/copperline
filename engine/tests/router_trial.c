@@ -183,6 +183,14 @@ static bool save_groups(const char *directory, uint32_t connections)
     return (bool)(fclose(file) == 0 && ok);
 }
 
+static const char *custom_name(CpDsnCustomRules value)
+{
+    if (value == CP_DSN_CUSTOM_NONE) {
+        return "none";
+    }
+    return value == CP_DSN_CUSTOM_NOT_USED ? "not_used" : "unknown";
+}
+
 static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
 {
     const CpDsnWork memory = {links, LINK_CAP};
@@ -221,11 +229,11 @@ static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
         return stop("write_failed", "The names cannot be written.");
     }
     printf("{\"ok\":true,\"pads\":%u,\"layers\":%u,\"nets\":%u,\"skipped_nets\":%u,"
-           "\"locked\":%u,\"connections\":%u}\n", (unsigned)board_job->pad_count,
+           "\"locked\":%u,\"connections\":%u,\"custom_rules\":\"%s\"}\n", (unsigned)board_job->pad_count,
            (unsigned)board_job->layer_count, (unsigned)before.nets,
            (unsigned)before.skipped_nets,
            (unsigned)(board_job->wire_count + board_job->via_count),
-           (unsigned)before.connections);
+           (unsigned)before.connections, custom_name(before.custom_rules));
     return 0;
 }
 
@@ -308,12 +316,13 @@ static int check_session(const char *directory, CpError *error)
     printf("{\"ok\":true,\"complete\":%s,\"nets\":%u,\"connections\":%u,\"unrouted\":%u,"
            "\"by_zones\":%u,\"outside\":%u,\"near_vias\":%u,\"near_rings\":%u,\"old_rings\":%u,"
            "\"zone_tracks\":%u,\"distances_open\":%s,\"refill_zones\":%s,"
-           "\"tracks\":%u,\"vias\":%u,\"length_mm\":%.1f}\n",
+           "\"custom_rules\":\"%s\",\"tracks\":%u,\"vias\":%u,\"length_mm\":%.1f}\n",
            cp_ses_complete(&result) ? "true" : "false", (unsigned)result.nets,
            (unsigned)result.connections, (unsigned)result.unrouted, (unsigned)result.by_zones,
            (unsigned)result.outside, (unsigned)result.near_vias, (unsigned)result.near_rings,
            (unsigned)result.old_rings, (unsigned)result.zone_tracks,
            result.distances_open ? "true" : "false", result.refill_zones ? "true" : "false",
+           custom_name(result.custom_rules),
            (unsigned)result.wires, (unsigned)result.vias, length_mm(&session));
     return 0;
 }

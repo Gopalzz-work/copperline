@@ -10,7 +10,7 @@ import { drcOf, newErrors, plainName, readReport, uncheckedRules } from "../lib/
 import { freeroutingState, tscircuitState } from "../lib/finish.mjs";
 import { removeTracks, reservedNets, withRoutes } from "../lib/kicad.mjs";
 import { ownErrors } from "../lib/own.mjs";
-import { judge, totals } from "../lib/judge.mjs";
+import { judge, summary, totals } from "../lib/judge.mjs";
 import { coverPolygon, areaOf, inside, smallestRectangle } from "../lib/shapes.mjs";
 
 const text = readFileSync(new URL("../../../fixtures/router/copperline.dsn", import.meta.url), "utf8");
@@ -166,7 +166,8 @@ test("an unknown part of a result is refused", () => {
   bad({ connection_name: "n1", route: [{ route_type: "jumper" }] });
 });
 
-const accepted = { ok: true, complete: true, unrouted: 0, outside: 0, near_vias: 0, near_rings: 0 };
+const accepted = { ok: true, complete: true, unrouted: 0, outside: 0, near_vias: 0, near_rings: 0,
+  custom_rules: "none" };
 const run = { router: "x", finished: true, check: accepted };
 const clean = { checked: true, unchecked: [], counts: {}, unconnected: 0, open: [], cut: [] };
 const nets = new Set(["n0"]);
@@ -199,6 +200,12 @@ test("copper that is too near for the engine is not complete, and only KiCad cou
       assert.deepEqual(judged({ [name]: count }).not_complete, [condition]);
     }
   }
+  // Copperline does not use custom rules, and KiCad checks them. The value must be known.
+  assert.equal(judged({ custom_rules: "not_used" }).complete, true);
+  assert.deepEqual(judged({ custom_rules: "unknown" }).not_complete, ["custom_rules_known"]);
+  const line = { board: "b", job: { pads: 1, layers: 2, connections: 1, custom_rules: "not_used" },
+    runs: ["x", "y"].map((router) => ({ ...judged({ custom_rules: "not_used" }), router })) };
+  assert.equal(summary(line).split("custom rules not_used").length, 4);
   // The board had these before the route.
   assert.equal(judged({ old_rings: 3, zone_tracks: 2, by_zones: 4 }).complete, true);
 });

@@ -138,6 +138,7 @@ static void start_job(const TrialBoard *board, TrialJob *out)
     job->net_count = 1U + (uint32_t)POWER_NETS;
     out->via = (CpDsnViaType){MM(0.6), {{(UINT64_C(1) << board->layers) - 1U, 0U}}, MM(0.3)};
     job->bare_net = CP_BOARD_NONE;
+    job->custom_rules = CP_DSN_CUSTOM_NONE;
     job->via_types = &out->via;
     job->via_type_count = 1U;
     job->components = out->components;

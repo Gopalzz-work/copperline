@@ -15,7 +15,8 @@ const skip = process.platform === "win32" ? "the scripts need a POSIX system" : 
 const design = readFileSync(here("../../../fixtures/router/copperline.dsn"), "utf8");
 const settings = { router: { hole_clearance_um: 250, hole_to_hole_um: 250,
   autorouter: { ignore_net_classes: ["k1", "k2"] } } };
-const good = { ok: true, complete: true, unrouted: 0, outside: 0, near_vias: 0, near_rings: 0 };
+const good = { ok: true, complete: true, unrouted: 0, outside: 0, near_vias: 0, near_rings: 0,
+  custom_rules: "none" };
 
 // The name of the board says what goes wrong: "generated:<fault>".
 const copperline = `

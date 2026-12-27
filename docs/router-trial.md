@@ -14,7 +14,8 @@ The engine does not contain, start or need the second router. [`adapters/router-
 - **Finished router.** A session is used only when the router has the exact version, a good exit code and a written result. Freerouting gets the arguments of the engine, also those that send its network requests to a closed port.
 - **Session check.** `cp_ses_check` reads both sessions. It refuses, for example, a short, a narrow track, a track in a closed area and a changed locked track. It knows only two distances: the holes of new vias (`near_vias`) and copper that KiCad brings back (`near_rings`). KiCad checks all others.
 - **Boards that no router gets.** Before the route, the tool asks the same questions as the engine. A board with a short circuit (`board_short`), without a missing connection or with too much work is refused for both routers. No board of this comparison is refused.
-- **KiCad check.** KiCad 10.0.9 fills the zones and checks both boards with the rules of the project. Each error counts that the board did not have before routing. The type and the objects of an error are compared, not the number of errors.
+- **Custom rules.** Copperline and the routers do not use the custom rules of a project (`.kicad_dru`). The tool reads the file and shows `custom_rules` for both routers: `none`, or `not_used` when the project has some. An unknown value is never a complete board. KiCad gets the file with each board and checks the rules.
+- **KiCad check.** KiCad 10.0.9 always fills the zones again, and checks both boards with the rules of the project. Each error counts that the board did not have before routing. The type and the objects of an error are compared, not the number of errors.
 
 A board is **complete** only if all of these are true. A value that is missing or unknown counts as "not true", and `not_complete` in the report names each condition that is not true:
 
@@ -61,68 +62,70 @@ The run is from 2026-12-23, with commit `4b35fd2f` of this tool, which contains 
 
 The tscircuit router was faster on 9 of the 10 boards that both completed. On `generated:14:100:4` it was slower.
 
+`Custom rules` is `none` for each board: only the demonstration boards `vme-wren` and `jetson-agx-thor-baseboard` have a `.kicad_dru` file, and they are not in the comparison.
+
 `Missing` has no number when the session check refused the session. `Open nets` are nets of the routers that KiCad does not find connected.
 
-| Board | Pads/layers | Router | Complete | Seconds | Missing | Open nets in KiCad | Failed obligations |
-| --- | --- | --- | --- | ---: | --- | ---: | --- |
-| ecc83-pp | 33/2 | Freerouting | **yes** | 5.8 | 0 of 12 | 0 | 0 |
-|  |  | tscircuit normal | **yes** | 0.9 | 0 of 12 | 0 | 0 |
-| ecc83-pp_v2 | 34/2 | Freerouting | **yes** | 2.3 | 0 of 12 | 0 | 0 |
-|  |  | tscircuit normal | **yes** | 1.7 | 0 of 12 | 0 | 0 |
-| sonde xilinx | 108/2 | Freerouting | **yes** | 5.9 | 0 of 45 | 0 | 0 |
-|  |  | tscircuit normal | **yes** | 3.9 | 0 of 45 | 0 | 0 |
-| complex_hierarchy | 165/2 | Freerouting | no | 21.1 | 5 of 76 | 6 | 2 (starved thermal 2) |
-|  |  | tscircuit normal | no | 113.3 | - | 1 | 138 (track too narrow 1, solder mask bridge 12, starved thermal 2, clearance 85, shorting items 38) |
-|  |  | tscircuit wide | no | 34.6 | - | - | no result: router failed |
-| pic_programmer | 240/2 | Freerouting | no | 24.8 | 3 of 77 | 2 | 0 |
-|  |  | tscircuit normal | no | 8.0 | - | 1 | 3 (track too narrow 1, clearance 2) |
-|  |  | tscircuit wide | no | 62.2 | - | 1 | 8 (track too narrow 1, clearance 7) |
-| StickHub | 273/2 | Freerouting | no | 228.9 | 1 of 93 | 1 | 14 (copper outside 2, solder mask bridge 12) |
-|  |  | tscircuit normal | no | 113.8 | - | - | no result: router failed |
-| interf_u | 379/2 | Freerouting | no | 227.2 | 0 of 143 | 1 | 5 (starved thermal 5) |
-|  |  | tscircuit normal | no | 166.7 | - | 1 | 766 (track too narrow 1, solder mask bridge 48, starved thermal 8, hole to hole 1, clearance 499, shorting items 199, tracks crossing 4, hole clearance 6), list cut |
-|  |  | tscircuit wide | no | 300.8 | - | - | no result: time limit |
-| multichannel_mixer | 327/2 | Freerouting | **yes** | 76.8 | 0 of 152 | 0 | 0 |
-|  |  | tscircuit normal | no | 42.8 | 0 of 152 | 1 | 1 (starved thermal 1) |
-| multichannel_mixer-unrouted | 327/2 | Freerouting | **yes** | 12.3 | 0 of 102 | 0 | 0 |
-|  |  | tscircuit normal | **yes** | 5.3 | 0 of 102 | 0 | 0 |
-| RoyalBlue54L-Feather | 389/8 | Freerouting | no | 229.5 | 30 of 106 | 25 | 0 |
-|  |  | tscircuit normal | no | 307.6 | - | - | no result: time limit |
-| One-Air-Max | 655/4 | Freerouting | no | 228.6 | 2 of 242 | 6 | 15 (solder mask bridge 15) |
-|  |  | tscircuit normal | no | 109.4 | - | 6 | 27 (track too narrow 1, solder mask bridge 26) |
-| tinytapeout-demo | 753/4 | Freerouting | no | 229.1 | 72 of 270 | 39 | 10 (copper outside 10) |
-|  |  | tscircuit normal | no | 0.1 | - | - | no result: converter refused the job |
-|  |  | tscircuit wide | no | 0.1 | - | - | no result: converter refused the job |
-| CM5_MINIMA_3 | 617/6 | Freerouting | no | 243.5 | 1 of 123 | 3 | 13 (copper outside 13) |
-|  |  | tscircuit normal | no | 166.4 | - | 1 | 2 (track too narrow 1, clearance 1) |
-|  |  | tscircuit wide | no | 116.9 | 0 of 123 | 1 | 0 |
-| kit-dev-coldfire-xilinx_5213 | 821/4 | Freerouting | no | 229.3 | 63 of 441 | 19 | 0 |
-|  |  | tscircuit normal | no | 300.5 | - | - | no result: time limit |
-|  |  | tscircuit wide | no | 310.3 | - | - | no result: time limit |
-| video | 2118/4 | Freerouting | no | 230.3 | 752 of 1279 | 212 | 0, list cut |
-|  |  | tscircuit normal | no | 300.7 | - | - | no result: time limit |
-|  |  | tscircuit wide | no | 300.6 | - | - | no result: time limit |
-| generated:1:9:2 | 41/2 | Freerouting | **yes** | 7.3 | 0 of 20 | 0 | 0 |
-|  |  | tscircuit normal | **yes** | 1.3 | 0 of 20 | 0 | 0 |
-|  |  | tscircuit wide | **yes** | 1.3 | 0 of 20 | 0 | 0 |
-| generated:2:25:4 | 84/4 | Freerouting | **yes** | 10.5 | 0 of 43 | 0 | 0 |
-|  |  | tscircuit normal | no | 3.2 | - | 0 | 1 (track too narrow 1) |
-|  |  | tscircuit wide | **yes** | 4.9 | 0 of 43 | 0 | 0 |
-| generated:11:49:2 | 170/2 | Freerouting | **yes** | 28.4 | 0 of 108 | 0 | 0 |
-|  |  | tscircuit normal | no | 15.4 | - | 0 | 30 (track too narrow 1, clearance 29) |
-|  |  | tscircuit wide | **yes** | 15.4 | 0 of 108 | 0 | 0 |
-| generated:12:49:4 | 175/4 | Freerouting | **yes** | 11.2 | 0 of 94 | 0 | 0 |
-|  |  | tscircuit normal | no | 10.3 | - | 0 | 1 (track too narrow 1) |
-|  |  | tscircuit wide | **yes** | 7.0 | 0 of 94 | 0 | 0 |
-| generated:13:100:2 | 332/2 | Freerouting | **yes** | 50.4 | 0 of 206 | 0 | 0 |
-|  |  | tscircuit normal | no | 30.9 | - | 0 | 1 (track too narrow 1) |
-|  |  | tscircuit wide | **yes** | 33.4 | 0 of 206 | 0 | 0 |
-| generated:14:100:4 | 346/4 | Freerouting | **yes** | 52.8 | 0 of 204 | 0 | 0 |
-|  |  | tscircuit normal | no | 37.1 | - | 0 | 1 (track too narrow 1) |
-|  |  | tscircuit wide | **yes** | 78.2 | 0 of 204 | 0 | 0 |
-| generated:15:196:4 | 686/4 | Freerouting | **yes** | 145.4 | 0 of 393 | 0 | 0 |
-|  |  | tscircuit normal | no | 100.9 | - | 0 | 1 (track too narrow 1) |
-|  |  | tscircuit wide | no | 300.5 | - | - | no result: time limit |
+| Board | Pads/layers | Custom rules | Router | Complete | Seconds | Missing | Open nets in KiCad | Failed obligations |
+| --- | --- | --- | --- | --- | ---: | --- | ---: | --- |
+| ecc83-pp | 33/2 | none | Freerouting | **yes** | 5.8 | 0 of 12 | 0 | 0 |
+|  |  | none | tscircuit normal | **yes** | 0.9 | 0 of 12 | 0 | 0 |
+| ecc83-pp_v2 | 34/2 | none | Freerouting | **yes** | 2.3 | 0 of 12 | 0 | 0 |
+|  |  | none | tscircuit normal | **yes** | 1.7 | 0 of 12 | 0 | 0 |
+| sonde xilinx | 108/2 | none | Freerouting | **yes** | 5.9 | 0 of 45 | 0 | 0 |
+|  |  | none | tscircuit normal | **yes** | 3.9 | 0 of 45 | 0 | 0 |
+| complex_hierarchy | 165/2 | none | Freerouting | no | 21.1 | 5 of 76 | 6 | 2 (starved thermal 2) |
+|  |  | none | tscircuit normal | no | 113.3 | - | 1 | 138 (track too narrow 1, solder mask bridge 12, starved thermal 2, clearance 85, shorting items 38) |
+|  |  | none | tscircuit wide | no | 34.6 | - | - | no result: router failed |
+| pic_programmer | 240/2 | none | Freerouting | no | 24.8 | 3 of 77 | 2 | 0 |
+|  |  | none | tscircuit normal | no | 8.0 | - | 1 | 3 (track too narrow 1, clearance 2) |
+|  |  | none | tscircuit wide | no | 62.2 | - | 1 | 8 (track too narrow 1, clearance 7) |
+| StickHub | 273/2 | none | Freerouting | no | 228.9 | 1 of 93 | 1 | 14 (copper outside 2, solder mask bridge 12) |
+|  |  | none | tscircuit normal | no | 113.8 | - | - | no result: router failed |
+| interf_u | 379/2 | none | Freerouting | no | 227.2 | 0 of 143 | 1 | 5 (starved thermal 5) |
+|  |  | none | tscircuit normal | no | 166.7 | - | 1 | 766 (track too narrow 1, solder mask bridge 48, starved thermal 8, hole to hole 1, clearance 499, shorting items 199, tracks crossing 4, hole clearance 6), list cut |
+|  |  | none | tscircuit wide | no | 300.8 | - | - | no result: time limit |
+| multichannel_mixer | 327/2 | none | Freerouting | **yes** | 76.8 | 0 of 152 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 42.8 | 0 of 152 | 1 | 1 (starved thermal 1) |
+| multichannel_mixer-unrouted | 327/2 | none | Freerouting | **yes** | 12.3 | 0 of 102 | 0 | 0 |
+|  |  | none | tscircuit normal | **yes** | 5.3 | 0 of 102 | 0 | 0 |
+| RoyalBlue54L-Feather | 389/8 | none | Freerouting | no | 229.5 | 30 of 106 | 25 | 0 |
+|  |  | none | tscircuit normal | no | 307.6 | - | - | no result: time limit |
+| One-Air-Max | 655/4 | none | Freerouting | no | 228.6 | 2 of 242 | 6 | 15 (solder mask bridge 15) |
+|  |  | none | tscircuit normal | no | 109.4 | - | 6 | 27 (track too narrow 1, solder mask bridge 26) |
+| tinytapeout-demo | 753/4 | none | Freerouting | no | 229.1 | 72 of 270 | 39 | 10 (copper outside 10) |
+|  |  | none | tscircuit normal | no | 0.1 | - | - | no result: converter refused the job |
+|  |  | none | tscircuit wide | no | 0.1 | - | - | no result: converter refused the job |
+| CM5_MINIMA_3 | 617/6 | none | Freerouting | no | 243.5 | 1 of 123 | 3 | 13 (copper outside 13) |
+|  |  | none | tscircuit normal | no | 166.4 | - | 1 | 2 (track too narrow 1, clearance 1) |
+|  |  | none | tscircuit wide | no | 116.9 | 0 of 123 | 1 | 0 |
+| kit-dev-coldfire-xilinx_5213 | 821/4 | none | Freerouting | no | 229.3 | 63 of 441 | 19 | 0 |
+|  |  | none | tscircuit normal | no | 300.5 | - | - | no result: time limit |
+|  |  | none | tscircuit wide | no | 310.3 | - | - | no result: time limit |
+| video | 2118/4 | none | Freerouting | no | 230.3 | 752 of 1279 | 212 | 0, list cut |
+|  |  | none | tscircuit normal | no | 300.7 | - | - | no result: time limit |
+|  |  | none | tscircuit wide | no | 300.6 | - | - | no result: time limit |
+| generated:1:9:2 | 41/2 | none | Freerouting | **yes** | 7.3 | 0 of 20 | 0 | 0 |
+|  |  | none | tscircuit normal | **yes** | 1.3 | 0 of 20 | 0 | 0 |
+|  |  | none | tscircuit wide | **yes** | 1.3 | 0 of 20 | 0 | 0 |
+| generated:2:25:4 | 84/4 | none | Freerouting | **yes** | 10.5 | 0 of 43 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 3.2 | - | 0 | 1 (track too narrow 1) |
+|  |  | none | tscircuit wide | **yes** | 4.9 | 0 of 43 | 0 | 0 |
+| generated:11:49:2 | 170/2 | none | Freerouting | **yes** | 28.4 | 0 of 108 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 15.4 | - | 0 | 30 (track too narrow 1, clearance 29) |
+|  |  | none | tscircuit wide | **yes** | 15.4 | 0 of 108 | 0 | 0 |
+| generated:12:49:4 | 175/4 | none | Freerouting | **yes** | 11.2 | 0 of 94 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 10.3 | - | 0 | 1 (track too narrow 1) |
+|  |  | none | tscircuit wide | **yes** | 7.0 | 0 of 94 | 0 | 0 |
+| generated:13:100:2 | 332/2 | none | Freerouting | **yes** | 50.4 | 0 of 206 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 30.9 | - | 0 | 1 (track too narrow 1) |
+|  |  | none | tscircuit wide | **yes** | 33.4 | 0 of 206 | 0 | 0 |
+| generated:14:100:4 | 346/4 | none | Freerouting | **yes** | 52.8 | 0 of 204 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 37.1 | - | 0 | 1 (track too narrow 1) |
+|  |  | none | tscircuit wide | **yes** | 78.2 | 0 of 204 | 0 | 0 |
+| generated:15:196:4 | 686/4 | none | Freerouting | **yes** | 145.4 | 0 of 393 | 0 | 0 |
+|  |  | none | tscircuit normal | no | 100.9 | - | 0 | 1 (track too narrow 1) |
+|  |  | none | tscircuit wide | no | 300.5 | - | - | no result: time limit |
 
 ## Is the converter the cause?
 
