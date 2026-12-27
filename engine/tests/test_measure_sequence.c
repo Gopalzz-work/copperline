@@ -13,10 +13,13 @@
 enum {
 #if defined(MT_SANITIZER)
     BOARDS = 3,
+    VOLTAGE = 0,
 #elif !defined(NDEBUG)
     BOARDS = 6,
+    VOLTAGE = 1,
 #else
     BOARDS = 12,
+    VOLTAGE = 1,
 #endif
     ORDERS = 5,
     MORE = 14,
@@ -114,8 +117,8 @@ static void run(uint32_t number)
     }
     CHECK(mt_open(), "open the board");
     for (size_t i = 0U; i < (size_t)ALL; ++i) {
-        /* This rule needs more time than all other rules together. */
-        const bool used = (bool)(i != (size_t)CP_OBL_CURRENT_VOLTAGE_DROP || number % 12U == 1U);
+        /* This rule needs more time than all other rules together. The groups voltage_ test it with a sanitizer. */
+        const bool used = (bool)(i != (size_t)CP_OBL_CURRENT_VOLTAGE_DROP || (VOLTAGE != 0 && number % 12U == 1U));
         CHECK(open_again(), "open the board for one rule");
         alone[i] = used ? answer(i) : 0U;
     }

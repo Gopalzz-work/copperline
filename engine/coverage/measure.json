@@ -39,7 +39,7 @@
     "engine/src/measure_isolation.c": {"line_percent": 89.0, "branch_percent": 72.0, "measured_line_percent": 91.98, "measured_branch_percent": 75.96},
     "engine/src/measure_isolation_bridge.c": {"line_percent": 91.0, "branch_percent": 84.0, "measured_line_percent": 92.86, "measured_branch_percent": 85.29},
     "engine/src/measure_isolation_creepage.c": {"line_percent": 94.0, "branch_percent": 86.0, "measured_line_percent": 95.24, "measured_branch_percent": 88.98},
-    "engine/src/measure_isolation_known.c": {"line_percent": 98.0, "branch_percent": 90.0, "measured_line_percent": 100.00, "measured_branch_percent": 92.59},
+    "engine/src/measure_isolation_known.c": {"line_percent": 98.0, "branch_percent": 90.0, "measured_line_percent": 100.00, "measured_branch_percent": 91.67},
     "engine/src/measure_isolation_near.c": {"line_percent": 93.0, "branch_percent": 89.0, "measured_line_percent": 94.64, "measured_branch_percent": 90.14},
     "engine/src/measure_isolation_over.c": {"line_percent": 96.0, "branch_percent": 91.0, "measured_line_percent": 97.54, "measured_branch_percent": 92.39},
     "engine/src/measure_isolation_sides.c": {"line_percent": 94.0, "branch_percent": 87.0, "measured_line_percent": 95.22, "measured_branch_percent": 89.22},

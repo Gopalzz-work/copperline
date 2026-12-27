@@ -413,7 +413,7 @@ void test_measure_unfilled(unsigned part)
     ma_board(&(MaBoard){.layers = 4U});
     CHECK(mt_open(), "open the first board");
     tr_start();
-    /* Without board 0: the voltage drop on it needs more time than 50 other boards with a sanitizer. */
+    /* Without board 0: the voltage drop on it needs the time of about ten other boards. */
     for (uint32_t i = part + 1U; i <= (uint32_t)BOARDS; i += (uint32_t)PARTS) {
         run(i);
     }
