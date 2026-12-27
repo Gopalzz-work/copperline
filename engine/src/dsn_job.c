@@ -129,7 +129,8 @@ static bool counts_ok(const CpDsnJob *job)
 static bool rules_ok(const CpDsnJob *job)
 {
     for (uint32_t i = 0U; i < job->via_type_count; ++i) {
-        if (!width_ok(job->via_types[i].size)
+        const int32_t drill = job->via_types[i].drill;
+        if (!width_ok(job->via_types[i].size) || drill <= 0 || !length_ok(drill)
             || !layers_ok(job, &job->via_types[i].layers)) {
             return false;
         }
@@ -146,6 +147,11 @@ static bool rules_ok(const CpDsnJob *job)
     if (job->class_count > 0U && job->default_class >= job->class_count) {
         return false;
     }
+    if (job->bare_net != CP_BOARD_NONE
+        && (!net_ok(job, job->bare_net) || job->nets[job->bare_net].net_class >= job->class_count
+            || job->classes[job->nets[job->bare_net].net_class].routed)) {
+        return false;
+    }
     for (uint32_t i = 0U; i < job->net_count; ++i) {
         if (job->nets[i].net_class >= job->class_count) {
             return false;
@@ -158,45 +164,59 @@ static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
 {
     if ((pad->net != CP_BOARD_NONE && !net_ok(job, pad->net))
         || !point_ok(job, pad->position) || pad->copper_count == 0U
-        || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)) {
+        || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)
+        || !length_ok(pad->clearance) || !layers_ok(job, &pad->span)
+        || (pad->drill.point_count > 0U && !shape_ok(job, &pad->drill))) {
         return false;
     }
-    /* The router can have only one shape of a pad on each layer. */
-    uint64_t seen = 0U;
+    if (pad->hole.point_count > 0U) {
+        return shape_ok(job, &pad->hole);
+    }
     for (uint32_t i = 0U; i < pad->copper_count; ++i) {
-        const CpBoardLayerSet *layers = &job->copper[pad->first_copper + i].layers;
-        if ((seen & layers->bits[0]) != 0U) {
+        if (job->copper[pad->first_copper + i].hole_only) {
             return false;
         }
-        seen |= layers->bits[0];
     }
     return true;
+}
+
+/* Is the point in the copper, and not at its edge? */
+static bool well_in(const CpBoardPoint *points, const CpDsnShape *copper, CpBoardPoint point)
+{
+    CpSesShape centre = {&point, 1U, 0.0, false, false};
+    CpSesShape shape = {&points[copper->first_point], copper->point_count,
+                        (double)copper->width / 2.0, copper->filled, copper->filled};
+    CpSesShape edge = {shape.points, shape.count, 0.0, true, false};
+    if (!copper->filled) {
+        return cp_ses_closer(&centre, &shape, -(double)CP_DSN_TOLERANCE_NM);
+    }
+    return (bool)(cp_ses_closer(&centre, &shape, 0.0)
+                  && !cp_ses_closer(&centre, &edge, (double)CP_DSN_TOLERANCE_NM));
+}
+
+bool cp_dsn_pad_holds(const CpDsnCopper *copper, uint32_t count,
+                      const CpBoardPoint *points, CpBoardPoint position)
+{
+    uint64_t used = 0U;
+    uint64_t good = 0U;
+    for (uint32_t i = 0U; i < count; ++i) {
+        used |= copper[i].layers.bits[0];
+        if ((copper[i].layers.bits[0] & ~good) != 0U
+            && well_in(points, &copper[i].shape, position)) {
+            good |= copper[i].layers.bits[0];
+        }
+    }
+    return (bool)(used == good);
 }
 
 /* Freerouting moves the centre of a pad that is not inside its copper. Then the
  * locked tracks to that centre are at a place that the check does not know. */
-static bool centre_ok(const CpDsnJob *job, const CpDsnPad *pad)
-{
-    CpSesShape centre = {&pad->position, 1U, 0.0, false, false};
-    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
-        const CpDsnShape *copper = &job->copper[pad->first_copper + i].shape;
-        CpSesShape shape = {&job->points[copper->first_point], copper->point_count,
-                            (double)copper->width / 2.0, copper->filled, copper->filled};
-        CpSesShape edge = {shape.points, shape.count, 0.0, true, false};
-        if (!cp_ses_closer(&centre, &shape,
-                           copper->filled ? 0.0 : -(double)CP_DSN_TOLERANCE_NM)
-            || (copper->filled
-                && cp_ses_closer(&centre, &edge, (double)CP_DSN_TOLERANCE_NM))) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool centres_ok(const CpDsnJob *job)
 {
     for (uint32_t i = 0U; i < job->pad_count; ++i) {
-        if (!centre_ok(job, &job->pads[i])) {
+        const CpDsnPad *pad = &job->pads[i];
+        if (!cp_dsn_pad_holds(&job->copper[pad->first_copper], pad->copper_count,
+                              job->points, pad->position)) {
             return false;
         }
     }
@@ -240,20 +260,46 @@ static bool lock_ok(const CpDsnJob *job, uint32_t net, bool locked)
                   && (locked || job->classes[job->nets[net].net_class].routed));
 }
 
+/* The box of the board outline. */
+static CpBoardBox outline_box(const CpDsnJob *job)
+{
+    CpBoardBox box = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        for (uint32_t k = 0U; k < job->contours[i].point_count; ++k) {
+            CpBoardPoint point = job->points[job->contours[i].first_point + k];
+            box.min.x = point.x < box.min.x ? point.x : box.min.x;
+            box.min.y = point.y < box.min.y ? point.y : box.min.y;
+            box.max.x = point.x > box.max.x ? point.x : box.max.x;
+            box.max.y = point.y > box.max.y ? point.y : box.max.y;
+        }
+    }
+    return box;
+}
+
+/* Freerouting ignores a track that has an end beyond the box of the outline. Then
+ * a locked track is not in its session. */
+static bool place_ok(const CpDsnJob *job, const CpBoardBox *box, CpBoardPoint point)
+{
+    return (bool)(point_ok(job, point) && point.x >= box->min.x && point.x <= box->max.x
+                  && point.y >= box->min.y && point.y <= box->max.y);
+}
+
 static bool tracks_ok(const CpDsnJob *job)
 {
+    const CpBoardBox box = outline_box(job);
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
         const CpDsnWire *wire = &job->wires[i];
         if (!lock_ok(job, wire->net, wire->locked) || !width_ok(wire->width)
+            || !length_ok(wire->opening)
             || wire->layer >= job->layer_count
-            || !point_ok(job, wire->ends[0]) || !point_ok(job, wire->ends[1])) {
+            || !place_ok(job, &box, wire->ends[0]) || !place_ok(job, &box, wire->ends[1])) {
             return false;
         }
     }
     for (uint32_t i = 0U; i < job->via_count; ++i) {
         const CpDsnVia *via = &job->vias[i];
         if (!lock_ok(job, via->net, via->locked) || via->type >= job->via_type_count
-            || !point_ok(job, via->position)) {
+            || !place_ok(job, &box, via->position)) {
             return false;
         }
     }
@@ -265,15 +311,19 @@ static bool areas_ok(const CpDsnJob *job)
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
         const CpDsnKeepout *area = &job->keepouts[i];
         if (!layers_ok(job, &area->layers) || !shape_ok(job, &area->shape)
-            || (!area->tracks && !area->vias)) {
+            || (!area->tracks && !area->vias && !area->pads) || !length_ok(area->clearance)
+            || !length_ok(area->drill) || (area->net != CP_BOARD_NONE && !net_ok(job, area->net))
+            || (area->span.bits[0] != 0U && !layers_ok(job, &area->span))) {
             return false;
         }
     }
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
         const CpDsnPlane *plane = &job->planes[i];
         CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
-        if (!net_ok(job, plane->net) || plane->layer >= job->layer_count
-            || !shape_ok(job, &shape)) {
+        const bool apart = (bool)(plane->use == CP_DSN_PLANE_APART
+                                  && plane->net == CP_BOARD_NONE);
+        if ((!apart && !net_ok(job, plane->net)) || plane->layer >= job->layer_count
+            || !shape_ok(job, &shape) || !length_ok(plane->clearance)) {
             return false;
         }
     }
@@ -311,7 +361,7 @@ bool cp_dsn_job_check(const CpDsnJob *job, CpError *error)
             "The router job has a point more than 600 millimetres from its origin.");
     }
     if (!length_ok(job->edge_clearance) || !length_ok(job->hole_clearance)
-        || !length_ok(job->hole_to_hole) || !rules_ok(job)) {
+        || !length_ok(job->hole_to_hole) || !length_ok(job->contact_margin) || !rules_ok(job)) {
         return fail(error, "invalid_route_rules",
             "The router job has an incomplete net class, via or clearance.");
     }
