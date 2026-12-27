@@ -21,7 +21,8 @@ function solve(Solver, problem) {
   const limit = Number(seconds) * 1000;
   // A cache between runs would change the time and the result.
   const solver = new Solver(problem, { effort: Number(effort), cacheProvider: null });
-  while (!solver.solved && !solver.failed && performance.now() - start < limit) solver.step();
+  // The limit is for the complete process, as for Freerouting. performance.now() is 0 at its start.
+  while (!solver.solved && !solver.failed && performance.now() < limit) solver.step();
   report.router_ms = Math.round(performance.now() - start);
   if (solver.solved) return solver.getOutputSimpleRouteJson();
   report.state = solver.failed ? "failed" : "timeout";

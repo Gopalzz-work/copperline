@@ -1640,7 +1640,7 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false, false};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
@@ -1761,7 +1761,15 @@ static bool check_session(const CpDsnJob *job, CpRouterSession *session, const C
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    return check_session(job, session, work, result, error, false);
+    result->checked = check_session(job, session, work, result, error, false);
+    return result->checked;
+}
+
+bool cp_ses_complete(const CpSesResult *result)
+{
+    return (bool)(result->checked && result->nets > 0U && result->unrouted == 0U
+                  && result->outside == 0U && result->near_vias == 0U
+                  && result->near_rings == 0U);
 }
 
 /* Fill the session with the tracks and vias of the board. */

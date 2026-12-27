@@ -22,13 +22,26 @@ cp_assert_eq("${hash}" "7bf59ba5cb5c13f562934a4c30faeb0b4b6c787e5e41b93988fc7d3c
 trial(missing 1 "router_no_result" check ${board} "${WORK}")
 file(READ "${FIXTURES}/router-trial/generated-1-9-2.ses" session)
 file(WRITE "${WORK}/copperline.ses" "${session}")
-trial(accepted 0 "\"connections\":20,\"unrouted\":0,\"by_zones\":0" check ${board} "${WORK}")
-string(REPLACE "(net n4\n" "(net n5\n" changed "${session}")
-if("${changed}" STREQUAL "${session}")
-  message(FATAL_ERROR "the recorded session has no net n4")
-endif()
-file(WRITE "${WORK}/copperline.ses" "${changed}")
-trial(changed 1 "\"reason\":\"session_short\"" check ${board} "${WORK}")
+set(complete "\"ok\":true,\"complete\":true,\"nets\":8,\"connections\":20,\"unrouted\":0,\"by_zones\":0,\"outside\":0,\"near_vias\":0,\"near_rings\":0")
+trial(accepted 0 "${complete}.*\"distances_open\":true" check ${board} "${WORK}")
+
+# An accepted session is not always complete: without one track, with a new hole that is
+# too near to another one, and with a hole at the nearest good place.
+function(changed_session label from to expected pattern)
+  string(REPLACE "${from}" "${to}" changed "${session}")
+  if("${changed}" STREQUAL "${session}")
+    message(FATAL_ERROR "${label}: the recorded session does not have ${from}")
+  endif()
+  file(WRITE "${WORK}/copperline.ses" "${changed}")
+  trial(${label} ${expected} "${pattern}" check ${board} "${WORK}")
+endfunction()
+changed_session(missing_track "(wire (path l0 4000 96942 -266350 72250 -240000))" "" 0
+  "\"ok\":true,\"complete\":false,.*\"unrouted\":1,")
+set(hole "(via v0 154866 -215109)")
+changed_session(near_hole "${hole}" "${hole} (via v0 160265 -215109)" 0
+  "\"ok\":true,\"complete\":false,.*\"unrouted\":0,.*\"near_vias\":[12],")
+changed_session(far_hole "${hole}" "${hole} (via v0 160467 -215109)" 0 "${complete}")
+changed_session(changed "(net n4\n" "(net n5\n" 1 "\"ok\":false,\"complete\":false,\"reason\":\"session_short\"")
 
 # Two pairs of the 41 pads are connected without a router.
 file(READ "${WORK}/groups.json" groups)
@@ -43,6 +56,57 @@ string(JSON other GET "${groups}" groups 39)
 if("${left}" STREQUAL "${other}")
   message(FATAL_ERROR "pads without a connection are in one group")
 endif()
+
+string(JSON pieces LENGTH "${groups}" copper)
+cp_assert_eq("${pieces}" "0" "the locked copper that is connected to no pad")
+
+# A KiCad board with locked copper that is connected to no pad: a track of net A on the back
+# and a via of net A. The track of net B is on a pad. cp_ses_count counts each of them.
+set(copper "
+ (segment (start 10 5) (end 12 5) (width 0.25) (locked yes) (layer \"B.Cu\") (net \"A\"))
+ (via (at 15 8) (size 0.6) (drill 0.3) (locked yes) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))
+ (segment (start 5 15) (end 8 15) (width 0.25) (locked yes) (layer \"F.Cu\") (net \"B\"))
+ (segment (start 20 5) (end 20 15) (width 0.25) (layer \"F.Cu\") (net \"A\"))")
+function(kicad_board name lines)
+  file(WRITE "${WORK}/${name}.kicad_pcb" "(kicad_pcb (version 20260206) (generator \"pcbnew\")
+ (generator_version \"10.0\") (general (thickness 1.6)) (paper \"A4\")
+ (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))
+ (footprint \"t:a\" (layer \"F.Cu\") (at 0 0)
+  (pad \"1\" smd rect (at 5 5) (size 1 1) (layers \"F.Cu\") (net \"A\"))
+  (pad \"2\" smd rect (at 25 5) (size 1 1) (layers \"F.Cu\") (net \"A\"))
+  (pad \"3\" smd rect (at 5 15) (size 1 1) (layers \"F.Cu\") (net \"B\"))
+  (pad \"4\" smd rect (at 25 15) (size 1 1) (layers \"F.Cu\") (net \"B\")))
+ (gr_rect (start 0 0) (end 30 20) (stroke (width 0.05) (type solid)) (fill no) (layer \"Edge.Cuts\"))${lines}
+)\n")
+endfunction()
+kicad_board(separate "${copper}")
+trial(separate 0 "\"locked\":4,\"connections\":4" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
+file(READ "${WORK}/groups.json" groups)
+string(JSON pads LENGTH "${groups}" groups)
+cp_assert_eq("${pads}" "4" "the number of the pads of the KiCad board")
+set(places "")
+foreach(index 0 1 2)
+  foreach(member net layer x y)
+    string(JSON value GET "${groups}" copper ${index} ${member})
+    string(APPEND places "${value} ")
+  endforeach()
+  string(JSON group_${index} GET "${groups}" copper ${index} group)
+endforeach()
+string(JSON pieces LENGTH "${groups}" copper)
+cp_assert_eq("${pieces}" "3" "the two ends of the track and the via")
+cp_assert_eq("${places}" "n0 l1 -5000.0 5000.0 n0 l1 -3000.0 5000.0 n0  0.0 2000.0 " "the places of the copper")
+if(NOT "${group_0}" STREQUAL "${group_1}" OR "${group_0}" STREQUAL "${group_2}")
+  message(FATAL_ERROR "the track and the via are not two groups: ${groups}")
+endif()
+
+# The trial refuses a board that the engine refuses before the route, for both routers.
+string(REPLACE "(end 8 15)" "(end 5 5)" short "${copper}")
+kicad_board(short "${short}")
+trial(short 1 "\"ok\":false,\"reason\":\"board_short\"" job "${WORK}/short.kicad_pcb" "${WORK}" 60000)
+kicad_board(joined "
+ (segment (start 5 5) (end 25 5) (width 0.25) (locked yes) (layer \"F.Cu\") (net \"A\"))
+ (segment (start 5 15) (end 25 15) (width 0.25) (locked yes) (layer \"F.Cu\") (net \"B\"))")
+trial(joined 1 "\"ok\":false,\"reason\":\"no_connections\"" job "${WORK}/joined.kicad_pcb" "${WORK}" 60000)
 
 trial(name 1 "invalid_board" job x "${WORK}" 60000)
 trial(large 1 "invalid_board" job generated:1:401:2 "${WORK}" 60000)

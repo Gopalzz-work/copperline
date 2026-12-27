@@ -572,10 +572,7 @@ static bool route_job(const Route *route)
         || !route_in_stage(route)) {
         return false;
     }
-    const CpSesResult *copper = &report->copper;
-    report->outcome = copper->unrouted == 0U && copper->outside == 0U
-            && copper->near_vias == 0U && copper->near_rings == 0U
-        ? CP_ROUTER_COMPLETE : CP_ROUTER_PARTIAL;
+    report->outcome = cp_ses_complete(&report->copper) ? CP_ROUTER_COMPLETE : CP_ROUTER_PARTIAL;
     return true;
 }
 
@@ -584,7 +581,8 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpError *error)
 {
     Route route = {job, request, storage, report, error};
-    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false},
+    CpRouterReport empty = {CP_ROUTER_FAILED,
+                            {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false, false},
                             0U, 0U, 0, false};
     uint64_t start = 0U;
     uint64_t total = 0U;

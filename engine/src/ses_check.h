@@ -112,7 +112,11 @@ typedef struct {
  * other distances are not checked, and only KiCad can check them.
  * refill_zones is true when new copper is in or near a zone or teardrop of a different net,
  * or a zone without a net. The filling of that zone in the board file is then old, and it
- * can touch the new copper. Fill the zones again before you use or check the board. */
+ * can touch the new copper. Fill the zones again before you use or check the board.
+ *
+ * checked is true only after cp_ses_check accepted a session. After a count or a refusal it is
+ * false, and then unrouted, outside and the distances are not an answer. Use cp_ses_complete
+ * to ask if a result is complete. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -128,7 +132,14 @@ typedef struct {
     uint32_t old_rings;
     bool distances_open;
     bool refill_zones;
+    bool checked;
 } CpSesResult;
+
+/* Is the route complete? Only an accepted session can be, and only when the job has a net for
+ * the router, no connection is missing, all copper is used and no new hole or ring is too near.
+ * distances_open and by_zones are not in this answer: KiCad must fill the zones and check
+ * the board before anyone calls it finished. */
+bool cp_ses_complete(const CpSesResult *result);
 
 /* Compare a session with the board that the router got. The session is refused
  * when it

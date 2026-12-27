@@ -41,13 +41,21 @@ function viaSize(design, item) {
 
 // The pads of one net in groups that are connected already: by a zone, by locked
 // copper or because the pads touch. Copperline made the groups for its own count of
-// the missing connections. The number of a pad is the last part of its name.
+// the missing connections. The number of a pad is the last part of its name. A locked
+// track or via that is connected to no pad is a group too: KiCad counts it.
 function connectedGroups(design, net, joined) {
   const groups = new Map();
   for (const pin of net.pins) {
     const key = joined === null ? pin : joined.groups[Number(pin.split("-").at(-1))];
     if (key === undefined) throw new TrialError("invalid_groups", `The pad ${pin} has no group.`);
     groups.set(key, [...(groups.get(key) ?? []), design.pads.get(pin)]);
+  }
+  for (const piece of joined?.copper ?? []) {
+    if (piece.net !== net.name) continue;
+    const layers = piece.layer === null ? design.layers : [piece.layer];
+    const id = `copper${piece.group}`;
+    groups.set(id, [...(groups.get(id) ?? []), { id: `${id}-${groups.get(id)?.length ?? 0}`,
+      x: piece.x, y: piece.y, layers }]);
   }
   return [...groups.values()];
 }
@@ -180,9 +188,10 @@ class Builder {
       && (area.shape.layer === null || area.shape.layer === layer) && shapeHas(area.shape, pad));
   }
 
+  // A pad, or a place on locked copper, which has its layers.
   point(pad) {
-    const all = pad.shapes.filter((shape) => shapeHas(shape, pad, 1))
-      .map((shape) => shape.layer).filter((layer) => this.layers.includes(layer));
+    const all = (pad.layers ?? pad.shapes.filter((shape) => shapeHas(shape, pad, 1))
+      .map((shape) => shape.layer)).filter((layer) => this.layers.includes(layer));
     const open = all.filter((layer) => !this.covered(pad, layer));
     const layers = (open.length > 0 ? open : all)
       .map((layer) => this.names[this.layers.indexOf(layer)]);
@@ -206,7 +215,7 @@ class Builder {
       if (!net.class.routed || net.pins.length < 2) continue;
       const groups = connectedGroups(this.design, net, this.joined);
       missing += groups.length - 1;
-      if (groups.length === net.pins.length) {
+      if (groups.every((group) => group.length === 1)) {
         add(net, net.name, groups.flat());
       } else if (groups.length > 1) {
         shortestLinks(groups).forEach((pads, i) => add(net, `${net.name}_link${i}`, pads));
@@ -263,6 +272,9 @@ class Builder {
 // joined is the file groups.json of copperline-router-trial. Without it, no pads are
 // connected before routing.
 export function toRouteJson(design, wide = false, joined = null) {
+  if (joined !== null && !(Array.isArray(joined.groups) && Array.isArray(joined.copper))) {
+    throw new TrialError("invalid_groups", "The list of the connected copper is not complete.");
+  }
   const builder = new Builder(design, wide, joined);
   return { problem: builder.build(), layers: builder.layers, notes: [...builder.notes].sort() };
 }

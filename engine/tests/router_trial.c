@@ -5,9 +5,11 @@
  *   copperline-router-trial check <board> <directory>
  *
  * "job" writes the design file and the settings of Freerouting. Both routers get
- * them. "check" reads the session copperline.ses of one router with the check that
- * the engine uses for Freerouting. Both print one line of JSON. "job" also writes
- * which pads are connected already, for a router without zones.
+ * them. It refuses a board that the engine refuses before the route. "check" reads the
+ * session copperline.ses of one router with the check that the engine uses for
+ * Freerouting, and "complete" is the answer of the engine. Both print one line of JSON.
+ * "job" also writes which pads and locked tracks are connected already, for a router
+ * without zones.
  *
  * <board> is generated:<seed>:<parts>:<layers>, or a KiCad board that
  * adapters/router-trial prepared. */
@@ -42,6 +44,7 @@ static unsigned char components[NET_CAP];
 static CpSesItem items[ITEM_CAP];
 static uint32_t order[ITEM_CAP];
 static uint32_t open_nets[NET_CAP];
+static bool with_pad[ITEM_CAP];
 static const CpSesWork work = {items, order, ITEM_CAP, open_nets, NET_CAP, 0U};
 
 static int stop(const char *reason, const char *message)
@@ -96,9 +99,69 @@ static bool save(const char *directory, const char *name, const CpText *content)
     return (bool)(fclose(file) == 0 && wrote);
 }
 
-/* The pads that are connected without a router, as cp_ses_count joined them: one
- * number for each pad, equal for connected pads. The pieces of copper of the pads
- * are first in work.items, in the order of the pads. */
+static double grid_um(int32_t nm)
+{
+    return (double)cp_dsn_grid(nm) / 10.0;
+}
+
+static uint32_t group_of(uint32_t item)
+{
+    uint32_t root = item;
+    for (uint32_t step = 0U; step < (uint32_t)ITEM_CAP && items[root].parent != root; ++step) {
+        root = items[root].parent;
+    }
+    return root;
+}
+
+/* One end of a locked track, or a locked via, that is connected to no pad. A via is on each
+ * layer: its layer is null. */
+static bool save_piece(FILE *file, uint32_t item, const CpBoardPoint *at, const char **comma)
+{
+    const bool track = items[item].shape.count == 2U;
+    char layer[16] = "null";
+    if (track) {
+        uint32_t index = 0U;
+        while (index < board_job->layer_count && !cp_dsn_layer_has(&items[item].layers, index)) {
+            index++;
+        }
+        (void)snprintf(layer, sizeof layer, "\"l%u\"", (unsigned)index);
+    }
+    const bool ok = fprintf(file, "%s{\"net\":\"n%u\",\"group\":%u,\"layer\":%s,\"x\":%.1f,\"y\":%.1f}",
+        *comma, (unsigned)items[item].net, (unsigned)group_of(item), layer,
+        grid_um(at->x) - grid_um(board_job->origin.x),
+        grid_um(board_job->origin.y) - grid_um(at->y)) > 0;
+    *comma = ",\n";
+    return ok;
+}
+
+/* cp_ses_count also counts a locked track or via without a pad as a missing connection, as
+ * KiCad does. So the second router needs its place. first is the number of pieces of pads,
+ * and the zones are after them. */
+static bool save_pieces(FILE *file, uint32_t first)
+{
+    uint32_t item = first + board_job->plane_count;
+    uint32_t end = item;
+    const char *comma = "";
+    bool ok = true;
+    for (uint32_t i = 0U; i < board_job->wire_count; ++i) {
+        end += board_job->wires[i].locked ? 1U : 0U;
+    }
+    for (uint32_t i = 0U; i < board_job->via_count; ++i) {
+        end += board_job->vias[i].locked ? 1U : 0U;
+    }
+    for (; ok && item < end && item < (uint32_t)ITEM_CAP; ++item) {
+        const CpSesShape *shape = &items[item].shape;
+        ok = (bool)(items[item].kind == CP_SES_LOCKED && shape->count <= 2U);
+        for (uint32_t i = 0U; ok && !with_pad[group_of(item)] && i < shape->count; ++i) {
+            ok = save_piece(file, item, &shape->points[i], &comma);
+        }
+    }
+    return ok;
+}
+
+/* The copper that is connected without a router, as cp_ses_count joined it: one number for
+ * each pad, equal for connected pads. The pieces of copper of the pads are first in
+ * work.items, in the order of the pads. */
 static bool save_groups(const char *directory, uint32_t connections)
 {
     char path[CP_PATH_CAP];
@@ -109,21 +172,22 @@ static bool save_groups(const char *directory, uint32_t connections)
     }
     bool ok = fprintf(file, "{\"connections\":%u,\"groups\":[", (unsigned)connections) > 0;
     for (uint32_t pad = 0U; pad < board_job->pad_count; ++pad) {
-        uint32_t root = item;
-        for (uint32_t step = 0U; step < (uint32_t)ITEM_CAP && items[root].parent != root; ++step) {
-            root = items[root].parent;
-        }
+        const uint32_t root = group_of(item);
+        with_pad[root] = true;
         ok = (bool)(ok && items[item].kind == CP_SES_PAD
                     && fprintf(file, "%s%u", pad == 0U ? "" : ",", (unsigned)root) > 0);
         item += board_job->pads[pad].copper_count;
     }
-    ok = (bool)(ok && fputs("]}\n", file) >= 0);
+    ok = (bool)(ok && fputs("],\n\"copper\":[", file) >= 0 && save_pieces(file, item)
+                && fputs("]}\n", file) >= 0);
     return (bool)(fclose(file) == 0 && ok);
 }
 
 static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
 {
     const CpDsnWork memory = {links, LINK_CAP};
+    CpRouterSession session = {wires, ITEM_CAP, 0U, vias, ITEM_CAP, 0U,
+                         components, sizeof components, 0U, CP_BOARD_NONE};
     CpSesResult before;
     CpText out;
     char result[CP_PATH_CAP];
@@ -132,6 +196,13 @@ static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
     }
     if (!save_groups(directory, before.connections)) {
         return stop("write_failed", "The connected pads cannot be written.");
+    }
+    if (before.nets == 0U || before.connections == 0U) {
+        return stop(before.nets == 0U ? "no_nets" : "no_connections",
+                    "The board has nothing for a router.");
+    }
+    if (!cp_ses_trial(board_job, &session, &work, error)) {
+        return stop(error->reason, error->message);
     }
     cp_text_init(&out, text, sizeof text);
     if (!cp_dsn_write(board_job, &memory, &out, error)) {
@@ -168,11 +239,6 @@ static double length_mm(const CpRouterSession *session)
         sum += wire->added ? sqrt(x * x + y * y) / 1e6 : 0.0;
     }
     return sum;
-}
-
-static double grid_um(int32_t nm)
-{
-    return (double)cp_dsn_grid(nm) / 10.0;
 }
 
 /* The tracks and vias that Copperline would put on the board, in the units of the
@@ -231,7 +297,7 @@ static int check_session(const char *directory, CpError *error)
     }
     if (!cp_ses_read(text, len, board_job, &session, error)
         || !cp_ses_check(board_job, &session, &work, &result, error)) {
-        printf("{\"ok\":false,\"reason\":\"%s\",\"line\":%u,\"net\":%d}\n", error->reason,
+        printf("{\"ok\":false,\"complete\":false,\"reason\":\"%s\",\"line\":%u,\"net\":%d}\n", error->reason,
                (unsigned)session.line,
                session.net == CP_BOARD_NONE ? -1 : (int)session.net);
         return 1;
@@ -239,11 +305,16 @@ static int check_session(const char *directory, CpError *error)
     if (!save_tracks(directory, &session)) {
         return stop("write_failed", "The accepted tracks cannot be written.");
     }
-    printf("{\"ok\":true,\"connections\":%u,\"unrouted\":%u,\"by_zones\":%u,\"outside\":%u,"
-           "\"tracks\":%u,\"vias\":%u,\"length_mm\":%.1f}\n", (unsigned)result.connections,
-           (unsigned)result.unrouted, (unsigned)result.by_zones, (unsigned)result.outside,
-           (unsigned)result.wires,
-           (unsigned)result.vias, length_mm(&session));
+    printf("{\"ok\":true,\"complete\":%s,\"nets\":%u,\"connections\":%u,\"unrouted\":%u,"
+           "\"by_zones\":%u,\"outside\":%u,\"near_vias\":%u,\"near_rings\":%u,\"old_rings\":%u,"
+           "\"zone_tracks\":%u,\"distances_open\":%s,\"refill_zones\":%s,"
+           "\"tracks\":%u,\"vias\":%u,\"length_mm\":%.1f}\n",
+           cp_ses_complete(&result) ? "true" : "false", (unsigned)result.nets,
+           (unsigned)result.connections, (unsigned)result.unrouted, (unsigned)result.by_zones,
+           (unsigned)result.outside, (unsigned)result.near_vias, (unsigned)result.near_rings,
+           (unsigned)result.old_rings, (unsigned)result.zone_tracks,
+           result.distances_open ? "true" : "false", result.refill_zones ? "true" : "false",
+           (unsigned)result.wires, (unsigned)result.vias, length_mm(&session));
     return 0;
 }
 
