@@ -1,7 +1,7 @@
 {
   "schema": "copperline.parts-coverage.v1",
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set",
-  "measured_utc": "2026-12-26",
+  "measured_utc": "2026-12-27",
   "files": {
     "engine/src/dsn_match.c": {"line_percent": 98.0, "branch_percent": 96.0, "measured_line_percent": 98.78, "measured_branch_percent": 97.06},
     "engine/src/dsn_rules.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 98.12, "measured_branch_percent": 92.91},
@@ -9,16 +9,16 @@
     "engine/src/dsn_text.c": {"line_percent": 95.0, "branch_percent": 88.0, "measured_line_percent": 99.52, "measured_branch_percent": 94.30},
     "engine/src/dsn_shape.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 99.10, "measured_branch_percent": 92.11},
     "engine/src/dsn_edge.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.28},
-    "engine/src/dsn_pad.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.44, "measured_branch_percent": 94.22},
-    "engine/src/dsn_area.c": {"line_percent": 99.0, "branch_percent": 89.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.39},
-    "engine/src/dsn_board.c": {"line_percent": 94.0, "branch_percent": 89.0, "measured_line_percent": 95.47, "measured_branch_percent": 91.67},
+    "engine/src/dsn_pad.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.48, "measured_branch_percent": 93.52},
+    "engine/src/dsn_area.c": {"line_percent": 99.0, "branch_percent": 89.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.68},
+    "engine/src/dsn_board.c": {"line_percent": 94.0, "branch_percent": 89.0, "measured_line_percent": 95.48, "measured_branch_percent": 90.87},
     "engine/src/dsn_keep.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 100.00, "measured_branch_percent": 96.88},
-    "engine/src/dsn_job.c": {"line_percent": 97.0, "branch_percent": 87.0, "measured_line_percent": 97.97, "measured_branch_percent": 89.47},
-    "engine/src/dsn_write.c": {"line_percent": 99.0, "branch_percent": 97.0, "measured_line_percent": 100.00, "measured_branch_percent": 99.36},
+    "engine/src/dsn_job.c": {"line_percent": 97.0, "branch_percent": 87.0, "measured_line_percent": 97.99, "measured_branch_percent": 89.72},
+    "engine/src/dsn_write.c": {"line_percent": 99.0, "branch_percent": 97.0, "measured_line_percent": 100.00, "measured_branch_percent": 99.38},
     "engine/src/ses_geom.c": {"line_percent": 96.0, "branch_percent": 95.0, "measured_line_percent": 100.00, "measured_branch_percent": 98.31},
     "engine/src/ses_read.c": {"line_percent": 98.0, "branch_percent": 96.0, "measured_line_percent": 99.34, "measured_branch_percent": 97.44},
-    "engine/src/ses_check.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 99.82, "measured_branch_percent": 96.05},
-    "engine/src/ses_space.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 100.00, "measured_branch_percent": 92.22},
+    "engine/src/ses_check.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 99.83, "measured_branch_percent": 96.90},
+    "engine/src/ses_space.c": {"line_percent": 98.0, "branch_percent": 96.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.27},
     "engine/src/freerouting_result.c": {"line_percent": 98.0, "branch_percent": 89.0, "measured_line_percent": 100.00, "measured_branch_percent": 90.38},
     "engine/src/freerouting_run.c": {"line_percent": 89.0, "branch_percent": 76.0, "measured_line_percent": 91.34, "measured_branch_percent": 78.44}
   }
