@@ -265,6 +265,45 @@ static void test_series_part(void)
     mt_expect_reason(all.branch, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
 }
 
+/* The same fuse with a via in the middle of one pad or of the two, and the trace on the other side of the board. The two
+ * edges of the pad are equally near to the via. The way across the fuse starts at the via, so all is one straight line. */
+static void test_via_in_series_pad(void)
+{
+    static const char *const labels[4] = {"no via", "a via in the first pad", "a via in the second pad", "a via in each pad"};
+    for (unsigned form = 0U; form < 8U; ++form) {
+        const bool first = (bool)((form & 1U) != 0U);
+        const bool second = (bool)((form & 2U) != 0U);
+        const bool plane = (bool)((form & 4U) != 0U); /* Other copper of the net changes the mesh, and not the way. */
+        mt_board();
+        tp_two_pins("J1", tp_at(10 * MM, 40 * MM), "VIN");
+        mt_two_pads("F1", "1A", tp_at(20 * MM, 40 * MM), 0, "VIN", "LINE");
+        tp_two_pins("U1", tp_at(50 * MM, 40 * MM), "LINE");
+        tp_protection(tp_at(30 * MM, 40800 * UM));
+        mt_track("F.Cu", tp_at(10 * MM, 40 * MM), tp_at((first ? 14000 : 19200) * UM, 40 * MM), 200 * UM, "VIN");
+        if (first) {
+            mt_via("A1", tp_at(14 * MM, 40 * MM), "VIN");
+            mt_track("B.Cu", tp_at(14 * MM, 40 * MM), tp_at(19200 * UM, 40 * MM), 200 * UM, "VIN");
+            mt_via("A2", tp_at(19200 * UM, 40 * MM), "VIN");
+        }
+        line_track((second ? 25000 : 20800) * UM, 50 * MM);
+        if (second) {
+            mt_via("B1", tp_at(25 * MM, 40 * MM), "LINE");
+            mt_track("B.Cu", tp_at(20800 * UM, 40 * MM), tp_at(25 * MM, 40 * MM), 200 * UM, "LINE");
+            mt_via("B2", tp_at(20800 * UM, 40 * MM), "LINE");
+        }
+        if (plane) {
+            mt_plane("VIN", "F.Cu", (CpBoardBox){tp_at(9 * MM, 36 * MM), tp_at(13 * MM, 44 * MM)}, NULL, 0U);
+            mt_plane("LINE", "F.Cu", (CpBoardBox){tp_at(26 * MM, 36 * MM), tp_at(28 * MM, 44 * MM)}, NULL, 0U);
+        }
+        CHECK(mt_open(), labels[form % 4U]);
+        const Set all = all_rules();
+        /* J1 ends at 10.5 and D1 starts at 29.55. Two vias also have two times the height between the outer layers. */
+        const int64_t height = (int64_t)3070 * UM * ((first ? 1 : 0) + (second ? 1 : 0));
+        mt_expect(all.distance, CP_OBL_FAIL, 19050 * UM + height, 60 * UM);
+        CHECK(mt_note_has(all.distance, "along the copper"), labels[form % 4U]);
+    }
+}
+
 /* A fuse and then a ferrite are between the connector and the line. */
 static void test_two_series_parts(void)
 {
@@ -637,6 +676,7 @@ void test_measure_protection(void)
     test_wrong_order();
     test_no_circuit();
     test_series_part();
+    test_via_in_series_pad();
     test_two_series_parts();
     test_filled_line();
     test_no_route();

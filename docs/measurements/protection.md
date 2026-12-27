@@ -2,7 +2,7 @@
 
 The subjects are the pins of one protection part, such as a TVS diode or a varistor. The pins of the connector have the role "serves". "The line" is the net of such a pin and of the protection part. If the obligation names no pin of the connector, the check uses all pins of each connector on these nets.
 
-**Route.** It goes along the copper from the pin of the connector to the pad of the protection part. If they have different nets, the check looks for parts in series between them: up to three parts, each with only two nets. It adds the straight way across each part.
+**Route.** It goes along the copper from the pin of the connector to the pad of the protection part. If they have different nets, the check looks for parts in series between them: up to three parts, each with only two nets. It adds the straight way across each part. If a via is in the pad of such a part, the way across starts at the via and not at the edge of the pad.
 
 **Ground of the protection part.** It is the net with the role "reference". Without this role, it is the net of the part that the obligation does not name, with a zone or with the most pads.
 

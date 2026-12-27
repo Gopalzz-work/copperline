@@ -526,41 +526,84 @@ CpBoardPoint cp_protect_on_track(const CpMeasure *m, uint32_t net, CpGeomStop at
     return best;
 }
 
-/* The point where a way starts or ends, on the edge of the pad. A way starts in the middle of a
- * round pad, and its length does not have the radius. */
-static CpGeomStop way_end(const CpMeasure *m, const CpMeasureWay *way, uint32_t pad, bool last)
+/* The point where a way comes to a pad. inside is the length from there to the end of the way. */
+typedef struct {
+    CpGeomStop at;
+    double inside;
+} WayEnd;
+
+static bool is_on_pad(CpMeasure *m, uint32_t pad, CpGeomStop at)
+{
+    const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+    const CpGeomShape point = {&at.at, 1U, 0, false};
+    bool on = false;
+    cp_geom_shapes_clear(&m->others);
+    if (cp_geom_board_shapes(m->index, ref, (CpBoardLayer)at.layer, &m->others) != CP_GEOM_OK) {
+        return false;
+    }
+    for (uint32_t i = 0U; !on && i < m->others.shape_count; ++i) {
+        CpGeomGap gap = {0, {0, 0}, {0, 0}};
+        on = (bool)(cp_geom_distance(&point, &m->others.shapes[i], &gap) == CP_GEOM_OK && gap.distance == 0);
+    }
+    return on;
+}
+
+/* A way starts and ends on the edge of a pad. With a via in the pad, it goes from the via to the edge, and the two sides
+ * of the pad can be equally near. So the way across the part starts at the via. */
+static WayEnd way_end(CpMeasure *m, const CpMeasureWay *way, uint32_t pad, bool last)
+{
+    uint32_t left = way->stop_count > 0U ? way->stop_count - 1U : 0U;
+    uint32_t at = last ? left : 0U;
+    WayEnd end = {m->stops[at], 0.0};
+    for (bool on = true; on && left > 0U; --left) {
+        const uint32_t next = last ? at - 1U : at + 1U;
+        on = is_on_pad(m, pad, m->stops[next]);
+        if (on) {
+            const CpGeomSide side = {end.at.at, m->stops[next].at};
+            end.inside += cp_geom_span(side);
+            end.at = m->stops[next];
+            at = next;
+        }
+    }
+    return end;
+}
+
+/* The same for a round pad. A way starts in the middle of it, and its length does not have the radius. */
+static WayEnd round_end(const CpMeasure *m, const CpMeasureWay *way, uint32_t pad, bool last)
 {
     const CpBoardPad *record = &m->index->pads[pad];
-    const uint32_t end = last ? way->stop_count - 1U : 0U;
-    CpGeomStop at = m->stops[end];
-    if (way->stop_count < 2U || record->copper_count != 1U
-        || m->index->copper[record->first_copper].outline != CP_BOARD_OUTLINE_CIRCLE) {
-        return at;
-    }
-    const CpGeomSide side = {at.at, m->stops[last ? end - 1U : 1U].at};
+    const uint32_t stop = last ? way->stop_count - 1U : 0U;
+    const CpGeomSide side = {m->stops[stop].at, m->stops[last ? stop - 1U : 1U].at};
     const double length = cp_geom_span(side);
     const double radius = 0.5 * (double)m->index->copper[record->first_copper].size.x;
-    at.at = length > radius ? cp_geom_at(side, radius / length) : side.to;
-    return at;
+    WayEnd end = {m->stops[stop], 0.0};
+    end.at.at = length > radius ? cp_geom_at(side, radius / length) : side.to;
+    return end;
+}
+
+static WayEnd end_of_way(CpMeasure *m, const CpMeasureWay *way, uint32_t pad, bool last)
+{
+    const CpBoardPad *record = &m->index->pads[pad];
+    const bool is_round = (bool)(record->copper_count == 1U
+                                 && m->index->copper[record->first_copper].outline == CP_BOARD_OUTLINE_CIRCLE);
+    return way->stop_count > 1U && is_round ? round_end(m, way, pad, last) : way_end(m, way, pad, last);
 }
 
 /* Add the straight way across a part in series, between the middle lines of its two tracks.
  * The error has the difference to the line between the ends of the two ways. */
-static void add_across(const CpMeasure *m, const CpProtectHop *hop, CpGeomStop end,
-                       CpGeomStop start, CpProtectRoute *route)
+static void add_across(const CpMeasure *m, const CpProtectHop *hop, const WayEnd ends[2], CpProtectRoute *route)
 {
     const uint32_t before = net_of(m, route->hops[route->hop_count - 1U].to);
-    const CpGeomSide ways = {end.at, start.at};
-    const CpGeomSide tracks = {cp_protect_on_track(m, before, end),
-                               cp_protect_on_track(m, net_of(m, hop->from), start)};
+    const CpGeomSide ways = {ends[0].at.at, ends[1].at.at};
+    const CpGeomSide tracks = {cp_protect_on_track(m, before, ends[0].at),
+                               cp_protect_on_track(m, net_of(m, hop->from), ends[1].at)};
     const double length = cp_geom_span(tracks);
-    route->length += cp_geom_round(length);
+    route->length += cp_geom_round(length - ends[0].inside - ends[1].inside);
     route->error += (int64_t)ceil(fabs(length - cp_geom_span(ways))) + 1;
 }
 
 /* Add the way on one net, and the straight way across the part before it. */
-static bool add_hop(CpMeasure *m, const CpProtectPads groups[2], CpProtectRoute *route,
-                    CpGeomStop *end)
+static bool add_hop(CpMeasure *m, const CpProtectPads groups[2], CpProtectRoute *route, WayEnd *end)
 {
     CpProtectHop *hop = &route->hops[route->hop_count];
     CpMeasureWay way;
@@ -568,9 +611,10 @@ static bool add_hop(CpMeasure *m, const CpProtectPads groups[2], CpProtectRoute 
         return false;
     }
     if (route->hop_count > 0U) {
-        add_across(m, hop, *end, way_end(m, &way, hop->from, false), route);
+        const WayEnd ends[2] = {*end, end_of_way(m, &way, hop->from, false)};
+        add_across(m, hop, ends, route);
     }
-    *end = way_end(m, &way, hop->to, true);
+    *end = end_of_way(m, &way, hop->to, true);
     route->length += way.length;
     route->error += way.error;
     route->ends[route->hop_count] = route->length;
@@ -585,7 +629,7 @@ static void follow(CpMeasure *m, const CpProtectPins *pins, const Search *search
 {
     uint32_t order[CP_PROTECT_HOPS] = {0U};
     CpProtectPads groups[2];
-    CpGeomStop at = {{0, 0}, 0U};
+    WayEnd at = {{{0, 0}, 0U}, 0.0};
     const uint32_t depth = search->steps[end].depth;
     uint32_t step = end;
     for (uint32_t i = depth; i > 0U; --i) {
