@@ -111,6 +111,16 @@ static bool run_boards(const char *group)
 {
     if (strcmp(group, "known") == 0) {
         test_measure_known();
+    } else if (strcmp(group, "doubts") == 0) {
+        test_measure_doubts();
+    } else if (strcmp(group, "holes") == 0) {
+        test_measure_holes();
+    } else if (strcmp(group, "left_out") == 0) {
+        test_measure_left_out();
+    } else if (strcmp(group, "planes_1") == 0) {
+        test_measure_planes();
+    } else if (strcmp(group, "planes_2") == 0) {
+        test_measure_small_planes();
     } else if (strcmp(group, "dropped") == 0) {
         test_measure_dropped();
     } else if (strncmp(group, "hide_", 5U) == 0) {

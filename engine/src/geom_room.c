@@ -107,6 +107,8 @@ typedef struct {
     const CpBoardPoint *other;
     /* List all edges that are not farther than distance. */
     Touches *touches;
+    /* An edge that is not farther than this ends the look. */
+    double stop;
     /* There were more views than places. */
     bool full;
 } Look;
@@ -152,18 +154,31 @@ static void add_touch(Touches *touches, Vector way)
     }
 }
 
-/* The ends of each side are corners of the copper. */
-static void see_side(Look *look, CpGeomEdge edge)
+/* A side of a triangle with its nearest point to the eye. */
+typedef struct {
+    CpGeomEdge edge;
+    CpGeomSide side;
+    CpBoardPoint near;
+    double distance;
+} Seen;
+
+static Seen seen_from(const Look *look, CpGeomEdge edge)
 {
-    CpGeomSide side = cp_geom_tri_side(look->mesh, edge);
-    const bool solid = (bool)(look->mesh->triangles[edge.triangle].turn[edge.side] != 0);
-    const CpBoardPoint near = cp_geom_nearest(side, look->eye);
-    if (!solid && !is_same(near, side.from) && !is_same(near, side.to)) {
-        return;
-    }
-    const CpGeomSide line = {look->eye, near};
-    double distance = cp_geom_span(line);
-    if (distance >= look->distance || !is_apart(look, near)) {
+    const CpGeomSide side = cp_geom_tri_side(look->mesh, edge);
+    const CpGeomSide line = {look->eye, cp_geom_nearest(side, look->eye)};
+    const Seen seen = {edge, side, line.to, cp_geom_span(line)};
+    return seen;
+}
+
+/* The ends of each side are corners of the copper. */
+static void see_side(Look *look, const Seen *seen)
+{
+    const CpGeomSide side = seen->side;
+    const CpBoardPoint near = seen->near;
+    const double distance = seen->distance;
+    const bool solid = (bool)(look->mesh->triangles[seen->edge.triangle].turn[seen->edge.side] != 0);
+    if (distance >= look->distance || (!solid && !is_same(near, side.from) && !is_same(near, side.to))
+        || !is_apart(look, near)) {
         return;
     }
     if (look->touches != NULL) {
@@ -175,16 +190,52 @@ static void see_side(Look *look, CpGeomEdge edge)
     }
 }
 
+/* The distance of a side from the eye, compared with that of the look. */
+typedef enum {
+    IS_FAR,
+    IS_NEAR,
+    IS_CLOSE /* The difference is small, or the nearest point is an end of the side. */
+} Place;
+
+/* This needs no square root and no division. The nearest point of a side is rounded, and all
+ * margins are larger than this error. */
+static Place place_of(const Look *look, CpGeomSide side)
+{
+    static const double margin = 2.0;
+    const int64_t dx = (int64_t)side.to.x - side.from.x;
+    const int64_t dy = (int64_t)side.to.y - side.from.y;
+    const int64_t x = (int64_t)look->eye.x - side.from.x;
+    const int64_t y = (int64_t)look->eye.y - side.from.y;
+    const double area = (double)(dx * y - dy * x);
+    const double square = (double)(dx * dx + dy * dy);
+    const double far = look->distance + margin;
+    if (area * area >= far * far * square) {
+        return IS_FAR;
+    }
+    const double start = (double)(dx * x + dy * y);
+    const double end = square - start;
+    const double near = look->distance - margin;
+    const double room = margin * margin * square;
+    return near > 0.0 && start > 0.0 && end > 0.0 && start * start > room && end * end > room
+            && area * area < near * near * square
+        ? IS_NEAR : IS_CLOSE;
+}
+
 /* Look through a side, when something behind it can be nearer. */
 static void see_behind(Look *look, CpGeomEdge edge, CpBoardPoint right, CpBoardPoint left)
 {
-    const CpGeomSide side = cp_geom_tri_side(look->mesh, edge);
-    const CpGeomSide line = {look->eye, cp_geom_nearest(side, look->eye)};
-    see_side(look, edge);
-    if (look->mesh->triangles[edge.triangle].turn[edge.side] != 0
-        || look->mesh->triangles[edge.triangle].next[edge.side] < 0
-        || cp_geom_span(line) >= look->distance) {
+    const CpGeomTriangle *triangle = &look->mesh->triangles[edge.triangle];
+    const bool open = (bool)(triangle->turn[edge.side] == 0 && triangle->next[edge.side] >= 0);
+    const Place place = place_of(look, cp_geom_tri_side(look->mesh, edge));
+    if (place == IS_FAR) {
         return;
+    }
+    if (!open || place == IS_CLOSE) {
+        const Seen seen = seen_from(look, edge);
+        see_side(look, &seen);
+        if (!open || seen.distance >= look->distance) {
+            return;
+        }
     }
     if (look->count >= (uint32_t)VIEWS_MAX) {
         look->full = true;
@@ -220,7 +271,8 @@ static void look_around(Look *look, int32_t triangle)
 {
     for (int32_t i = 0; i < 3; ++i) {
         const CpGeomEdge edge = {triangle, i};
-        see_side(look, edge);
+        const Seen seen = seen_from(look, edge);
+        see_side(look, &seen);
     }
     for (int32_t i = 0; i < 3; ++i) {
         const CpGeomEdge edge = {triangle, i};
@@ -228,12 +280,12 @@ static void look_around(Look *look, int32_t triangle)
         see_behind(look, edge, side.from, side.to);
     }
     const uint64_t limit = 8U * (uint64_t)look->mesh->triangle_count;
-    for (uint64_t i = 0U; look->count > 0U && i <= limit; ++i) {
+    for (uint64_t i = 0U; look->count > 0U && look->distance > look->stop && i <= limit; ++i) {
         look->count--;
         const View view = look->views[look->count];
         see_triangle(look, &view);
     }
-    look->full = (bool)(look->full || look->count > 0U);
+    look->full = (bool)(look->distance > look->stop && (look->full || look->count > 0U));
 }
 
 /* Without the view: each side of each triangle. */
@@ -242,7 +294,8 @@ static void look_everywhere(Look *look)
     for (uint32_t i = 0U; i < 3U * look->mesh->triangle_count; ++i) {
         const CpGeomEdge edge = {(int32_t)(i / 3U), (int32_t)(i % 3U)};
         if (look->mesh->triangles[edge.triangle].turn[edge.side] != 0) {
-            see_side(look, edge);
+            const Seen seen = seen_from(look, edge);
+            see_side(look, &seen);
         }
     }
 }
@@ -269,7 +322,20 @@ typedef struct {
     double enough;
 } Climb;
 
-static Circle circle_at(Climb *climb, Vector center)
+/* What is known before the look from a new center: the point touch is on an edge, so no circle around the center is
+ * larger. A circle with a radius up to stop has no value, and its other numbers can be wrong. */
+typedef struct {
+    CpBoardPoint touch;
+    bool has_touch;
+    double stop;
+} Known;
+
+/* Two points on an edge are rounded. */
+static const double rounded = 3.0;
+
+static const Known nothing = {{0, 0}, false, -1.0};
+
+static Circle circle_at(Climb *climb, Vector center, const Known *known)
 {
     static const double most = (double)CP_GEOM_MAX_NM;
     double over = fmax(fabs(center.x), fabs(center.y)) - most;
@@ -278,8 +344,17 @@ static Circle circle_at(Climb *climb, Vector center)
     if (over > 0.0) {
         return circle;
     }
-    Look look = {.mesh = &climb->mesh, .eye = point_of(center), .distance = 4.0 * most};
-    climb->mesh.last = cp_geom_tri_find(&climb->mesh, look.eye);
+    Look look = {.mesh = &climb->mesh, .eye = point_of(center), .distance = 4.0 * most, .stop = known->stop};
+    const CpGeomSide line = {look.eye, known->touch};
+    const double least = cp_geom_span(line);
+    climb->mesh.last = cp_geom_tri_find_from(&climb->mesh, climb->mesh.last, look.eye);
+    /* The point on the edge is rounded, so the edge can be a little farther away. */
+    if (known->has_touch && least <= known->stop - rounded) {
+        circle.radius = least;
+        return circle;
+    }
+    /* So the look finds this edge or a nearer one. */
+    look.distance = known->has_touch ? least + rounded : look.distance;
     look_around(&look, climb->mesh.last);
     if (look.full) {
         look_everywhere(&look);
@@ -340,11 +415,12 @@ static double step_to(const Circle *start, Vector away, const Circle *next)
 static void leave_edge(Climb *climb, Vector away, Circle *circle)
 {
     const Circle start = *circle;
+    const Known known = {point_of(start.touch), start.triangle >= 0, -1.0};
     const double most = climb->enough - start.radius;
     double step = fmin(most, 4.0 * fmax(start.radius, (double)CP_GEOM_ROUND_ERROR_NM));
     bool longer = true;
     for (int i = 0; i < GROW_STEPS && step > 1.0; ++i) {
-        const Circle next = circle_at(climb, moved(start.center, away, step));
+        const Circle next = circle_at(climb, moved(start.center, away, step), &known);
         /* The coordinates of the center are rounded. */
         const bool good = (bool)(next.radius >= start.radius + step - 2.0);
         if (good && next.radius > circle->radius) {
@@ -362,10 +438,11 @@ static void leave_edge(Climb *climb, Vector away, Circle *circle)
 /* Move the center in one direction to a larger circle. */
 static bool move_center(Climb *climb, Vector way, Circle *circle)
 {
+    const Known known = {point_of(circle->touch), circle->triangle >= 0, circle->radius + 0.5};
     const double size = length_of(way);
     double step = fmin(climb->most, 8.0 * fmax(circle->radius, (double)CP_GEOM_ROUND_ERROR_NM));
     for (int i = 0; i < HALF_STEPS && step > 1.0; ++i) {
-        const Circle next = circle_at(climb, moved(circle->center, way, step / size));
+        const Circle next = circle_at(climb, moved(circle->center, way, step / size), &known);
         if (next.radius > circle->radius + 0.5 && covers(climb, &next)) {
             *circle = next;
             return true;
@@ -429,7 +506,7 @@ CpGeomCircle cp_geom_circle_at(const CpGeomMesh *mesh, int32_t triangle, CpBoard
     const double most = most_of(mesh);
     Climb climb = {*mesh, point, most, fmin(0.5 * enough, most)};
     climb.mesh.last = triangle;
-    Circle circle = circle_at(&climb, vector_of(point));
+    Circle circle = circle_at(&climb, vector_of(point), &nothing);
     move_wide(&climb, &circle);
     const double radius = is_enough(&climb, &circle) ? climb.enough : circle.radius;
     const CpGeomCircle result = {

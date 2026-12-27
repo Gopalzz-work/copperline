@@ -242,11 +242,14 @@ void cp_protect_trace_width(CpMeasure *m)
         cp_measure_examined(m, 1U);
     }
     read_ground_pads(m, &pins, &pads);
-    if (pads.count > 0U) {
+    /* The lines do not need the planes, so a narrow line stays a fault. */
+    if (pads.count > 0U && cp_measure_planes_known(m)) {
         const Narrow narrow = ground_way(m, &pins, &pads);
         compare(m, &narrow, &all);
-    } else {
+    } else if (pads.count == 0U) {
         cp_measure_incomplete(m, "The protection part has no pad on a ground net.");
+    } else {
+        /* The note already says why the planes are not known. */
     }
     if (all.worst.copper.found) {
         const CpMeasureNarrow *worst = &all.worst.copper;

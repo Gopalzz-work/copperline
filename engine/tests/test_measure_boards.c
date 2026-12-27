@@ -250,8 +250,8 @@ static void test_island_crystal(void)
         CHECK(mt_open(), "a crystal above an object of the plane");
         const char *label = islands[i].text == NULL ? "an empty hole beneath a crystal" : islands[i].text;
         const CpOblState state = i < 5U ? CP_OBL_PASS : CP_OBL_FAIL;
-        expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0), state, label, 0);
-        expect(mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1), state, label, 0);
+        expect(mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 S:=XO R:=GND", -1, 0), state, label, 0);
+        expect(mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 S:=XO R:=GND", MM, -1), state, label, 0);
     }
 }
 

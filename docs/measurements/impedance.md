@@ -6,7 +6,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 |---|---|---|---|---|
 | Impedance of a trace (`impedance.single`) | Makes one cross-section for each 0.5 mm of the trace, and at least one for each track. The distances between them are not equal, so openings or copper at equal distances cannot be between all of them. It gives the smallest and the largest impedance. | Usually 2 % to 3 %. More where the potential of the copper beside the trace is not known. | Incomplete without a stackup or without a permittivity for each dielectric, or with a text on copper near the trace. Outside the model if no part of the trace has a valid cross-section. | None |
 | Differential impedance (`impedance.differential`) | The same for the parts where the two traces of a pair are parallel on one layer. | Usually 3 % to 4 % | The same. Also incomplete if the obligation has only one net of the pair. Not examined without a parallel part. | None |
-| Trace width (`impedance.trace_width`) | The smallest and the largest width of all tracks of the net. A track that is completely in a wider track does not count. | 0 | Not examined without a track | Gives up to eight tracks the width of the others |
+| Trace width (`impedance.trace_width`) | The smallest and the largest width of all tracks of the net. As in KiCad, a track that is completely in a wider track also counts. | 0 | Not examined without a track | Gives up to eight tracks the width of the others |
 
 **The cross-section.** It comes from the copper of the board, and not only from the stackup:
 
@@ -39,7 +39,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 
 **Known limits**
 
-- A narrow track that is only partly in a wider track counts with its complete length. An arc in a wider track always counts.
+- For the impedance, a narrow track that is only partly in a wider track counts with its complete length. An arc in a wider track always counts.
 - An arc of the one line beside straight tracks of the other line has no cross-section. The check then measures the real distance there: see "Parts that are not parallel" in [differential pairs](pairs.md). If this is not the distance of the parallel parts, the check is incomplete, and the note gives the place.
 - A pair counts where `pair.gap` counts: the parallel part from two pads or vias to the first bend counts only if there is no other one between the same nets. With parts in series, this is a separate decision for each section. The rest of the pair belongs to its uncoupled length.
 - The index has no outline for a text on copper. If a text or a drawing without an outline is possibly near the trace on a layer that the cross-section uses, the check is incomplete. A text in the plane has no effect on this, because the fill of the plane goes around it.

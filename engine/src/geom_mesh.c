@@ -145,6 +145,10 @@ bool cp_geom_tri_start(CpGeomMesh *mesh)
     mesh->vertex_count = 0U;
     mesh->triangle_count = 0U;
     mesh->last = 0;
+    mesh->recent = CP_GEOM_NONE;
+    mesh->hint = CP_GEOM_NONE;
+    mesh->near = CP_GEOM_NONE;
+    mesh->unsettled = false;
     if (vertex_room(mesh) < 4U || triangle_room(mesh) < 2U) {
         return cp_geom_fail(mesh, CP_GEOM_FULL);
     }
@@ -190,13 +194,21 @@ CpGeomEdge cp_geom_tri_mate(const CpGeomMesh *mesh, CpGeomEdge edge)
 
 /* ---- Find a point ------------------------------------------------------ */
 
-/* The side with the point on its outer side, or CP_GEOM_NONE. */
-static int32_t outer_side(const CpGeomMesh *mesh, int32_t triangle,
-                          CpBoardPoint point, uint32_t first)
+/* One look at a triangle. */
+typedef struct {
+    CpBoardPoint point;
+    uint32_t first; /* The look starts at this side: 0 to 2, or a multiple of 3 more. */
+    int32_t before; /* The triangle from which the walk came, or CP_GEOM_MANY. */
+} Here;
+
+/* The side with the point on its outer side, or CP_GEOM_NONE. The point is never on the outer side
+ * of the side that the walk came through. */
+static int32_t outer_side(const CpGeomMesh *mesh, int32_t triangle, const Here *here)
 {
     for (uint32_t i = 0U; i < 3U; ++i) {
-        CpGeomEdge edge = {triangle, (int32_t)((first + i) % 3U)};
-        if (side_of(cp_geom_tri_side(mesh, edge), point) < 0) {
+        const CpGeomEdge edge = {triangle, (int32_t)((here->first + i) % 3U)};
+        if (mesh->triangles[triangle].next[edge.side] != here->before
+            && side_of(cp_geom_tri_side(mesh, edge), here->point) < 0) {
             return edge.side;
         }
     }
@@ -226,13 +238,15 @@ static int32_t near_triangle(const CpGeomMesh *mesh, CpBoardPoint point)
 static int32_t walk(const CpGeomMesh *mesh, int32_t triangle, CpBoardPoint point, uint32_t steps,
                     bool *found)
 {
+    Here here = {point, 0U, CP_GEOM_MANY};
     *found = false;
-    for (uint32_t i = 0U; triangle >= 0 && i < steps; ++i) {
-        const int32_t side = outer_side(mesh, triangle, point, i);
+    for (; triangle >= 0 && here.first < steps; ++here.first) {
+        const int32_t side = outer_side(mesh, triangle, &here);
         if (side < 0) {
             *found = true;
             return triangle;
         }
+        here.before = triangle;
         triangle = mesh->triangles[triangle].next[side];
     }
     return triangle;
@@ -253,12 +267,28 @@ int32_t cp_geom_tri_find(const CpGeomMesh *mesh, CpBoardPoint point)
         return triangle;
     }
     /* Edges can send the walk in a circle. Look at each triangle then. */
+    const Here anywhere = {point, 0U, CP_GEOM_MANY};
     for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
-        if (outer_side(mesh, (int32_t)i, point, 0U) < 0) {
+        if (outer_side(mesh, (int32_t)i, &anywhere) < 0) {
             return (int32_t)i;
         }
     }
     return CP_GEOM_NONE;
+}
+
+/* The search is short from a triangle that is near. If the point is inside a triangle and not on
+ * its edge, each search finds this triangle. Else the start has an effect on the result, so the
+ * search is the same as without near. */
+int32_t cp_geom_tri_find_from(const CpGeomMesh *mesh, int32_t near, CpBoardPoint point)
+{
+    enum { FEW = 32 };
+    bool found = false;
+    const int32_t triangle = near >= 0 ? walk(mesh, near, point, (uint32_t)FEW, &found) : near;
+    for (int32_t i = 0; found && i < 3; ++i) {
+        const CpGeomEdge edge = {triangle, i};
+        found = (bool)(side_of(cp_geom_tri_side(mesh, edge), point) > 0);
+    }
+    return found ? triangle : cp_geom_tri_find(mesh, point);
 }
 
 /* ---- Change triangles -------------------------------------------------- */
@@ -338,29 +368,41 @@ static bool can_flip(const CpGeomMesh *mesh, const Pair *pair)
     return (bool)(side_of(low, c) > 0 && side_of(high, c) > 0);
 }
 
+/* The way from one point to another one. */
+typedef struct {
+    int64_t x;
+    int64_t y;
+} Arrow;
+
+static Arrow arrow(CpBoardPoint from, CpBoardPoint to)
+{
+    const Arrow way = {(int64_t)to.x - from.x, (int64_t)to.y - from.y};
+    return way;
+}
+
+static double square_of(Arrow way)
+{
+    return (double)(way.x * way.x + way.y * way.y);
+}
+
+static double turn_between(Arrow first, Arrow second)
+{
+    return (double)(first.x * second.y - first.y * second.x);
+}
+
 /* The other corner at the side is in the circle around the triangle. Rounding
  * can only select one of two triangle pairs that are almost equally good. */
 static bool in_circle(const CpGeomMesh *mesh, const CpGeomTriangle *triangle, int32_t other)
 {
-    CpBoardPoint d = at(mesh, other);
-    int64_t x[3];
-    int64_t y[3];
-    double sum = 0.0;
-    double size = 0.0;
-    for (int32_t i = 0; i < 3; ++i) {
-        CpBoardPoint point = at(mesh, triangle->vertex[i]);
-        x[i] = (int64_t)point.x - d.x;
-        y[i] = (int64_t)point.y - d.y;
-    }
-    for (int32_t i = 0; i < 3; ++i) {
-        const int32_t next = after(i);
-        const int32_t last = before(i);
-        const int64_t area = x[next] * y[last] - y[next] * x[last];
-        double term = (double)(x[i] * x[i] + y[i] * y[i]) * (double)area;
-        sum += term;
-        size += fabs(term);
-    }
-    return (bool)(sum > circle_error * size);
+    const CpBoardPoint d = at(mesh, other);
+    const Arrow a = arrow(d, at(mesh, triangle->vertex[0]));
+    const Arrow b = arrow(d, at(mesh, triangle->vertex[1]));
+    const Arrow c = arrow(d, at(mesh, triangle->vertex[2]));
+    const double first = square_of(a) * turn_between(b, c);
+    const double second = square_of(b) * turn_between(c, a);
+    const double third = square_of(c) * turn_between(a, b);
+    const double size = fabs(first) + fabs(second) + fabs(third);
+    return (bool)(first + second + third > circle_error * size);
 }
 
 /* Flip the side if it is no edge and the other triangle pair is better. */
@@ -413,9 +455,15 @@ static void improve_around(CpGeomMesh *mesh, CpGeomQueue *queue)
     }
 }
 
+/* A new vertex improves the sides around it. So only the changes that set unsettled can leave a
+ * side that is not the best one. */
 bool cp_geom_tri_settle(CpGeomMesh *mesh)
 {
     CpGeomQueue queue = {CP_GEOM_NONE};
+    if (!mesh->unsettled) {
+        return true;
+    }
+    mesh->unsettled = false;
     for (uint32_t i = mesh->triangle_count; i > 0U; --i) {
         cp_geom_queue_add(mesh, &queue, (int32_t)(i - 1U));
     }
@@ -482,9 +530,27 @@ static void split_side(CpGeomMesh *mesh, CpGeomEdge edge, int32_t vertex)
     improve_around(mesh, &queue);
 }
 
+static bool is_here(const CpGeomMesh *mesh, int32_t vertex, CpBoardPoint point)
+{
+    return (bool)(vertex >= 0 && vertex < (int32_t)mesh->vertex_count
+                  && at(mesh, vertex).x == point.x && at(mesh, vertex).y == point.y);
+}
+
+/* An outline is one line after the other, so the start of a line is the end of the last one. The
+ * caller can also know the vertex. In both cases, no search is necessary if the last triangle has
+ * this vertex. With another triangle, the next search would start at another place. */
 int32_t cp_geom_tri_point(CpGeomMesh *mesh, CpBoardPoint point)
 {
-    int32_t triangle = cp_geom_tri_find(mesh, point);
+    const int32_t known = is_here(mesh, mesh->recent, point) ? mesh->recent : mesh->hint;
+    if (is_here(mesh, known, point)
+        && cp_geom_tri_corner(&mesh->triangles[mesh->last], known) >= 0) {
+        mesh->recent = known;
+        return known;
+    }
+    const int32_t near = mesh->near >= 0 && mesh->near < (int32_t)mesh->vertex_count
+        ? mesh->vertices[mesh->near].triangle : CP_GEOM_NONE;
+    int32_t triangle = cp_geom_tri_find_from(mesh, near, point);
+    mesh->near = CP_GEOM_NONE;
     if (triangle < 0) {
         (void)cp_geom_fail(mesh, CP_GEOM_OUT_OF_RANGE);
         return CP_GEOM_NONE;
@@ -495,7 +561,8 @@ int32_t cp_geom_tri_point(CpGeomMesh *mesh, CpBoardPoint point)
         CpGeomEdge edge = {triangle, i};
         CpGeomSide side = cp_geom_tri_side(mesh, edge);
         if (side.from.x == point.x && side.from.y == point.y) {
-            return mesh->triangles[triangle].vertex[i];
+            mesh->recent = mesh->triangles[triangle].vertex[i];
+            return mesh->recent;
         }
         on.side = side_of(side, point) == 0 ? i : on.side;
     }
@@ -510,6 +577,7 @@ int32_t cp_geom_tri_point(CpGeomMesh *mesh, CpBoardPoint point)
         split_face(mesh, triangle, vertex);
     }
     mesh->last = mesh->vertices[vertex].triangle;
+    mesh->recent = vertex;
     return vertex;
 }
 
@@ -709,6 +777,7 @@ static bool cut_triangle(Cut *cut, Ends ends, CpGeomEdge *edge)
 static bool carve(CpGeomMesh *mesh, Ends ends, CpGeomEdge edge)
 {
     Cut cut = {mesh, {CP_GEOM_NONE}, {0U, 0U}};
+    mesh->unsettled = true;
     const CpGeomTriangle first = mesh->triangles[edge.triangle];
     const Corner start = {ends.from, CP_GEOM_NONE, 0};
     const Corner left = corner_of(&first, after(edge.side));
@@ -751,6 +820,7 @@ void cp_geom_tri_clear(CpGeomMesh *mesh, CpGeomEdge edge)
     CpGeomEdge mate = cp_geom_tri_mate(mesh, edge);
     mesh->triangles[edge.triangle].turn[edge.side] = 0;
     mesh->triangles[mate.triangle].turn[mate.side] = 0;
+    mesh->unsettled = true;
 }
 
 /* Add the turn to the side between two corners that are next to each other. */
@@ -775,6 +845,7 @@ static bool add_turn(CpGeomMesh *mesh, Ends ends, int32_t turn)
     CpGeomEdge mate = cp_geom_tri_mate(mesh, edge);
     mesh->triangles[edge.triangle].turn[edge.side] = (int16_t)sum;
     mesh->triangles[mate.triangle].turn[mate.side] = (int16_t)-sum;
+    mesh->unsettled = (bool)(mesh->unsettled || sum == 0);
     return true;
 }
 

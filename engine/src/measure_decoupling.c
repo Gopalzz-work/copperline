@@ -64,7 +64,7 @@ static void capacitor_gaps(CpMeasure *m, uint32_t capacitor, Gaps *gaps)
             cp_measure_examined(m, 1U);
             cp_measure_compared(m, &m->objects[i]);
             cp_measure_compared_part(m, (unsigned)SUBJECT, part);
-            cp_measure_spread_add(&gaps->all, gap.distance, cp_measure_gap_error(m, &gap));
+            cp_measure_spread_add(&gaps->all, gap.distance, cp_measure_gap_error(&gap));
             gaps->worst = !gaps->worst.found || gap.distance > gaps->worst.distance ? gap
                                                                                     : gaps->worst;
         }

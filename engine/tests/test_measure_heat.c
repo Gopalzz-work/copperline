@@ -213,6 +213,28 @@ static void test_doors(void)
     CHECK(mt_note_has(contact, "Behind a neck of 2.828427 mm"), "the diagonal of 2 mm");
 }
 
+/* One layer has an octagon that is a little wider than the pad. The other one has a strip that is a little narrower. It is
+ * not sure if the strip is an area, so the value goes up to the largest square in it. */
+static void test_narrow_and_small(void)
+{
+    const CpBoardBox piece = ct_box(27.99, 27.99, 32.01, 32.01);
+    const CpBoardBox corners[4] = {
+        ct_box(27.99, 27.99, 28.5, 28.5), ct_box(31.5, 27.99, 32.01, 28.5),
+        ct_box(27.99, 31.5, 28.5, 32.01), ct_box(31.5, 31.5, 32.01, 32.01)};
+    mt_board();
+    for (int strip = 0; strip < 2; ++strip) {
+        mt_again();
+        mt_plane("GND", "In1.Cu", piece, corners, 4U);
+        if (strip == 1) {
+            mt_plane("GND", "In2.Cu", ct_box(10.0, 28.01, 50.0, 31.99), NULL, 0U);
+        }
+        CHECK(open_with(1.0), "open the board");
+        /* The octagon has 15.12 mm2, and the square in the strip has 15.84 mm2. */
+        const uint32_t contact = mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1", 15500 * UM, -1);
+        CHECK(mt_judge(contact)->state == (strip == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL), "the largest area");
+    }
+}
+
 /* ---- Spokes ------------------------------------------------------------------------------ */
 
 /* Four plated holes of U1.9 with square pads, and a thermal relief of 0.3 mm with four spokes
@@ -673,6 +695,7 @@ void test_measure_heat(void)
     test_temperature();
     test_hole_beside();
     test_doors();
+    test_narrow_and_small();
     test_spokes();
     test_not_connected();
     test_two_areas();

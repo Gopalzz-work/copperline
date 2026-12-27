@@ -144,10 +144,10 @@ static void check_named(const char *what, CpOblRuleId rule, const TrAnswers answ
     const TrAnswer *own = &answers[UNFITTED].rules[rule];
     if (names_copper(rule)) {
         compare(what, rule, own, &answers[FITTED].rules[rule]);
-    } else if (own->state != CP_OBL_NOT_CHECKED || tr_decides(own)) {
+    } else if (own->state == CP_OBL_PASS || tr_can_pass(own) || tr_differs(own, &answers[FITTED].rules[rule])) {
         report(what, rule, own, &answers[FITTED].rules[rule]);
     } else {
-        /* The result needs this part. */
+        /* The result needs this part. A fault of another part stays: see test_measure_left_out.c. */
     }
 }
 
@@ -193,6 +193,8 @@ static void run_fitted(uint32_t number, CpOblRuleId focus)
 }
 
 /* ---- Copper that is far away -------------------------------------------------------------------- */
+
+enum { COUNTERSUNK_HOLE = 8, SAME_COPPER = 99 };
 
 static const char *const far_names[] = {
     "a trace with two pads", "a text", "a zone without a fill of a new net", "a ground via with a counterbore",
@@ -300,12 +302,24 @@ static bool follows_ground(CpOblRuleId rule)
                   || rule == CP_OBL_CRITICAL_GUARD_RING_GAPS);
 }
 
-static void compare_equal(const char *what, const TrAnswers *own, const TrAnswers *other, bool all)
+/* Unknown copper has an effect here, also from far away. If the other board has no via for a ground pin, the new copper
+ * can be the missing connection. A hole through the fill of a barrier zone is an edge of this copper. */
+static bool can_be_open(CpOblRuleId rule, unsigned kind, const TrAnswer *other)
 {
+    const bool ground = (bool)(rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE
+                               || rule == CP_OBL_DECOUPLING_OWN_GROUND_VIA);
+    return (bool)(follows_ground(rule) || (ground && other->bad[0] == INT64_MAX)
+                  || (rule == CP_OBL_ISOLATION_CREEPAGE && kind == (unsigned)COUNTERSUNK_HOLE));
+}
+
+/* kind is the number of the new copper, or SAME_COPPER for a board that must be equal. */
+static void compare_equal(const char *what, const TrAnswers *own, const TrAnswers *other, unsigned kind)
+{
+    const bool all = (bool)(kind == (unsigned)SAME_COPPER);
     for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
         const TrAnswer *one = &own->rules[id];
         const TrAnswer *two = &other->rules[id];
-        const bool open = (bool)(!all && one->state == CP_OBL_NOT_CHECKED && follows_ground((CpOblRuleId)id));
+        const bool open = (bool)(!all && one->state == CP_OBL_NOT_CHECKED && can_be_open((CpOblRuleId)id, kind, two));
         if ((all || !has_all_of_board((CpOblRuleId)id)) && !open
             && (!tr_is_equal(one, two) || one->state != two->state)) {
             report(what, (CpOblRuleId)id, one, two);
@@ -332,14 +346,14 @@ static void run_far(uint32_t number)
     mt_shuffle(number);
     (void)snprintf(what, sizeof what, "board %u in another order", (unsigned)number);
     if (tr_open(&answers[1], number)) {
-        compare_equal(what, &answers[1], &answers[0], true);
+        compare_equal(what, &answers[1], &answers[0], (unsigned)SAME_COPPER);
     }
     ma_board(&board);
     add_far(kind, x, y);
     mt_shuffle(number + 1U);
     (void)snprintf(what, sizeof what, "board %u with %s at %.3f %.3f", (unsigned)number, far_names[kind], x, y);
     if (tr_open(&answers[2], number)) {
-        compare_equal(what, &answers[2], &answers[0], false);
+        compare_equal(what, &answers[2], &answers[0], kind);
     }
 }
 
@@ -353,6 +367,8 @@ static void start(void)
     tr_start();
 }
 
+/* The seeds are fixed, so a failure is the same on each computer. The comparisons are true for each seed. The check of the
+ * effects is only true for the seeds here: with other seeds, a rule can need more boards. */
 void test_measure_fitted(unsigned part)
 {
     start();

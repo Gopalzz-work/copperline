@@ -416,7 +416,7 @@ void cp_measure_crossings(CpMeasure *m)
         return;
     }
     for (uint32_t i = 0U; i < traces.count; ++i) {
-        (void)cp_measure_net_routed(m, traces.list[i].net);
+        (void)cp_measure_routed(m, traces.list[i].net);
         tracks += m->index->nets[traces.list[i].net].track_count;
     }
     const uint32_t layers = trace_layers(m, &traces);

@@ -31,12 +31,13 @@ static bool names_net(const CpMeasure *m, uint32_t net)
     return found;
 }
 
-/* No other fitted pin has the net. Two pads of one part with the same number are one pin. */
+/* No other fitted pin has the net, and the net has no copper but its pads: a trace to the place of a part that is not
+ * fitted is still a part of the oscillator. Two pads of one part with the same number are one pin. */
 static bool is_lonely(CpMeasure *m, uint32_t pad)
 {
     const CpBoardPad *own = &m->index->pads[pad];
     const CpBoardNet *record = &m->index->nets[own->net];
-    bool lonely = true;
+    bool lonely = (bool)(record->item_count == record->pad_count);
     cp_measure_reads_net(m, own->net);
     for (uint32_t i = 0U; lonely && i < record->pad_count; ++i) {
         const uint32_t next = m->index->net_items[record->first_item + i].index;
@@ -282,7 +283,7 @@ static void longest_gap(CpMeasure *m, uint32_t skip, Longest *longest)
         cp_measure_compared_part(m, (unsigned)SERVES, chip);
         cp_measure_compared_net(m, m->index->pads[pad].net);
         cp_measure_compared_net(m, m->index->pads[gap.two.index].net);
-        cp_measure_spread_add(&longest->all, gap.distance, cp_measure_gap_error(m, &gap));
+        cp_measure_spread_add(&longest->all, gap.distance, cp_measure_gap_error(&gap));
         longest->worst = !longest->worst.found || gap.distance > longest->worst.distance
             ? gap : longest->worst;
     }

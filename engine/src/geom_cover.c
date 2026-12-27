@@ -18,7 +18,12 @@ static int32_t next_around(const CpGeomMesh *mesh, int32_t index, CpBoardPoint p
 
 int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point)
 {
-    const int32_t first = cp_geom_tri_find(mesh, point);
+    return cp_geom_tri_best_from(mesh, CP_GEOM_NONE, point);
+}
+
+int32_t cp_geom_tri_best_from(const CpGeomMesh *mesh, int32_t near, CpBoardPoint point)
+{
+    const int32_t first = cp_geom_tri_find_from(mesh, near, point);
     int32_t index = first;
     int32_t best = index;
     bool corner = false;

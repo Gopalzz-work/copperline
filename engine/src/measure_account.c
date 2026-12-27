@@ -201,8 +201,8 @@ void cp_measure_account(CpMeasure *m)
 /* ---- Parts that are not fitted -------------------------------------------------------------- */
 
 /* These rules measure the copper of a net or of a barrier. A part of the obligation only names its nets, and
- * this copper is the same without the part. Each other rule is about a circuit, a body or a place, so all its
- * named parts must be there. The reference of a part never decides this. */
+ * this copper is the same without the part. Each other rule is about a circuit, a body or a place, so it passes
+ * only if all its named parts are there. The reference of a part never decides this. */
 static bool names_copper(CpOblRuleId rule)
 {
     const CpOblFamily family = cp_obl_rule(rule)->family;
@@ -213,28 +213,93 @@ static bool names_copper(CpOblRuleId rule)
                   || rule == CP_OBL_GENERAL_TRACE_LENGTH || rule == CP_OBL_GENERAL_VIA_COUNT);
 }
 
-bool cp_measure_all_fitted(CpMeasure *m)
+/* The roles in which each object has a value of its own, and the result is the worst one of them. Then the value of
+ * the other parts is also a value of the board, so their fault stays a fault. For each other rule or role, a part
+ * has an effect on the value of another one, such as in a path or in an order. The oscillator rules about a plane
+ * are such rules: all parts together choose the plane. So is switching.feedback_distance, because the inductor
+ * says which net is the output, and mechanics.lock_offset, because the given position is that of one part. */
+static unsigned separate_roles(CpOblRuleId rule)
 {
-    const unsigned roles = (1U << (unsigned)CP_OBL_ROLE_SUBJECT)
-        | (1U << (unsigned)CP_OBL_ROLE_SERVES) | (1U << (unsigned)CP_OBL_ROLE_AWAY_FROM);
-    const bool copper = names_copper(m->item->rule);
+    static const unsigned subject = 1U << (unsigned)CP_OBL_ROLE_SUBJECT;
+    static const unsigned serves = 1U << (unsigned)CP_OBL_ROLE_SERVES;
+    static const unsigned away = 1U << (unsigned)CP_OBL_ROLE_AWAY_FROM;
+    const CpOblFamily family = cp_obl_rule(rule)->family;
+    if (rule == CP_OBL_GENERAL_DISTANCE) {
+        return subject | serves | away;
+    }
+    if (rule == CP_OBL_HEAT_SENSITIVE_DISTANCE || rule == CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE) {
+        return subject | away;
+    }
+    if (rule == CP_OBL_CURRENT_TEMPERATURE) {
+        return subject | serves; /* The value is that of the air. */
+    }
+    const bool separate = (bool)(family == CP_OBL_FAMILY_HEAT
+                                 || (family == CP_OBL_FAMILY_MECHANICS && rule != CP_OBL_MECHANICS_LOCK_OFFSET)
+                                 || rule == CP_OBL_DECOUPLING_PIN_DISTANCE || rule == CP_OBL_DECOUPLING_LOOP_INDUCTANCE
+                                 || rule == CP_OBL_DECOUPLING_OWN_GROUND_VIA
+                                 || rule == CP_OBL_DECOUPLING_THIN_CONNECTION
+                                 || rule == CP_OBL_OSCILLATOR_CHIP_DISTANCE || rule == CP_OBL_OSCILLATOR_OTHER_SIDE
+                                 || rule == CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE
+                                 || rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE);
+    return separate ? subject : 0U;
+}
+
+/* Say each part one time. */
+void cp_measure_say_left_out(CpMeasure *m)
+{
     size_t count = 0U;
-    for (uint32_t i = 0U; cp_measure_object_next(m, roles, &i); ++i) {
-        const uint32_t part = m->objects[i].part;
-        const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, part};
-        if (part == CP_BOARD_NONE || !cp_measure_first_of_part(m, roles, i)
-            || cp_measure_is_fitted(m, part)) {
-            continue;
+    for (uint32_t i = 0U; i < m->object_count; ++i) {
+        const CpMeasureObject *object = &m->objects[i];
+        bool earlier = false;
+        for (uint32_t k = 0U; object->left_out && k < i; ++k) {
+            earlier = (bool)(earlier || (m->objects[k].left_out && m->objects[k].part == object->part));
         }
-        if (!copper) {
+        if (object->left_out && !earlier) {
             count++;
             cp_measure_incomplete(m, "");
+            cp_measure_say_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, object->part});
+            cp_measure_say(m, " is marked as not fitted.");
         }
-        cp_measure_reads_part(m, part);
-        cp_measure_say_object(m, ref);
-        cp_measure_say(m, copper ? " is marked as not fitted, but its copper counts."
-                                 : " is marked as not fitted.");
     }
     cp_measure_skipped(m, count);
-    return (bool)(count == 0U);
+}
+
+/* Say that the copper of the part counts. */
+static void say_copper(CpMeasure *m, unsigned roles)
+{
+    for (uint32_t i = 0U; cp_measure_object_next(m, roles, &i); ++i) {
+        const uint32_t part = m->objects[i].part;
+        if (part != CP_BOARD_NONE && cp_measure_first_of_part(m, roles, i) && !cp_measure_is_fitted(m, part)) {
+            cp_measure_reads_part(m, part);
+            cp_measure_say_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
+            cp_measure_say(m, " is marked as not fitted, but its copper counts.");
+        }
+    }
+}
+
+bool cp_measure_leave_unfitted(CpMeasure *m)
+{
+    static const unsigned roles = (1U << (unsigned)CP_OBL_ROLE_SUBJECT)
+        | (1U << (unsigned)CP_OBL_ROLE_SERVES) | (1U << (unsigned)CP_OBL_ROLE_AWAY_FROM);
+    const unsigned separate = separate_roles(m->item->rule);
+    unsigned left_out = 0U;
+    unsigned there = 0U;
+    if (names_copper(m->item->rule)) {
+        say_copper(m, roles);
+        return true;
+    }
+    for (uint32_t i = 0U; cp_measure_object_next(m, roles, &i); ++i) {
+        CpMeasureObject *object = &m->objects[i];
+        const unsigned role = 1U << (unsigned)object->object->role;
+        if (object->part != CP_BOARD_NONE && !cp_measure_is_fitted(m, object->part)) {
+            cp_measure_reads_part(m, object->part);
+            object->left_out = true;
+            object->found = false;
+            left_out |= role;
+        } else {
+            there |= role;
+        }
+    }
+    /* A role without an object is another question than the one of the obligation. */
+    return (bool)((left_out & ~(separate & there)) == 0U);
 }

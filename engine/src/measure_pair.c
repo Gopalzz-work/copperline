@@ -471,12 +471,13 @@ static void unpaired_vias(CpMeasure *m)
 /* ---- The distance to other signals ----------------------------------------------------------- */
 
 /* A limit can be a number of times the distance to the reference plane. Without a stackup in
- * the file or a plane layer, the distance is not known. */
+ * the file or a plane layer, or if the plane layers are not known, the distance is not known. */
 static void find_plane_height(CpMeasure *m, uint32_t layers)
 {
-    const uint32_t planes = cp_measure_plane_layers(m);
+    uint32_t planes = 0U;
     int64_t largest = 0;
-    bool known = m->stack.stated;
+    cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ZONES | (unsigned)CP_MEASURE_READ_EDGE);
+    bool known = (bool)(m->stack.stated && cp_measure_planes_certain(m) && cp_measure_plane_layers(m, &planes));
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         int64_t height = INT64_MAX;
         for (uint32_t k = 0U; k < m->index->copper_count; ++k) {
@@ -530,8 +531,9 @@ static void pair_spacing(CpMeasure *m)
         cp_measure_none_found(m, "There is no other signal on the layers of the pair.");
         return;
     }
-    const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(m, &gap)};
+    const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(&gap)};
     cp_measure_value(m, range);
+    cp_measure_gap_cut(m, &gap);
     cp_measure_gap_place(m, &gap);
     cp_measure_say_object(m, gap.one);
     cp_measure_say(m, " is ");

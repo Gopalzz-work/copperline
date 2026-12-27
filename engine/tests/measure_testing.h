@@ -87,8 +87,14 @@ void mt_two_pads(const char *name, const char *value, CpBoardPoint at, int angle
 /* A zone with its fill: a rectangle without the holes. Each hole is a rectangle too. */
 void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *holes,
               size_t hole_count);
+/* The same with a fill that is another rectangle, or without a fill for NULL. The holes are in the fill. */
+void mt_zone(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *fill, const CpBoardBox *holes,
+             size_t hole_count);
 /* A via from the top to the bottom, 0.6 mm wide with a hole of 0.3 mm. */
 void mt_via(const char *name, CpBoardPoint at, const char *net);
+/* Counterbores in the corner at (92, 73.5), beside the copper of so many nets that the measurement cannot keep all
+ * objects without a known shape. The counterbores have this net. */
+void mt_many_counterbores(const char *net);
 void mt_track(const char *layer, CpBoardPoint from, CpBoardPoint to, int32_t width,
               const char *net);
 /* Before mt_open: write the parts, tracks, vias, zones and shapes of the board in another order.
@@ -216,6 +222,11 @@ void test_measure_known(void);
 void test_measure_dropped(void);
 void test_measure_hide(unsigned part);
 void test_measure_fitted(unsigned part);
+void test_measure_doubts(void);
+void test_measure_holes(void);
+void test_measure_left_out(void);
+void test_measure_planes(void);
+void test_measure_small_planes(void);
 void test_measure_far(unsigned part);
 void test_measure_boards(void);
 void test_measure_optional(void);

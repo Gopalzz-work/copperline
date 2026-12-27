@@ -156,6 +156,9 @@ void cp_measure_current_nets(CpMeasure *m, CpMeasureCurrentNets *list)
     if (list->count == 0U && !m->answer->value.incomplete) {
         cp_measure_incomplete(m, "The obligation names no net, and no two pins on one net.");
     }
+    if (list->count > 0U) {
+        cp_measure_series(m);
+    }
 }
 
 /* ---- Copper --------------------------------------------------------------------------- */

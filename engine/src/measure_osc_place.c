@@ -340,18 +340,18 @@ static bool say_empty(CpMeasure *m, const CpOscPlace *place, CpBoardLayer layer)
 static bool find_plane(CpMeasure *m, CpOscPlace *place)
 {
     const CpBoardNet *record = &m->index->nets[place->ground];
-    const uint32_t planes = cp_measure_plane_layers(m);
     const uint32_t count = m->index->copper_count;
     for (uint32_t i = 1U; i < count; ++i) {
+        bool plane = false;
         const CpBoardLayer layer = (CpBoardLayer)(place->own == 0U ? i : count - 1U - i);
         const Fill fill = fill_of(m, record, layer);
         if (fill.empty) {
             return say_empty(m, place, layer);
         }
-        if (fill.filled && !cp_measure_plane_known(m, layer)) {
+        if (fill.filled && !cp_measure_plane_here(m, layer, &plane)) {
             return false;
         }
-        if (!fill.filled || (planes & (1U << layer)) == 0U) {
+        if (!plane) {
             continue; /* The ground net has no plane there: see "a plane layer". */
         }
         const bool there = has_plane_there(m, place, layer);

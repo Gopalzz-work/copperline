@@ -12,11 +12,11 @@ A pair has two lines. With two nets, each net is a line. With parts in series, t
 
 | Rule | How it measures | Error | Incomplete |
 |---|---|---|---|
-| Width (`pair.width`) | The smallest and the largest width of all tracks of both lines. A straight track that is completely in a wider one does not count, also not for the other rules. | 0 | A net is not completely routed, or a line has a zone or a shape with no width. A wrong width of a track still gives a violation |
+| Width (`pair.width`) | The smallest and the largest width of all tracks of both lines. As in KiCad, a track that is completely in a wider one also counts. For the other rules, a straight track in a wider one does not count. | 0 | A net is not completely routed, or a line has a zone or a shape with no width. A wrong width of a track still gives a violation |
 | Gap (`pair.gap`) | The smallest and the largest gap from copper to copper at both ends of each parallel part. | 1 nm, and some nm at an arc. At two quarter circles with middles that are 0.1 mm apart, it is 0.034 mm. Up to 2 % of the gap more with parts that are not parallel. | The same, or a line has a zone or a shape: it is not compared. Also if a part that is not parallel has another gap. Without a parallel part there is no value. |
 | Length without the other line (`pair.uncoupled_length`) | For each line, the length of its middle lines without the other line beside them. The value is the larger one of the two lines. A part that the gap does not count is included. As in KiCad, a part is also included if the middle lines of its two straight tracks meet within 2.1 m of the origin of the board. For a gap of 0.3 mm, this is an angle of more than 0.01 degrees. For two arcs, the length beside each other is that of KiCad: at a bend, the outer arc is longer, and the difference has no other line beside it. | 1 nm for each track, because KiCad rounds the length of each one. 0.002 % of the length of an arc of less than 1 degree. | A net is not completely routed, or a line has a zone or a shape |
 | Vias without a partner (`pair.unpaired_vias`) | For each two layers, the difference between the number of vias of both lines that connect them. The value is the largest difference. A pin with a plated hole counts as a via if traces on two layers end in it. | 0 | A net is not completely routed |
-| Spacing (`pair.spacing`) | The smallest distance from the pair to another signal on the same layer, without the fan-out of shared parts. | 2 nm, or 1 µm at a curve | A net is not completely routed. None found without another signal. |
+| Spacing (`pair.spacing`) | The smallest distance from the pair to another signal on the same layer, without the fan-out of shared parts. | 0 along an axis, 2 nm, or 1 µm for each object with a curve: see [error of a distance](../layout-measurements.md#error-of-a-distance) | A net is not completely routed. None found without another signal. |
 
 **Fix**
 
@@ -32,7 +32,7 @@ A pair has two lines. With two nets, each net is a line. With parts in series, t
 | Length without the other line, vias without a partner | The same as for the width |
 | Spacing | Both lines are completely routed. Copper of other nets without a known shape is farther away than the result. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the vias without a partner, only a counterbore has an effect, because it can divide the net. Other copper is no via. An exception is `pair.spacing`: it only looks at the copper that is not farther away than the result.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the vias without a partner, only a counterbore has an effect, because it can divide the net. Other copper is no via. An exception is `pair.spacing`: it only looks at the copper that is not farther away than the result, and at a counterbore that can remove the nearest copper.
 
 **Known limits**
 

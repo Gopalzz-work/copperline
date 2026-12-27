@@ -27,6 +27,27 @@ enum {
     MA_ALL_FEATURES = 8191
 };
 
+/* The next via or plated hole of the board, in micrometres. Start with place 0. */
+typedef struct {
+    const char *net;
+    int32_t x;
+    int32_t y;
+    int32_t radius; /* Of the copper. */
+} MaDrill;
+
+/* A rectangular zone with its fill, in micrometres. The fill has holes for the vias of the other nets. With old_x, the
+ * fill is from before an edit of the zone: it goes from the first to the second x. */
+typedef struct {
+    const char *net;
+    const char *layer;
+    int32_t min_x;
+    int32_t min_y;
+    int32_t max_x;
+    int32_t max_y;
+    int32_t old_x[2];
+    bool no_fill;
+} MaPour;
+
 /* A zero for each field, but not for the layers, gives the normal board. */
 typedef struct {
     unsigned layers; /* 2, 4 or 8. */
@@ -52,6 +73,10 @@ typedef struct {
     int32_t slot[4];  /* A rectangle without copper in the planes, in micrometres: the smallest x
                        * and y, and the largest ones. It must be free: see ma_slot_is_free. */
     const char *slot_layer; /* Only the planes on this layer have the slot. NULL is all. */
+    const MaPour *pours; /* These zones are there in place of the usual ones. */
+    size_t pour_count;
+    const MaDrill *drills; /* The fills also have holes for these vias. */
+    size_t drill_count;
 } MaBoard;
 
 enum {
@@ -67,13 +92,6 @@ void ma_board(const MaBoard *wanted);
 void ma_zones(const MaBoard *wanted);
 void ma_features(const MaBoard *wanted);
 
-/* The next via or plated hole of the board, in micrometres. Start with place 0. */
-typedef struct {
-    const char *net;
-    int32_t x;
-    int32_t y;
-    int32_t radius; /* Of the copper. */
-} MaDrill;
 bool ma_next_drill(const MaBoard *wanted, size_t *place, MaDrill *drill);
 /* The slot of this board does not touch another hole of a plane or the way to it in its outline. */
 bool ma_slot_is_free(const MaBoard *wanted);

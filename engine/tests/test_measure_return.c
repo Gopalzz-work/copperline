@@ -1170,7 +1170,7 @@ static void test_unrouted_hop(void)
     CHECK(mt_open(), "open");
     const uint32_t missing = missing_rule();
     mt_expect_reason(missing, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
-    CHECK(mt_note_has(missing, "The net SIG is not completely routed."), "the note");
+    CHECK(mt_note_has(missing, "SIG is not completely routed."), "the note");
     mt_expect_reason(near_rule(), CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
 }
 

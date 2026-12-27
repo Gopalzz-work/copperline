@@ -113,6 +113,31 @@ bool mk_only_touch(const MkBoard *board, uint32_t net, const char *text, double 
     return found;
 }
 
+/* ---- Copper of another net ------------------------------------------------------------- */
+
+bool mk_is_elsewhere(const MkBoard *board, const MkFinding *finding, uint32_t net)
+{
+    const CpBoardLayer layer = layer_in(board, finding->text);
+    const int own = finding->nets[0] == net ? 0 : 1;
+    const uint32_t other = finding->nets[1 - own];
+    CpBoardFacts facts;
+    if (layer == CP_BOARD_NO_LAYER || other == CP_BOARD_NONE || other == net
+        || !cp_board_facts(&board->index, finding->objects[own], &facts)) {
+        return false;
+    }
+    bool bare = (bool)(!cp_board_layer_has(facts.layers, layer)
+                       || cp_board_copper_state(&board->index, finding->objects[own], layer)
+                              != CP_BOARD_COPPER_PRESENT);
+    const CpBoardNet *record = &board->index.nets[net];
+    /* Without a track or a zone on the layer, a via that has copper only where it connects has none there. */
+    for (uint32_t i = record->pad_count; bare && i < record->item_count; ++i) {
+        const CpBoardRef ref = board->index.net_items[record->first_item + i];
+        bare = (bool)(ref.kind == CP_BOARD_KIND_VIA
+                      || (cp_board_facts(&board->index, ref, &facts) && !cp_board_layer_has(facts.layers, layer)));
+    }
+    return bare;
+}
+
 /* ---- A pad that is smaller than the limit ---------------------------------------------- */
 
 enum {

@@ -43,6 +43,7 @@ copperline_part(measure
     engine/src/measure_isolation_sides.c
     engine/src/measure_isolation_way.c
     engine/src/measure_join.c
+    engine/src/measure_kept.c
     engine/src/measure_layers.c
     engine/src/measure_length.c
     engine/src/measure_levels.c
@@ -108,6 +109,7 @@ copperline_part(measure
     engine/src/measure_sense_copper.c
     engine/src/measure_sense_net.c
     engine/src/measure_sense_way.c
+    engine/src/measure_series.c
     engine/src/measure_solid.c
     engine/src/measure_solid_size.c
     engine/src/measure_splits.c
@@ -146,9 +148,14 @@ copperline_part(measure
       engine/tests/test_measure_decoupling.c
       engine/tests/test_measure_density.c
       engine/tests/test_measure_doubles.c
+      engine/tests/test_measure_doubts.c
       engine/tests/test_measure_dropped.c
       engine/tests/test_measure_fitted.c
+      engine/tests/test_measure_left_out.c
+      engine/tests/test_measure_planes.c
+      engine/tests/test_measure_small_planes.c
       engine/tests/test_measure_hide.c
+      engine/tests/test_measure_holes.c
       engine/tests/test_measure_edits.c
       engine/tests/test_measure_edits_layers.c
       engine/tests/test_measure_edits_stores.c
@@ -420,6 +427,26 @@ copperline_part(measure
   CASE unit_measure_fitted_4
     RUN copperline-measure-tests
     ARGS "fitted_4" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_doubts
+    RUN copperline-measure-tests
+    ARGS "doubts" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_holes
+    RUN copperline-measure-tests
+    ARGS "holes" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_left_out
+    RUN copperline-measure-tests
+    ARGS "left_out" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_planes_1
+    RUN copperline-measure-tests
+    ARGS "planes_1" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_planes_2
+    RUN copperline-measure-tests
+    ARGS "planes_2" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
   CASE unit_measure_far_1
     RUN copperline-measure-tests

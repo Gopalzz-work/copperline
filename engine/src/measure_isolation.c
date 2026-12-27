@@ -33,7 +33,8 @@ static CpMeasureGap gap_of(const CpMeasure *m, const CpIsoGap *nearest)
     const CpBoardRef one = m->counted[0].refs[nearest->one];
     const CpBoardRef two = m->counted[1].refs[nearest->two];
     const CpMeasureGap gap = {true, nearest->gap.distance, nearest->gap.from, nearest->gap.to,
-                              common_layer(m, one, two), one, two, false, true};
+                              common_layer(m, one, two), one, two, false,
+                              nearest->gap.distance - cp_measure_curve_error(m, one, two)};
     return gap;
 }
 
@@ -50,7 +51,7 @@ static void clearance(CpMeasure *m)
         return;
     }
     const CpMeasureGap gap = gap_of(m, &nearest);
-    const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(m, &gap)};
+    const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(&gap)};
     cp_measure_examined(m, (size_t)m->counted[0].list.shape_count
                                + m->counted[1].list.shape_count);
     cp_measure_value(m, range);

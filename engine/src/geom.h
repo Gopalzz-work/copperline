@@ -155,6 +155,10 @@ typedef struct {
  * also. */
 CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *second,
                               CpGeomGap *gap);
+/* No part of the two shapes is nearer than this distance from cp_geom_distance, also not by less than a nanometre. This is
+ * so if each line of about this length goes along an axis from a corner to a side or to a corner: its length is then
+ * a whole number. False for 0. */
+bool cp_geom_exact(const CpGeomShape *first, const CpGeomShape *second, int64_t distance);
 
 /* How deep a point is in a shape: the distance to the edge, negative outside.
  * A via with radius r is completely in a pad when the depth is at least r. At the
@@ -328,6 +332,10 @@ typedef struct {
     uint32_t hole_count;
     int64_t area;
     int32_t last;
+    int32_t recent; /* The last vertex of cp_geom_tri_point. */
+    int32_t hint;   /* This vertex can be the next one of cp_geom_tri_point. */
+    int32_t near;   /* This vertex is near to the next one. */
+    bool unsettled; /* cp_geom_tri_settle can have work. */
     uint32_t stamp;
     bool building;
     int32_t larger;

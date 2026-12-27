@@ -39,7 +39,7 @@ void cp_osc_board_edge(CpMeasure *m)
     cp_osc_check_nets(m);
     cp_measure_examined(m, edge_gap(m, CP_BOARD_NONE, &gap));
     if (gap.found) {
-        cp_osc_give_gap(m, &gap, cp_measure_gap_error(m, &gap));
+        cp_osc_give_gap(m, &gap, cp_measure_gap_error(&gap));
         cp_osc_say_gap(m, &gap);
         cp_measure_say(m, "the edge of the board.");
     }
@@ -148,7 +148,7 @@ static void compare_area(CpMeasure *m, const Connector *connector, CpMeasureGap 
             const CpMeasureGap better = {true, next.distance, next.from, next.to,
                                          (CpBoardLayer)CP_BOARD_NO_LAYER, ref,
                                          {CP_BOARD_KIND_FOOTPRINT, connector->part}, false,
-                                         true};
+                                         next.distance - (int64_t)CP_GEOM_ROUND_ERROR_NM};
             *gap = better;
         }
     }
@@ -206,7 +206,7 @@ void cp_osc_connector(CpMeasure *m)
     const size_t connectors = connector_gap(m, CP_BOARD_NONE, &gap);
     if (gap.found) {
         /* A curve in the courtyard has this error. */
-        cp_osc_give_gap(m, &gap, (int64_t)CP_GEOM_ROUND_ERROR_NM + cp_measure_gap_error(m, &gap));
+        cp_osc_give_gap(m, &gap, (int64_t)CP_GEOM_ROUND_ERROR_NM + cp_measure_gap_error(&gap));
         cp_osc_say_gap(m, &gap);
         cp_measure_say(m, "the area of ");
         cp_measure_say_object(m, gap.two);

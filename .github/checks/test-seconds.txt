@@ -15,8 +15,8 @@
 # 51958373643. Each time is multiplied by the ratio that the other tests of its job have to
 # their times in this table. Some measurements are faster since then. Their times are
 # multiplied by the new processor time divided by the old one, both from one computer. The
-# groups far_1, far_2, hide_1 to hide_9, boards and kinds have no hosted run in this form yet. Their
-# times come from the same computer.
+# groups far_1, far_2, hide_1 to hide_9, boards, kinds, planes_1, planes_2, left_out, holes and
+# doubts have no hosted run in this form yet. Their times come from the same computer.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
 circuit_builder_contract 2 3 1 1 1 4 1 1 1 1
 circuit_json_focused 1 1 6 8 1 1 1 1 2 1
@@ -263,6 +263,7 @@ unit_measure_current 4 2 20 15 5 3 4 3 16 4
 unit_measure_current_random 7 2 30 30 7 2 7 3 27 4
 unit_measure_decoupling 1 1 4 4 1 1 1 1 3 1
 unit_measure_doubles 3 1 17 14 4 2 4 2 7 2
+unit_measure_doubts 1 1 2 2 3 1 1 1 1 1
 unit_measure_dropped 2 1 8 8 2 1 2 1 5 1
 unit_measure_edits 12 5 34 30 14 6 12 6 44 9
 unit_measure_edits_again 17 6 27 23 22 8 17 5 55 7
@@ -293,10 +294,12 @@ unit_measure_hide_6 29 30 49 37 39 65 30 38 61 44
 unit_measure_hide_7 28 20 47 35 38 42 29 25 58 29
 unit_measure_hide_8 21 26 35 27 28 56 22 33 43 39
 unit_measure_hide_9 28 25 47 36 38 53 29 31 59 36
+unit_measure_holes 1 1 2 2 2 1 1 1 1 1
 unit_measure_impedance 14 5 76 66 15 10 15 7 30 6
 unit_measure_isolation 2 1 11 8 2 2 2 1 13 2
 unit_measure_kinds 11 10 36 29 13 14 11 11 25 13
 unit_measure_known 2 1 8 7 2 1 2 1 4 1
+unit_measure_left_out 6 6 34 35 10 9 6 6 14 5
 unit_measure_less 16 4 49 45 21 7 17 4 41 5
 unit_measure_library 4 5 9 10 5 5 4 3 14 5
 unit_measure_loop 14 5 82 68 18 6 13 4 63 6
@@ -308,6 +311,8 @@ unit_measure_order 27 9 31 27 41 9 28 11 72 10
 unit_measure_oscillator 2 1 4 5 2 1 2 1 4 1
 unit_measure_own 11 3 58 50 14 4 12 3 29 5
 unit_measure_pair 7 2 45 34 8 3 8 3 11 3
+unit_measure_planes_1 27 18 57 41 37 29 27 21 53 17
+unit_measure_planes_2 8 10 5 6 12 16 8 11 19 10
 unit_measure_protection 6 5 23 24 6 5 5 3 17 5
 unit_measure_return 1 1 3 3 1 1 1 1 2 1
 unit_measure_same 13 4 121 91 18 7 15 6 25 5

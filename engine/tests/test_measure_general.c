@@ -701,7 +701,7 @@ static void test_distance_errors(void)
         const uint32_t item = mt_obligation(CP_OBL_GENERAL_DISTANCE, objects[i], 1 * MM, -1);
         errors[i] = mt_judge(item)->measured.error;
     }
-    CHECK(errors[1] > errors[0] && errors[0] > 0, "an arc is not exact");
+    CHECK(errors[1] > 0 && errors[0] == 0, "an arc is not exact, and pads beside each other are");
     CHECK(errors[2] == errors[1] && errors[3] == errors[1], "the largest error counts");
     /* A part with the role of a reference is an object like each other one. */
     const uint32_t reference = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:R1 A:-far R:R2",

@@ -13,6 +13,7 @@
 #include "measure_loop.h"
 #include "measure_field.h"
 #include "measure_join.h"
+#include "measure_kept.h"
 #include "measure_outline.h"
 #include "measure_route.h"
 #include "measure_passage.h"
@@ -166,8 +167,9 @@ typedef struct {
 
 /* An object of the current obligation. ref is the part, the first pad of a pin, the
  * track, the via or the zone. It has no kind for a net. net is CP_BOARD_NONE for a
- * part. part is the footprint of a part or pin. found is false if it is not there. compared is
- * true after the rule compared it: see measure_account.c. */
+ * part. part is the footprint of a part or pin. found is false if it is not there, and also with left_out: the
+ * part is not fitted, and the rule goes on without it. compared is true after the rule compared it: see
+ * measure_account.c. */
 typedef struct {
     const CpOblObject *object;
     CpBoardRef ref;
@@ -175,6 +177,7 @@ typedef struct {
     uint32_t part;
     bool found;
     bool compared;
+    bool left_out;
 } CpMeasureObject;
 
 /* The copper of one net. mesh i from first_mesh is copper layer i, with the objects of the text
@@ -531,7 +534,6 @@ typedef struct {
 typedef struct {
     bool set;
     bool nets;  /* The rule follows the complete net of each subject, and not only the named copper. */
-    bool parts; /* The rule uses all pads of the part of a pin. */
     int64_t near;
     CpBoardBox box;
 } CpMeasureReach;
@@ -640,6 +642,7 @@ typedef struct {
     CpGeomStop stops[CP_MEASURE_STOPS];
     CpGeomStop kept[CP_MEASURE_STOPS]; /* A copy of stops, for the search of a second way. */
     CpMeasurePassages passages; /* The ways of a current. */
+    CpMeasureKept once;
     /* The caller sets this before cp_measure_init, and that function keeps it. With NULL,
      * CP_OBL_CURRENT_VOLTAGE_DROP is not checked. All other rules do not need it. */
     struct CpMeasureFlow *flow;

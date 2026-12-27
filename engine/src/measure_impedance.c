@@ -13,7 +13,7 @@ typedef struct {
     uint32_t wide;
 } Widths;
 
-/* Step through the tracks of all traces. A track in a wider one has no edge, so it is no part of the width. */
+/* Step through the tracks of all traces. As in KiCad, a track in a wider one also counts. */
 typedef struct {
     uint32_t trace;
     uint32_t place;
@@ -30,9 +30,7 @@ static uint32_t next_track(const CpMeasure *m, const CpMeasureTraces *traces, St
         }
         const CpBoardRef ref = m->index->net_items[net->first_item + net->pad_count + step->place];
         step->place++;
-        if (!cp_measure_is_hidden(m->index, ref)) {
-            return ref.index;
-        }
+        return ref.index;
     }
     return CP_BOARD_NONE;
 }
@@ -70,7 +68,7 @@ static void trace_width(CpMeasure *m)
         return;
     }
     for (uint32_t i = 0U; i < traces.count; ++i) {
-        (void)cp_measure_net_routed(m, traces.list[i].net);
+        (void)cp_measure_routed(m, traces.list[i].net);
     }
     cp_measure_skip_areas(m, &traces);
     const Widths widths = find_widths(m, &traces);

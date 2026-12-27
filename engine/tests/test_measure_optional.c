@@ -29,9 +29,9 @@ typedef struct {
 } Case;
 
 static const Case cases[] = {
-    /* The net of a pin with only an optional part behind it needs no name. */
+    /* The trace to an optional part is a part of the oscillator, so its net needs a name. */
     {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, "R7", "S:Y1 S:=XO", MM, -1,
-     {CP_OBL_NOT_CHECKED, CP_OBL_PASS, CP_OBL_PASS}, "a pin with one optional part"},
+     {CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED, CP_OBL_PASS}, "a trace to one optional part"},
     /* The way to the chip goes through R5. */
     {CP_OBL_OSCILLATOR_CHIP_DISTANCE, "R5", "S:Y1 V:U1 S:=XO S:=XIN R:=GND", -1, 30 * MM,
      {CP_OBL_PASS, CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED}, "a resistor to the chip"},
@@ -44,9 +44,9 @@ static const Case cases[] = {
     /* No trace goes to R9. */
     {CP_OBL_GENERAL_TRACE_LENGTH, "R9", "S:=SIG", 0, 40 * MM,
      {CP_OBL_NOT_CHECKED, CP_OBL_PASS, CP_OBL_PASS}, "a pad without a trace"},
-    /* 30 mm on the board, and 5 mm in E1. */
+    /* 30 mm on the board, and 5 mm in E1. KiCad also counts them for a part that is not fitted. */
     {CP_OBL_GENERAL_TRACE_LENGTH, "E1", "S:=SIG", 0, 32 * MM,
-     {CP_OBL_FAIL, CP_OBL_PASS, CP_OBL_PASS}, "the length to a die"},
+     {CP_OBL_FAIL, CP_OBL_FAIL, CP_OBL_PASS}, "the length to a die"},
     /* The loop through C2 is 20 mm long, and through C1 30 mm. */
     {CP_OBL_SWITCHING_LOOP_LENGTH, "C2", "S:C1.1 S:U1.1 S:U1.2 S:U1.3 S:C1.2 V:=SW R:=GND", -1, 25 * MM,
      {CP_OBL_PASS, CP_OBL_FAIL, CP_OBL_FAIL}, "a capacitor in parallel"},

@@ -93,10 +93,10 @@ static bool add_sides(CpMeasure *m, uint32_t layer)
 }
 
 /* The circle in the copper around a via. The search stops at the width enough. */
-static CpGeomCircle link_circle(const CpGeomNet *net, uint32_t state, double enough)
+static CpMeasureCircleAt link_place(const CpGeomNet *net, uint32_t state, double enough)
 {
-    return cp_geom_circle_at(&net->layers[state % net->layer_count], net->state[state].triangle,
-                             net->links[state / net->layer_count].at, enough);
+    const CpMeasureCircleAt place = {net->state[state].triangle, net->links[state / net->layer_count].at, enough};
+    return place;
 }
 
 /* The circles of one via. The narrower one of two layers limits a way through the via. So a
@@ -111,27 +111,28 @@ typedef struct {
 } Joints;
 
 /* Return the layers with a circle that can be wider than enough. */
-static uint32_t measure_joints(const CpGeomNet *net, double enough, Joints *joints)
+static uint32_t measure_joints(CpMeasure *m, double enough, Joints *joints)
 {
+    const CpGeomNet *net = m->passages.net;
     uint32_t open = 0U;
     for (uint32_t i = 0U; i < net->layer_count; ++i) {
         if ((joints->layers & (1U << i)) != 0U) {
             const double limit = enough * joints->scales[i];
-            joints->circles[i] = link_circle(net, joints->link * net->layer_count + i,
-                                             limit);
+            const CpMeasureCircleAt place = link_place(net, joints->link * net->layer_count + i, limit);
+            joints->circles[i] = cp_measure_circle(m, &net->layers[i], &place);
             open |= joints->circles[i].width < limit ? 0U : 1U << i;
         }
     }
     return open;
 }
 
-static void measure_link(const CpGeomNet *net, Joints *joints)
+static void measure_link(CpMeasure *m, Joints *joints)
 {
     const uint32_t layers = joints->layers;
     double enough = first_width;
     /* The loop ends when at most one circle can be wider. */
     for (int i = 0; i < (int)WIDTH_STEPS && (joints->layers & (joints->layers - 1U)) != 0U; ++i) {
-        joints->layers = measure_joints(net, enough, joints);
+        joints->layers = measure_joints(m, enough, joints);
         enough *= 4.0;
     }
     joints->layers = layers;
@@ -151,7 +152,7 @@ static bool add_link(CpMeasure *m, uint32_t link)
     if ((joints.layers & (joints.layers - 1U)) == 0U) {
         return true; /* The via connects no two layers. */
     }
-    measure_link(net, &joints);
+    measure_link(m, &joints);
     for (uint32_t i = 0U; i < net->layer_count; ++i) {
         const CpGeomStep step = {
             .key = joints.circles[i].width, .root = (int32_t)(cp_measure_first_link(graph) + link),
@@ -233,8 +234,8 @@ static bool add_door(CpMeasure *m, const CpGeomPort *port, bool middle)
         cp_measure_give_up(m, "The net has too many pads for this check.");
         return false;
     }
-    const CpGeomCircle circle = cp_geom_circle_at(
-        mesh, triangle, port->at, port->width > 0 ? (double)port->width : no_limit);
+    const CpMeasureCircleAt place = {triangle, port->at, port->width > 0 ? (double)port->width : no_limit};
+    const CpGeomCircle circle = cp_measure_circle(m, mesh, &place);
     const CpMeasureDoor door = {
         port->at, graph->first[port->layer] + (uint32_t)circle.triangle, middle, port->width,
         circle.width};
@@ -249,22 +250,14 @@ static bool add_door(CpMeasure *m, const CpGeomPort *port, bool middle)
 
 static bool add_pad(CpMeasure *m, uint32_t pad)
 {
-    const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
-    uint32_t count = 0U;
-    uint32_t middles = 0U;
-    CpGeomStatus status = cp_geom_board_ports(m->index, ref, &m->others, m->ports[0],
-                                              (uint32_t)CP_GEOM_MAX_PORTS, &middles);
-    if (status == CP_GEOM_OK) {
-        /* These are the same positions, and then those outside the edge. */
-        status = cp_geom_board_exits(m->index, ref, m->passages.net->layers, &m->others,
-                                     m->ports[0], (uint32_t)CP_GEOM_MAX_PORTS, &count);
-    }
+    CpMeasureExits exits = {0U, 0U};
+    const CpGeomStatus status = cp_measure_pad_exits(m, pad, &exits);
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status);
         return false;
     }
-    for (uint32_t i = 0U; i < count; ++i) {
-        if (!add_door(m, &m->ports[0][i], (bool)(i < middles))) {
+    for (uint32_t i = 0U; i < exits.count; ++i) {
+        if (!add_door(m, &m->ports[0][i], (bool)(i < exits.middles))) {
             return false;
         }
     }
@@ -659,7 +652,9 @@ void cp_measure_passage_neck(const CpMeasure *m, uint32_t passage, CpMeasureNeck
     } else if (node >= cp_measure_first_link(graph)) {
         const uint32_t state =
             (node - cp_measure_first_link(graph)) * graph->net->layer_count + neck->layer;
-        const CpGeomCircle circle = link_circle(graph->net, state, no_limit);
+        const CpMeasureCircleAt place = link_place(graph->net, state, no_limit);
+        const CpGeomCircle circle =
+            cp_geom_circle_at(&graph->net->layers[neck->layer], place.triangle, place.at, place.enough);
         circle_neck(graph, &circle, neck);
     } else {
         side_neck(graph, step, neck);

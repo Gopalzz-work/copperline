@@ -276,10 +276,9 @@ bool cp_measure_reference(CpMeasure *m, CpMeasureReference *reference)
 {
     const CpMeasureReference empty = {.planes = 0U};
     *reference = empty;
-    if (!cp_measure_planes_known(m)) {
+    if (!cp_measure_plane_layers(m, &reference->planes)) {
         return false;
     }
-    reference->planes = cp_measure_plane_layers(m);
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         const uint32_t above = reference->planes & ((1U << i) - 1U);
         const uint32_t below = reference->planes & ~((1U << i) | ((1U << i) - 1U));

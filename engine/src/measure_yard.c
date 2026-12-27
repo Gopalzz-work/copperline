@@ -340,6 +340,20 @@ static bool is_frame(const CpMeasure *m, const CpBoardShape *shape)
                   && shape->box.max.y >= board.max.y);
 }
 
+/* The drawing can be around the complete board, but the board has no complete edge. A drawing around the board
+ * is also around at least half of the pads: see cp_measure_outline_is_around. */
+static bool is_perhaps_frame(const CpMeasure *m, const CpBoardShape *shape)
+{
+    uint32_t inside = 0U;
+    if (m->outline.list.shape_count > 0U && m->outline.closed && m->outline.around) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < m->index->counts.pads; ++i) {
+        inside += cp_measure_box_has(shape->box, m->index->pads[i].position) ? 1U : 0U;
+    }
+    return (bool)(inside >= m->index->counts.pads - inside);
+}
+
 /* A closed line counts with its area. */
 static CpGeomStatus add_drawing(CpMeasure *m, uint32_t index)
 {
@@ -386,6 +400,7 @@ static CpYardState read_body(CpMeasure *m, CpYardSide side)
     const CpBoardLayer copper = side.bottom ? (CpBoardLayer)(m->index->copper_count - 1U) : 0U;
     CpGeomStatus status = CP_GEOM_OK;
     bool has_shape = false;
+    bool unsure = false;
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < part->shape_count; ++i) {
         const CpBoardShape *shape = &m->index->shapes[part->first_shape + i];
         if (shape->parent.kind != CP_BOARD_KIND_FOOTPRINT
@@ -394,6 +409,7 @@ static CpYardState read_body(CpMeasure *m, CpYardSide side)
         }
         has_shape = true;
         if (is_on_side(m, shape->layer, side)) {
+            unsure = (bool)(unsure || is_perhaps_frame(m, shape));
             status = add_drawing(m, part->first_shape + i);
         }
     }
@@ -405,7 +421,7 @@ static CpYardState read_body(CpMeasure *m, CpYardSide side)
         return state_of(status);
     }
     if (has_shape) {
-        return CP_YARD_FOUND;
+        return unsure ? CP_YARD_UNKNOWN : CP_YARD_FOUND;
     }
     return part->pad_count > 0U ? CP_YARD_PADS : CP_YARD_UNKNOWN;
 }

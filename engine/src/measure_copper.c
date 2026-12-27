@@ -42,9 +42,14 @@ void cp_measure_reads_part(CpMeasure *m, uint32_t part)
 
 void cp_measure_reads_area(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box)
 {
+    cp_measure_reads_area_of(m, CP_BOARD_NONE, layers, box);
+}
+
+void cp_measure_reads_area_of(CpMeasure *m, uint32_t net, CpBoardLayerSet layers, CpBoardBox box)
+{
     if (!m->alone) {
         cp_measure_need_area(&m->answer->needs, layers, box);
-        cp_measure_reads_strange(m, layers, box);
+        cp_measure_reads_strange(m, net, layers, box);
     }
 }
 
@@ -53,6 +58,7 @@ void cp_measure_reads_area(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box)
 void cp_measure_copper_reset(CpMeasure *m)
 {
     cp_measure_clear(m->copper_of, sizeof m->copper_of / sizeof m->copper_of[0]);
+    cp_measure_kept_reset(m);
     m->copper_count = 0U;
     m->mesh_count = 0U;
     m->link_count = 0U;
@@ -90,6 +96,7 @@ static void check_layers(CpMeasure *m, CpMeasureCopper *copper)
 void cp_measure_copper_round(CpMeasure *m)
 {
     cp_measure_clear(m->copper_of, sizeof m->copper_of / sizeof m->copper_of[0]);
+    cp_measure_kept_reset(m);
     cp_measure_pieces_reset(m); /* An object can have another place in the list of its net. */
     if (m->history.reads[0] == m->history.round) {
         /* The same text can be on other layers of the board now. */
@@ -482,7 +489,7 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
         }
     }
     if (box != NULL) {
-        cp_measure_reads_area(m, layers, *box);
+        cp_measure_reads_area_of(m, net, layers, *box);
     }
     for (uint32_t i = 0U; !m->unchecked && i < record->item_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + i];

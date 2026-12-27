@@ -126,7 +126,8 @@ static void compare_shapes(const Bodies *bodies, uint32_t i, uint32_t k, Near *b
     }
     const Near next = {{true, gap.distance, gap.from, gap.to,
                         one == layer_of(other, k) ? one : (CpBoardLayer)CP_BOARD_NO_LAYER,
-                        ref_of(own, i), ref_of(other, k), false, true}, 0.0};
+                        ref_of(own, i), ref_of(other, k), false,
+                        gap.distance - (int64_t)CP_GEOM_ROUND_ERROR_NM}, 0.0};
     *best = next;
 }
 
@@ -329,7 +330,7 @@ static void take(const CpGeomGap *gap, double steps, Near *best)
     if (is_nearer((double)gap->distance, best)) {
         const Near next = {{true, gap->distance, gap->from, gap->to,
                             (CpBoardLayer)CP_BOARD_NO_LAYER, best->gap.one, best->gap.two, false,
-                            true}, steps};
+                            gap->distance - (int64_t)CP_GEOM_ROUND_ERROR_NM}, steps};
         *best = next;
     }
 }
@@ -639,8 +640,8 @@ static bool compare_part(CpMeasure *m, Feedback *work, uint32_t part)
  * another plane, and a plane can be too large for the memory. */
 static uint32_t ground_planes(CpMeasure *m, uint32_t ground, bool *good)
 {
-    uint32_t planes = cp_measure_plane_layers(m);
-    *good = cp_measure_planes_known(m);
+    uint32_t planes = 0U;
+    *good = cp_measure_plane_layers(m, &planes);
     /* If the plane layers are not known, each layer can hide the switch net where it has ground copper. A pair
      * that is open then is open for each possible set of planes, so the distance is not larger. */
     planes = *good ? planes : cp_measure_all_layers(m);
@@ -728,7 +729,7 @@ static void say_pair(CpMeasure *m, const Near *pair)
 }
 
 /* The range of the distance. */
-static CpMeasureRange range_of(const CpMeasure *m, const Near *low, const Near *high)
+static CpMeasureRange range_of(const Near *low, const Near *high)
 {
     const int64_t less = (int64_t)ceil(low->steps);
     const int64_t more = (int64_t)ceil(high->steps);
@@ -736,7 +737,7 @@ static CpMeasureRange range_of(const CpMeasure *m, const Near *low, const Near *
     const int64_t half = (high->gap.distance + more - first + 1) / 2;
     const CpMeasureRange range = {
         first + half, first + half,
-        half + cp_measure_gap_error(m, &low->gap) + cp_measure_gap_error(m, &high->gap)};
+        half + cp_measure_gap_error(&low->gap) + cp_measure_gap_error(&high->gap)};
     return range;
 }
 
@@ -769,9 +770,9 @@ void cp_measure_feedback(CpMeasure *m)
     if (work.sure.gap.found) {
         say_pair(m, &work.sure);
         const CpMeasureRange exact = {work.sure.gap.distance, work.sure.gap.distance,
-                                      cp_measure_gap_error(m, &work.sure.gap)};
+                                      cp_measure_gap_error(&work.sure.gap)};
         cp_measure_value(m, unsure || work.sure.steps > 0.0
-                         ? range_of(m, unsure ? &work.perhaps : &work.sure, &work.sure) : exact);
+                         ? range_of(unsure ? &work.perhaps : &work.sure, &work.sure) : exact);
     } else if (unsure) {
         m->answer->value.incomplete = true;
     } else {

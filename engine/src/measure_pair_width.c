@@ -31,15 +31,11 @@ static bool ref_next(const CpMeasure *m, const CpMeasureLineNets lines[2], Track
     return false;
 }
 
-/* The next track that is not in a wider one. */
+/* The next track. As in KiCad, a track in a wider one also counts. */
 static const CpBoardSegment *track_next(const CpMeasure *m, const CpMeasureLineNets lines[2],
                                         TrackStep *step, CpBoardRef *ref)
 {
-    bool found = ref_next(m, lines, step, ref);
-    while (found && cp_measure_is_hidden(m->index, *ref)) {
-        found = ref_next(m, lines, step, ref);
-    }
-    return found ? &m->index->tracks[ref->index] : NULL;
+    return ref_next(m, lines, step, ref) ? &m->index->tracks[ref->index] : NULL;
 }
 
 static void track_place(CpMeasure *m, CpBoardRef ref)

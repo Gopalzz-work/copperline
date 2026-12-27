@@ -514,6 +514,27 @@ static void test_more_pins(void)
     CHECK(mt_note_has(other, "D1.4 has no pin of the connector on its net."), "the pin");
 }
 
+/* Two pads of the connector with the same net and other numbers are two pins, and the farther one decides. Two pads with
+ * one number are one pin. */
+static void test_two_pins_of_line(void)
+{
+    mt_board();
+    for (int number = 1; number <= 2; ++number) {
+        mt_again();
+        tp_part("J1", tp_at(10 * MM, 10 * MM));
+        tp_pad("J1", 1, 0.0, "LINE");
+        mt_add("(pad \"%d\" smd rect (at 0 30) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"LINE\") (uuid J1_far))\n)\n",
+               number);
+        tp_two_pins("U1", tp_at(50 * MM, 10 * MM), "LINE");
+        tp_two_pins("D1", tp_at(20 * MM, 10 * MM), "LINE");
+        mt_track("F.Cu", tp_at(10 * MM, 10 * MM), tp_at(50 * MM, 10 * MM), 300 * UM, "LINE");
+        mt_track("F.Cu", tp_at(10 * MM, 10 * MM), tp_at(10 * MM, 40 * MM), 300 * UM, "LINE");
+        CHECK(mt_open(), "open the board with two pads of the line");
+        const uint32_t item = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1", -1, 15 * MM);
+        CHECK(mt_judge(item)->state == (number == 1 ? CP_OBL_PASS : CP_OBL_FAIL), "the farthest pin of the connector");
+    }
+}
+
 /* The line is on the bottom, and a via goes up to the branch. */
 static void test_branch_with_via(void)
 {
@@ -626,6 +647,7 @@ void test_measure_protection(void)
     test_two_paths();
     test_other_side();
     test_more_pins();
+    test_two_pins_of_line();
     test_branch_with_via();
     test_short_branch();
     test_trace_goes_on();

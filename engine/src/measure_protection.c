@@ -52,7 +52,7 @@ static bool straight(CpMeasure *m, const CpProtectPins *pins, Reach *reach)
     }
     reach->found = gap.found;
     reach->length = gap.distance;
-    reach->error = gap.found ? cp_measure_gap_error(m, &gap) : 0;
+    reach->error = gap.found ? cp_measure_gap_error(&gap) : 0;
     reach->pad = gap.found ? gap.two.index : CP_BOARD_NONE;
     return gap.found;
 }

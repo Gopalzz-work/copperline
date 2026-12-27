@@ -288,7 +288,7 @@ static bool read_trace(CpMeasure *m, const CpMeasureTraces *traces, uint32_t num
 {
     const uint32_t net = traces->list[number].net;
     /* A trace that is not there can have more layer changes. */
-    (void)cp_measure_net_routed(m, net);
+    (void)cp_measure_routed(m, net);
     if (!cp_measure_nodes_read(m, net)) {
         return false;
     }

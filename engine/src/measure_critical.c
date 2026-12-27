@@ -7,9 +7,7 @@
 
 enum {
     SUBJECT = 1 << CP_OBL_ROLE_SUBJECT,
-    SIGNAL = 1 << CP_MEASURE_NET_SIGNAL,
-    /* The fan-out stops at a growth below 2 nm, and the point there is a whole nanometre. */
-    FAN_ERROR = 3
+    SIGNAL = 1 << CP_MEASURE_NET_SIGNAL
 };
 
 static const CpMeasureGap no_gap = {.found = false};
@@ -106,7 +104,7 @@ static void edge_distance(CpMeasure *m)
         return;
     }
     const CpMeasureRange range = {trace.distance, trace.distance,
-                                  cp_measure_gap_error(m, &trace)};
+                                  cp_measure_gap_error(&trace)};
     cp_measure_value(m, range);
     cp_measure_gap_place(m, &trace);
     say_edge(m, &trace);
@@ -210,9 +208,9 @@ static void spacing(CpMeasure *m)
         }
         return;
     }
-    const CpMeasureRange range = {gap.distance, gap.distance,
-                                  cp_measure_gap_error(m, &gap) + (int64_t)FAN_ERROR};
+    const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(&gap)};
     cp_measure_value(m, range);
+    cp_measure_gap_cut(m, &gap);
     cp_measure_gap_place(m, &gap);
     cp_measure_say_object(m, gap.one);
     cp_measure_say(m, " is ");

@@ -46,7 +46,7 @@ Some rules cannot give a `pass` with the information of today:
 ### Words
 
 - **Plane layer.** A copper layer that is mostly filled. The definition is in `layout_obligation.h`.
-- **Clearance hole.** The opening that a filled zone has around one via or one pad of another net. It is no gap in a plane if no two points of it are more than 4 mm from each other, and if it has about the same width on all sides: the smallest width is at least 0.6 times the largest one. The kind of the pad (with or without a drilled hole) and its angle have no effect. A larger hole is a gap, and so is a slot from two or more holes that overlap. A hole with two objects is also a gap, for example the hole of a pin with two pads at one place, or of a pad with a via in it. The limit comes from the largest usual hole: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of 3 mm with the same clearance has a hole with a diagonal of 5.2 mm, so it is a gap. The opening around one pad of the net of the plane itself, such as a thermal relief with spokes, is no gap at any size, if its width is about the same on all sides and at most 1.5 mm. Reliefs that touch each other are a gap. For the impedance, the openings of a relief count in the sum of the openings beneath the trace. The definitions in `layout_obligation.h` have no limit for the size, so this is stricter.
+- **Clearance hole.** The opening that a filled zone has around one via or one pad of another net. It is no gap in a plane if no two points of it are more than 4 mm from each other, and if it has about the same width on all sides: the smallest width is at least 0.6 times the largest one. The kind of the pad (with or without a drilled hole) and its angle have no effect. A larger hole is a gap, and so is a slot from two or more holes that overlap. A hole with two objects is also a gap, for example the hole of a pin with two pads at one place, or of a pad of another net with a via in it. The limit comes from the largest usual hole: the round pin of a terminal block with a pitch of 5.08 mm has a pad of 3 mm with a clearance of 0.5 mm. A square pin of 3 mm with the same clearance has a hole with a diagonal of 5.2 mm, so it is a gap. The opening around one pad of the net of the plane itself, such as a thermal relief with spokes, is no gap at any size, if its width is about the same on all sides and at most 1.5 mm. Reliefs that touch each other are a gap. For the impedance, the openings of a relief count in the sum of the openings beneath the trace. The definitions in `layout_obligation.h` have no limit for the size, so this is stricter. The maintainer decided on 2026-12-27 that the limit of 4 mm stays. The reviewers accept the rules for reliefs that touch, for a hole with two objects and for the impedance, but these are no decisions of the maintainer.
 - **Copper of a plane.** Only copper that is connected to a filled zone on the same layer. Other copper of this net belongs to the opening around it. So a pad or a via of the plane in its own clearance hole is no gap, also without spokes. A track, a drawing or the ring of a via in a slot is no plane. All rules use this one definition (`cp_measure_plane_at`).
 - **Not fitted.** A part with the attribute `dnp`. See [Parts that are not fitted](#parts-that-are-not-fitted).
 - **Fan-out.** The part of a trace at a part with both nets, where the two traces must be near each other. It does not count for a distance between them.
@@ -90,12 +90,12 @@ These conditions apply to all rules, and the pages do not say them again:
 
    One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. It also says in which direction more copper and less copper can change the value. If such an object has an effect, there is no `pass`. If it can move the value from outside of the limit to inside, there is also no value and no `fail`. If it can only make the value worse, a `fail` stays. An old fill (`fills_old`) can have more copper and less copper than the real one. A rule without a row has no result.
 2. **The copper is near enough to have an effect.** Some rules look at a plane or at a ground net only near the copper that they measure. For them, an unknown object of this net counts only in the rectangle around this copper and a distance around it. The distance is in the same table: 5 mm to 20 mm for the oscillators, the converters, the ground vias of capacitors and of protection parts, and ten times the thickness of the board for `impedance.single`, `impedance.differential`, `impedance.trace_width` and `return.plane_crossings`. If the value itself is larger than this distance, all of the net counts. A rule that measures a trace uses **all copper of its net**, also if the obligation names only a pin, a via or a track: `critical.spacing`, `pair.spacing`, `impedance`, `return.plane_crossings` and `switching.feedback_distance`. The oscillator rules use all pads of the part of a pin. **The other rules use their nets on the complete board.** For them, an unknown object of such a net also counts far away. The note says this. There are four exceptions, because the value cannot change:
-   - The ground net of an obligation counts only in a rule that reads its copper. For example, a zone of the ground net without a fill has no effect on the width of a trace or on the number of its vias.
+   - The ground net of an obligation counts only in a rule that reads its copper. For example, a zone of the ground net without a fill has no effect on the width of a trace of another net (`impedance.trace_width`, `pair.width`, `current.copper_width`) or on the number of its vias. But it has an effect on `protection.trace_width`, because this rule also measures the copper from the ground pad to the plane.
    - The rules that count vias (`general.via_count`, `matching.via_difference`, `pair.unpaired_vias`) only use the vias of a completely routed net. More copper is no via. A counterbore has an effect, because it can divide the net.
    - `current.temperature` and `heat.temperature` only compare the temperature of the air.
-   - A rule that only asks which layers are plane layers compares the size of the unknown copper. The answer is not known if a zone without a fill can make a plane layer, or if all counterbores together can cut a plane layer below its limit.
+   - A rule that only asks which layers are plane layers, or which part of the ground is the plane, compares the size of the unknown copper. So a small zone far away has no effect, and a large one has an effect at each place. The answer is not known if a zone without a fill can make a plane layer, or if all counterbores together can cut a plane layer below its limit.
 3. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step is complete only after its last object, and only if each object gave a result. If a step is not complete, the check is incomplete.
-4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. An array that is too small, or an object that is not clear, gives no count and no `fail`.
+4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. The same is true for a check that fails because something is absent, such as the ground via of a capacitor: if a counterbore, an old fill or a zone without a fill can hide it or its way, the check is `not_checked`. An array that is too small, or an object that is not clear, gives no count and no `fail`.
 5. **The board has an edge.** If the lines on `Edge.Cuts` are not closed, or if most of the pads are outside of them, the board has no edge. A board on which only a cutout is drawn is an example. A board with most of its parts still beside it is another one: place the parts first. Distances to the edge then have no value, and the plane layers are not known.
 
 ### Parts that are not fitted
@@ -109,7 +109,7 @@ The result is that of the board **without the part, but with its pads as copper 
 | `decoupling` | `not_checked` | It uses no via, so the via beside it can belong to the next capacitor. Its plated hole is a via. |
 | `switching` | `not_checked` | A capacitor in parallel is no part of the loop. |
 | `oscillator` | `not_checked` | It is no connector, no resistor in series and no second pin of a net. |
-| `matching`, `pair`, `impedance` | Measured | The length to its die does not count. |
+| `matching`, `pair`, `impedance` | Measured | Only its copper counts. As in KiCad, the length to its die also counts. |
 | `return`, `stackup`, `critical` | Measured | Only its copper counts. |
 | `current` | `not_checked` | It is no load, so no current goes to its pads. No current goes through it to the next net. |
 | `heat` | `not_checked` | Only its copper counts. |
@@ -122,6 +122,12 @@ The result is that of the board **without the part, but with its pads as copper 
 | `general.trace_length`, `general.via_count` | Measured | Only its copper counts. |
 
 "Names" is a subject, a part that the subject serves, or a part to stay away from. The reference of the part has no effect: a protection part `U5` is the same as `D1`. "Measured" is for rules about the copper of a net or of a barrier. The part only names this copper, and the copper is there without the part. The note then says that the part is not fitted.
+
+The maintainer decided two points on 2026-12-27: a rule about a part that is not fitted is `not_checked`, and a capacitor that is not fitted owns no ground via. The reviewers accept the other rules of this section, but they are no decisions of the maintainer.
+
+**An obligation with more parts.** If each object has a value of its own, and the result is the worst one, the other parts are still measured. The check never passes then, but a fault of another part stays a `fail`. These rules are: `decoupling.pin_distance`, `decoupling.own_ground_via`, `decoupling.thin_connection`, `decoupling.loop_inductance`, `oscillator.chip_distance`, `oscillator.other_side`, `oscillator.board_edge_distance`, `oscillator.connector_distance`, `protection.ground_via_distance`, `current.temperature`, `general.distance`, all rules of `heat`, and all rules of `mechanics` without `mechanics.lock_offset`. If all parts of a role are not fitted, there is no value. For the other rules, a part has an effect on the value of another one, so the complete check is `not_checked` without a value.
+
+**A part in series.** An obligation about a current can name two ends with a part between them, such as a fuse. If this part is not fitted and no other way of fitted parts connects the two ends, the check is `not_checked`, and the note names the part and the two ends. The way can go through nets that the obligation does not name, if each part on such a net has at most two nets, as in a chain of resistors. It does not go through a capacitor, through the ground net or through a part that is an end of the current.
 
 Some rules are different from the board without the part:
 
@@ -159,6 +165,21 @@ A check never gives `pass` in these cases:
 - The file has data that the engine does not know, for example a layer of an unknown type in the stackup, a tolerance in a height or more than one part in a value.
 
 If a value has an error, the limit is compared with both ends of its range. With more objects, the range contains the worst value of each of them, and not only that of the object that looks worst.
+
+### Error of a distance
+
+This is the error of a straight distance between two objects of the board:
+
+| Nearest places | Error |
+| --- | --- |
+| The shortest line between them is along an axis of the board, and the half of each size is a whole number of nanometres. Pads have an angle of 0, 90, 180 or 270 degrees. | 0. A distance that is equal to the limit passes. |
+| Another angle or size, without a curve | 2 nm |
+| One of the two objects has a curve | 1 µm |
+| Both objects have a curve | 2 µm |
+
+An arc of a track or of the board edge, a drawing with a circle, an arc or round corners, a custom pad and a pad with cut corners have a curve. A straight track, a round or oval pad, a rectangular pad with round corners, a via and filled copper have none, because the engine knows their exact radius. Another pair that is almost as near can have a larger error. Then the range also contains the smallest possible distance of this pair.
+
+If a counterbore can remove the copper at one end of the smallest distance, the real distance is larger. Then the check is incomplete.
 
 The note names the reason in short sentences, for a person and for an AI agent.
 
@@ -213,7 +234,7 @@ Measured on the test board with 500 parts and two planes, on a cloud computer. T
 | 47 rules | 0.35 s | 20 ms |
 | The same and 150 loops | 1.05 s | 42 to 53 ms |
 
-A second computer (Intel Core i9-10850K, Linux in WSL, with other programs on it) needs 0.36 s to 0.62 s for the first row, and 14 ms to 24 ms after a move. The search for unknown copper and the comparison of all parts of a feedback net do not change this. The speed test has no limit in a build with a sanitizer, because the time says nothing there. It still compares the results with those of a new measurement.
+A second computer (Intel Core i9-10850K, Linux in WSL, with other programs on it) needed 0.36 s to 0.62 s for the first row, and 14 ms to 24 ms after a move. A later form of the geometry needs about two thirds of this time: on the same computer with MSVC, the first row went from 0.43 s to 0.29 s, and a move from 16 ms to 13 ms. The search for unknown copper and the comparison of all parts of a feedback net do not change this. The speed test has no limit in a build with a sanitizer, because the time says nothing there. It still compares the results with those of a new measurement.
 
 The loop inductance reads only the copper near its pads, so a move makes only the loops near the changed copper old. A new fill of a zone counts as a change only at the places where the copper is different.
 
@@ -221,10 +242,10 @@ The rules below need more time for each answer. Most of them need the complete g
 
 | Rule | Time for each answer | Why |
 | --- | --- | --- |
-| `protection.trace_width` | 60 to 70 ms | The width of the copper at each of up to 256 vias of the ground plane |
 | `heat.copper_area` | 24 ms | A new mesh of the filled copper for each pad |
 | `switching.feedback_distance` | 17 ms | The distance to each edge of the plane |
 | `oscillator.plane_edge_distance` | 9 ms | The distance to each edge of the plane |
+| `protection.trace_width` | 8 ms | The width of the copper at each of up to 256 vias of the ground plane. The rules keep these widths until the copper changes. |
 | `protection.side_branch` | 7 ms | A way from each of up to 256 positions |
 | `return.unconnected_copper` | 6 to 8 ms, one for each board | It reads the complete board |
 | `decoupling.loop_inductance` | 5 ms | The shortest ways through the ground and the supply, and the magnetic field of the loop |
@@ -272,6 +293,7 @@ The definition of a rule, or a limit of KiCad 10.0.9, permits these differences.
 | `current.copper_width` | `touch` | KiCad also measures where two objects only just touch, or almost, and wider copper connects them too. For KiCad, two round objects are connected if they are less than 10 µm from each other. | KiCad |
 | `current.copper_width` | `small-pad` | KiCad finds a narrow place only between two pieces of copper that are both larger than the limit. It finds nothing at a pad that is smaller than the limit. | Copperline |
 | `current.copper_width` | `round-edge` | The lines of KiCad for a round edge are outside of the copper by up to 5 µm. Where two round edges meet, the copper is then much wider. | Copperline |
+| `current.copper_width` | `other-net` | For a narrow track beside a via of another net, KiCad sometimes names this via. The violation then has the name of a net that has no copper there. The result changes from one run to the next. | KiCad |
 | `isolation.creepage` | `over-edge` | KiCad never goes over the edge of the board. | Copperline |
 | `isolation.creepage` | | KiCad also measures on the inner layers. | KiCad |
 | `isolation.creepage` | | KiCad does not use the smallest groove width, and goes around each slot. | Copperline |

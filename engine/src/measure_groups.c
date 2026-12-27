@@ -428,7 +428,7 @@ void cp_measure_impedances(CpMeasure *m, bool pair)
         return;
     }
     for (uint32_t i = 0U; i < traces.count; ++i) {
-        (void)cp_measure_net_routed(m, traces.list[i].net);
+        (void)cp_measure_routed(m, traces.list[i].net);
     }
     cp_measure_skip_areas(m, &traces);
     if (!stack_is_known(m) || !cp_measure_reference(m, &reference)

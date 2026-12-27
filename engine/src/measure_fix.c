@@ -168,6 +168,9 @@ static bool search_once(CpMeasure *m, const CpOblRule *rule, const CpOblLimit *l
 {
     cp_measure_answer_start(m);
     cp_measure_load_objects(m);
+    if (!cp_measure_leave_unfitted(m)) {
+        return true;
+    }
     fix_family(m, rule, limit);
     if (m->fix.count > 0U && !cp_measure_fix_fits(m)) {
         m->fix.count = 0U;

@@ -347,7 +347,7 @@ static bool read_gap(CpMeasure *m, const CpMeasureObject *pin, Capacitor *capaci
         }
     }
     capacitor->distance = gap.distance;
-    capacitor->error = cp_measure_gap_error(m, &gap);
+    capacitor->error = cp_measure_gap_error(&gap);
     capacitor->from = gap.from;
     capacitor->pad = gap.one;
     capacitor->layer = gap.layer;

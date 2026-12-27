@@ -310,12 +310,13 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     read_facts(measure);
     cp_measure_load_objects(measure);
     cp_measure_account_start(measure);
-    if (cp_measure_all_fitted(measure)) {
+    if (cp_measure_leave_unfitted(measure)) {
         cp_measure_prove_area(measure, rule->id);
         run_family(measure, rule);
         cp_measure_account(measure);
         cp_measure_prove(measure, rule->id);
     }
+    cp_measure_say_left_out(measure);
 }
 
 /* No answer is silent: each one says at least how much it compared. */
@@ -360,13 +361,14 @@ static void finish_answer(CpMeasure *measure)
     if (measure->full) {
         cp_measure_give_up(measure, "The copper is too large for the memory of this check.");
     }
-    if (measure->no_value) {
-        value->has_value = false;
-    }
     if (answer->fills && measure->revision.fills_old) {
         cp_measure_incomplete(measure, "Fill the zones in KiCad again first.");
-        value->has_value = (bool)(value->has_value
-                                  && !cp_measure_old_fill_repairs(measure->item->rule));
+        measure->no_value = (bool)(measure->no_value || cp_measure_old_fill_repairs(measure->item->rule));
+    }
+    if (measure->no_value) {
+        /* An object that is absent now is possibly there with the copper that is not known. */
+        value->has_value = false;
+        value->absent = false;
     }
     say_something(measure);
     end_note(measure);

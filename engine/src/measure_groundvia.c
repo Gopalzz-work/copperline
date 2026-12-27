@@ -106,7 +106,7 @@ static void look_at_vias(CpMeasure *m, const Search *search, Nearest *nearest)
             || (nearest->distance >= 0 && gap.distance > nearest->distance)) {
             continue;
         }
-        const int64_t error = cp_measure_gap_error(m, &gap);
+        const int64_t error = cp_measure_gap_error(&gap);
         const bool equal = (bool)(gap.distance == nearest->distance);
         nearest->error = equal && nearest->error > error ? nearest->error : error;
         nearest->distance = gap.distance;

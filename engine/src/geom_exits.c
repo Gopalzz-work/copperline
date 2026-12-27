@@ -221,7 +221,7 @@ static CpGeomStatus cover_side(Exits *exits, CpGeomSide side, double before, Con
     CpGeomCover cover = {.openings = openings, .capacity = (uint32_t)OPENINGS_MAX};
     const CpBoardPoint points[2] = {side.from, side.to};
     double low = 0.0;
-    exits->mesh.last = cp_geom_tri_find(&exits->mesh, side.from);
+    exits->mesh.last = cp_geom_tri_find_from(&exits->mesh, exits->mesh.last, side.from);
     const CpGeomStatus status = cp_geom_cover(&exits->mesh, points, 2U, &cover);
     if (status != CP_GEOM_OK) {
         return status == CP_GEOM_CUT ? CP_GEOM_FULL : status;

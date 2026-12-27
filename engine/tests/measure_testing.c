@@ -268,6 +268,22 @@ void mt_track(const char *layer, CpBoardPoint from, CpBoardPoint to, int32_t wid
            mm(from.x), mm(from.y), mm(to.x), mm(to.y), mm(width), layer, net, track_number);
 }
 
+void mt_many_counterbores(const char *net)
+{
+    enum { NETS = 110, BORES = 10 };
+    for (int i = 0; i < NETS; ++i) {
+        const int32_t x = 90 * MM + i * 40 * UM;
+        char near[8];
+        (void)snprintf(near, sizeof near, "N%d", i);
+        mt_track("B.Cu", (CpBoardPoint){x, 72 * MM}, (CpBoardPoint){x, 72100 * UM}, 20 * UM, near);
+    }
+    for (int i = 0; i < BORES; ++i) {
+        mt_add("(via (at %.3f 73.5) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+               " (front_post_machining counterbore (size 1) (depth 0.2)) (net \"%s\") (uuid bore%d))\n",
+               92.0 + 0.05 * (double)i, net, i);
+    }
+}
+
 /* ---- A plane with holes ------------------------------------------------------- */
 
 typedef struct {
@@ -336,6 +352,12 @@ static void add_cells(const char *layer, const Lines lines[2], const CpBoardBox 
 void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *holes,
               size_t hole_count)
 {
+    mt_zone(net, layer, box, &box, holes, hole_count);
+}
+
+void mt_zone(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *fill, const CpBoardBox *holes,
+             size_t hole_count)
+{
     Lines lines[2] = {{{0}, 0U}, {{0}, 0U}};
     plane_number++;
     mt_add("(zone (net \"%s\") (layer \"%s\") (uuid plane%u) (hatch edge 0.5)\n"
@@ -344,10 +366,14 @@ void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardB
            " (xy %.6f %.6f) (xy %.6f %.6f)))\n", net, layer, plane_number,
            mm(box.min.x), mm(box.min.y), mm(box.max.x), mm(box.min.y),
            mm(box.max.x), mm(box.max.y), mm(box.min.x), mm(box.max.y));
-    add_line(&lines[0], box.min.x);
-    add_line(&lines[0], box.max.x);
-    add_line(&lines[1], box.min.y);
-    add_line(&lines[1], box.max.y);
+    if (fill == NULL) {
+        mt_add(")\n");
+        return;
+    }
+    add_line(&lines[0], fill->min.x);
+    add_line(&lines[0], fill->max.x);
+    add_line(&lines[1], fill->min.y);
+    add_line(&lines[1], fill->max.y);
     for (size_t i = 0U; i < hole_count; ++i) {
         add_line(&lines[0], holes[i].min.x);
         add_line(&lines[0], holes[i].max.x);

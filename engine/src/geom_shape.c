@@ -20,6 +20,22 @@ typedef struct {
     CpBoardPoint second;
 } Near;
 
+/* The small functions of geom_math.h that run for each pair of sides. A compiler can only put them
+ * in place of the call if they are in this file. */
+static int64_t along_of(CpGeomSide line, CpBoardPoint point)
+{
+    const int64_t dx = (int64_t)line.to.x - line.from.x;
+    const int64_t dy = (int64_t)line.to.y - line.from.y;
+    return dx * ((int64_t)point.x - line.from.x) + dy * ((int64_t)point.y - line.from.y);
+}
+
+static int64_t side_of(CpGeomSide line, CpBoardPoint point)
+{
+    const int64_t dx = (int64_t)line.to.x - line.from.x;
+    const int64_t dy = (int64_t)line.to.y - line.from.y;
+    return dx * ((int64_t)point.y - line.from.y) - dy * ((int64_t)point.x - line.from.x);
+}
+
 CpGeomStatus cp_geom_shape_check(const CpGeomShape *shape)
 {
     if (shape == NULL || shape->points == NULL || shape->count == 0U
@@ -71,19 +87,19 @@ int cp_geom_direction(const CpBoardPoint *points, uint32_t count)
 
 static Near nearest_on_side(CpBoardPoint point, CpGeomSide side)
 {
-    int64_t along = cp_geom_along(side, point);
-    int64_t square = cp_geom_square(side);
+    int64_t along = along_of(side, point);
+    int64_t square = along_of(side, side.to);
     Near near = {0.0, point, side.from};
     if (along > 0 && along >= square) {
         near.second = side.to;
     } else if (along > 0) {
-        int64_t area = cp_geom_side_of(side, point);
+        int64_t area = side_of(side, point);
         near.distance = fabs((double)area) / sqrt((double)square);
         near.second = cp_geom_at(side, (double)along / (double)square);
         return near;
     }
     CpGeomSide line = {point, near.second};
-    near.distance = cp_geom_span(line);
+    near.distance = sqrt((double)along_of(line, line.to));
     return near;
 }
 
@@ -100,10 +116,9 @@ static bool opposite(int64_t left, int64_t right)
 /* The point where two lines cross each other, not only touch. */
 static bool crossing(CpGeomSide a, CpGeomSide b, CpBoardPoint *point)
 {
-    int64_t start = cp_geom_side_of(b, a.from);
-    int64_t end = cp_geom_side_of(b, a.to);
-    if (!opposite(start, end)
-        || !opposite(cp_geom_side_of(a, b.from), cp_geom_side_of(a, b.to))) {
+    int64_t start = side_of(b, a.from);
+    int64_t end = side_of(b, a.to);
+    if (!opposite(start, end) || !opposite(side_of(a, b.from), side_of(a, b.to))) {
         return false;
     }
     *point = cp_geom_at(a, (double)start / ((double)start - (double)end));
@@ -266,6 +281,46 @@ CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *secon
     Near near = between_shapes(first, second);
     add_radius(&near, (double)first->radius, (double)second->radius, gap);
     return CP_GEOM_OK;
+}
+
+/* The distance is a whole number of nanometres, because its line is parallel to an axis. */
+static bool is_exact(CpBoardPoint point, CpGeomSide side)
+{
+    const int64_t along = cp_geom_along(side, point);
+    if (along > 0 && along < cp_geom_square(side)) {
+        return (bool)(side.from.x == side.to.x || side.from.y == side.to.y);
+    }
+    const CpBoardPoint end = along > 0 ? side.to : side.from;
+    return (bool)(point.x == end.x || point.y == end.y);
+}
+
+/* No end of one of the sides is as near to the other side as this and at a distance that is not exact. */
+static bool are_exact(CpGeomSide a, CpGeomSide b, double distance)
+{
+    const CpBoardPoint points[4] = {a.from, a.to, b.from, b.to};
+    bool good = true;
+    for (uint32_t i = 0U; good && i < 4U; ++i) {
+        const CpGeomSide side = i < 2U ? b : a;
+        good = (bool)(nearest_on_side(points[i], side).distance > distance || is_exact(points[i], side));
+    }
+    return good;
+}
+
+bool cp_geom_exact(const CpGeomShape *first, const CpGeomShape *second, int64_t distance)
+{
+    /* The error of the calculation is much smaller than this part of a nanometre. */
+    const double most = (double)distance + (double)first->radius + (double)second->radius + 0.001;
+    bool good = (bool)(distance > 0);
+    for (uint32_t i = 0U; good && i < cp_geom_side_count(first); ++i) {
+        const CpGeomSide side = cp_geom_shape_side(first, i);
+        const CpBoardBox own = side_box(side);
+        for (uint32_t k = 0U; good && k < cp_geom_side_count(second); ++k) {
+            const CpGeomSide other = cp_geom_shape_side(second, k);
+            const CpBoardBox box = side_box(other);
+            good = (bool)(apart(&own, &box, most) || are_exact(side, other, most));
+        }
+    }
+    return good;
 }
 
 CpGeomStatus cp_geom_depth(const CpGeomShape *shape, CpBoardPoint point,

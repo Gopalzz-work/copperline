@@ -34,8 +34,6 @@ bool cp_measure_join_net(CpMeasure *m, uint32_t net, CpMeasureJoined *joined);
 /* The same result from the store, if the net did not change. The nodes are then old. */
 bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined);
 void cp_measure_join_forget(CpMeasureJoin *join);
-/* All pads of the net connect. Otherwise the answer is incomplete. */
-bool cp_measure_net_routed(CpMeasure *m, uint32_t net);
 
 /* ---- Traces and their reference (measure_refs.c) ------------------------------------- */
 

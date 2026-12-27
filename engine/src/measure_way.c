@@ -182,7 +182,7 @@ static void read_around(CpMeasure *m, CpBoardRef from, const CpMeasureWay *way, 
     if (way->stop_count > 1U) {
         cp_measure_reads_copper(m, facts.net, set, &box);
     } else {
-        cp_measure_reads_area(m, set, box);
+        cp_measure_reads_area_of(m, facts.net, set, box);
     }
 }
 

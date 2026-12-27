@@ -220,6 +220,8 @@ typedef enum {
     /* Only the layers that are planes. The rule itself compares the size of each zone without a fill and of all
      * counterbores, so a small one has no effect, also when its net has a name in the answer. */
     LAYERS_ONLY = TAKES_ALL | 8,
+    /* Only pads. A zone or a drawing has no effect, also when its net has a name in the answer. */
+    PADS = TEXT | 32,
     /* Only the vias of a net that is completely routed. Other copper is no via, also when it has the same net.
      * But a counterbore can divide the net. */
     COUNTS = PLANES | 16
@@ -302,7 +304,7 @@ static const Condition conditions[] = {
     {CP_OBL_MECHANICS_POLARITY, TAKES_ALL, NO, NO, 0U, WHOLE},
     {CP_OBL_MECHANICS_TEST_ACCESS, NETS, DOWN, UP, 0U, WHOLE},
     {CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, NETS, DOWN, UP, (unsigned)EDGE, 0},
-    {CP_OBL_OSCILLATOR_CHIP_DISTANCE, NETS, DOWN, UP, (unsigned)NEAR, WHOLE},
+    {CP_OBL_OSCILLATOR_CHIP_DISTANCE, PADS, DOWN, UP, (unsigned)NEAR, 10},
     {CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, NETS, DOWN, UP, 0U, 0},
     {CP_OBL_OSCILLATOR_GROUND_GAPS, PLANES, ANY, ANY, (unsigned)COPPER, 5},
     {CP_OBL_OSCILLATOR_OTHER_SIDE, TAKES_ALL, NO, NO, 0U, WHOLE},
@@ -316,10 +318,10 @@ static const Condition conditions[] = {
     {CP_OBL_PAIR_WIDTH, NETS, NO, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, PLANES, NO, UP, 0U, WHOLE},
     {CP_OBL_PROTECTION_FILTER_COUPLING, LOOKS, ANY, ANY, (unsigned)PART, WHOLE},
-    {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
-    {CP_OBL_PROTECTION_PATH_ORDER, NETS, ANY, ANY, (unsigned)ROUTED, WHOLE},
+    {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, PLANES, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, 10},
+    {CP_OBL_PROTECTION_PATH_ORDER, PLANES, ANY, ANY, (unsigned)ROUTED, WHOLE},
     {CP_OBL_PROTECTION_SIDE_BRANCH, PLANES, ANY, ANY, (unsigned)ROUTED, WHOLE},
-    {CP_OBL_PROTECTION_TRACE_WIDTH, NETS, UP, DOWN, (unsigned)COPPER, WHOLE},
+    {CP_OBL_PROTECTION_TRACE_WIDTH, PLANES, UP, DOWN, (unsigned)LAYERS | (unsigned)COPPER, WHOLE},
     {CP_OBL_RETURN_GROUND_SPLITS, NETS, ANY, ANY, (unsigned)LAYERS | (unsigned)COPPER, WHOLE},
     {CP_OBL_RETURN_GROUND_VIA_DISTANCE, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS, WHOLE},
     {CP_OBL_RETURN_MISSING_GROUND_VIA, PLANES, ANY, ANY, (unsigned)ROUTED | (unsigned)LAYERS, WHOLE},
@@ -370,12 +372,13 @@ static bool has_name(const CpMeasure *m, const CpMeasureStrange *strange)
     return false;
 }
 
-void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box)
+void cp_measure_reads_strange(CpMeasure *m, uint32_t net, CpBoardLayerSet layers, CpBoardBox box)
 {
     for (uint32_t i = 0U; i < m->stranges.count; ++i) {
         CpMeasureStrange *strange = &m->stranges.list[i];
         strange->read = (bool)(strange->read
-                               || (cp_board_layer_overlap(layers, strange->layers)
+                               || ((net == CP_BOARD_NONE || strange->net == net)
+                                   && cp_board_layer_overlap(layers, strange->layers)
                                    && cp_measure_boxes_touch(box, strange->box)));
     }
 }
@@ -384,7 +387,8 @@ void cp_measure_reads_strange(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox b
  * always has an effect. In the areas that it read, the rule can take some kinds. */
 static bool has_effect(const CpMeasure *m, const CpMeasureStrange *strange, Takes takes)
 {
-    if (((unsigned)takes & (unsigned)TAKES_ALL) == (unsigned)TAKES_ALL || (takes == COUNTS && strange->kind != (unsigned)CUT)) {
+    if (((unsigned)takes & (unsigned)TAKES_ALL) == (unsigned)TAKES_ALL || (takes == COUNTS && strange->kind != (unsigned)CUT)
+        || (takes == PADS && strange->ref.kind != CP_BOARD_KIND_PAD && strange->kind != (unsigned)CUT)) {
         return false;
     }
     return (bool)(cp_measure_in_reach(m, strange)
@@ -450,6 +454,21 @@ static void say_kinds(CpMeasure *m, unsigned kinds, bool whole)
     }
 }
 
+/* The file can mark a zone as filled that has no copper. KiCad writes this if the zone has no space for copper, but
+ * other programs write it for a zone that nobody filled, so it proves nothing. The note says what to do. */
+static void say_empty(CpMeasure *m, Takes takes)
+{
+    bool zone = false;
+    for (uint32_t i = 0U; !zone && i < m->stranges.count; ++i) {
+        const CpMeasureStrange *strange = &m->stranges.list[i];
+        zone = (bool)(strange->kind == (unsigned)OPEN && strange->ref.kind == CP_BOARD_KIND_ZONE
+                      && ((m->unknown & (unsigned)OPEN) != 0U || has_effect(m, strange, takes)));
+    }
+    if (zone) {
+        cp_measure_say(m, "If KiCad filled a zone and it has no copper, there is no space for it. Remove this zone.");
+    }
+}
+
 /* All steps of the rule are complete. */
 static bool has_steps(const CpMeasure *m, const Condition *condition)
 {
@@ -470,7 +489,6 @@ void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule)
     const int32_t near = condition_of(rule).near;
     const uint32_t count = m->stack.copper_count;
     CpMeasureReach reach = {.nets = follows_nets(rule),
-                            .parts = cp_obl_rule(rule)->family == CP_OBL_FAMILY_OSCILLATOR,
                             .near = near >= 0 ? (int64_t)near * CP_OBL_SCALE : -1};
     if (near == (int32_t)FIELD && count > 1U) {
         reach.near = (int64_t)HEIGHTS * cp_measure_stack_between(&m->stack, 0U, count - 1U);
@@ -510,6 +528,9 @@ void cp_measure_prove(CpMeasure *m, CpOblRuleId rule)
     }
     if (!said) {
         say_kinds(m, kinds, (bool)(condition.near == (int32_t)WHOLE));
+    }
+    if ((kinds & (unsigned)OPEN) != 0U) {
+        say_empty(m, condition.takes);
     }
     if (can_repair(&condition, change_of(&condition, kinds))) {
         cp_measure_give_up(m, "");

@@ -35,6 +35,21 @@ typedef struct {
 } CpMeasureNeck;
 void cp_measure_passage_neck(const CpMeasure *m, uint32_t passage, CpMeasureNeck *neck);
 
+/* The same as cp_geom_circle_at in the copper of a net. The result stays until the copper changes (measure_kept.c). */
+typedef struct {
+    int32_t triangle;
+    CpBoardPoint at;
+    double enough;
+} CpMeasureCircleAt;
+CpGeomCircle cp_measure_circle(CpMeasure *m, const CpGeomMesh *mesh, const CpMeasureCircleAt *place);
+/* The positions in the middle of a pad and then those beside it, for the copper of CpMeasure.passages. They go to
+ * CpMeasure.ports[0]. */
+typedef struct {
+    uint32_t count;
+    uint32_t middles; /* The number of them in the middle. */
+} CpMeasureExits;
+CpGeomStatus cp_measure_pad_exits(CpMeasure *m, uint32_t pad, CpMeasureExits *exits);
+
 /* The layer of a triangle, and the first node that is a via and not a triangle. */
 CpBoardLayer cp_measure_node_layer(const CpMeasurePassages *graph, uint32_t node);
 uint32_t cp_measure_first_link(const CpMeasurePassages *graph);
@@ -117,6 +132,9 @@ typedef struct {
     uint32_t count;
 } CpMeasureCurrentNets;
 void cp_measure_current_nets(CpMeasure *m, CpMeasureCurrentNets *list);
+/* The check is incomplete if a part that is not fitted opens the path between two named ends
+ * (measure_series.c). */
+void cp_measure_series(CpMeasure *m);
 /* The copper of a net if all of it can be measured, or NULL. In the search of a fix, it is the
  * copper after the edits in CpMeasure.fix. */
 CpGeomNet *cp_measure_current_copper(CpMeasure *m, uint32_t net);

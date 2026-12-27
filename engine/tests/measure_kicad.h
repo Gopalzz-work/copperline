@@ -113,6 +113,7 @@ typedef enum {
     MK_WHY_TOUCH,
     MK_WHY_SMALL,
     MK_WHY_ROUND,
+    MK_WHY_OTHER_NET,
     MK_WHY_COUNT
 } MkWhy;
 
@@ -149,6 +150,9 @@ bool mk_other_arc(const MkBoard *board, const MkCheck *check);
  * and wider copper connects them too. KiCad then has a narrow connection there. width is the one
  * that it gives. Its lines for curves are outside of the copper. */
 bool mk_only_touch(const MkBoard *board, uint32_t net, const char *text, double width);
+/* KiCad can name an object of this net for a narrow place in the copper of another net, because the hole of a via is
+ * near it. This object has no copper on the layer that the text of KiCad names. */
+bool mk_is_elsewhere(const MkBoard *board, const MkFinding *finding, uint32_t net);
 /* The narrowest copper is where the edge of a pad goes into other copper, and KiCad finds nothing.
  * MK_WHY_SMALL: the pad is smaller than the limit. KiCad has a narrow connection only between two
  * pieces of copper that are larger than the limit in x and in y, from both corners: see

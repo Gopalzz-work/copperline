@@ -9,7 +9,8 @@ const char *mk_why_name(MkWhy why)
 {
     static const char *const names[] = {"defect", "fan-out", "not-parallel", "from-pads",
                                         "corner", "track", "branch", "zones", "two-layers",
-                                        "over-edge", "arc", "touch", "small-pad", "round-edge"};
+                                        "over-edge", "arc", "touch", "small-pad", "round-edge",
+                                        "other-net"};
     return why < MK_WHY_COUNT ? names[why] : "unknown";
 }
 
@@ -277,6 +278,9 @@ static MkWhy why_finding(const MkBoard *board, const MkFinding *finding, const M
     const CpOblRuleId rule = check->rule;
     if (rule == CP_OBL_PAIR_GAP) {
         return why_gap(board, finding);
+    }
+    if (rule == CP_OBL_CURRENT_COPPER_WIDTH && mk_is_elsewhere(board, finding, check->nets[0])) {
+        return MK_WHY_OTHER_NET;
     }
     if (rule == CP_OBL_CURRENT_COPPER_WIDTH) {
         return mk_only_touch(board, check->nets[0], finding->text,

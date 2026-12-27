@@ -35,7 +35,9 @@ static void add_net(CpMeasure *m, uint32_t net)
     }
 }
 
-/* A pin of a trace is the complete trace: the same copper gives the same area for each kind of a subject. */
+/* A pin of a trace is the complete trace: the same copper gives the same area for each kind of a subject. A pin of
+ * a part is the complete part: a rule can measure at another pad of it, and a part and its only pin that counts
+ * then give the same result. */
 static void add_named(CpMeasure *m, const CpMeasureObject *object)
 {
     const CpOblRole role = object->object->role;
@@ -46,7 +48,7 @@ static void add_named(CpMeasure *m, const CpMeasureObject *object)
         return;
     }
     add_object(m, object->ref);
-    if (m->reach.parts && object->part != CP_BOARD_NONE) {
+    if (object->part != CP_BOARD_NONE) {
         add_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, object->part});
     }
 }

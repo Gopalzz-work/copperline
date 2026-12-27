@@ -150,8 +150,8 @@ static void plane_distance(CpMeasure *m)
 {
     Signals signals;
     read_signals(m, &signals);
-    const bool known = cp_measure_planes_known(m);
-    const uint32_t planes = cp_measure_plane_layers(m);
+    uint32_t planes = 0U;
+    const bool known = cp_measure_plane_layers(m, &planes);
     cp_measure_examined(m, count_layers(signals.layers));
     if (signals.layers == 0U) {
         cp_measure_say(m, "No layer has a trace of a signal.");
@@ -248,13 +248,17 @@ static void say_pair(CpMeasure *m, const LayerPair *pair)
     cp_measure_say(m, texts[pair->state]);
 }
 
-/* An outer layer with traces of signals has no complete plane. */
-static uint32_t inner_planes(CpMeasure *m)
+/* The planes without an outer layer with traces of signals, because it has no complete plane. */
+static bool inner_planes(CpMeasure *m, uint32_t *planes)
 {
     Signals signals;
     const uint32_t outer = 1U | (1U << (m->index->copper_count - 1U));
+    if (!cp_measure_plane_layers(m, planes)) {
+        return false;
+    }
     read_signals(m, &signals);
-    return cp_measure_plane_layers(m) & ~(outer & signals.layers);
+    *planes &= ~(outer & signals.layers);
+    return true;
 }
 
 static void asymmetry(CpMeasure *m)
@@ -263,12 +267,9 @@ static void asymmetry(CpMeasure *m)
     uint32_t planes = 0U;
     uint32_t different = 0U;
     cp_measure_examined(m, count);
-    if (count > 2U && !cp_measure_planes_known(m)) {
-        return;
-    }
     /* With two layers, each one can have another part of the circuit. */
-    if (count > 2U) {
-        planes = inner_planes(m);
+    if (count > 2U && !inner_planes(m, &planes)) {
+        return;
     }
     for (uint32_t i = 0U; i < count; ++i) {
         const LayerPair pair = compare_layers(m, planes, i);

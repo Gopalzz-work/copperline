@@ -367,7 +367,12 @@ static bool is_left_out(const Case *item, CpOblRuleId rule)
 /* ---- Definite results --------------------------------------------------------------------------------- */
 
 /* How many results are definite for each kind of unknown copper. A test that accepts each NOT CHECKED cannot find
- * a check that is too careful. */
+ * a check that is too careful.
+ *
+ * The seeds are fixed, so a failure is the same on each computer. The comparison of the results is true for each seed. But the
+ * checks of the counts are only true for the seeds here: they show that the test is not empty, or that a check is not too
+ * careful, and with other seeds a rule can need more boards. If a change of the boards makes a count zero, use more boards or
+ * another seed. This is no fault of the engine. */
 typedef struct {
     unsigned passes; /* A pass is possible. */
     unsigned fails;  /* The unknown copper has an effect, so no pass is possible, but a fail is. */

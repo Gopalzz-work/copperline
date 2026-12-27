@@ -414,6 +414,33 @@ static bool counts(const CpMeasureCounted *copper, uint32_t shape)
                   || copper->from[shape] <= copper->to[shape]);
 }
 
+/* The fan-out ends in the middle of the track. */
+static bool is_cut(const CpMeasure *m, const CpMeasureCounted *copper, uint32_t shape)
+{
+    const CpBoardRef ref = copper->refs[shape];
+    if (ref.kind != CP_BOARD_KIND_TRACK) {
+        return false;
+    }
+    const CpBoardSegment *track = &m->index->tracks[ref.index];
+    const CpGeomSide line = {track->start, track->end};
+    return (bool)(track->arc || copper->from[shape] > 0.0 || copper->to[shape] < cp_geom_span(line));
+}
+
+/* The error of the distance of two shapes. An end of the fan-out has an error of its own. */
+static int64_t error_of(const CpMeasure *m, uint32_t shape, uint32_t other, const CpMeasureGap *gap, int64_t distance)
+{
+    enum {
+        NEAR = 2, /* A pair that is farther away has no effect. */
+        FAN_ERROR = 3 /* The fan-out stops at a growth below 2 nm, and the point there is a whole nanometre. */
+    };
+    const CpMeasureCounted *own = &m->counted[0];
+    const CpMeasureCounted *far = &m->counted[1];
+    const bool cut = (bool)(is_cut(m, own, shape) || is_cut(m, far, other));
+    const bool near = (bool)(!gap->found || distance <= gap->distance + (int64_t)NEAR);
+    const bool exact = (bool)(near && !cut && cp_geom_exact(&own->shapes[shape], &far->shapes[other], distance));
+    return cp_measure_pair_error(m, own->refs[shape], far->refs[other], exact) + (cut ? (int64_t)FAN_ERROR : 0);
+}
+
 static bool compare_shape(const CpMeasure *m, uint32_t shape, bool same_layer, CpMeasureGap *gap)
 {
     const CpMeasureCounted *own = &m->counted[0];
@@ -425,14 +452,13 @@ static bool compare_shape(const CpMeasure *m, uint32_t shape, bool same_layer, C
             continue;
         }
         compared = true;
-        if ((!gap->found
-             || cp_measure_box_gap(own->boxes[shape], other->boxes[i]) < (double)gap->distance)
-            && cp_geom_distance(&own->shapes[shape], &other->shapes[i], &next) == CP_GEOM_OK
-            && (!gap->found || next.distance < gap->distance)) {
+        if (cp_measure_can_be_near(gap, cp_measure_box_gap(own->boxes[shape], other->boxes[i]))
+            && cp_geom_distance(&own->shapes[shape], &other->shapes[i], &next) == CP_GEOM_OK) {
+            cp_measure_gap_low(gap, next.distance, error_of(m, shape, i, gap, next.distance));
             const CpMeasureGap better = {
                 true, next.distance, next.from, next.to, own->layers[shape], own->refs[shape],
-                other->refs[i], gap->unknown, true};
-            *gap = better;
+                other->refs[i], gap->unknown, gap->low};
+            *gap = !gap->found || next.distance < gap->distance ? better : *gap;
         }
     }
     return compared;
@@ -448,8 +474,8 @@ static bool is_near(const CpMeasure *m, bool same_layer, const CpMeasureGap *gap
     for (uint32_t i = 0U; !near && i < own->list.shape_count; ++i) {
         for (uint32_t k = 0U; !near && k < far->list.shape_count; ++k) {
             near = (bool)((!same_layer || own->layers[i] == far->layers[k])
-                          && cp_measure_box_gap(own->boxes[i], far->boxes[k])
-                              < (double)gap->distance);
+                          && cp_measure_can_be_near(
+                                 gap, cp_measure_box_gap(own->boxes[i], far->boxes[k])));
         }
     }
     return near;

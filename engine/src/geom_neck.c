@@ -357,7 +357,8 @@ CpGeomStatus cp_geom_neck(CpGeomNet *net, const CpGeomEnds *ends, CpGeomNeck *ne
     search.from = net->layers[0].memory->circles[0];
     search.to = net->layers[0].memory->circles[1];
     /* No way is wider than the widest place where it can start. With two times this width, a goal is never as
-     * narrow as the way, so the place of the neck does not change. */
+     * narrow as the way. If two places of a way have about the same width, the search can give the other one of
+     * them, so the width can change by some micrometres. */
     const double most = measure_ports(&search, no_limit, ends->from, search.places.from, ends->from_count,
                                       search.from);
     (void)measure_ports(&search, 2.0 * most, ends->to, search.places.to, ends->to_count, search.to);

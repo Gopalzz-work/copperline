@@ -38,12 +38,12 @@ CpBoardPoint cp_measure_apart(CpBoardPoint from, CpBoardPoint to)
 }
 
 /* Add a circle. The radius can be 0. */
-static void add_point(Frame *frame, CpBoardPoint at, int32_t radius)
+static void add_point(Frame *frame, CpBoardPoint at, int64_t radius)
 {
     const CpBoardPoint local = cp_board_rotate(cp_measure_apart(frame->part->position, at),
                                                -frame->part->angle);
-    const CpBoardBox box = {{local.x - radius, local.y - radius},
-                            {local.x + radius, local.y + radius}};
+    const CpBoardBox box = {{limited(local.x - radius), limited(local.y - radius)},
+                            {limited(local.x + radius), limited(local.y + radius)}};
     if (!frame->found) {
         frame->box = box;
         frame->found = true;
@@ -61,7 +61,7 @@ static void add_shapes(Frame *frame, CpGeomShapes *list, CpGeomShapes mark, int3
     for (uint32_t i = mark.shape_count; i < list->shape_count; ++i) {
         const CpGeomShape *shape = &list->shapes[i];
         for (uint32_t k = 0U; k < shape->count; ++k) {
-            add_point(frame, shape->points[k], shape->radius + more);
+            add_point(frame, shape->points[k], (int64_t)shape->radius + more);
         }
     }
     *list = mark;

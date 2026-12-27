@@ -225,12 +225,12 @@ static void test_order(void)
     mt_expect(item, CP_OBL_PASS, 0, 0);
 }
 
-/* As near is also wrong, and a difference of 2 nm is less than the error. Two capacitors
+/* As near is also wrong. These distances are along an axis and have no error, so a difference of 2 nm counts. Two capacitors
  * with the same rank have no order, so there is nothing to compare. */
 static void test_same_distance(void)
 {
     static const int32_t more[] = {0, 2, 10};
-    static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_FAIL, CP_OBL_PASS};
+    static const CpOblState states[] = {CP_OBL_FAIL, CP_OBL_PASS, CP_OBL_PASS};
     for (size_t i = 0U; i < 3U; ++i) {
         mt_board();
         chip();

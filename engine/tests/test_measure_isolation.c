@@ -650,6 +650,27 @@ static void test_bridge_of_hole(void)
     CHECK(mt_place_near(item, ti_at(51.0, 20.0), 1100 * UM), "the place");
 }
 
+/* A counterbore far away has no effect. If there are more of them than the measurement can keep, one of them can be
+ * near, so there is no result. */
+static void test_far_counterbores(void)
+{
+    mt_board();
+    for (int many = 0; many < 2; ++many) {
+        mt_again();
+        ti_parts();
+        if (many == 0) {
+            mt_add("(via (at 92 73.5) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+                   " (front_post_machining counterbore (size 1) (depth 0.2)) (net \"LOOSE\") (uuid bore0))\n");
+        } else {
+            mt_many_counterbores("LOOSE");
+        }
+        open_again("counterbores far away");
+        const CpOblState state = many == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED;
+        CHECK(mt_judge(clearance_rule())->state == state, "the clearance");
+        CHECK(mt_judge(bridge_rule())->state == state, "the bridges");
+    }
+}
+
 /* A pad without a net in the middle of the coupler, and a text on copper. */
 static void test_bridge_kinds(void)
 {
@@ -700,5 +721,6 @@ void test_measure_isolation(void)
     test_pieces();
     test_bridge_of_hole();
     test_bridge_kinds();
+    test_far_counterbores();
     test_measure_isolation_creepage();
 }

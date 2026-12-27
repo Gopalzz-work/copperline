@@ -27,14 +27,7 @@ typedef struct {
     size_t corners;
 } Hole;
 
-typedef struct {
-    const char *net;
-    const char *layer;
-    int32_t min_x;
-    int32_t min_y;
-    int32_t max_x;
-    int32_t max_y;
-} Pour;
+typedef MaPour Pour;
 
 static Hole holes[HOLES_MAX];
 static size_t hole_count = 0U;
@@ -140,6 +133,12 @@ static void find_holes(const Pour *pour)
             add_hole(pour, features[i]);
         }
     }
+    for (size_t i = 0U; i < now->drill_count; ++i) {
+        const Hole hole = {now->drills[i].x, now->drills[i].y, now->drills[i].radius + GAP, NULL, 0U};
+        if (strcmp(now->drills[i].net, pour->net) != 0) {
+            add_hole(pour, hole);
+        }
+    }
     if (now->opening.x != 0) {
         const Hole hole = {now->opening.x / UM, now->opening.y / UM, 1000, NULL, 0U};
         add_hole(pour, hole);
@@ -213,6 +212,25 @@ static void column(const Pour *pour, size_t first, size_t end)
     corner(mm(holes[first].x), mm(pour->max_y));
 }
 
+static void write_fill(const Pour *pour)
+{
+    find_holes(pour);
+    mt_add("(filled_polygon (layer \"%s\") (pts ", pour->layer);
+    corner(mm(pour->min_x), mm(pour->min_y));
+    corner(mm(pour->min_x), mm(pour->max_y));
+    for (size_t i = 0U; i < hole_count;) {
+        size_t end = i + 1U;
+        while (end < hole_count && holes[end].x == holes[i].x) {
+            end++;
+        }
+        column(pour, i, end);
+        i = end;
+    }
+    corner(mm(pour->max_x), mm(pour->max_y));
+    corner(mm(pour->max_x), mm(pour->min_y));
+    mt_add("))\n");
+}
+
 static void write_pour(const Pour *pour, unsigned number)
 {
     if (now->gone_zone == number) {
@@ -225,38 +243,34 @@ static void write_pour(const Pour *pour, unsigned number)
            " (thermal_gap 0.3) (thermal_bridge_width 0.3))\n"
            "(polygon (pts (xy %f %f) (xy %f %f) (xy %f %f) (xy %f %f)))\n",
            pour->net, pour->layer, number, x[0], y[0], x[1], y[0], x[1], y[1], x[0], y[1]);
-    if (!now->no_fill && now->empty_zone != number) {
-        find_holes(pour);
-        mt_add("(filled_polygon (layer \"%s\") (pts ", pour->layer);
-        corner(x[0], y[0]);
-        corner(x[0], y[1]);
-        for (size_t i = 0U; i < hole_count;) {
-            size_t end = i + 1U;
-            while (end < hole_count && holes[end].x == holes[i].x) {
-                end++;
-            }
-            column(pour, i, end);
-            i = end;
-        }
-        corner(x[1], y[1]);
-        corner(x[1], y[0]);
-        mt_add("))\n");
+    if (!now->no_fill && now->empty_zone != number && !pour->no_fill) {
+        Pour fill = *pour;
+        fill.min_x = pour->old_x[1] > pour->old_x[0] ? pour->old_x[0] : pour->min_x;
+        fill.max_x = pour->old_x[1] > pour->old_x[0] ? pour->old_x[1] : pour->max_x;
+        write_fill(&fill);
     }
     mt_add(")\n");
 }
 
 void ma_zones(const MaBoard *wanted)
 {
-    static const Pour two[] = {{"GND", "B.Cu", 700, 700, 76500, 79300},
-                               {"GND_ISO", "B.Cu", 83500, 700, 99300, 30000}};
-    static const Pour four[] = {{"GND", "In1.Cu", 700, 700, 76500, 79300},
-                                {"GND_ISO", "In1.Cu", 83500, 700, 99300, 30000},
-                                {"VDD", "In2.Cu", 700, 700, 29000, 30000},
-                                {"GND", "In2.Cu", 29500, 700, 76500, 79300}};
-    static const Pour eight[] = {{"GND", "In4.Cu", 700, 700, 76500, 79300},
-                                 {"GND", "In6.Cu", 700, 700, 76500, 79300}};
+    static const Pour two[] = {{"GND", "B.Cu", 700, 700, 76500, 79300, {0, 0}, false},
+                               {"GND_ISO", "B.Cu", 83500, 700, 99300, 30000, {0, 0}, false}};
+    static const Pour four[] = {{"GND", "In1.Cu", 700, 700, 76500, 79300, {0, 0}, false},
+                                {"GND_ISO", "In1.Cu", 83500, 700, 99300, 30000, {0, 0}, false},
+                                {"VDD", "In2.Cu", 700, 700, 29000, 30000, {0, 0}, false},
+                                {"GND", "In2.Cu", 29500, 700, 76500, 79300, {0, 0}, false}};
+    static const Pour eight[] = {{"GND", "In4.Cu", 700, 700, 76500, 79300, {0, 0}, false},
+                                 {"GND", "In6.Cu", 700, 700, 76500, 79300, {0, 0}, false}};
     unsigned number = 1U;
     now = wanted;
+    for (size_t i = 0U; i < now->pour_count; ++i) {
+        write_pour(&now->pours[i], number);
+        number++;
+    }
+    if (now->pour_count > 0U) {
+        return;
+    }
     for (size_t i = 0U; i < 2U && now->layers == 2U; ++i) {
         write_pour(&two[i], number);
         number++;

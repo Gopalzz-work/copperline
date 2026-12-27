@@ -343,7 +343,7 @@ static const Row rows[] = {
      "P U1 10 10 0.3 0.2 F P;P U2 40 10 0.3 0.2 F P;P U3 10 10.4 0.3 0.2 F N;"
      "P U4 40 10.4 0.3 0.2 F N;T F 10 10 40 10 0.2 P;T F 10 10 40 10 0.1 P;"
      "T F 10 10.4 40 10.4 0.2 N",
-     VALUE, 0.2, 0.2, 0.005},
+     VALUE, 0.1, 0.2, 0.005},
     /* impedance */
     {"impedance: one width", CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=SIG R:=GND",
      "P U1 10 10 0.4 0.2 F SIG;P U2 60 10 0.4 0.2 F SIG;T F 10 10 60 10 0.35 SIG;"
@@ -393,7 +393,7 @@ static const Row rows[] = {
     {"impedance: a narrow trace on a wide one", CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=SIG",
      "P U1 10 10 0.4 0.2 F SIG;P U2 60 10 0.4 0.2 F SIG;T F 10 10 60 10 0.35 SIG;"
      "T F 10 10 60 10 0.2 SIG",
-     VALUE, 0.35, 0.35, 0.005},
+     VALUE, 0.2, 0.35, 0.005},
     {"impedance: the impedance of a narrow trace on a wide one", CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND",
      "P U1 10 10 0.4 0.2 F SIG;P U2 60 10 0.4 0.2 F SIG;T F 10 10 60 10 0.36 SIG;"
      "T F 10 10 60 10 0.2 SIG;Z GND 1 1 1 99 79",

@@ -427,6 +427,20 @@ static void test_width(void)
           "the reason");
 }
 
+/* The pad is on a small area of GND on a layer with a large area of GND. It is no part of this plane, so the thin track
+ * to the via counts. */
+static void test_width_from_island(void)
+{
+    const CpBoardBox island = {{28 * MM, 41100 * UM}, {32 * MM, 43 * MM}};
+    const CpBoardBox plane = {{1 * MM, 48 * MM}, {99 * MM, 79 * MM}};
+    mt_board();
+    wide_board(500 * UM, 500 * UM, 200 * UM);
+    mt_plane("GND", "F.Cu", island, NULL, 0U);
+    mt_plane("GND", "F.Cu", plane, NULL, 0U);
+    CHECK(mt_open(), "open the board with a small area at the pad");
+    mt_expect(width_rule(500 * UM), CP_OBL_FAIL, 200 * UM, 0);
+}
+
 /* The only plane is on the top. Four spokes of 0.35 mm go from the pad to it. */
 static void test_spokes(void)
 {
@@ -487,6 +501,7 @@ void test_measure_protection_ground(void)
     test_blind_via();
     test_wrong_vias();
     test_width();
+    test_width_from_island();
     test_spokes();
     test_zone_neck();
 }

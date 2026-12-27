@@ -314,7 +314,8 @@ void cp_measure_join_count(CpMeasure *m, CpMeasureJoined *joined)
     uint32_t root = CP_BOARD_NONE;
     joined->routed = true;
     for (uint32_t i = 0U; i < join->count; ++i) {
-        if (join->nodes[i].ref.kind == CP_BOARD_KIND_PAD) {
+        /* No copper must go to the pad of a part that is not fitted. */
+        if (join->nodes[i].ref.kind == CP_BOARD_KIND_PAD && cp_measure_is_pin(m, join->nodes[i].ref.index)) {
             const uint32_t own = root_of(join, i);
             joined->routed = (bool)(joined->routed && (root == CP_BOARD_NONE || root == own));
             root = own;
@@ -377,16 +378,16 @@ bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
     return done;
 }
 
-bool cp_measure_net_routed(CpMeasure *m, uint32_t net)
+bool cp_measure_routed(CpMeasure *m, uint32_t net)
 {
-    CpMeasureJoined joined;
-    const bool read = cp_measure_joined(m, net, &joined);
+    CpMeasureJoined joined = {.routed = false};
+    const bool read = (bool)(net < m->index->net_count && cp_measure_joined(m, net, &joined));
     cp_measure_step(m, CP_MEASURE_STEP_ROUTED, (bool)(read && joined.routed));
     if (!read) {
         return false;
     }
     if (!joined.routed) {
-        cp_measure_incomplete(m, "The net ");
+        cp_measure_incomplete(m, "");
         cp_measure_say_net(m, net);
         cp_measure_say(m, " is not completely routed.");
     }

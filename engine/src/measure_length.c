@@ -173,7 +173,7 @@ bool cp_measure_length(CpMeasure *m, uint32_t net, CpMeasureLength *length)
     add_vias(m, record, &vias);
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[record->first_item + i].index;
-        traces.total += cp_measure_is_pin(m, pad) ? die_length(m, pad) : 0;
+        traces.total += die_length(m, pad); /* As in KiCad, also for a part that is not fitted. */
     }
     const bool good = cp_measure_trace_sum(m, record, &traces);
     length->routed[0] = traces.total + vias.total;

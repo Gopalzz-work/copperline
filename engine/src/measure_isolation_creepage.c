@@ -14,7 +14,8 @@ static CpMeasureGap gap_of(const CpIsoWay *way)
     const CpBoardLayer none = (CpBoardLayer)CP_BOARD_NO_LAYER;
     const CpMeasureGap gap = {true, cp_geom_round(way->length), way->ends[0], way->ends[1],
                               way->layers[0] == way->layers[1] ? way->layers[0] : none,
-                              way->refs[0], way->refs[1], false, true};
+                              way->refs[0], way->refs[1], false,
+                              cp_geom_round(way->length) - (int64_t)CP_GEOM_ROUND_ERROR_NM};
     return gap;
 }
 
@@ -202,7 +203,7 @@ static void answer(CpMeasure *m, const CpIsoSurface *surface)
     const double more = ceil(fmax(0.0, way->length - surface->least));
     const CpMeasureRange range = {
         gap.distance, gap.distance,
-        cp_measure_gap_error(m, &gap) + (way->bends || way->across ? CORNERS * CORNER_ERROR : 0)
+        cp_measure_gap_error(&gap) + (way->bends || way->across ? CORNERS * CORNER_ERROR : 0)
             + (way->round ? (int64_t)ROUND_ERROR : 0) + (int64_t)more};
     cp_measure_value(m, range);
     cp_measure_gap_place(m, &gap);

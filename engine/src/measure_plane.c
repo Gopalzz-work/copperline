@@ -65,7 +65,8 @@ static bool is_plane(const CpMeasure *m, double area)
     return (bool)(m->outline.area > 0 && area * (double)PLANE_PARTS >= (double)m->outline.area);
 }
 
-uint32_t cp_measure_plane_layers(CpMeasure *m)
+/* No other file gets these bits without the check below, because they are only correct if nothing is missing. */
+static uint32_t plane_layers(CpMeasure *m)
 {
     uint32_t layers = 0U;
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ZONES | (unsigned)CP_MEASURE_READ_EDGE);
@@ -90,40 +91,92 @@ static double cut_area(const CpMeasure *m, CpBoardLayer layer)
     return area;
 }
 
-bool cp_measure_plane_known(CpMeasure *m, CpBoardLayer layer)
+/* Why it is not known if a layer is a plane layer. */
+typedef enum {
+    DOUBT_NONE = 0,
+    DOUBT_EDGE,    /* The board has no edge, or the edge is open, so the size of the board is not known. */
+    DOUBT_OUTSIDE, /* The lines are only those of a cutout, or the parts are not on the board yet. */
+    DOUBT_FILL,
+    DOUBT_CUT
+} Doubt;
+
+static Doubt doubt_of(const CpMeasure *m, CpBoardLayer layer)
 {
-    const uint32_t planes = cp_measure_plane_layers(m);
-    if (m->outline.area <= 0 || !m->outline.around) {
+    const bool plane = is_plane(m, m->filled[layer]);
+    if (m->outline.area <= 0 || !m->outline.closed) {
+        return DOUBT_EDGE;
+    }
+    if (!m->outline.around) {
+        return DOUBT_OUTSIDE;
+    }
+    if (!plane && is_plane(m, m->filled[layer] + m->unfilled[layer])) {
+        return DOUBT_FILL;
+    }
+    return plane && !is_plane(m, m->filled[layer] - cut_area(m, layer)) ? DOUBT_CUT : DOUBT_NONE;
+}
+
+static void say_doubt(CpMeasure *m, CpBoardLayer layer)
+{
+    const Doubt doubt = doubt_of(m, layer);
+    const bool first = (bool)!m->answer->value.incomplete;
+    if (doubt == DOUBT_EDGE) {
         cp_measure_incomplete(m, m->outline.area <= 0
                               ? "The board has no edge, so its plane layers are not known."
-                              : "Most of the pads are outside of the lines on Edge.Cuts, so the plane layers are not "
-                                "known.");
-        return false;
-    }
-    if ((planes & (1U << layer)) == 0U && is_plane(m, m->filled[layer] + m->unfilled[layer])) {
-        const bool first = (bool)!m->answer->value.incomplete;
+                              : "The edge of the board is not closed, so its plane layers are not known.");
+    } else if (doubt == DOUBT_OUTSIDE) {
+        cp_measure_incomplete(m, "Most of the pads are outside of the lines on Edge.Cuts, so the plane layers are not "
+                                 "known.");
+    } else if (doubt == DOUBT_FILL) {
         cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A zone on ");
         if (first) {
             cp_measure_say_layer(m, layer);
             cp_measure_say(m, " has no fill. Fill the zones in KiCad first.");
         }
-        return false;
-    }
-    if ((planes & (1U << layer)) != 0U && !is_plane(m, m->filled[layer] - cut_area(m, layer))) {
+    } else {
         cp_measure_unknown(m, CP_MEASURE_STRANGE_CUT, "Counterbores can cut so much copper that the plane layers are "
                                                       "not known.");
-        return false;
     }
-    return true;
+}
+
+bool cp_measure_planes_certain(const CpMeasure *m)
+{
+    bool certain = true;
+    for (uint32_t i = 0U; certain && i < m->index->copper_count; ++i) {
+        certain = (bool)(doubt_of(m, (CpBoardLayer)i) == DOUBT_NONE);
+    }
+    return certain;
+}
+
+bool cp_measure_plane_here(CpMeasure *m, CpBoardLayer layer, bool *plane)
+{
+    const Doubt doubt = doubt_of(m, layer);
+    *plane = (bool)((plane_layers(m) & (1U << layer)) != 0U);
+    if (doubt != DOUBT_NONE) {
+        say_doubt(m, layer);
+    }
+    return (bool)(doubt == DOUBT_NONE);
 }
 
 bool cp_measure_planes_known(CpMeasure *m)
 {
-    bool known = true;
-    for (uint32_t i = 0U; known && i < m->index->copper_count; ++i) {
-        known = cp_measure_plane_known(m, (CpBoardLayer)i);
+    uint32_t layers = 0U;
+    return cp_measure_plane_layers(m, &layers);
+}
+
+bool cp_measure_plane_layers(CpMeasure *m, uint32_t *layers)
+{
+    const unsigned done = (m->shown | m->missed) & (unsigned)CP_MEASURE_STEP_LAYERS;
+    bool known = (bool)((m->missed & (unsigned)CP_MEASURE_STEP_LAYERS) == 0U);
+    *layers = plane_layers(m);
+    for (uint32_t i = 0U; done == 0U && known && i < m->index->copper_count; ++i) {
+        const Doubt doubt = doubt_of(m, (CpBoardLayer)i);
+        known = (bool)(doubt == DOUBT_NONE);
+        if (!known) {
+            say_doubt(m, (CpBoardLayer)i);
+        }
     }
     cp_measure_step(m, CP_MEASURE_STEP_LAYERS, known);
+    *layers = known ? *layers : 0U;
     return known;
 }
 
@@ -221,12 +274,13 @@ static double open_area(const CpMeasure *m, const CpBoardNet *record, CpBoardLay
 }
 
 /* A zone without a fill can be the largest area, or it can join smaller areas. It has no effect if it is
- * smaller than the largest area, and if all other areas count together with this one. The first area of a layer
- * only counts for the vias in it. */
+ * smaller than the largest area, and if all other areas count together with this one. If the net has no other
+ * area on this plane layer, the zone is the largest one, so its size has no effect. */
 static bool is_unsure(const CpMeasure *m, const CpBoardNet *record, uint32_t layer)
 {
     const CpMeasurePlanes *planes = &m->planes;
-    const double open = open_area(m, record, (CpBoardLayer)layer);
+    const bool plane = is_plane(m, m->filled[layer]);
+    const double open = plane ? open_area(m, record, (CpBoardLayer)layer) : 0.0;
     double most = 0.0;
     bool other = false;
     for (uint32_t i = planes->first[layer]; open > 0.0 && i < planes->first[layer + 1U]; ++i) {
@@ -234,7 +288,7 @@ static bool is_unsure(const CpMeasure *m, const CpBoardNet *record, uint32_t lay
         most = planes->filled[i] ? fmax(most, (double)planes->sizes[i] / 2.0) : most;
         other = (bool)(other || (planes->filled[i] && !main));
     }
-    return (bool)(open > 0.0 && most > 0.0 && (other || open >= EQUAL * most));
+    return (bool)(open > 0.0 && (other || open >= EQUAL * most));
 }
 
 /* The area counts together with a largest area on this layer. */
@@ -332,11 +386,12 @@ static const CpGeomNet *read_net(CpMeasure *m, uint32_t net, uint32_t layers)
     return geom;
 }
 
+/* All rules that use a plane of a net come here. Without the plane layers, there is no result. */
 static const CpGeomNet *read_planes(CpMeasure *m, uint32_t net)
 {
     CpMeasurePlanes *planes = &m->planes;
-    const uint32_t layers = cp_measure_plane_layers(m);
-    const CpGeomNet *geom = read_net(m, net, layers);
+    uint32_t layers = 0U;
+    const CpGeomNet *geom = cp_measure_plane_layers(m, &layers) ? read_net(m, net, layers) : NULL;
     if (geom == NULL) {
         cp_measure_reads_net(m, net);
         return NULL;
