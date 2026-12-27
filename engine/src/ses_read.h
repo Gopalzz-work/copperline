@@ -9,7 +9,8 @@
 
 /* A straight track of a router session. fixed means that the session marks it
  * as locked. added is set by cp_ses_check: the track is not locked copper of the
- * board. The added tracks and vias replace all unlocked ones of the board. */
+ * job. The added tracks and vias replace all unlocked ones of the job. kept is also set
+ * there: the track is added, and it is an unlocked one of the job at its place. */
 typedef struct {
     CpBoardPoint ends[2];
     uint32_t net;
@@ -18,6 +19,7 @@ typedef struct {
     CpBoardLayer layer;
     bool fixed;
     bool added;
+    bool kept;
 } CpSesWire;
 
 typedef struct {
@@ -27,6 +29,7 @@ typedef struct {
     uint32_t line;
     bool fixed;
     bool added;
+    bool kept;
 } CpSesVia;
 
 /* The content of a session. The caller owns the arrays. components needs one
