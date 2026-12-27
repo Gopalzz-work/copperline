@@ -142,6 +142,17 @@ static void test_design(void)
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(!cp_dsn_write(&job, &space, &out, &error)
                  && cp_text_is(error.reason, "limit_exceeded")), "short links");
+    /* The router gets only the zones that connect their pads. */
+    CpDsnPlane plane = job_planes[0];
+    CpDsnJob other = job;
+    const char *zones = strstr(design, "(plane ");
+    check((bool)(zones != NULL && strstr(zones + 1, "(plane ") == NULL), "one zone");
+    plane.use = CP_DSN_PLANE_PARTLY;
+    other.planes = &plane;
+    space.capacity = 20U;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&other, &space, &out, &error) && strstr(changed, "(plane ") == NULL),
+          "a zone that connects no pads");
     /* Two kinds of areas, a class without a via, and an unlocked via. */
     CpDsnKeepout areas[2] = {job_keepouts[0], job_keepouts[0]};
     CpDsnVia via = job_vias[0];
@@ -302,9 +313,9 @@ static void test_missing_locked(void)
         {4900000, 9900000}, {5050000, 9900000}, {5050000, 10300000}, {5150000, 10300000},
         {5150000, 9900000}, {5300000, 9900000}, {5300000, 10400000}, {4900000, 10400000}
     };
-    CpDsnWire in_pad = {{{MM(5), MM(5)}, {MM(5.3), MM(5)}}, 0U, MM(0.25), 0U, true};
-    CpDsnWire dot = {{{MM(12), MM(8)}, {MM(12), MM(8)}}, 0U, MM(0.5), 2U, true};
-    CpDsnWire step = {{{MM(12), MM(8)}, {12000100, MM(8)}}, 0U, MM(0.5), 2U, true};
+    CpDsnWire in_pad = {{{MM(5), MM(5)}, {MM(5.3), MM(5)}}, 0U, MM(0.25), 0U, true, false};
+    CpDsnWire dot = {{{MM(12), MM(8)}, {MM(12), MM(8)}}, 0U, MM(0.5), 2U, true, false};
+    CpDsnWire step = {{{MM(12), MM(8)}, {12000100, MM(8)}}, 0U, MM(0.5), 2U, true, false};
     CpDsnJob job = job_with_wire(in_pad);
     expect_job(&job, original, "session_locked", "a missing locked track in a pad");
     job = job_with_wire(dot);
@@ -333,7 +344,7 @@ static void test_unlocked(void)
     static const char via[] = "(net n2 (via v1 90000 -150000)";
     static const char power[] = "(net n2 (wire (path l1 2500 90000 -150000 90000 -160000))";
     static const char moved[] = "(net n2 (wire (path l1 2500 95000 -150000 95000 -160000))";
-    CpDsnWire old = {{{MM(9), MM(15)}, {MM(9), MM(16)}}, 2U, MM(0.25), 1U, false};
+    CpDsnWire old = {{{MM(9), MM(15)}, {MM(9), MM(16)}}, 2U, MM(0.25), 1U, false, false};
     CpDsnJob job = job_with_wire(old);
     memcpy(more_vias, job_vias, sizeof job_vias);
     more_vias[1] = job_vias[0];
@@ -360,7 +371,7 @@ static void test_unlocked(void)
     expect_job(&job, changed, "session_layer", "a moved track on a layer without routing");
     /* The old via stays in an area without vias. */
     static const CpDsnKeepout area = {{{7U, 0U}}, {COUNT_OF(job_points), 1U, MM(2), false},
-                                      true, true, 0};
+                                      true, true, 0, 0};
     memcpy(more_points, job_points, sizeof job_points);
     more_points[COUNT_OF(job_points)] = more_vias[1].position;
     CpDsnJob closed = job;
@@ -487,19 +498,19 @@ static void test_two_stubs(void)
         CpDsnWire second;
         const char *tracks;
     } cases[] = {
-        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true},
-         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true},
+        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false},
+         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false},
          "(net n2 (wire (path l0 2500 54000 -150000 80000 -150000) (type protect))"
          " (wire (path l0 2500 54000 -150000 50000 -150000) (type protect))"
          " (wire (path l0 2500 52000 -150000 52000 -175000) (type protect))"
          " (wire (path l0 2500 52000 -150000 50000 -150000) (type protect))"},
-        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true},
-         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true},
+        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true, false},
+         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true, false},
          "(net n2 (wire (path l0 2500 30000 -150000 46000 -150000) (type protect))"
          " (wire (path l0 2500 50000 -150000 46000 -150000) (type protect))"
          " (wire (path l0 2500 48000 -150000 48000 -170000) (type protect))"},
-        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true},
-         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true},
+        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true, false},
+         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false},
          "(net n2 (wire (path l0 2500 70000 -170000 50000 -150000) (type protect))"
          " (wire (path l0 2500 52000 -152000 52000 -175000) (type protect))"}
     };
@@ -525,7 +536,7 @@ static void test_split_stub(void)
         " (wire (path l0 2500 54000 -150000 52500 -150000) (type protect))"
         " (wire (path l0 2500 50000 -150000 52500 -150000) (type protect))"
         " (wire (path l0 2500 52500 -150000 52500 -152000))";
-    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true};
+    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false};
     CpDsnJob job = job_with_wire(wire);
     change(original, "(net n2", "(net n2", split);
     expect_job(&job, changed, NULL, "a split track to a pad centre");
@@ -626,7 +637,7 @@ static void test_oval_stub(void)
     };
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const CpDsnWire wire = {{{7000500, cases[i].from}, {7000500, MM(14)}},
-                                3U, 400300, 0U, true};
+                                3U, 400300, 0U, true, false};
         CpDsnJob job = job_with_wire(wire);
         change(original, "(net n3", "(net n3", cases[i].tracks);
         expect_job(&job, changed, cases[i].reason, "a track beside an oval pad");
@@ -651,7 +662,7 @@ static void test_row(void)
     }
     for (uint32_t i = 0U; i + 1U < (uint32_t)JOB_PADS; ++i) {
         /* The last track comes first. */
-        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true};
+        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true, false};
         track.ends[0].x += MM(0.3);
         track.ends[1].x -= MM(0.3);
         tracks[(uint32_t)JOB_PADS - 2U - i] = track;
@@ -677,7 +688,7 @@ static void test_row(void)
 /* A track in the session at the other side of the tolerance: 0.14 micrometres. */
 static void test_tolerance(void)
 {
-    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true};
+    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true, false};
     CpDsnJob job = job_with_wire(wire);
     change(original, "(net n2", "(net n2", "(net n2 (wire (path l0 2500 80000 -180002"
            " 50000 -180002) (type protect))");
@@ -761,7 +772,7 @@ static void test_pad_over_zone(void)
     static const CpBoardPoint zone[] = {
         {MM(4.9), MM(1)}, {MM(29), MM(1)}, {MM(29), MM(19)}, {MM(4.9), MM(19)}
     };
-    CpDsnPlane plane = {1U, 0U, COUNT_OF(job_points), 4U};
+    CpDsnPlane plane = {1U, 0U, COUNT_OF(job_points), 4U, 0, CP_DSN_PLANE_JOINS};
     CpDsnJob job = test_job();
     memcpy(more_points, job_points, sizeof job_points);
     memcpy(more_points + COUNT_OF(job_points), zone, sizeof zone);
@@ -857,7 +868,7 @@ static void test_joined_centre(void)
 /* Unlocked copper is not a connection, because the router can remove it. */
 static void test_count(void)
 {
-    CpDsnWire old = {{{MM(5), MM(5)}, {MM(25), MM(15)}}, 0U, MM(0.25), 0U, false};
+    CpDsnWire old = {{{MM(5), MM(5)}, {MM(25), MM(15)}}, 0U, MM(0.25), 0U, false, false};
     CpDsnJob job = job_with_wire(old);
     memcpy(more_vias, job_vias, sizeof job_vias);
     more_vias[1] = job_vias[0];
@@ -1049,7 +1060,7 @@ static void test_far_tracks(void)
         {MM(3), MM(20) + 100}
     };
     for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
-        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true};
+        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true, false};
         CpDsnJob job = job_with_wire(wire);
         check(cp_dsn_job_check(&job, &error) == (i == 0U), "the end of a locked track");
         more_wires[JOB_WIRES].ends[0] = places[i];
@@ -1125,7 +1136,7 @@ static void test_area_on_pad(void)
     memcpy(more_points, job_points, sizeof job_points);
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const CpDsnKeepout area = {{{1U, 0U}}, {COUNT_OF(job_points), 2U, MM(0.1), false},
-                                   true, true, cases[i].clearance};
+                                   true, true, cases[i].clearance, 0};
         CpDsnJob job = test_job();
         more_points[COUNT_OF(job_points)] = cases[i].line[0];
         more_points[COUNT_OF(job_points) + 1U] = cases[i].line[1];
@@ -1382,7 +1393,7 @@ static void test_unused_copper(void)
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpDsnJob job = test_job();
         const int32_t x = MM(cases[i].x);
-        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false};
+        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false, false};
         copper[COUNT_OF(job_copper) + 1U].hole_only = cases[i].unused;
         old_wires[JOB_WIRES] = old;
         job.copper = copper;
@@ -1413,7 +1424,7 @@ typedef struct {
     CpBoardLayer layer;
 } Extra;
 
-enum { EXTRAS = 3, SPARE_POINTS = 8 };
+enum { EXTRAS = 3, SPARE_POINTS = 12, EXTRA_LINE = 77 };
 
 static CpDsnWire extra_wires[JOB_WIRES + EXTRAS];
 static CpDsnVia extra_vias[1 + EXTRAS];
@@ -1421,7 +1432,7 @@ static CpBoardPoint extra_points[COUNT_OF(job_points) + SPARE_POINTS];
 static CpDsnCopper ring_copper[COUNT_OF(job_copper) + 4U];
 static CpDsnPad ring_pads[JOB_PADS];
 
-static void add_extra(CpDsnJob *job, const Extra *extra)
+static void add_extra(CpDsnJob *job, const Extra *extra, uint32_t line)
 {
     const CpBoardPoint from = {MM(extra->ends[0]), MM(extra->ends[1])};
     const CpBoardPoint to = {MM(extra->ends[2]), MM(extra->ends[3])};
@@ -1433,15 +1444,15 @@ static void add_extra(CpDsnJob *job, const Extra *extra)
     if (via) {
         extra_vias[job->via_count] = (CpDsnVia){from, extra->net, type, extra->source == LOCKED};
         job->via_count += extra->source == NEW ? 0U : 1U;
-        session.vias[session.via_count] = (CpSesVia){from, extra->net, type, 77U,
+        session.vias[session.via_count] = (CpSesVia){from, extra->net, type, line,
                                                      extra->source == LOCKED, false, false};
         session.via_count++;
     } else {
         extra_wires[job->wire_count] = (CpDsnWire){{from, to}, extra->net, MM(extra->width),
-                                                   extra->layer, extra->source == LOCKED};
+                                                   extra->layer, extra->source == LOCKED, false};
         job->wire_count += extra->source == NEW ? 0U : 1U;
         session.wires[session.wire_count] = (CpSesWire){{from, to}, extra->net, MM(extra->width),
-            77U, extra->layer, extra->source == LOCKED, false, false};
+            line, extra->layer, extra->source == LOCKED, false, false};
         session.wire_count++;
     }
 }
@@ -1456,7 +1467,7 @@ static bool with_extras(CpDsnJob *job, const Extra extras[EXTRAS])
     job->wires = extra_wires;
     job->vias = extra_vias;
     for (size_t i = 0U; i < (size_t)EXTRAS; ++i) {
-        add_extra(job, &extras[i]);
+        add_extra(job, &extras[i], (uint32_t)EXTRA_LINE + (uint32_t)i);
     }
     check(cp_dsn_job_check(job, &error), "a job with more copper");
     return cp_ses_check(job, &session, &work, &result, &error);
@@ -1471,7 +1482,8 @@ static CpDsnJob ring_job(double other)
     const uint32_t first = COUNT_OF(job_copper);
     const uint32_t spare = COUNT_OF(job_points);
     const CpBoardPoint corners[] = {{MM(25), MM(other)}, {MM(26.2), MM(15)},
-        {MM(22), MM(12)}, {MM(28), MM(12)}, {MM(28), MM(18)}, {MM(22), MM(18)}};
+        {MM(22), MM(12)}, {MM(28), MM(12)}, {MM(28), MM(18)}, {MM(22), MM(18)},
+        {MM(26.2), MM(14.9)}, {MM(26.6), MM(14.9)}, {MM(26.6), MM(15.3)}};
     memcpy(extra_points, job_points, sizeof job_points);
     memcpy(&extra_points[spare], corners, sizeof corners);
     memcpy(ring_copper, job_copper, sizeof job_copper);
@@ -1489,6 +1501,8 @@ static CpDsnJob ring_job(double other)
         pad->copper_count = 2U;
         pad->hole = ring_copper[first + 2U * i].shape;
         pad->hole.width = MM(0.4);
+        pad->span.bits[0] = 7U;
+        pad->removes = true;
         pad->position = extra_points[ring_copper[first + 2U * i].shape.first_point];
     }
     job.points = extra_points;
@@ -1551,9 +1565,11 @@ static void test_rings(void)
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpDsnJob job = ring_job(0.0);
         const bool ok = with_extras(&job, cases[i].extras);
+        /* The place is the new copper that makes the connection. */
+        const uint32_t line = (uint32_t)EXTRA_LINE + (cases[i].extras[0].source == NEW ? 0U : 1U);
         check((bool)(ok == (cases[i].reason == NULL)
                      && (ok || (cp_text_is(error.reason, cases[i].reason) && session.net == 0U
-                                && session.line == 77U))), cases[i].label);
+                                && session.line == line))), cases[i].label);
         check((bool)(!ok || result.near_rings == cases[i].near), cases[i].label);
     }
 }
@@ -1566,11 +1582,11 @@ static void test_ring_forms(void)
     static const Extra connected[EXTRAS] = {OWN(NEW, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING};
     static const Extra far[EXTRAS] = {OWN(NEW, 25), BESIDE(LOCKED, 2U, 27.2), NOTHING};
     const uint32_t first = COUNT_OF(job_copper);
-    /* No layer has certain copper. So it is not known that the old via brought the copper
-     * back before the route. */
+    /* The pad can lose its copper on each layer. The via touches only this copper, and that
+     * is no connection. */
     CpDsnJob job = ring_job(0.0);
     ring_copper[first].hole_only = true;
-    check((bool)(with_extras(&job, locked) && result.near_rings == 1U), "a possible old contact");
+    check((bool)(with_extras(&job, locked) && result.near_rings == 0U), "a via that touches no hole");
     /* A via touches only the large copper on the first layer. KiCad brings the copper of
      * the last layer back too. */
     job = ring_job(0.0);
@@ -1617,7 +1633,7 @@ static void test_ring_places(void)
     check((bool)(!with_extras(&job, overlap) && cp_text_is(error.reason, "session_short")),
           "two rings on each other");
     /* An area for copper at 26.2 mm, with its edge 0.15 mm from the ring. */
-    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.1)};
+    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.1), 0};
     job = ring_job(0.0);
     job.keepouts = &area;
     check((bool)(with_extras(&job, connected) && result.near_rings == 1U), "a ring near an area");
@@ -1646,13 +1662,13 @@ static void test_ring_places(void)
     check((bool)(with_extras(&job, connected) && result.near_rings == 0U), "far from the edge");
     /* A zone of n0 on the last layer. KiCad fills it again after the route, so the ring can
      * come back, but the route did not make the contact. */
-    CpDsnPlane planes[2] = {job_planes[0], {0U, 2U, spare + 2U, 4U}};
+    CpDsnPlane planes[2] = {job_planes[0], {0U, 2U, spare + 2U, 4U, 0, CP_DSN_PLANE_JOINS}};
     job = ring_job(0.0);
     job.planes = planes;
     job.plane_count = 2U;
     check((bool)(with_extras(&job, locked) && result.near_rings == 1U), "a ring in a zone");
     ring_pads[6].no_zone = true;
-    check((bool)(with_extras(&job, locked) && result.near_rings == 0U), "a pad without a zone");
+    check((bool)(with_extras(&job, locked) && result.near_rings == 1U), "a pad without a zone");
     /* A zone of a different net does not bring the copper back, and it keeps its distance. */
     planes[1].net = 1U;
     ring_pads[6].no_zone = false;
@@ -1785,7 +1801,7 @@ static void load_track(Load *l, const double at[4], uint32_t net, bool board, bo
 {
     const CpBoardPoint ends[2] = {{MM(at[0]), MM(at[1])}, {MM(at[2]), MM(at[3])}};
     if (board) {
-        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true};
+        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true, false};
         l->wires[l->job.wire_count] = wire;
         l->job.wire_count++;
     } else {
@@ -1811,7 +1827,7 @@ static void load_clear(Load *l)
         {MM(49), MM(49)}, {MM(51), MM(49)}, {MM(51), MM(51)}, {MM(49), MM(51)}};
     memset(l, 0, sizeof *l);
     memcpy(l->points, corners, sizeof corners);
-    l->area = (CpDsnKeepout){{{1U, 0U}}, {4U, 4U, 0, true}, true, true, MM(0.2)};
+    l->area = (CpDsnKeepout){{{1U, 0U}}, {4U, 4U, 0, true}, true, true, MM(0.2), 0};
     l->job.layer_count = 2U;
     l->job.routed_layers.bits[0] = 3U;
     l->job.classes = classes;
@@ -2023,7 +2039,7 @@ static void test_trial(void)
         load_clear(l);
         cases[i].fill(l);
         for (uint32_t k = 0U; k < cases[i].areas; ++k) {
-            areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0};
+            areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0, 0};
         }
         l->job.keepouts = areas;
         l->job.keepout_count = cases[i].areas;
@@ -2041,17 +2057,666 @@ static void test_trial(void)
     CpRouterSession empty = {room, WORK_LINES, 0U, vias, SES_CAP, 0U, components, SES_CAP, 0U, 0U};
     load_clear(l);
     load_contacts(l);
-    check(cp_ses_trial(&l->job, &empty, &few, &error), "a board with short circuits");
+    check((bool)(!cp_ses_trial(&l->job, &empty, &few, &error)
+                 && cp_text_is(error.reason, "board_short")), "a board with short circuits");
     few.steps = 1300000U;
-    check(!cp_ses_trial(&l->job, &empty, &few, &error), "the work after a short circuit");
-    /* A board with a short circuit is not a reason of the trial. */
+    check((bool)(!cp_ses_trial(&l->job, &empty, &few, &error)
+                 && cp_text_is(error.reason, "limit_exceeded")), "the work after a short circuit");
+    /* A track of n2 on pad 1 of n1. */
     CpDsnJob job = test_job();
     CpDsnWire crossing[JOB_WIRES];
     memcpy(crossing, job_wires, sizeof crossing);
     crossing[4].ends[1] = job_pads[1].position;
     job.wires = crossing;
     reset();
-    check(cp_ses_trial(&job, &session, &work, &error), "a short circuit of the board");
+    check((bool)(!cp_ses_trial(&job, &session, &work, &error)
+                 && cp_text_is(error.reason, "board_short")), "a short circuit of the board");
+}
+
+/* Only this copper is on the board and in the session. */
+static bool only_extras(CpDsnJob *job, const Extra extras[EXTRAS])
+{
+    job->wires = extra_wires;
+    job->wire_count = 0U;
+    job->vias = extra_vias;
+    job->via_count = 0U;
+    reset();
+    for (size_t i = 0U; i < (size_t)EXTRAS; ++i) {
+        add_extra(job, &extras[i], (uint32_t)EXTRA_LINE + (uint32_t)i);
+    }
+    check(cp_dsn_job_check(job, &error), "a job with only this copper");
+    return cp_ses_check(job, &session, &work, &result, &error);
+}
+
+/* Each of the pads 5 and 6 is in its own footprint. */
+static const CpDsnComponent apart_parts[] = {{0U, 4U}, {4U, 2U}, {6U, 2U}};
+
+static CpDsnJob pair_job(double other)
+{
+    CpDsnJob job = ring_job(other);
+    job.components = apart_parts;
+    job.component_count = COUNT_OF(apart_parts);
+    ring_pads[5].net = 0U;
+    return job;
+}
+
+/* Copper that KiCad does not remove. */
+static void keep_copper(void)
+{
+    const uint32_t first = ring_pads[5].first_copper;
+    ring_copper[first + 1U].hole_only = false;
+    ring_pads[5].removes = false;
+    ring_pads[5].hole.point_count = 0U;
+}
+
+/* B1 of the sixth review: which copper of the same net proves that the ring of pad 6 was
+ * there before the route? When it was there, the route does not cause the short circuit with
+ * the locked track. Each result is from KiCad 10.0.9. */
+static void test_ring_pairs(void)
+{
+    static const Extra extras[EXTRAS] = {OWN(NEW, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING};
+    enum { TWO_RINGS, HOLES, VIA_HOLES, KEPT, FIRST_ONLY, LAST_ONLY, SURFACE };
+    static const struct {
+        double y;
+        int form;
+        bool one_part;
+        bool before;
+        const char *label;
+    } cases[] = {
+        /* The radius is 0.75 mm, and 0.2 mm for the hole. */
+        {15.6, TWO_RINGS, false, false, "two pads that can lose their copper"},
+        {15.39, HOLES, false, false, "the holes of two such pads"},
+        {15.39, VIA_HOLES, false, true, "the holes of a pad and a via"},
+        {15.41, VIA_HOLES, false, false, "a via beside the hole"},
+        {15.3997, VIA_HOLES, false, true, "a contact that is certain"},
+        {15.3999, VIA_HOLES, false, false, "a contact that is not certain"},
+        {15.9, KEPT, false, true, "a pad at the hole"},
+        {15.9, KEPT, true, false, "a pad of the same footprint"},
+        {16.4, KEPT, false, true, "a contact only on the first layer"},
+        {16.55, KEPT, false, false, "a pad that touches nothing"},
+        {15.9, LAST_ONLY, false, true, "a pad on the last layer at the hole"},
+        {16.4, LAST_ONLY, false, false, "a pad on the last layer beside the hole"},
+        {15.9, FIRST_ONLY, false, true, "a plated pad with copper on the first layer"},
+        {15.9, SURFACE, false, false, "a pad that is only on the first layer"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = pair_job(cases[i].y);
+        const int form = cases[i].form;
+        CpDsnPad *pad = &ring_pads[5];
+        if (form == HOLES || form == VIA_HOLES) {
+            ring_copper[ring_pads[6].first_copper].hole_only = true;
+            ring_copper[pad->first_copper].hole_only = true;
+            pad->via = (bool)(form == VIA_HOLES);
+        } else if (form != TWO_RINGS) {
+            keep_copper();
+        } else {
+            /* Both have a ring. */
+        }
+        if (form == FIRST_ONLY || form == SURFACE || form == LAST_ONLY) {
+            pad->copper_count = 1U;
+            pad->first_copper += form == LAST_ONLY ? 1U : 0U;
+            pad->span.bits[0] = form == FIRST_ONLY ? 7U : ring_copper[pad->first_copper].layers.bits[0];
+        }
+        if (cases[i].one_part) {
+            job.components = job_components;
+            job.component_count = COUNT_OF(job_components);
+        }
+        if (form == VIA_HOLES) {
+            /* The part of a via has no footprint. */
+            check(ring_pads[5].via, "a via as a pad");
+        }
+        const bool ok = only_extras(&job, extras);
+        check((bool)(ok == cases[i].before
+                     && (ok ? result.near_rings == 0U : cp_text_is(error.reason, "session_short"))),
+              cases[i].label);
+    }
+}
+
+/* Contacts that are possible, so the ring counts, but the route is not refused. */
+static void test_ring_doubts(void)
+{
+    static const Extra beside[EXTRAS] = {BESIDE(LOCKED, 2U, 26), NOTHING, NOTHING};
+    static const Extra arc[EXTRAS] = {OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING};
+    static const Extra track[EXTRAS] = {OWN(LOCKED, 24.1), BESIDE(LOCKED, 2U, 26), NOTHING};
+    static const Extra fresh[EXTRAS] = {BESIDE(NEW, 2U, 26), NOTHING, NOTHING};
+    static const Extra doubt[EXTRAS] = {OWN(NEW, 24.1), BESIDE(LOCKED, 2U, 25.55), NOTHING};
+    static const struct {
+        double overlap;
+        uint32_t near;
+    } corners[] = {{-0.03, 0U}, {-0.01, 1U}, {0.01, 1U}, {0.03, 0U}};
+    const uint32_t spare = COUNT_OF(job_points);
+    /* KiCad does not see each contact of a short arc. */
+    CpDsnJob job = pair_job(0.0);
+    check((bool)(only_extras(&job, arc) && result.near_rings == 0U), "an old track");
+    extra_wires[0].arc = true;
+    check((bool)(cp_ses_check(&job, &session, &work, &result, &error) && result.near_rings == 1U),
+          "an old arc");
+    /* The outline of a polygon has an error of 0.02 mm. The corner is 1.204159 mm from the
+     * middle of the pad. */
+    for (size_t i = 0U; i < sizeof corners / sizeof corners[0]; ++i) {
+        job = pair_job(15.9);
+        keep_copper();
+        ring_pads[5].first_copper++;
+        ring_pads[5].copper_count = 1U;
+        ring_pads[5].span.bits[0] = 4U;
+        ring_copper[ring_pads[5].first_copper].shape = (CpDsnShape){spare + 6U, 3U, 0, true};
+        ring_pads[5].position = (CpBoardPoint){MM(26.5), MM(15)};
+        ring_pads[6].hole.width = MM(2.0 * (1.204159 + corners[i].overlap));
+        check((bool)(only_extras(&job, beside) && result.near_rings == corners[i].near),
+              "the corner of a polygon");
+    }
+    /* The hole of a back drill connects. The copper of the pad has a radius of 0.2 mm. */
+    job = pair_job(16.0);
+    keep_copper();
+    ring_copper[ring_pads[5].first_copper].shape.width = MM(0.4);
+    ring_pads[5].copper_count = 1U;
+    ring_pads[5].drilled.bits[0] = 6U;
+    check((bool)(only_extras(&job, beside) && result.near_rings == 0U), "no back drill");
+    ring_pads[5].drill = (CpDsnShape){spare, 1U, MM(1.8), false};
+    check((bool)(only_extras(&job, beside) && result.near_rings == 1U), "a back drill at the hole");
+    /* The discs of two back drills touch, but not the copper. */
+    extra_points[spare].y = MM(16.5);
+    ring_pads[5].position = extra_points[spare];
+    ring_pads[5].drill.width = MM(1.4);
+    ring_pads[6].drilled.bits[0] = 2U;
+    check((bool)(only_extras(&job, beside) && result.near_rings == 0U), "one back drill");
+    ring_pads[6].drill = (CpDsnShape){job_copper[6].shape.first_point, 1U, MM(1.7), false};
+    check((bool)(only_extras(&job, beside) && result.near_rings == 1U), "two back drills");
+    job = pair_job(0.0);
+    check((bool)(only_extras(&job, track) && result.near_rings == 0U), "a track beside the hole");
+    ring_pads[6].drilled.bits[0] = 4U;
+    ring_pads[6].drill = (CpDsnShape){job_copper[6].shape.first_point, 1U, MM(1.8), false};
+    check((bool)(only_extras(&job, track) && result.near_rings == 1U), "a track at the back drill");
+    /* A new track at the back drill does not prove a short circuit. */
+    check((bool)(only_extras(&job, doubt) && result.near_rings == 1U), "a new track at the back drill");
+    /* At the solder mask, the ring has its hole and the other pad has its copper. */
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        job = pair_job(15.0);
+        keep_copper();
+        extra_points[spare].x = i == 0U ? MM(26.9) : MM(27.1);
+        ring_pads[5].position = extra_points[spare];
+        ring_pads[5].copper_count = 1U;
+        ring_copper[ring_pads[5].first_copper].shape.width = MM(1.2);
+        ring_pads[6].hole.first_point = spare + 1U;
+        check((bool)(only_extras(&job, beside) && result.near_rings == 1U - i), "at the solder mask");
+    }
+    /* Pads without a net have no connection. */
+    job = pair_job(15.9);
+    keep_copper();
+    ring_pads[5].net = CP_BOARD_NONE;
+    ring_pads[6].net = CP_BOARD_NONE;
+    check((bool)(only_extras(&job, fresh) && result.near_rings == 0U), "pads without a net");
+}
+
+/* L1 of the sixth review: a contact at each side of the pad, also outside the copper of the
+ * ring itself. */
+static void test_ring_sides(void)
+{
+    static const Extra sides[][EXTRAS] = {
+        {OWN_VIA(NEW, 23.6), BESIDE(LOCKED, 2U, 25.55), NOTHING},
+        {OWN_VIA(NEW, 26.4), BESIDE(LOCKED, 2U, 25.55), NOTHING},
+        {{NEW, 0U, {25, 13.6, 25, 13.6}, 0.6, 0U}, BESIDE(LOCKED, 2U, 25.55), NOTHING},
+        {{NEW, 0U, {25, 16.4, 25, 16.4}, 0.6, 0U}, BESIDE(LOCKED, 2U, 25.55), NOTHING}
+    };
+    static const Extra hole[EXTRAS] = {
+        {NEW, 0U, {26.5, 15, 28, 15}, 0.25, 2U}, BESIDE(LOCKED, 2U, 25.55), NOTHING
+    };
+    static const Extra outside[EXTRAS] = {
+        {NEW, 0U, {26.53, 15, 28, 15}, 0.25, 2U}, BESIDE(LOCKED, 2U, 25.55), NOTHING
+    };
+    for (size_t i = 0U; i < sizeof sides / sizeof sides[0]; ++i) {
+        CpDsnJob job = pair_job(0.0);
+        ring_copper[COUNT_OF(job_copper)].shape.width = MM(2.5);
+        check((bool)(!only_extras(&job, sides[i]) && cp_text_is(error.reason, "session_short")
+                     && session.line == (uint32_t)EXTRA_LINE), "a contact at one side");
+    }
+    /* The hole is from 26 mm to 26.4 mm, and the copper ends at 25.75 mm. */
+    CpDsnJob job = pair_job(0.0);
+    ring_pads[6].hole.first_point = COUNT_OF(job_points) + 1U;
+    check((bool)(!only_extras(&job, hole) && cp_text_is(error.reason, "session_short")),
+          "a hole outside the copper");
+    check((bool)(only_extras(&job, outside) && result.near_rings == 0U), "beside such a hole");
+}
+
+/* The limits of each distance to a ring. */
+static void test_ring_limits(void)
+{
+    static const Extra connected[EXTRAS] = {OWN(NEW, 25), NOTHING, NOTHING};
+    static const Extra before[EXTRAS] = {OWN(LOCKED, 25), NOTHING, NOTHING};
+    static const Extra both[EXTRAS] = {
+        OWN(NEW, 25), {NEW, 1U, {25, 13, 22, 13}, 0.25, 2U}, NOTHING
+    };
+    static const struct {
+        Extra beside;
+        bool good;
+    } contacts[] = {{BESIDE(LOCKED, 2U, 25.8747), false}, {BESIDE(LOCKED, 2U, 25.8749), true},
+                    {BESIDE(LOCKED, 2U, 25.8751), true}};
+    static const struct {
+        double copper;
+        double edge;
+        uint32_t near;
+    } gaps[] = {{0.1501, 0.0, 0U}, {0.1503, 0.0, 1U}, {0.0, 4.2501, 0U}, {0.0, 4.2503, 1U}};
+    const uint32_t spare = COUNT_OF(job_points);
+    for (size_t i = 0U; i < sizeof contacts / sizeof contacts[0]; ++i) {
+        const Extra extras[EXTRAS] = {OWN(NEW, 25), contacts[i].beside, NOTHING};
+        CpDsnJob job = pair_job(0.0);
+        const bool ok = only_extras(&job, extras);
+        check((bool)(ok == contacts[i].good && (!ok || result.near_rings == 1U)), "almost a contact");
+    }
+    /* An area at 0.15 mm, and the edge at 4.25 mm. */
+    for (size_t i = 0U; i < sizeof gaps / sizeof gaps[0]; ++i) {
+        CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true,
+                             MM(gaps[i].copper), 0};
+        CpDsnClass thin[2];
+        memcpy(thin, job_classes, sizeof thin);
+        thin[0].clearance = MM(0.1);
+        CpDsnJob job = pair_job(0.0);
+        job.classes = thin;
+        job.keepouts = &area;
+        job.keepout_count = 1U;
+        job.edge_clearance = MM(gaps[i].edge);
+        check((bool)(only_extras(&job, connected) && result.near_rings == gaps[i].near),
+              "the tolerance of an area and of the edge");
+    }
+    /* The board was so before the route. */
+    CpDsnKeepout area = {{{4U, 0U}}, {spare + 1U, 1U, MM(0.6), false}, true, true, MM(0.2), 0};
+    CpDsnJob job = pair_job(0.0);
+    job.keepouts = &area;
+    check((bool)(only_extras(&job, before) && result.near_rings == 0U), "an old ring near an area");
+    /* A hole in the board is 0.454 mm from the ring. */
+    CpDsnContour lines[2] = {job_contours[0], {spare + 6U, 3U, true}};
+    job = pair_job(0.0);
+    job.contours = lines;
+    job.edge_clearance = MM(0.455);
+    check((bool)(only_extras(&job, connected) && result.near_rings == 1U), "a hole in the board");
+    job.edge_clearance = MM(0.453);
+    check((bool)(only_extras(&job, connected) && result.near_rings == 0U), "far from such a hole");
+    /* The pad without a net has the clearance of the class Default. The distance is 0.25 mm. */
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        job = pair_job(16.2);
+        keep_copper();
+        ring_pads[5].net = CP_BOARD_NONE;
+        ring_copper[ring_pads[5].first_copper].shape.width = MM(0.4);
+        ring_copper[ring_pads[5].first_copper + 1U].shape.width = MM(0.4);
+        job.default_class = i;
+        check((bool)(only_extras(&job, connected) && result.near_rings == i), "the class Default");
+    }
+    /* Only the clearance of a hole is so large. The hole is 0.65 mm from the ring. */
+    job = pair_job(15.0);
+    extra_points[spare].x = MM(26.6);
+    ring_pads[5].position = extra_points[spare];
+    ring_pads[5].net = 1U;
+    ring_copper[ring_pads[5].first_copper].shape.width = MM(0.4);
+    ring_copper[ring_pads[5].first_copper + 1U].shape.width = MM(0.4);
+    job.hole_clearance = MM(0.66);
+    check((bool)(only_extras(&job, connected) && result.near_rings == 1U), "a hole far to the right");
+    job.hole_clearance = MM(0.64);
+    check((bool)(only_extras(&job, connected) && result.near_rings == 0U), "a hole farther away");
+    /* When both rings come back, their copper has 0.5 mm, and the holes do not count. */
+    job = pair_job(13.0);
+    ring_pads[5].net = 1U;
+    job.hole_clearance = MM(1.1);
+    check((bool)(only_extras(&job, both) && result.near_rings == 0U), "two rings and their holes");
+}
+
+/* L4 of the sixth review: new copper near a filled zone of a different net. */
+static void test_refill(void)
+{
+#define TRACK(source, net, y, layer) {source, net, {10, y, 14, y}, 0.25, layer}
+    static const Extra ring[EXTRAS] = {OWN_VIA(NEW, 24.2), NOTHING, NOTHING};
+    static const struct {
+        Extra extra;
+        uint32_t net;
+        CpDsnPlaneUse use;
+        double clearance;
+        bool refill;
+        const char *label;
+    } cases[] = {
+        /* The zone is from 22 mm, 12 mm to 28 mm, 18 mm, on the last layer. */
+        {{NEW, 0U, {23, 13, 24, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0, true, "a track in a zone"},
+        {{NEW, 0U, {23, 13, 24, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_PARTLY, 0, true, "a zone with a hole"},
+        {{NEW, 0U, {23, 13, 24, 13}, 0.25, 2U}, CP_BOARD_NONE, CP_DSN_PLANE_APART, 0, true,
+         "a zone without a net"},
+        {{NEW, 0U, {23, 13, 23, 13}, 0.6, 0U}, 1U, CP_DSN_PLANE_JOINS, 0, true, "a via in a zone"},
+        {{NEW, 1U, {23, 13, 24, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0, false, "the same net"},
+        {{NEW, 0U, {23, 13, 24, 13}, 0.25, 0U}, 1U, CP_DSN_PLANE_JOINS, 0, false, "a different layer"},
+        {{LOCKED, 0U, {23, 13, 24, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0, false, "a locked track"},
+        {{OLD, 0U, {23, 13, 24, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0, false, "an old track"},
+        /* The track ends 0.1 mm or 0.3 mm from the zone. The clearance is 0.2 mm. */
+        {{NEW, 0U, {21.775, 13, 20, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0, true, "near a zone"},
+        {{NEW, 0U, {21.575, 13, 20, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0, false, "far enough"},
+        {{NEW, 0U, {21.475, 13, 20, 13}, 0.25, 2U}, 1U, CP_DSN_PLANE_JOINS, 0.5, true,
+         "the clearance of the zone"}
+    };
+#undef TRACK
+    const uint32_t spare = COUNT_OF(job_points);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const Extra extras[EXTRAS] = {cases[i].extra, NOTHING, NOTHING};
+        const CpDsnPlane zone = {cases[i].net, 2U, spare + 2U, 4U, MM(cases[i].clearance),
+                                 cases[i].use};
+        CpDsnJob job = pair_job(0.0);
+        job.planes = &zone;
+        job.plane_count = 1U;
+        check((bool)(only_extras(&job, extras) && result.refill_zones == cases[i].refill),
+              cases[i].label);
+    }
+    /* The pad had its copper before the route. */
+    static const Extra before[EXTRAS] = {OWN(LOCKED, 25), NOTHING, NOTHING};
+    const CpDsnPlane around = {1U, 2U, spare + 2U, 4U, 0, CP_DSN_PLANE_JOINS};
+    CpDsnJob old = pair_job(0.0);
+    old.planes = &around;
+    old.plane_count = 1U;
+    check((bool)(only_extras(&old, before) && !result.refill_zones), "an old ring in a zone");
+    /* The zone starts at 25.8 mm. Only the ring is near it. */
+    CpDsnPlane zone = {1U, 2U, spare + 2U, 4U, 0, CP_DSN_PLANE_JOINS};
+    CpDsnJob job = pair_job(0.0);
+    job.planes = &zone;
+    job.plane_count = 1U;
+    extra_points[spare + 2U].x = MM(25.8);
+    extra_points[spare + 5U].x = MM(25.8);
+    check((bool)(only_extras(&job, ring) && result.refill_zones), "a ring near a zone");
+    ring_copper[COUNT_OF(job_copper) + 1U].layers.bits[0] = 2U;
+    zone.layer = 0U;
+    check((bool)(only_extras(&job, ring) && !result.refill_zones), "copper that was there before");
+}
+
+/* L2 of the sixth review, and the limits of the distance between two holes. */
+static void test_hole_limits(void)
+{
+#define HOLE(source, net, x, width) {source, net, {x, 17, x, 17}, width, 0U}
+    static const struct {
+        Extra extras[EXTRAS];
+        double distance;
+        uint32_t near;
+        const char *label;
+    } cases[] = {
+        {{HOLE(NEW, 0U, 18, 0.6), HOLE(NEW, 0U, 18.5499, 0.6), NOTHING}, 0.25, 0U, "in the tolerance"},
+        {{HOLE(NEW, 0U, 18, 0.6), HOLE(NEW, 0U, 18.5497, 0.6), NOTHING}, 0.25, 2U, "0.3 um too near"},
+        {{HOLE(NEW, 0U, 18, 0.6), HOLE(NEW, 0U, 18.9, 0.8), NOTHING}, 0.56, 2U, "two types"},
+        {{HOLE(NEW, 0U, 18, 0.6), HOLE(NEW, 0U, 18.9, 0.8), NOTHING}, 0.54, 0U, "two types far away"},
+        {{HOLE(NEW, 0U, 18, 0.8), HOLE(NEW, 0U, 19, 0.8), NOTHING}, 0.61, 2U, "two large vias"},
+        {{HOLE(NEW, 0U, 18, 0.8), HOLE(NEW, 0U, 19, 0.8), NOTHING}, 0.59, 0U, "two large far vias"}
+    };
+    static const Extra old[EXTRAS] = {HOLE(OLD, 0U, 18, 0.6), NOTHING, NOTHING};
+    static const Extra one[EXTRAS] = {HOLE(NEW, 0U, 26.2, 0.6), NOTHING, NOTHING};
+#undef HOLE
+    static const struct {
+        double distance;
+        double drill;
+        uint32_t near;
+    } areas[] = {{1.66, 0.4, 1U}, {1.64, 0.4, 0U}, {1.9, 0.0, 0U}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = test_job();
+        static CpDsnClass two[2];
+        memcpy(two, job_classes, sizeof two);
+        /* The large via is the via of the class. */
+        two[0].via = cases[i].extras[0].width > 0.7 ? 1U : 0U;
+        job.classes = two;
+        job.hole_to_hole = MM(cases[i].distance);
+        if (two[0].via == 0U && cases[i].extras[1].width > 0.7) {
+            /* The router can move a via of the board with a different type. */
+            Extra extras[EXTRAS];
+            memcpy(extras, cases[i].extras, sizeof extras);
+            extras[1].source = OLD;
+            check(only_extras(&job, extras), "an old via with a different type");
+            extra_vias[0].position.x = MM(10);
+            check((bool)(cp_ses_check(&job, &session, &work, &result, &error)
+                         && result.near_vias == cases[i].near), cases[i].label);
+            continue;
+        }
+        check((bool)(only_extras(&job, cases[i].extras) && result.near_vias == cases[i].near),
+              cases[i].label);
+    }
+    CpDsnJob job = test_job();
+    check((bool)(only_extras(&job, old) && result.near_vias == 0U && !result.distances_open),
+          "a via that stays");
+    /* The round hole of a pad at 26.2 mm, 15 mm. */
+    for (size_t i = 0U; i < sizeof areas / sizeof areas[0]; ++i) {
+        const CpDsnKeepout hole = {{{7U, 0U}}, {COUNT_OF(job_points) + 1U, 1U, 1000, false}, false,
+                                   true, 0, MM(areas[i].drill)};
+        job = pair_job(0.0);
+        job.keepouts = &hole;
+        job.keepout_count = 1U;
+        job.hole_to_hole = MM(areas[i].distance);
+        check((bool)(only_extras(&job, one) && result.near_vias == areas[i].near), "the hole of a pad");
+    }
+}
+
+/* A locked track is only for its own net, and its width is not a rule for new tracks. */
+static void test_other_locked(void)
+{
+    static const Extra locked[EXTRAS] = {{LOCKED, 1U, {12, 8, 16, 8}, 0.25, 2U}, NOTHING, NOTHING};
+    static const Extra narrow[EXTRAS] = {
+        {LOCKED, 0U, {12, 8, 16, 8}, 0.15, 2U}, {NEW, 0U, {12, 9, 16, 9}, 0.15, 2U}, NOTHING
+    };
+    for (uint32_t net = 0U; net < 3U; ++net) {
+        CpDsnJob job = pair_job(0.0);
+        check(only_extras(&job, locked), "a locked track");
+        session.wires[0].net = net;
+        const bool ok = cp_ses_check(&job, &session, &work, &result, &error);
+        check((bool)(ok == (net == 1U) && (ok || cp_text_is(error.reason, "session_locked"))),
+              "a locked track with a different net");
+    }
+    static const Extra old[EXTRAS] = {{OLD, 1U, {12, 8, 16, 8}, 0.25, 2U}, NOTHING, NOTHING};
+    for (uint32_t net = 0U; net < 3U; ++net) {
+        CpDsnJob job = pair_job(0.0);
+        check((bool)(only_extras(&job, old) && !result.distances_open), "an old track that stays");
+        session.wires[0].net = net;
+        check((bool)(cp_ses_check(&job, &session, &work, &result, &error)
+                     && result.distances_open == (net != 1U)), "a new track in its place");
+    }
+    CpDsnJob job = pair_job(0.0);
+    check((bool)(!only_extras(&job, narrow) && cp_text_is(error.reason, "session_width")),
+          "the width of a locked track");
+    /* The same for an unlocked track of a net with a lower or higher number. */
+    static const Extra widths[2][EXTRAS] = {
+        {{OLD, 0U, {12, 8, 16, 8}, 0.15, 2U}, {NEW, 1U, {12, 9, 16, 9}, 0.15, 2U}, NOTHING},
+        {{OLD, 2U, {12, 8, 16, 8}, 0.15, 2U}, {NEW, 1U, {12, 9, 16, 9}, 0.15, 2U}, NOTHING}
+    };
+    for (size_t i = 0U; i < 2U; ++i) {
+        job = pair_job(0.0);
+        check((bool)(!only_extras(&job, widths[i]) && cp_text_is(error.reason, "session_width")),
+              "the width of a track of a different net");
+    }
+    /* A zone that connects no pads does not permit a track on its layer. */
+    static const Extra inside[EXTRAS] = {
+        {NEW, 1U, {10, 10, 12, 10}, 0.25, 1U}, NOTHING, NOTHING
+    };
+    CpDsnPlane zone = job_planes[0];
+    job = pair_job(0.0);
+    job.planes = &zone;
+    check((bool)(only_extras(&job, inside) && result.zone_tracks == 1U), "a track in its zone");
+    zone.use = CP_DSN_PLANE_PARTLY;
+    check((bool)(!only_extras(&job, inside) && cp_text_is(error.reason, "session_layer")),
+          "a track in a zone that connects no pads");
+}
+
+/* The smallest limit that is sufficient. */
+static uint64_t steps_for(Load *l, bool trial)
+{
+    uint64_t low = 0U;
+    uint64_t high = WORK_LIMIT;
+    while (high - low > 1U) {
+        const CpSesWork some = {l->items, l->order, COUNT_OF(l->items), open_nets, SES_CAP,
+                                low + (high - low) / 2U};
+        const uint32_t tracks = l->result.wire_count;
+        const uint32_t holes = l->result.via_count;
+        cp_error_clear(&error);
+        const bool ok = trial ? cp_ses_trial(&l->job, &l->result, &some, &error)
+                              : cp_ses_check(&l->job, &l->result, &some, &result, &error);
+        l->result.wire_count = tracks;
+        l->result.via_count = holes;
+        if (ok || !(cp_text_is(error.reason, "session_limit")
+                    || cp_text_is(error.reason, "limit_exceeded"))) {
+            high = some.steps;
+        } else {
+            low = some.steps;
+        }
+    }
+    return high;
+}
+
+enum { COUNT_AREAS = 1000, COUNT_VIAS = 100, COUNT_RINGS = 100, COUNT_TRACKS = 200 };
+
+static CpDsnKeepout count_areas[COUNT_AREAS];
+
+static void load_areas(Load *l, uint32_t count)
+{
+    for (uint32_t k = 0U; k < count; ++k) {
+        count_areas[k] = (CpDsnKeepout){{{1U, 0U}}, {0U, 1U, MM(0.1), false}, true, true, 0, 0};
+    }
+    l->job.keepouts = count_areas;
+    l->job.keepout_count = count;
+    l->result.vias = vias;
+    l->result.via_capacity = SES_CAP;
+}
+
+/* Each loop of the check uses the limit, so a large board does not need some hours. */
+static void test_counted_work(void)
+{
+    Load *l = &work_load;
+    /* Each new via is compared with each other via and area. */
+    load_clear(l);
+    load_areas(l, COUNT_AREAS);
+    for (uint32_t i = 0U; i < (uint32_t)COUNT_VIAS; ++i) {
+        vias[i] = (CpSesVia){{MM(10.0 + 3.0 * (double)i), MM(10)}, 0U, 0U, 1U, false, false, false};
+    }
+    l->result.via_count = COUNT_VIAS;
+    check((bool)(steps_for(l, false) >= 4U * (uint64_t)COUNT_VIAS * (COUNT_AREAS + COUNT_VIAS)),
+          "the work for the holes of new vias");
+    /* Each ring that comes back is compared with each area. */
+    uint64_t needed[2] = {0U, 0U};
+    for (uint32_t ring = 0U; ring < 2U; ++ring) {
+        load_clear(l);
+        load_areas(l, COUNT_AREAS);
+        for (uint32_t i = 0U; i < (uint32_t)COUNT_RINGS; ++i) {
+            const double x = 10.0 + 4.0 * (double)i;
+            const double at[4] = {x, 10.0, x + 1.0, 10.0};
+            load_pad(l, x, 10.0);
+            load_track(l, at, 0U, false, false);
+            l->copper[i].hole_only = (bool)(ring == 1U);
+            l->pads[i].hole = l->copper[i].shape;
+        }
+        needed[ring] = steps_for(l, false);
+    }
+    check((bool)(needed[1] >= needed[0] + (uint64_t)COUNT_RINGS * COUNT_AREAS),
+          "the work for the areas at a ring");
+    /* Each search looks at all tracks of the net. */
+    load_clear(l);
+    load_separate(l);
+    check((bool)(steps_for(l, false) >= 2000000U), "the work for the tracks of a net");
+    /* The trial counts the areas and the outline for each unlocked track and via. */
+    static CpDsnVia free_vias[COUNT_VIAS];
+    static const struct {
+        uint32_t tracks;
+        uint32_t holes;
+        uint32_t areas;
+        uint32_t area_points;
+        uint32_t edge_points;
+    } trials[] = {{COUNT_TRACKS, 0U, COUNT_AREAS, 1U, 0U}, {0U, COUNT_VIAS, COUNT_AREAS, 1U, 0U},
+                  {COUNT_TRACKS, 0U, 1U, COUNT_AREAS, 0U}, {COUNT_TRACKS, 0U, 0U, 1U, COUNT_AREAS}};
+    for (size_t i = 0U; i < sizeof trials / sizeof trials[0]; ++i) {
+        load_clear(l);
+        load_areas(l, trials[i].areas);
+        for (uint32_t k = 0U; k < trials[i].tracks; ++k) {
+            const double at[4] = {10.0, 20.0 + 2.0 * (double)k, 12.0, 20.0 + 2.0 * (double)k};
+            load_track(l, at, 0U, true, false);
+            l->wires[k].locked = false;
+        }
+        for (uint32_t k = 0U; k < trials[i].holes; ++k) {
+            free_vias[k] = (CpDsnVia){{MM(10.0 + 3.0 * (double)k), MM(10)}, 0U, 0U, false};
+        }
+        l->job.vias = free_vias;
+        l->job.via_count = trials[i].holes;
+        count_areas[0].shape = (CpDsnShape){8U, trials[i].area_points, MM(0.1), false};
+        const CpDsnContour lines[2] = {{0U, 4U, false}, {8U, trials[i].edge_points, true}};
+        l->job.contours = lines;
+        l->job.contour_count = trials[i].edge_points > 0U ? 2U : 1U;
+        l->result.via_count = 0U;
+        const uint64_t per_piece = (uint64_t)COUNT_AREAS * (trials[i].areas > 1U ? 1U : 3U);
+        check((bool)(steps_for(l, true) >= per_piece * (trials[i].tracks + trials[i].holes)),
+              "the work of the trial");
+    }
+}
+
+/* L5 of the sixth review: a short circuit that is on the board before the router starts. */
+static void test_board_short(void)
+{
+#define ACROSS(source, net, layer) {source, net, {14, 7, 14, 9}, net == 3U ? 0.4003 : 0.25, layer}
+#define ALONG(y) {LOCKED, 0U, {12, y, 16, y}, 0.25, 2U}
+    static const struct {
+        Extra extras[EXTRAS];
+        double other;
+        bool good;
+        const char *label;
+    } cases[] = {
+        {{ALONG(8), ACROSS(LOCKED, 2U, 2U), NOTHING}, 0, false, "two locked tracks"},
+        {{ALONG(8), ACROSS(OLD, 2U, 2U), NOTHING}, 0, false, "an unlocked track"},
+        {{ALONG(8), {OLD, 2U, {14, 8, 14, 8}, 0.6, 0U}, NOTHING}, 0, false, "a via on a track"},
+        {{ALONG(8), ACROSS(LOCKED, 2U, 0U), NOTHING}, 0, true, "two layers"},
+        {{ALONG(8), ACROSS(LOCKED, 0U, 2U), NOTHING}, 0, true, "one net"},
+        {{ALONG(8), ACROSS(LOCKED, 3U, 2U), NOTHING}, 0, true, "a net that is not for the router"},
+        {{ALONG(8), {LOCKED, 3U, {12, 7, 12, 9}, 0.4003, 2U}, NOTHING}, 0, true,
+         "such a net to the left"},
+        /* The error of a polygon is not a short circuit. */
+        {{ALONG(8), {LOCKED, 2U, {12, 8.231, 16, 8.231}, 0.25, 2U}, NOTHING}, 0, true, "0.019 mm"},
+        {{ALONG(8), {LOCKED, 2U, {12, 8.229, 16, 8.229}, 0.25, 2U}, NOTHING}, 0, false, "0.021 mm"},
+        {{{LOCKED, 2U, {25, 14, 25, 16}, 0.25, 0U}, NOTHING, NOTHING}, 0, false, "a track on a pad"},
+        {{NOTHING, NOTHING, NOTHING}, 15.6, true, "two pads"},
+        {{BESIDE(LOCKED, 2U, 25.55), NOTHING, NOTHING}, 0, true, "a pad without its copper"},
+        {{BESIDE(LOCKED, 2U, 25.05), NOTHING, NOTHING}, 0, false, "a track on the hole"},
+        {{OWN(LOCKED, 25), BESIDE(LOCKED, 2U, 25.55), NOTHING}, 0, false, "a pad with its copper"},
+        {{OWN(OLD, 25), BESIDE(OLD, 2U, 25.8751), NOTHING}, 0, true, "beside such a pad"}
+    };
+#undef ACROSS
+#undef ALONG
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = pair_job(cases[i].other);
+        ring_pads[5].net = 1U;
+        (void)only_extras(&job, cases[i].extras);
+        reset();
+        const bool ok = cp_ses_trial(&job, &session, &work, &error);
+        check((bool)(ok == cases[i].good
+                     && (ok ? session.net == CP_BOARD_NONE
+                            : cp_text_is(error.reason, "board_short") && session.net < 3U
+                                && error.status == CP_STATUS_INPUT)), cases[i].label);
+        check((bool)(session.wire_count == 0U && session.via_count == 0U && session.line == 0U),
+              "the session is empty");
+    }
+}
+
+/* The board can have more tracks or vias than the memory of the session. */
+static void test_trial_room(void)
+{
+    static CpSesVia guarded[2];
+    static CpSesWire room[JOB_WIRES + 1];
+    static const struct {
+        uint32_t tracks;
+        uint32_t holes;
+        bool good;
+    } cases[] = {{JOB_WIRES, 2U, true}, {JOB_WIRES, 1U, false}, {JOB_WIRES, 0U, false},
+                 {JOB_WIRES - 1, 2U, false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = test_job();
+        CpDsnVia two[2] = {job_vias[0], job_vias[0]};
+        CpRouterSession small = {room, cases[i].tracks, 0U, guarded, cases[i].holes, 0U,
+                                 components, SES_CAP, 0U, 0U};
+        two[1].position = (CpBoardPoint){MM(18), MM(17)};
+        two[1].net = 0U;
+        job.vias = two;
+        job.via_count = 2U;
+        memset(guarded, 0x5A, sizeof guarded);
+        memset(room, 0x5A, sizeof room);
+        const CpSesVia mark = guarded[1];
+        const CpSesWire last = room[JOB_WIRES - 1];
+        cp_error_clear(&error);
+        const bool ok = cp_ses_trial(&job, &small, &work, &error);
+        check((bool)(ok == cases[i].good && (ok || cp_text_is(error.reason, "limit_exceeded"))),
+              "the memory of the trial");
+        check((bool)(ok || (memcmp(&guarded[1], &mark, sizeof mark) == 0
+                            && memcmp(&room[JOB_WIRES - 1], &last, sizeof last) == 0)),
+              "no value after the memory");
+    }
 }
 
 /* Each limit that is too small refuses the session, and no wrong answer comes. */
@@ -2151,6 +2816,15 @@ static void no_use(CpDsnJob *job)
     bad_area.vias = false;
     job->keepouts = &bad_area;
 }
+static void bad_span(CpDsnJob *job) { bad_pads[0].span.bits[0] = 8U; job->pads = bad_pads; }
+static void bad_drill(CpDsnJob *job)
+{
+    bad_pads[0].drill = (CpDsnShape){job->point_count, 1U, MM(1), false};
+    job->pads = bad_pads;
+}
+static void bad_zone_clearance(CpDsnJob *job) { bad_plane.clearance = -1; job->planes = &bad_plane; }
+static void bad_area_drill(CpDsnJob *job) { bad_area.drill = -1; job->keepouts = &bad_area; }
+static void joined_nothing(CpDsnJob *job) { bad_plane.net = CP_BOARD_NONE; job->planes = &bad_plane; }
 static void odd_origin(CpDsnJob *job) { job->origin.x = 50; }
 static void far_origin(CpDsnJob *job) { job->origin.y = CP_DSN_REACH_NM + CP_DSN_GRID_NM; }
 
@@ -2180,6 +2854,7 @@ static void many_points(CpDsnJob *job)
 static void test_jobs(void)
 {
     static const JobChange changes[] = {
+        bad_span, bad_drill, bad_zone_clearance, bad_area_drill, joined_nothing,
         no_outline, no_layer, many_layers, unknown_layer, no_routed_layer, no_array,
         negative_edge, missing_pads, missing_class, wrong_default, missing_via, missing_point,
         missing_net, unlocked_sensitive, no_width, other_copper, two_outlines, far_point,
@@ -2280,6 +2955,16 @@ int main(int argc, char **argv)
     test_near_holes();
     test_work();
     test_trial();
+    test_ring_pairs();
+    test_ring_doubts();
+    test_ring_sides();
+    test_ring_limits();
+    test_refill();
+    test_hole_limits();
+    test_other_locked();
+    test_counted_work();
+    test_board_short();
+    test_trial_room();
     test_small_work();
     test_values();
     test_rules();

@@ -182,6 +182,9 @@ static void write_areas(const CpDsnJob *job, CpText *out)
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
         const CpDsnPlane *plane = &job->planes[i];
         CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
+        if (plane->use != CP_DSN_PLANE_JOINS) {
+            continue;
+        }
         cp_text_add(out, "    (plane ");
         add_id(out, "n", plane->net);
         cp_text_char(out, ' ');
@@ -405,7 +408,7 @@ static void write_class_nets(const CpDsnJob *job, uint32_t net_class, CpText *ou
 static bool has_plane(const CpDsnJob *job, uint32_t layer)
 {
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
-        if (job->planes[i].layer == layer) {
+        if (job->planes[i].layer == layer && job->planes[i].use == CP_DSN_PLANE_JOINS) {
             return true;
         }
     }

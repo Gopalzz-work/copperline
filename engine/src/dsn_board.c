@@ -299,7 +299,8 @@ static bool within_limits(const CpDsnJob *job)
         small = (bool)(job->wires[i].width <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->plane_count; ++i) {
-        small = (bool)(job->planes[i].point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS);
+        small = (bool)(job->planes[i].point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS
+                       && job->planes[i].clearance <= CP_DSN_MAX_NM);
     }
     return small;
 }

@@ -52,9 +52,19 @@ static void add_rule_area(CpDsnBuild *build, const CpBoardZone *zone,
     bool vias = (bool)((zone->keepout & (uint32_t)CP_BOARD_KEEPOUT_VIAS) != 0U);
     if ((tracks || vias) && zone_path(build, zone)) {
         CpDsnShape shape = {build->path.first, cp_dsn_path_corners(build), 0, true};
-        CpDsnKeepout area = {layers, shape, tracks, vias, 0};
+        CpDsnKeepout area = {layers, shape, tracks, vias, 0, 0};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
+}
+
+/* A teardrop has the net of its pad, and the board has it again when KiCad fills it. */
+static CpDsnPlaneUse use_of(const CpDsnBuild *build, const CpBoardZone *zone)
+{
+    if (zone->net == CP_BOARD_NONE) {
+        return CP_DSN_PLANE_APART;
+    }
+    return zone->teardrop || zone->outline_count != 1U || never_connects(build, zone)
+        ? CP_DSN_PLANE_PARTLY : CP_DSN_PLANE_JOINS;
 }
 
 static void add_zone(CpDsnBuild *build, const CpBoardZone *zone)
@@ -67,17 +77,19 @@ static void add_zone(CpDsnBuild *build, const CpBoardZone *zone)
         add_rule_area(build, zone, layers);
         return;
     }
-    if (zone->teardrop || zone->net == CP_BOARD_NONE) {
-        return;
-    }
-    if (zone->outline_count != 1U || never_connects(build, zone)
-        || !zone_path(build, zone)) {
+    const CpDsnPlaneUse use = use_of(build, zone);
+    const bool good = zone_path(build, zone);
+    if (!zone->teardrop && zone->net != CP_BOARD_NONE
+        && (!good || use != CP_DSN_PLANE_JOINS)) {
         build->left_out_zones++;
+    }
+    if (!good) {
         return;
     }
     for (uint32_t i = 0U; i < build->index->copper_count; ++i) {
         CpDsnPlane plane = {zone->net, (CpBoardLayer)i, build->path.first,
-                            cp_dsn_path_corners(build)};
+                            cp_dsn_path_corners(build),
+                            zone->clearance > 0 ? zone->clearance : 0, use};
         if (cp_dsn_layer_has(&layers, i)) {
             cp_dsn_put(build, CP_DSN_LIST_PLANES, &plane);
         }

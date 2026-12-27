@@ -22,6 +22,9 @@ enum {
     CP_DSN_TOLERANCE_NM = 200,
     /* The square of a distance must fit in 64 bits. */
     CP_DSN_MAX_NM = 1000000000,
+    /* Sum of the errors of two outlines of pads or arcs. Each one is at most half of this
+     * value from the outline in KiCad. */
+    CP_DSN_OUTLINE_ERROR_NM = 20000,
     /* Farther from its origin, Freerouting uses a coarser grid. */
     CP_DSN_REACH_NM = 600000000,
     /* Thinner copper has no meaning, and the tolerance would hide it. */
@@ -72,7 +75,12 @@ typedef struct {
  * is CP_BOARD_NONE for a pad without a net. clearance is for a pad that needs more
  * than its net class, and 0 for all others. A pad with no_zone is not connected by
  * the zones that it touches. hole is only for a pad that has copper with hole_only,
- * and point_count is 0 for all others. */
+ * and point_count is 0 for all others. span has the layers of the pad for its
+ * connections in KiCad, also those without copper. With removes, KiCad removes the unused
+ * copper of the pad, also when it has no layer for that. via is true for a via that is a
+ * pad here. drilled has the layers of a back drill. KiCad finds the connections there with the
+ * hole of that drill, and at the solder mask with the copper that the drill removes. So
+ * drill is a disc around both. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
@@ -81,6 +89,11 @@ typedef struct {
     int32_t clearance;
     bool no_zone;
     CpDsnShape hole;
+    CpBoardLayerSet span;
+    bool removes;
+    bool via;
+    CpBoardLayerSet drilled;
+    CpDsnShape drill;
 } CpDsnPad;
 
 /* The copper of a pad on the layers of the set, in its place on the board. With
@@ -94,13 +107,14 @@ typedef struct {
 
 /* A straight track. The router must keep a locked track. It can keep, change or
  * remove any other track. All tracks and vias of a class with routed = false must be
- * locked. An arc is a number of straight tracks. */
+ * locked. An arc is a number of straight tracks with arc = true. */
 typedef struct {
     CpBoardPoint ends[2];
     uint32_t net;
     int32_t width;
     CpBoardLayer layer;
     bool locked;
+    bool arc;
 } CpDsnWire;
 
 typedef struct {
@@ -113,13 +127,15 @@ typedef struct {
 /* An area without new tracks, vias or both. New copper has the clearance of its
  * net class to the area, or clearance if that is larger. When clearance is not 0, the
  * check accepts a part of a track in the area where it is completely in a pad of its
- * own net: it adds no copper there. */
+ * own net: it adds no copper there. drill is for the area of a round hole: its diameter,
+ * with the hole in the only point of the shape. It is 0 for all others. */
 typedef struct {
     CpBoardLayerSet layers;
     CpDsnShape shape;
     bool tracks;
     bool vias;
     int32_t clearance;
+    int32_t drill;
 } CpDsnKeepout;
 
 /* A closed line of the board outline, or of a hole in the board. */
@@ -129,12 +145,25 @@ typedef struct {
     bool hole;
 } CpDsnContour;
 
-/* The outline of a copper zone that connects the pads of its net. */
+typedef enum {
+    /* The zone connects the pads of its net. The router gets it. */
+    CP_DSN_PLANE_JOINS = 0,
+    /* A zone with a hole in its outline, or that does not connect its pads, or a teardrop. The
+     * router does not get it, but it can bring back the unused copper of a pad or via. */
+    CP_DSN_PLANE_PARTLY = 1,
+    /* A zone without a net. */
+    CP_DSN_PLANE_APART = 2
+} CpDsnPlaneUse;
+
+/* The outline of a copper zone. net is CP_BOARD_NONE only with CP_DSN_PLANE_APART.
+ * clearance is that of the zone itself. */
 typedef struct {
     uint32_t net;
     CpBoardLayer layer;
     uint32_t first_point;
     uint32_t point_count;
+    int32_t clearance;
+    CpDsnPlaneUse use;
 } CpDsnPlane;
 
 typedef struct {

@@ -359,6 +359,16 @@ static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
     return result;
 }
 
+static CpBoardBox both_boxes(const CpBoardBox *left, const CpBoardBox *right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpBoardBox box = *left;
+    box.min.x = right->min.x < box.min.x ? right->min.x : box.min.x;
+    box.min.y = right->min.y < box.min.y ? right->min.y : box.min.y;
+    box.max.x = right->max.x > box.max.x ? right->max.x : box.max.x;
+    box.max.y = right->max.y > box.max.y ? right->max.y : box.max.y;
+    return box;
+}
+
 /* The box around a shape. */
 static CpBoardBox box_of(const CpSesShape *shape)
 {
@@ -480,10 +490,7 @@ static CpBoardBox box_around(const Check *check, uint32_t index)
         CpSesShape shape = shape_of(job, &job->copper[pad->first_copper + i].shape);
         shape.radius *= OVAL_GROWTH;
         const CpBoardBox one = spend(check, shape.count) ? box_of(&shape) : box;
-        box.min.x = one.min.x < box.min.x ? one.min.x : box.min.x;
-        box.min.y = one.min.y < box.min.y ? one.min.y : box.min.y;
-        box.max.x = one.max.x > box.max.x ? one.max.x : box.max.x;
-        box.max.y = one.max.y > box.max.y ? one.max.y : box.max.y;
+        box = both_boxes(&box, &one);
     }
     return box;
 }
@@ -821,7 +828,8 @@ static bool avoids_areas(const Check *check, const CpSesWire *wire)
 static bool in_power_zone(const CpDsnJob *job, const CpSesWire *wire)
 {
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
-        if (job->planes[i].layer == wire->layer && job->planes[i].net == wire->net) {
+        if (job->planes[i].layer == wire->layer && job->planes[i].net == wire->net
+            && job->planes[i].use == CP_DSN_PLANE_JOINS) {
             return true;
         }
     }
@@ -964,8 +972,9 @@ static void add_item(Check *check, const CpSesItem *item)
 static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSesShape none = {NULL, 0U, 0.0, false, false};
-    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, 0U, 0U, 0U, kind, net,
-                      CP_BOARD_NONE, 0U, 0U, false, false, false, false};
+    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, 0U, 0U, 0U, kind, net, 0,
+                      CP_BOARD_NONE, CP_BOARD_NONE, 0U, 0U, false, false,
+                      CP_DSN_PLANE_JOINS, false, false, false};
     return item;
 }
 
@@ -974,6 +983,7 @@ static CpSesItem pad_item(const CpDsnJob *job, uint32_t index, const CpDsnCopper
     const CpDsnPad *pad = &job->pads[index];
     CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
     item.pad = index;
+    item.clearance = pad->clearance;
     item.shape = shape_of(job, &copper->shape);
     if (copper->hole_only) {
         item.hole = shape_of(job, &pad->hole);
@@ -983,35 +993,48 @@ static CpSesItem pad_item(const CpDsnJob *job, uint32_t index, const CpDsnCopper
 }
 
 /* A via that touches the pad on one layer can bring the copper back on a different layer.
- * So the box of such copper contains all copper of the pad, which starts at first. */
-static void widen_rings(const Check *check, uint32_t first)
+ * So the box of such copper contains all copper of the pad, which starts at first, and its
+ * holes. A part of a hole can be outside the copper. */
+static void widen_rings(const Check *check, uint32_t first, const CpDsnShape *drill)
 {
     CpSesItem *items = check->work->items;
+    const bool drilled = (bool)(drill->point_count > 0U);
     CpBoardBox box = items[first].box;
     for (uint32_t i = first; i < check->count; ++i) {
-        const CpBoardBox *one = &items[i].box;
-        box.min.x = one->min.x < box.min.x ? one->min.x : box.min.x;
-        box.min.y = one->min.y < box.min.y ? one->min.y : box.min.y;
-        box.max.x = one->max.x > box.max.x ? one->max.x : box.max.x;
-        box.max.y = one->max.y > box.max.y ? one->max.y : box.max.y;
+        box = both_boxes(&box, &items[i].box);
+        if (items[i].hole.count > 0U) {
+            const CpBoardBox hole = box_of(&items[i].hole);
+            box = both_boxes(&box, &hole);
+        }
+    }
+    if (drilled) {
+        const CpSesShape hole = shape_of(check->job, drill);
+        const CpBoardBox around = box_of(&hole);
+        box = both_boxes(&box, &around);
     }
     for (uint32_t i = first; i < check->count; ++i) {
-        items[i].box = items[i].hole.count > 0U ? box : items[i].box;
+        items[i].box = items[i].hole.count > 0U || drilled ? box : items[i].box;
     }
 }
 
 static void add_pads(Check *check)
 {
     const CpDsnJob *job = check->job;
+    uint32_t part = 0U;
     for (uint32_t i = 0U; i < job->pad_count; ++i) {
         const CpDsnPad *pad = &job->pads[i];
         uint32_t first = check->count;
+        /* Each pad is in one component, in the order of the records. */
+        if (part + 1U < job->component_count && i >= job->components[part + 1U].first_pad) {
+            part++;
+        }
         for (uint32_t k = 0U; k < pad->copper_count; ++k) {
-            const CpSesItem item = pad_item(job, i, &job->copper[pad->first_copper + k]);
+            CpSesItem item = pad_item(job, i, &job->copper[pad->first_copper + k]);
+            item.part = pad->via ? CP_BOARD_NONE : part;
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
         }
-        widen_rings(check, first);
+        widen_rings(check, first, &pad->drill);
     }
 }
 
@@ -1025,6 +1048,9 @@ static void add_board(Check *check)
         CpSesItem item = make_item(CP_SES_PLANE, plane->net,
                                    cp_dsn_layer_only(plane->layer));
         item.shape = shape_of(job, &shape);
+        item.clearance = plane->clearance;
+        item.use = plane->use;
+        item.no_zone = (bool)(plane->use != CP_DSN_PLANE_JOINS);
         add_item(check, &item);
     }
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
@@ -1033,6 +1059,7 @@ static void add_board(Check *check)
                                    cp_dsn_layer_only(wire->layer));
         CpSesShape line = {wire->ends, 2U, (double)wire->width / 2.0, false, false};
         item.shape = line;
+        item.arc = wire->arc;
         if (wire->locked) {
             add_item(check, &item);
         }
@@ -1141,10 +1168,11 @@ static uint64_t touch_steps(const CpSesItem *left, const CpSesItem *right)
 
 /* Is there a contact of two nets? KiCad removes the unused copper of a pad on a layer
  * where nothing connects to it. So an old track can be there, but not a new one. A ring
- * that comes back is examined later (cp_ses_rings). */
-static bool is_short(const CpSesItem *left, const CpSesItem *right)
+ * that comes back is examined later (cp_ses_rings). least is the overlap that they need: a
+ * very small overlap is not a certain short circuit of the board. */
+static bool is_short(const CpSesItem *left, const CpSesItem *right, int32_t least)
 {
-    const double overlap = -(double)CP_DSN_TOLERANCE_NM;
+    const double overlap = -(double)least;
     if (!cp_ses_closer(&left->shape, &right->shape, overlap)) {
         return false;
     }
@@ -1152,6 +1180,21 @@ static bool is_short(const CpSesItem *left, const CpSesItem *right)
     const CpSesItem *other = pad == left ? right : left;
     return (bool)(pad->hole.count == 0U || cp_ses_closer(&pad->hole, &other->shape, overlap)
                   || other->fresh);
+}
+
+/* Must the trial look for a contact of these pieces? A contact of two pads is a decision of
+ * the person who made the footprints. The copper of a net that is not for the router can be
+ * connected to a different net with purpose, such as in a net tie. */
+static bool looks_for_short(const Check *check, const CpSesItem *left, const CpSesItem *right)
+{
+    const CpDsnJob *job = check->job;
+    const bool added = (bool)(left->kind == CP_SES_ADDED || right->kind == CP_SES_ADDED);
+    if (added || !check->trial || (left->pad != CP_BOARD_NONE && right->pad != CP_BOARD_NONE)) {
+        return added;
+    }
+    return (bool)((left->net == CP_BOARD_NONE || job->classes[job->nets[left->net].net_class].routed)
+                  && (right->net == CP_BOARD_NONE
+                      || job->classes[job->nets[right->net].net_class].routed));
 }
 
 /* The copper that connects: only the hole, when KiCad can remove the other copper. */
@@ -1166,7 +1209,6 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
 {
     CpSesItem *left = &check->work->items[left_index];
     CpSesItem *right = &check->work->items[right_index];
-    bool added = (bool)(left->kind == CP_SES_ADDED || right->kind == CP_SES_ADDED);
     if (left->net == right->net && left->net != CP_BOARD_NONE) {
         uint32_t left_root = root_of(check->work->items, left_index);
         uint32_t right_root = root_of(check->work->items, right_index);
@@ -1177,11 +1219,17 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
         }
         return true;
     }
-    if (!added || check->zones || !spend(check, touch_steps(left, right))
-        || !is_short(left, right) || check->trial) {
+    if (!looks_for_short(check, left, right) || check->zones
+        || !spend(check, touch_steps(left, right))
+        || !is_short(left, right, check->trial ? CP_DSN_OUTLINE_ERROR_NM : CP_DSN_TOLERANCE_NM)) {
         return true;
     }
     const CpSesItem *item = left->kind == CP_SES_ADDED ? left : right;
+    if (check->trial) {
+        /* The other pieces need work too, so do not stop. */
+        check->session->net = item->net == CP_BOARD_NONE ? left->net : item->net;
+        return true;
+    }
     bool locked = (bool)(left->kind == CP_SES_LOCKED || right->kind == CP_SES_LOCKED);
     return locked
         ? refuse_at(check, item->line, item->net, "session_locked",
@@ -1318,7 +1366,7 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
@@ -1392,12 +1440,17 @@ static bool has_fresh(const CpRouterSession *session)
 static bool check_space(const Check *check)
 {
     const CpSesSpace space = {check->job, check->work->items, check->work->order, check->count,
-                              check->steps};
+                              check->steps, check->trial};
     CpSesResult *result = check->result;
     result->near_vias = cp_ses_near_vias(check->job, check->session, check->steps);
     const CpSesRings rings = cp_ses_rings(&space);
     result->near_rings = rings.near;
     result->distances_open = has_fresh(check->session);
+    result->refill_zones = rings.refill;
+    if (check->trial) {
+        check->session->net = rings.shorted ? rings.net : check->session->net;
+        return true;
+    }
     return rings.shorted
         ? refuse_at(check, rings.line, rings.net, "session_short",
             "The router session connects a pad on a layer where KiCad removed its unused "
@@ -1460,20 +1513,30 @@ bool cp_ses_trial(const CpDsnJob *job, CpRouterSession *session, const CpSesWork
                        && job->via_count <= session->via_capacity);
     if (good) {
         copy_board(job, session);
-        /* Only the limit is of interest. */
-        good = (bool)(check_session(job, session, work, &result, &problem, true)
-                      || (!cp_text_is(problem.reason, "session_limit")
-                          && !cp_text_is(problem.reason, "limit_exceeded")));
+        /* Only the limit and a short circuit are of interest. */
+        const bool checked = check_session(job, session, work, &result, &problem, true);
+        good = (bool)(checked || (!cp_text_is(problem.reason, "session_limit")
+                                  && !cp_text_is(problem.reason, "limit_exceeded")));
+        /* A different reason is not a short circuit. */
+        session->net = checked ? session->net : CP_BOARD_NONE;
     }
     session->wire_count = 0U;
     session->via_count = 0U;
     session->line = 0U;
-    session->net = CP_BOARD_NONE;
     if (!good) {
+        session->net = CP_BOARD_NONE;
         cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
             "Copperline cannot check a route of this board: it has too many tracks, vias or "
             "areas. The router did not start.",
             "Route this board without the external router.");
+    } else if (session->net != CP_BOARD_NONE) {
+        good = false;
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "board_short",
+            "The board has a short circuit: a track or via of this net touches copper of a "
+            "different net. The router did not start.",
+            "Correct the board in KiCad (shorting_items in the design rule check), then route.");
+    } else {
+        /* The router can start. */
     }
     return good;
 }

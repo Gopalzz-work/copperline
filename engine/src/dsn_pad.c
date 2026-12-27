@@ -18,14 +18,25 @@ typedef struct {
     CpBoardLayerSet with_connection;
 } Layers;
 
-static Layers find_layers(const CpDsnBuild *build, CpBoardRef ref)
+/* The file says where a zone connects to a pad. This changes when KiCad fills the zones, so
+ * the copper there comes back like all other unused copper. unused is the rule of the pad,
+ * and ends has the layers that it keeps. */
+static bool can_go(CpBoardUnused unused, uint64_t ends, uint64_t bit)
+{
+    return (bool)(unused == CP_BOARD_UNUSED_REMOVE_ALL
+                  || (unused == CP_BOARD_UNUSED_KEEP_ENDS && (ends & bit) == 0U));
+}
+
+static Layers find_layers(const CpDsnBuild *build, CpBoardRef ref, CpBoardUnused unused,
+                          uint64_t ends)
 {
     Layers result = {{{0U, 0U}}, {{0U, 0U}}};
     for (uint32_t i = 0U; i < build->index->copper_count; ++i) {
         CpBoardCopperState state = cp_board_copper_state(build->index, ref, (CpBoardLayer)i);
         uint64_t bit = (uint64_t)1U << i;
         result.present.bits[0] |= state != CP_BOARD_COPPER_NONE ? bit : 0U;
-        result.with_connection.bits[0] |= state == CP_BOARD_COPPER_IF_CONNECTED ? bit : 0U;
+        result.with_connection.bits[0] |= state == CP_BOARD_COPPER_IF_CONNECTED
+            || (state == CP_BOARD_COPPER_PRESENT && can_go(unused, ends, bit)) ? bit : 0U;
     }
     return result;
 }
@@ -99,7 +110,7 @@ void cp_dsn_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill)
     const CpDsnShape disc = {build->path.first, 1U,
                              width > (int32_t)CP_DSN_MIN_WIDTH_NM
                                  ? width : (int32_t)CP_DSN_MIN_WIDTH_NM, false};
-    const CpDsnKeepout area = {cp_dsn_all_layers(build), disc, false, true, 0};
+    const CpDsnKeepout area = {cp_dsn_all_layers(build), disc, false, true, 0, drill};
     cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
 }
 
@@ -115,6 +126,9 @@ typedef struct {
     int32_t clearance;
     bool no_zone;
     CpDsnShape hole;
+    CpBoardLayerSet span;
+    bool via;
+    CpDsnShape drill;
 } PadText;
 
 /* The value 0 is no connection. KiCad reads a whole number. */
@@ -133,7 +147,13 @@ static bool zone_mode(const CpDsnBuild *build, const CpDsnField *field, bool *no
 static PadText read_pad_text(const CpDsnBuild *build, const CpBoardPad *pad)
 {
     CpDsnField fields[2] = {{"clearance", {0U, 0U}}, {"zone_connect", {0U, 0U}}};
-    PadText text = {0, build->part_no_zone, {0U, 0U, 0, false}};
+    const CpBoardLayerSet copper = cp_dsn_copper_layers(build, pad->layers);
+    PadText text = {0, build->part_no_zone, {0U, 0U, 0, false}, copper, false,
+                    {0U, 0U, 0, false}};
+    if (pad->type != CP_BOARD_PAD_THRU_HOLE) {
+        /* KiCad uses only the first layer of a pad without a plated hole. */
+        text.span.bits[0] = copper.bits[0] & (~copper.bits[0] + 1U);
+    }
     cp_dsn_fields(build, &pad->source, fields, 2U);
     if (!cp_dsn_field_length(build, &fields[0], &text.clearance)) {
         text.clearance = build->part_clearance;
@@ -271,7 +291,7 @@ static void close_pad(CpDsnBuild *build, uint32_t first, int32_t clearance)
     build->target = CP_DSN_TARGET_KEEPOUT;
     for (uint32_t i = first; i < copper->count; ++i) {
         const CpDsnCopper *part = pad_copper(build, i);
-        CpDsnKeepout area = {part->layers, part->shape, true, true, clearance};
+        CpDsnKeepout area = {part->layers, part->shape, true, true, clearance, 0};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
     copper->count = first;
@@ -309,7 +329,10 @@ static void finish_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first,
     bool routed = (bool)(pad->net != CP_BOARD_NONE
                          && build->uses[pad->net] == CP_DSN_NET_ROUTED);
     CpDsnPad record = {pad->net, pad->position, first, count, text->clearance,
-                       text->no_zone, text->hole};
+                       text->no_zone, text->hole, text->span,
+                       (bool)(pad->unused == CP_BOARD_UNUSED_REMOVE_ALL
+                              || pad->unused == CP_BOARD_UNUSED_KEEP_ENDS), text->via,
+                       cp_dsn_copper_layers(build, pad->drills.layers), text->drill};
     Landing landing = {first, count, routed ? build->rules[pad->net].track_width : 0,
                        landing_steps(build, first)};
     if (text->clearance == cp_dsn_net_clearance(build, pad->net)) {
@@ -368,6 +391,27 @@ static void add_copper(CpDsnBuild *build, const CpBoardPad *pad, const Layers *l
     build->hole_only = false;
 }
 
+/* A disc around the hole of the back drill and all copper of the pad. */
+static CpDsnShape drilled_area(CpDsnBuild *build, const CpBoardPad *pad)
+{
+    double radius = (double)pad->drills.size / 2.0;
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        const CpBoardBox *box = &build->index->copper[pad->first_copper + i].box;
+        const double left = (double)pad->position.x - (double)box->min.x;
+        const double right = (double)box->max.x - (double)pad->position.x;
+        const double up = (double)pad->position.y - (double)box->min.y;
+        const double down = (double)box->max.y - (double)pad->position.y;
+        const double reach = length_of(left > right ? left : right, up > down ? up : down);
+        radius = reach > radius ? reach : radius;
+    }
+    cp_dsn_path_start(build, pad->position);
+    const int32_t width = cp_dsn_whole(2.0 * radius);
+    const CpDsnShape disc = {build->path.first, build->path.count,
+                             width > (int32_t)CP_DSN_MIN_WIDTH_NM
+                                 ? width : (int32_t)CP_DSN_MIN_WIDTH_NM, false};
+    return disc;
+}
+
 /* Add a pad, or a via as a pad. bare has the layers with a hole but no copper. */
 static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *layers,
                      CpBoardLayerSet bare, PadText *text)
@@ -385,6 +429,9 @@ static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *lay
         core.point_count = build->path.count;
         core.width = short_side(hole.size) > (int32_t)CP_DSN_MIN_WIDTH_NM
             ? short_side(hole.size) : (int32_t)CP_DSN_MIN_WIDTH_NM;
+    }
+    if (pad->drills.size > 0) {
+        text->drill = drilled_area(build, pad);
     }
     if (pad->drills.size > short_side(hole.size) && hole.size.x > 0) {
         hole.size.x = pad->drills.size;
@@ -414,7 +461,9 @@ static bool add_pad(CpDsnBuild *build, uint32_t index)
 {
     const CpBoardPad *pad = &build->index->pads[index];
     const CpBoardRef ref = {CP_BOARD_KIND_PAD, index};
-    const Layers layers = find_layers(build, ref);
+    const uint64_t ends = (uint64_t)1U | (uint64_t)1U << (build->index->copper_count - 1U);
+    const Layers layers = find_layers(build, ref, pad->type == CP_BOARD_PAD_THRU_HOLE
+                                                      ? pad->unused : CP_BOARD_UNUSED_ALWAYS, ends);
     CpBoardLayerSet bare = cp_dsn_all_layers(build);
     PadText text = read_pad_text(build, pad);
     bare.bits[0] &= ~layers.present.bits[0];
@@ -593,6 +642,7 @@ static void add_arc(CpDsnBuild *build, const CpBoardPoint arc[3], CpDsnWire wire
     /* The router has no arcs, so it must not move the parts of one. */
     wire.width = cp_dsn_whole((double)wire.width + 2.0 * (double)CP_DSN_ARC_ERROR_NM);
     wire.locked = true;
+    wire.arc = true;
     for (uint32_t i = 0U; i + 1U < count; ++i) {
         const CpBoardPoint *points = cp_dsn_points(build);
         if (points != NULL) {
@@ -612,7 +662,7 @@ static void add_track(CpDsnBuild *build, uint32_t index)
         ? (int32_t)CP_DSN_MIN_WIDTH_NM : track->width;
     CpDsnWire wire = {{track->start, track->end}, net, width, track->layer,
                       (bool)(stays(build, track->locked, track->source.uuid)
-                             || !is_routed(build, net))};
+                             || !is_routed(build, net)), false};
     build->kept_tracks[index] = (bool)(track->arc || wire.locked
                                        || track->layer >= build->index->copper_count);
     if (track->layer >= build->index->copper_count) {
@@ -653,11 +703,16 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
     }
 }
 
+static uint64_t via_ends(const CpBoardVia *via)
+{
+    return (uint64_t)1U << via->top | (uint64_t)1U << via->bottom;
+}
+
 static bool add_via(CpDsnBuild *build, uint32_t index)
 {
     const CpBoardVia *via = &build->index->vias[index];
     const CpBoardRef ref = {CP_BOARD_KIND_VIA, index};
-    const Layers layers = find_layers(build, ref);
+    const Layers layers = find_layers(build, ref, via->unused, via_ends(via));
     const CpDsnViaType type = {via->size, layers.present, via->drill};
     /* The others are pads. */
     build->kept_vias[index] = true;
@@ -672,9 +727,10 @@ static bool add_via_pad(CpDsnBuild *build, uint32_t index)
 {
     const CpBoardVia *via = &build->index->vias[index];
     const CpBoardRef ref = {CP_BOARD_KIND_VIA, index};
-    const Layers layers = find_layers(build, ref);
+    const Layers layers = find_layers(build, ref, via->unused, via_ends(via));
     CpBoardPad pad = {0};
-    PadText text = {0, false, {0U, 0U, 0, false}};
+    PadText text = {0, false, {0U, 0U, 0, false}, cp_dsn_copper_layers(build, via->layers), true,
+                     {0U, 0U, 0, false}};
     CpBoardLayerSet bare = cp_dsn_all_layers(build);
     if (is_plain(build, via, &layers) && !via->drills.machined) {
         return true;
@@ -686,6 +742,7 @@ static bool add_via_pad(CpDsnBuild *build, uint32_t index)
     pad.first_copper = via->first_copper;
     pad.copper_count = via->copper_count;
     pad.type = CP_BOARD_PAD_THRU_HOLE;
+    pad.unused = via->unused;
     pad.drills = via->drills;
     pad.box = via->box;
     /* The hole of a blind via ends at its last layer. */

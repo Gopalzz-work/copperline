@@ -160,7 +160,8 @@ static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
     if ((pad->net != CP_BOARD_NONE && !net_ok(job, pad->net))
         || !point_ok(job, pad->position) || pad->copper_count == 0U
         || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)
-        || !length_ok(pad->clearance)) {
+        || !length_ok(pad->clearance) || !layers_ok(job, &pad->span)
+        || (pad->drill.point_count > 0U && !shape_ok(job, &pad->drill))) {
         return false;
     }
     if (pad->hole.point_count > 0U) {
@@ -304,15 +305,18 @@ static bool areas_ok(const CpDsnJob *job)
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
         const CpDsnKeepout *area = &job->keepouts[i];
         if (!layers_ok(job, &area->layers) || !shape_ok(job, &area->shape)
-            || (!area->tracks && !area->vias) || !length_ok(area->clearance)) {
+            || (!area->tracks && !area->vias) || !length_ok(area->clearance)
+            || !length_ok(area->drill)) {
             return false;
         }
     }
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
         const CpDsnPlane *plane = &job->planes[i];
         CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
-        if (!net_ok(job, plane->net) || plane->layer >= job->layer_count
-            || !shape_ok(job, &shape)) {
+        const bool apart = (bool)(plane->use == CP_DSN_PLANE_APART
+                                  && plane->net == CP_BOARD_NONE);
+        if ((!apart && !net_ok(job, plane->net)) || plane->layer >= job->layer_count
+            || !shape_ok(job, &shape) || !length_ok(plane->clearance)) {
             return false;
         }
     }

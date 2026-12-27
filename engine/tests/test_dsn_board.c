@@ -717,15 +717,19 @@ static void test_zones(void)
                  && board.job.planes[0].layer == 0U && board.job.planes[1].layer == 2U
                  && board.job.planes[0].point_count == 4U && board.left_out_zones == 0U),
           "the outline of the zone");
-    check((bool)(make(OUTLINE ZONE("", "\"F.Cu\"", SQUARE)) && board.job.plane_count == 0U
+    check((bool)(make(OUTLINE ZONE("", "\"F.Cu\"", SQUARE)) && board.job.plane_count == 1U
+                 && board.job.planes[0].use == CP_DSN_PLANE_APART
+                 && board.job.planes[0].net == CP_BOARD_NONE
                  && board.left_out_zones == 0U), "a zone without a net");
     check((bool)(make(OUTLINE ZONE("(net \"A\") (attr (teardrop (type padvia)))", "\"F.Cu\"", SQUARE))
-                 && board.job.plane_count == 0U && board.left_out_zones == 0U), "a teardrop");
+                 && board.job.plane_count == 1U && board.left_out_zones == 0U
+                 && board.job.planes[0].use == CP_DSN_PLANE_PARTLY), "a teardrop");
     check(make(OUTLINE ZONE("(net \"A\")", "\"F.Cu\"", SQUARE
                             "(polygon (pts (xy 12 12) (xy 14 12) (xy 14 14)))")),
           "a zone with a hole");
-    check((bool)(board.job.plane_count == 0U && board.left_out_zones == 1U),
-          "the zone is not in the job");
+    check((bool)(board.job.plane_count == 1U && board.left_out_zones == 1U
+                 && board.job.planes[0].use == CP_DSN_PLANE_PARTLY),
+          "the router does not use the zone");
     check((bool)(make(OUTLINE ZONE("(net \"A\")", "\"F.Cu\"",
                                    "(polygon (pts (xy 10 10) (xy 20 10)))"))
                  && board.job.plane_count == 0U && board.left_out_zones == 1U),
@@ -748,6 +752,84 @@ static void test_zones(void)
         sides += abs(next.x - points[i].x) > MM(1) ? 1U : 0U;
     }
     check(sides == 2U, "the straight sides of the zone");
+}
+
+/* The sixth review: what KiCad needs to know if the copper of a pad comes back. */
+static void test_ring_values(void)
+{
+    static const struct {
+        const char *body;
+        uint64_t span;
+        uint64_t rings;
+        bool removes;
+        bool via;
+        const char *label;
+    } cases[] = {
+        {PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\") (net \"A\")"),
+         15U, 0U, false, false, "a pad that keeps its copper"},
+        {PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\") (net \"A\")"
+             " (remove_unused_layers yes) (keep_end_layers yes)"),
+         15U, 6U, true, false, "a pad that keeps its ends"},
+        {PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\") (net \"A\")"
+             " (remove_unused_layers yes) (zone_layer_connections \"In1.Cu\")"),
+         15U, 15U, true, false, "the last filling of a zone is not permanent"},
+        {PAD("smd circle (at 0 0) (size 2 2) (layers \"B.Cu\") (net \"A\")"), 8U, 0U, false, false,
+         "a pad on the last layer"},
+        {PAD("np_thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\") (net \"A\")"),
+         1U, 0U, false, false, "a pad without plating"},
+        {"(via (at 20 10) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"A\")"
+         " (remove_unused_layers yes) (keep_end_layers yes))", 15U, 6U, true, true, "a via"},
+        {"(via blind (at 20 10) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"In2.Cu\") (net \"A\")"
+         " (remove_unused_layers yes) (keep_end_layers yes))", 7U, 2U, true, true, "a blind via"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char body[TEXT_CAP / 8];
+        const int len = snprintf(body, sizeof body, "%s%s", OUTLINE, cases[i].body);
+        const bool made = (bool)(len > 0 && (size_t)len < sizeof body && make(body)
+                                 && board.job.pad_count == 1U);
+        const CpDsnPad none = {0};
+        const CpDsnPad pad = made ? board.job.pads[0] : none;
+        uint64_t rings = 0U;
+        for (uint32_t k = 0U; k < pad.copper_count; ++k) {
+            const CpDsnCopper *copper = &board.job.copper[pad.first_copper + k];
+            rings |= copper->hole_only ? copper->layers.bits[0] : 0U;
+        }
+        check((bool)(made && pad.span.bits[0] == cases[i].span && pad.removes == cases[i].removes
+                     && pad.via == cases[i].via && rings == cases[i].rings
+                     && pad.drill.point_count == 0U), cases[i].label);
+    }
+    /* A disc around the hole of the back drill and the copper. */
+    check((bool)(make(OUTLINE PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\")"
+                                  " (net \"A\") (backdrill (size 1.3) (layers \"B.Cu\" \"In1.Cu\"))"))
+                 && board.job.pads[0].drilled.bits[0] == 14U
+                 && board.job.pads[0].drill.point_count == 1U
+                 && board.job.pads[0].drill.width >= MM(2)
+                 && board.job.pads[0].drill.width <= MM(2.829)), "a back drill");
+    check((bool)(make(OUTLINE PAD("thru_hole circle (at 0 0) (size 1.4 1.4) (drill 1)"
+                                  " (layers \"*.Cu\") (net \"A\")"
+                                  " (backdrill (size 3) (layers \"B.Cu\" \"In1.Cu\"))"))
+                 && board.job.pads[0].drill.width == MM(3)), "a large back drill");
+    /* The round holes for the distance to new vias. */
+    check((bool)(make(OUTLINE PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\")"
+                                  " (net \"A\")"))
+                 && board.job.keepout_count == 1U && board.job.keepouts[0].drill == MM(1)
+                 && board.job.points[board.job.keepouts[0].shape.first_point].x == MM(20)),
+          "the hole of a pad");
+    check(make(OUTLINE RULE_AREA("\"F.Cu\"", "not_allowed", "not_allowed")), "a rule area");
+    check(board.job.keepouts[0].drill == 0, "an area without a hole");
+    /* An arc is a row of lines. */
+    check((bool)(make(OUTLINE "(arc (start 10 10) (mid 12 12) (end 14 10) (width 0.2) (layer \"F.Cu\")"
+                      " (net \"A\"))") && board.job.wire_count > 1U && board.job.wires[0].arc
+                 && board.job.wires[board.job.wire_count - 1U].arc), "an arc");
+    check((bool)(make(OUTLINE "(segment (start 10 10) (end 14 10) (width 0.2) (layer \"F.Cu\")"
+                      " (net \"A\"))") && board.job.wire_count == 1U && !board.job.wires[0].arc),
+          "a straight track");
+    /* The clearance of a zone, and a zone that does not connect its pads. */
+    check((bool)(make(OUTLINE "(zone (net \"A\") (layers \"F.Cu\") (hatch edge 0.5)"
+                      " (connect_pads no (clearance 0.7)) (min_thickness 0.25) (fill yes)" SQUARE ")")
+                 && board.job.plane_count == 1U && board.job.planes[0].clearance == MM(0.7)
+                 && board.job.planes[0].use == CP_DSN_PLANE_PARTLY && board.left_out_zones == 1U),
+          "a zone that connects no pads");
 }
 
 /* Each point of this circle is in an area. */
@@ -1917,6 +1999,7 @@ int main(void)
     test_edges();
     test_bad_edges();
     test_zones();
+    test_ring_values();
     test_drawings();
     test_texts();
     test_copper_on_pads();

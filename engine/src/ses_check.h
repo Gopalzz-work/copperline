@@ -25,19 +25,26 @@ typedef struct {
      * hole. All others have no points here. */
     CpSesShape hole;
     /* The layers where such copper comes back after the route: because of copper that was
-     * there before, of new copper, or possibly of a zone. */
+     * there before, of new copper, or possibly of a zone or of a contact that is not
+     * certain. */
     uint64_t old_layers;
     uint64_t fresh_layers;
     uint64_t zone_layers;
     CpSesKind kind;
     uint32_t net;
-    /* The pad of the job, or CP_BOARD_NONE. */
+    /* The clearance of the pad or zone itself, or 0. */
+    int32_t clearance;
+    /* The pad of the job and its footprint, or CP_BOARD_NONE. A via has no footprint. */
     uint32_t pad;
+    uint32_t part;
     uint32_t parent;
     uint32_t line;
     bool seen;
-    /* Zones do not connect this pad. */
+    /* Zones do not connect this pad, or this zone connects no pad. */
     bool no_zone;
+    CpDsnPlaneUse use;
+    /* A part of an arc of the board. */
+    bool arc;
     /* A track or via of the session that was not on the board at this place. */
     bool fresh;
     /* The copper that comes back is too near to different copper. */
@@ -78,11 +85,14 @@ typedef struct {
  * added = false, and the counts are without them.
  *
  * near_vias is the number of new vias with a hole that is too near to the hole of a
- * different via (hole_to_hole). near_rings is the number of unused copper rings that
+ * different via or of a pad (hole_to_hole). A slot is not compared, as in KiCad. near_rings is the number of unused copper rings that
  * KiCad brings back because of the route, too near to copper of a different net, to a
  * hole or to the edge. A result with one of them is not complete: KiCad reports an error.
  * distances_open is true when the session has a new or changed track or via. Then all
- * other distances are not checked, and only KiCad can check them. */
+ * other distances are not checked, and only KiCad can check them.
+ * refill_zones is true when new copper is in or near a zone or teardrop of a different net,
+ * or a zone without a net. The filling of that zone in the board file is then old, and it
+ * can touch the new copper. Fill the zones again before you use or check the board. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -96,6 +106,7 @@ typedef struct {
     uint32_t near_vias;
     uint32_t near_rings;
     bool distances_open;
+    bool refill_zones;
 } CpSesResult;
 
 /* Compare a session with the board that the router got. The session is refused

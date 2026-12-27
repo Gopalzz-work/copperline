@@ -85,7 +85,16 @@ As in KiCad 10.0.9, a net has a tuning profile when one of its classes or the cl
 | `invalid_route_layers` | Has no copper layer for new tracks |
 | `unsupported_board_copper` | Has a text box, table, dimension, barcode or image on a copper layer, a copper text with a variable, an expression (`@{...}`), a tab, a line spacing of its own or a font that is not the KiCad font, or a pad or via with a counterbore or countersink |
 | `limit_exceeded` | Has more than 32 copper layers, is too large for the memory, or has an item wider than 1 metre |
+| `board_short` | Has a short circuit before the route (see below) |
 | `limit_exceeded` | Is too complex: an outline with very many points, very many net class patterns or kinds of vias, or locked groups that need very much work or have more than 64 levels |
+
+Copperline finds a short circuit (`board_short`) with the check that it makes before the router starts, so the router does not use its time. A track or via overlaps copper of a different net by more than 20 µm on one layer. The session record has one of the two nets. These contacts are not examined:
+
+- A contact of two pads. The person who made the footprints decided that.
+- A contact with a net that is not for the router, because such a net can be connected with purpose (net tie).
+- A track over the unused copper of a pad, while KiCad removes that copper.
+
+The demonstration board `tinytapeout-demo` with its own tracks has 3 such errors in KiCad (`shorting_items`), so it is refused.
 
 The work for one board has a limit (`CP_DSN_STEPS`). The largest demonstration board uses less than 1 % of it. A board that reaches the limit is refused after a few seconds.
 
@@ -95,7 +104,7 @@ KiCad must check the routed board, because the router does not know these rules:
 
 - Custom rules (`.kicad_dru`) and the layer `Margin`.
 - The clearance of a drawn shape in a footprint, and a local clearance that is smaller than the one of the net class.
-- The distance between the holes of two vias that the router makes or moves. Copperline counts such vias (`near_vias`), and the result is then never complete. KiCad reports them as `hole_to_hole`.
+- The distance between the holes of two vias that the router makes or moves. Copperline counts such vias (`near_vias`), and the result is then never complete. KiCad reports them as `hole_to_hole`. Copperline also compares each new via with the round holes that stay on the board: those of pads, of locked vias and of special vias.
 - The unused copper of a pad that KiCad brings back (see [Copper that comes back](#copper-that-comes-back)).
 - Openings in the solder mask that are not part of a pad. A new track can go through one.
 - The width of the thermal connections in a zone.
@@ -171,24 +180,46 @@ An old track or via of a different net can be on the copper of a pad that KiCad 
 
 A pad or via with `remove_unused_layers` has no copper on a layer where nothing connects to it. When the route connects it there, KiCad brings the copper back. Different copper can be in that place already, and the router does not know this.
 
-These items bring the copper back in KiCad 10.0.9:
+KiCad 10.0.9 decides this for each pad and each layer. The copper is there when one of these is true:
 
-- A track of the same net that touches the hole, on the layer of the track.
-- A via, or a pad with all its copper, of the same net that touches the copper of the pad on one layer. The copper then comes back on each layer of that via or pad.
-- A zone of the same net over the hole, when the pad connects to zones.
+- A track, an arc, a via or a pad of the same net is connected to the pad, and it goes through this layer. The contact can be on a different layer. A track is on one layer. A plated pad goes through all layers, and any other pad is only on its first layer.
+- The zone of the same net with the highest priority is over the hole, and its filling comes to the pad. This is also true for a zone that does not connect its pads (`connect_pads no`) and for a pad with `zone_connect 0`.
 
-Copperline finds each such layer. It compares the copper with the tracks, vias and pads of other nets on that layer, with other copper that comes back, with the areas for drawn copper and holes, and with the edge of the board:
+For a contact, KiCad uses this copper:
+
+- A pad or via that can lose its copper on a layer has only its hole there. This is also true when the copper is there now. So a contact with such copper never proves that the copper of a different pad is there. A contact of two holes does.
+- Each other pad or via has all its copper.
+- On the layer of a back drill, a pad or via has only the hole of that drill.
+- KiCad also compares the layers of the solder mask. There, a pad that can lose its copper has only its hole, and a different pad has the copper of the first or last layer.
+
+These pairs do not count: two pads of one footprint, and two pads that both can lose their copper. Two vias count, and also a pad and a via.
+
+Copperline makes the same decision for the board before the route and after it. When a contact is not certain, the copper possibly comes back. It then compares the copper that comes back with the tracks, vias and pads of other nets on that layer, with other copper that comes back, with the areas for drawn copper and holes, and with the edge of the board:
 
 - A contact that new copper makes is refused with `session_short`. The route does not have to change the other copper.
-- A smaller distance than the clearance is counted in `near_rings`, and the result is never complete. The same applies to an area, because it can be larger than its copper, and to copper that only a zone brings back.
+- A smaller distance than the clearance is counted in `near_rings`, and the result is never complete. The same applies to an area, because it can be larger than its copper, and to a connection that is not certain.
 
-Copper that the board had before the route on that layer is not counted again. Zones of other nets are not compared, because KiCad fills them again with their distance.
+Copper that was certainly there before the route on that layer is not counted again. `zone_layer_connections` in the board file only says what the last filling of the zones did, so it proves nothing. Zones of other nets are not compared, because KiCad fills them again with their distance.
+
+`near_rings` can be too high, and a complete route is then partial. These are the causes:
+
+- A zone of the same net is over the hole. Copperline does not know if its filling comes to the pad.
+- An arc touches the pad. KiCad does not see the contact of some short arcs that are completely in a pad.
+- A contact with a polygon is nearer than 20 µm to its limit, or a contact with a disc or a track is nearer than 0.2 µm.
+- A back drill is near. Copperline uses a disc around the drill and the copper of the pad.
+- A custom rule permits a smaller distance. Copperline does not read custom rules. An example is the demonstration board `vme-wren`.
+- The copper ring of a pad is narrow. The clearance of this pad then also includes the clearance of its hole.
+- The area of a copper text is larger than the text.
+
+A refusal with `session_short` can also be too strict in two cases. A custom rule can permit the contact, or the new copper touches the hole only in the tolerance of 0.2 µm (20 µm for a polygon).
+
+We compared these decisions with KiCad 10.0.9 on more than 200,000 small random boards, before and after a random route. More than 120,000 of them had a session that the check accepts or refuses only because of this copper. On these boards with more than 1,000,000 layers of such pads and vias, KiCad never had copper that Copperline did not know, and Copperline never called copper certain that KiCad did not have. On 4 % of the layers Copperline said "possibly" and KiCad had no copper. The boards have pads of all shapes with offsets, slots, padstacks, back drills, blind and buried vias, arcs, zones and openings in the solder mask. The comparison does not use a pad or via at the same place as a different one, or a board where KiCad changes the net of a track when it opens the file.
 
 ### Distances
 
-`distances_open` in the result is `true` when the session has a new or changed track or via. Then KiCad must check the distances, also after `CP_ROUTER_COMPLETE`. Copperline knows only two of them: `near_vias` is the number of new vias with a hole too near to another via, and `near_rings` is the number of pads with copper that comes back too near.
+`distances_open` in the result is `true` when the session has a new or changed track or via. Then KiCad must check the distances, also after `CP_ROUTER_COMPLETE`. Copperline knows only two of them: `near_vias` is the number of new vias with a hole too near to the hole of another via or of a pad, and `near_rings` is the number of pads with copper that comes back too near.
 
-KiCad must fill all zones again before it checks the board. With the old filling, a zone or a teardrop does not know the new tracks: the check can report errors that are not there, and miss a contact.
+`refill_zones` in the result is `true` when new copper is in a zone or teardrop of a different net, or nearer to it than the clearance. New copper is a new or changed track or via, and also copper of a pad that comes back. The filling in the board file is then old, and different copper can be in it. Fill all zones again before you use the board or check it. With the old filling, KiCad can report errors that are not there, and miss a contact. When `refill_zones` is `false`, fill the zones again too if a route removed copper, because a zone can then become larger.
 
 Copperline counts the missing connections from the copper. It does not use the count of the router. Freerouting also counts nets that it was told to ignore.
 
@@ -322,7 +353,7 @@ The time limit of the router does not include the time to count connections and 
 | 20,000 locked tracks of one net on one layer | 2 s | 76 % | 2 s |
 | One track of the session for 20,000 short locked tracks in line, in a mixed order | 1 s | 18 % | 2 s |
 | 5,000 pads of one net, each with a short track beside its centre | 1 s | 29 % | 0.1 s |
-| `vme-wren` with its 24,849 tracks | Less than 2 s | 28 % | Accepted, 84 % of the limit |
+| `vme-wren` with its 24,849 tracks | Less than 2 s | 28 % | Accepted, 88 % of the limit |
 | `jetson-agx-thor-baseboard` with its 18,144 tracks | Less than 2 s | 16 % | Accepted, 22 % of the limit |
 | 80,000 overlapping locked tracks | | | Refused after 10 s |
 | 20,000 overlapping locked tracks, all in the session | Refused after 7 s | | Refused after 7 s |
@@ -368,9 +399,10 @@ We also routed the 13 boards with their own tracks as the start. The router can 
 | 60 s | Complete, and KiCad has 0 missing connections | `ecc83-pp`, `ecc83-pp_v2`, `sonde_xilinx`, `StickHub`, `multichannel_mixer` |
 | 60 s | Complete without the connections that a zone makes. KiCad has 1, 4 and 9 missing | `complex_hierarchy`, `interf_u`, `One-Air-Max` |
 | 60 s | Partial: 1 and 3 missing, in KiCad 1 and 5 | `pic_programmer`, `RoyalBlue54L-Feather` |
-| 60 s | `router_timeout` | `CM5_MINIMA_3`, `tinytapeout-demo`, `kit-dev-coldfire-xilinx_5213` |
+| 60 s | `router_timeout` | `CM5_MINIMA_3`, `kit-dev-coldfire-xilinx_5213` |
 | 10 min | Complete, and KiCad has 0 missing connections | `CM5_MINIMA_3`, `kit-dev-coldfire-xilinx_5213` |
-| 10 min | Partial: 1 and 8 missing, in KiCad 1 and 17 | `pic_programmer`, `tinytapeout-demo` |
+| 10 min | Partial: 1 missing, in KiCad 1 | `pic_programmer` |
+| Each | `board_short` before the router starts. An earlier version routed it in 10 minutes with 8 missing connections | `tinytapeout-demo` |
 
 `kit-dev-coldfire-xilinx_5213` needs about 60 s: an earlier run was complete after 58 s. On `CM5_MINIMA_3` two new vias of one net are too close.
 

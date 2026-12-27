@@ -31,8 +31,7 @@ static int32_t clearance_of(const CpDsnJob *job, const CpSesItem *item)
 {
     const uint32_t rule = item->net == CP_BOARD_NONE
         ? job->default_class : job->nets[item->net].net_class;
-    const int32_t own = item->pad == CP_BOARD_NONE ? 0 : job->pads[item->pad].clearance;
-    return larger(job->classes[rule].clearance, own);
+    return larger(job->classes[rule].clearance, item->clearance);
 }
 
 static CpSesShape shape_at(const CpDsnJob *job, const CpDsnShape *shape)
@@ -69,54 +68,132 @@ static bool in_reach(const CpSesSpace *space, const CpSesItem *left, uint32_t ne
                   && spend(space->steps, (uint64_t)STEPS_PER_PAIR));
 }
 
-/* Does a via or a pad touch the copper of the pad of this ring? sure is false for a
- * possible contact: then the ring itself counts too. */
-static bool touches_pad(const CpSesSpace *space, const CpSesItem *ring, // NOLINT(bugprone-easily-swappable-parameters)
-                        const CpSesItem *item, bool sure)
+/* Is there a contact? Without sure, a contact that is possible is sufficient. The outline of
+ * a polygon has an error, and a disc or a line has only the tolerance. */
+static bool in_contact(const CpSesSpace *space, const CpSesShape *left,
+                       const CpSesShape *right, bool sure)
 {
-    const CpDsnJob *job = space->job;
-    const CpDsnPad *pad = &job->pads[ring->pad];
-    const double gap = sure ? -(double)CP_DSN_TOLERANCE_NM : (double)CP_DSN_TOLERANCE_NM;
-    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
-        const CpDsnCopper *copper = &job->copper[pad->first_copper + i];
-        const CpSesShape shape = shape_at(job, sure && copper->hole_only
-                                                   ? &pad->hole : &copper->shape);
-        if (cp_dsn_layers_overlap(&copper->layers, &item->layers)
-            && near_shapes(space, &shape, &item->shape, gap)) {
-            return true;
-        }
-    }
-    return false;
+    const double error = left->solid || right->solid
+        ? (double)CP_DSN_OUTLINE_ERROR_NM : (double)CP_DSN_TOLERANCE_NM;
+    return near_shapes(space, left, right, sure ? -error : error);
 }
 
+static const CpDsnPad *pad_of(const CpSesSpace *space, const CpSesItem *item)
+{
+    return item->pad == CP_BOARD_NONE ? NULL : &space->job->pads[item->pad];
+}
+
+/* The layers of a back drill. A pad without one has no such layers. */
+static uint64_t drilled_of(const CpDsnPad *pad)
+{
+    return pad == NULL || pad->drill.point_count == 0U ? 0U : pad->drilled.bits[0];
+}
+
+/* The copper that connects: only the hole, when KiCad can remove the other copper. */
+static const CpSesShape *joint_of(const CpSesItem *item)
+{
+    return is_ring(item) ? &item->hole : &item->shape;
+}
+
+/* Does this shape touch the pad on one of these layers? */
+static bool touches_pad(const CpSesSpace *space, const CpDsnPad *pad, const CpSesShape *other,
+                        uint64_t layers, bool sure)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < pad->copper_count; ++i) {
+        const CpDsnCopper *copper = &space->job->copper[pad->first_copper + i];
+        const CpSesShape shape = shape_at(space->job,
+                                          copper->hole_only ? &pad->hole : &copper->shape);
+        found = (bool)((copper->layers.bits[0] & layers) != 0U
+                       && in_contact(space, &shape, other, sure));
+    }
+    return found;
+}
+
+/* Possible connections on the layers of a back drill. The disc in the job is larger than what
+ * KiCad uses, so a contact is never certain. */
+static bool touches_drill(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item)
+{
+    const CpDsnPad *pad = pad_of(space, ring);
+    const CpDsnPad *second = pad_of(space, item);
+    const uint64_t left = drilled_of(pad);
+    const uint64_t right = drilled_of(second);
+    const CpSesShape none = {NULL, 0U, 0.0, false, false};
+    const CpSesShape one = left != 0U ? shape_at(space->job, &pad->drill) : none;
+    const CpSesShape two = right != 0U ? shape_at(space->job, &second->drill) : none;
+    return (bool)((right != 0U && touches_pad(space, pad, &two, UINT64_MAX, false))
+                  || ((left & item->layers.bits[0]) != 0U
+                      && in_contact(space, &one, joint_of(item), false))
+                  || ((left & right) != 0U && in_contact(space, &one, &two, false)));
+}
+
+/* KiCad also looks for contacts on the layers of the solder mask. There the pad of a ring has
+ * only its hole, also when it keeps its copper on the first and last layer. This is of interest
+ * only when a part of the hole is outside that copper. Not each item has an opening in
+ * the mask, so a contact is never certain. */
+static bool touches_at_mask(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item)
+{
+    const uint64_t outer = (uint64_t)1U | (uint64_t)1U << (space->job->layer_count - 1U);
+    return (bool)((item->layers.bits[0] & outer) != 0U
+                  && in_contact(space, &ring->hole, &item->shape, false));
+}
+
+/* Does a track, via or pad touch the pad of this ring on one of its layers? A zone must
+ * be at the hole. Where the copper can be removed, a pad has only its hole. */
 static bool touches(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item,
                     bool sure)
 {
-    const double gap = sure ? -(double)CP_DSN_TOLERANCE_NM : (double)CP_DSN_TOLERANCE_NM;
-    const bool via = (bool)(item->pad == CP_BOARD_NONE && item->shape.count == 1U);
-    if (via || (item->pad != CP_BOARD_NONE && !is_ring(item))) {
-        return touches_pad(space, ring, item, sure);
+    if (item->kind == CP_SES_PLANE) {
+        return in_contact(space, &ring->hole, &item->shape, sure);
     }
-    return near_shapes(space, &ring->hole, &item->shape, gap);
+    return touches_pad(space, pad_of(space, ring), joint_of(item), item->layers.bits[0], sure);
+}
+
+/* The layers that the pad of this piece goes through for KiCad. */
+static uint64_t span_of(const CpSesSpace *space, const CpSesItem *item)
+{
+    return item->pad == CP_BOARD_NONE ? item->layers.bits[0]
+                                      : space->job->pads[item->pad].span.bits[0];
+}
+
+/* Is there possibly a contact at the solder mask or at a back drill? */
+static bool can_touch(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item)
+{
+    return (bool)(item->kind != CP_SES_PLANE
+                  && (touches_at_mask(space, ring, item) || touches_drill(space, ring, item)));
+}
+
+/* Can this piece bring the ring back, if they touch? See the rule in ses_space.h. */
+static bool can_connect(const CpSesSpace *space, const CpSesItem *ring, const CpSesItem *item)
+{
+    if (!is_ring(ring) || item->net != ring->net || ring->net == CP_BOARD_NONE
+        || item->pad == ring->pad) {
+        return false;
+    }
+    const bool pads = (bool)(ring->part != CP_BOARD_NONE && item->part != CP_BOARD_NONE);
+    return (bool)!(pads && (ring->part == item->part || space->job->pads[item->pad].removes));
 }
 
 /* Find the layers on which this piece of copper of the same net brings the ring back. */
 static void connect_ring(const CpSesSpace *space, CpSesItem *ring, const CpSesItem *item)
 {
-    const uint64_t layers = ring->layers.bits[0] & item->layers.bits[0];
-    if (!is_ring(ring) || item->net != ring->net || ring->net == CP_BOARD_NONE
-        || item->pad == ring->pad || layers == 0U
-        || far_away(&ring->box, &item->box, CP_DSN_TOLERANCE_NM)
-        || (item->kind == CP_SES_PLANE && ring->no_zone) || !touches(space, ring, item, false)) {
+    const uint64_t layers = ring->layers.bits[0] & span_of(space, item);
+    if (layers == 0U || !can_connect(space, ring, item)
+        || far_away(&ring->box, &item->box, CP_DSN_OUTLINE_ERROR_NM)) {
         return;
     }
-    if (item->fresh) {
+    const bool contact = touches(space, ring, item, false);
+    if (!contact && !can_touch(space, ring, item)) {
+        return;
+    }
+    if (item->fresh && contact) {
         ring->fresh_layers |= layers;
         ring->line = item->line;
-    } else if (item->kind != CP_SES_PLANE && touches(space, ring, item, true)) {
+    } else if (item->kind != CP_SES_PLANE && !item->arc && touches(space, ring, item, true)) {
         ring->old_layers |= layers;
     } else {
-        /* KiCad fills a zone again after the route. */
+        /* It is not certain that KiCad has a connection. KiCad fills a zone again after the
+         * route, and it does not see the contact of some short arcs in a pad. */
         ring->zone_layers |= layers;
     }
 }
@@ -127,7 +204,7 @@ static void find_rings(const CpSesSpace *space)
 {
     for (uint32_t i = 0U; i < space->count; ++i) {
         CpSesItem *left = &space->items[space->order[i]];
-        for (uint32_t k = i + 1U; in_reach(space, left, k, CP_DSN_TOLERANCE_NM); ++k) {
+        for (uint32_t k = i + 1U; in_reach(space, left, k, CP_DSN_OUTLINE_ERROR_NM); ++k) {
             CpSesItem *right = &space->items[space->order[k]];
             connect_ring(space, left, right);
             connect_ring(space, right, left);
@@ -136,7 +213,8 @@ static void find_rings(const CpSesSpace *space)
 }
 
 /* The layers with the ring after the route, and those where the route can bring it back.
- * On the others, the board is as before. */
+ * On the others, the board is as before. old_layers has only layers where the copper that
+ * stays on the board is sufficient. */
 static uint64_t all_layers(const CpSesItem *ring)
 {
     return ring->old_layers | ring->fresh_layers | ring->zone_layers;
@@ -145,6 +223,12 @@ static uint64_t all_layers(const CpSesItem *ring)
 static uint64_t changed_layers(const CpSesItem *ring)
 {
     return (ring->fresh_layers | ring->zone_layers) & ~ring->old_layers;
+}
+
+/* The layers of the ring to compare. */
+static uint64_t layers_of(const CpSesSpace *space, const CpSesItem *ring)
+{
+    return space->board ? ring->old_layers : changed_layers(ring);
 }
 
 typedef struct {
@@ -159,13 +243,15 @@ static void compare_shape(const CpSesSpace *space, const CpSesItem *ring,
                           const CpSesItem *item, const CpSesShape *shape, int32_t limit,
                           uint64_t layers, Contact *contact)
 {
-    const uint64_t made = layers & ring->fresh_layers;
+    const uint64_t made = space->board ? layers : layers & ring->fresh_layers;
+    const double overlap = space->board
+        ? (double)CP_DSN_OUTLINE_ERROR_NM : (double)CP_DSN_TOLERANCE_NM;
     if (layers == 0U || far_away(&ring->box, &item->box, limit)
         || !near_shapes(space, &ring->shape, shape, (double)limit - (double)CP_DSN_TOLERANCE_NM)) {
         return;
     }
     contact->near = true;
-    if (made != 0U && near_shapes(space, &ring->shape, shape, -(double)CP_DSN_TOLERANCE_NM)) {
+    if (made != 0U && near_shapes(space, &ring->shape, shape, -overlap)) {
         contact->shorted = true;
     }
 }
@@ -183,11 +269,11 @@ static void compare_item(const CpSesSpace *space, const CpSesItem *ring,
     }
     const int32_t limit = larger(clearance_of(space->job, ring), clearance_of(space->job, item));
     if (!is_ring(item)) {
-        const uint64_t layers = both & (item->fresh ? UINT64_MAX : changed_layers(ring));
+        const uint64_t layers = both & (item->fresh ? UINT64_MAX : layers_of(space, ring));
         compare_shape(space, ring, item, &item->shape, limit, layers, contact);
         return;
     }
-    const uint64_t changed = both & changed_layers(ring);
+    const uint64_t changed = both & layers_of(space, ring);
     compare_shape(space, ring, item, &item->shape, limit, changed & all_layers(item), contact);
     compare_shape(space, ring, item, &item->hole, larger(limit, space->job->hole_clearance),
                   changed & ~all_layers(item), contact);
@@ -235,6 +321,9 @@ static int32_t largest_clearance(const CpDsnJob *job)
     for (uint32_t i = 0U; i < job->pad_count; ++i) {
         most = larger(most, job->pads[i].clearance);
     }
+    for (uint32_t i = 0U; i < job->plane_count; ++i) {
+        most = larger(most, job->planes[i].clearance);
+    }
     return most;
 }
 
@@ -257,9 +346,23 @@ static bool look_at(const CpSesSpace *space, CpSesItem *ring, const CpSesItem *i
     return contact.shorted;
 }
 
+/* Is new copper, or a ring that comes back, in this zone or too near to it? Then the filling
+ * in the board file is old. */
+static bool needs_filling(const CpSesSpace *space, const CpSesItem *item, const CpSesItem *zone)
+{
+    const uint64_t layers = item->fresh ? item->layers.bits[0] : changed_layers(item);
+    const int32_t limit = larger(clearance_of(space->job, item), clearance_of(space->job, zone));
+    return (bool)(zone->kind == CP_SES_PLANE && (layers & zone->layers.bits[0]) != 0U
+                  && (item->net != zone->net || item->net == CP_BOARD_NONE)
+                  && !far_away(&item->box, &zone->box, limit)
+                  && near_shapes(space, &item->shape, &zone->shape, (double)limit));
+}
+
 static void look_at_both(const CpSesSpace *space, CpSesItem *left, CpSesItem *right,
                          CpSesRings *result)
 {
+    result->refill = (bool)(result->refill || needs_filling(space, left, right)
+                            || needs_filling(space, right, left));
     if (!look_at(space, left, right, result)) {
         (void)look_at(space, right, left, result);
     }
@@ -278,7 +381,7 @@ static void compare_rings(const CpSesSpace *space, CpSesRings *result)
 
 CpSesRings cp_ses_rings(const CpSesSpace *space)
 {
-    CpSesRings result = {0U, false, 0U, CP_BOARD_NONE};
+    CpSesRings result = {0U, false, 0U, CP_BOARD_NONE, false};
     find_rings(space);
     compare_rings(space, &result);
     for (uint32_t i = 0U; i < space->count; ++i) {
@@ -324,13 +427,21 @@ static bool near_a_via(const CpDsnJob *job, const CpRouterSession *session, uint
             return true;
         }
     }
+    /* The holes of pads and of special vias. */
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        const Drill second = {job->points[area->shape.first_point], area->drill};
+        if (area->drill > 0 && near_holes(job, &hole, &second)) {
+            return true;
+        }
+    }
     return false;
 }
 
 uint32_t cp_ses_near_vias(const CpDsnJob *job, const CpRouterSession *session,
                           uint64_t *steps)
 {
-    const uint64_t others = (uint64_t)session->via_count + job->via_count;
+    const uint64_t others = (uint64_t)session->via_count + job->via_count + job->keepout_count;
     uint32_t count = 0U;
     for (uint32_t i = 0U; i < session->via_count; ++i) {
         const CpSesVia *via = &session->vias[i];

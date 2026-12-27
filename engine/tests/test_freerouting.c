@@ -198,7 +198,8 @@ static void test_distances(void)
     save("session.ses", session_text);
     save("router-mode.txt", "complete");
     check((bool)(route(&job) && report.outcome == CP_ROUTER_COMPLETE && report.copper.distances_open
-                 && report.copper.near_vias == 0U), "a complete result has distances to check");
+                 && report.copper.near_vias == 0U && report.copper.refill_zones),
+          "a complete result has distances to check");
     int written = snprintf(changed, sizeof changed, "%.*s%s (via v0 262000 -100000)%s",
                            (int)(at - session_text), session_text, via, at + strlen(via));
     check(written > 0, "make a session with two near vias");
@@ -211,7 +212,7 @@ static void test_distances(void)
     static CpDsnCopper copper[COUNT_OF(job_copper)];
     static CpDsnPad pads[JOB_PADS];
     const CpDsnKeepout area = {{{1U, 0U}}, {COUNT_OF(job_points), 1U, MM(0.6), false}, true, true,
-                               MM(0.1)};
+                               MM(0.1), 0};
     memcpy(points, job_points, sizeof job_points);
     points[COUNT_OF(job_points)] = (CpBoardPoint){MM(26.2), MM(15)};
     memcpy(copper, job_copper, sizeof copper);
@@ -219,6 +220,8 @@ static void test_distances(void)
     memcpy(pads, job_pads, sizeof pads);
     pads[6].hole = copper[6].shape;
     pads[6].hole.width = MM(0.4);
+    pads[6].span.bits[0] = 7U;
+    pads[6].removes = true;
     job.points = points;
     job.point_count = COUNT_OF(points);
     job.copper = copper;
@@ -230,6 +233,23 @@ static void test_distances(void)
     check((bool)(route(&job) && report.outcome == CP_ROUTER_PARTIAL
                  && report.copper.unrouted == 0U && report.copper.near_rings == 1U),
           "copper that comes back too near");
+}
+
+/* L5 of the sixth review: a board with a short circuit never starts the router. */
+static void test_shorted_board(void)
+{
+    CpDsnJob job = test_job();
+    CpDsnWire crossing[JOB_WIRES];
+    memcpy(crossing, job_wires, sizeof crossing);
+    crossing[4].ends[1] = job_pads[1].position;
+    job.wires = crossing;
+    save("session.ses", session_text);
+    save("router-mode.txt", "complete");
+    check((bool)(!route(&job) && cp_text_is(error.reason, "board_short")
+                 && error.status == CP_STATUS_INPUT && report.outcome == CP_ROUTER_FAILED
+                 && report.router_ms == 0U && storage.session.net < JOB_NETS),
+          "a board with a short circuit");
+    check(only(2U), "no file stays after a short circuit");
 }
 
 /* L3 of the fifth review: a board that is too large for the check never starts the router. */
@@ -632,7 +652,7 @@ static void test_real_classes(int32_t width)
         parts[i] = part;
         nets[pad.net].net_class = pad.net % 2U;
     }
-    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0};
+    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0, 0};
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
@@ -695,6 +715,7 @@ int main(int argc, char **argv)
         test_outside();
         test_distances();
         test_large_board();
+        test_shorted_board();
         test_failures();
         test_timeout();
         test_stop();
