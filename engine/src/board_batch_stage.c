@@ -7,8 +7,7 @@
  * buffers are not on the stack while cp_board_save_finish writes the binding. */
 
 enum {
-    CHUNK = 16384,
-    CHUNK_STEPS = CP_MAX_TREE_FILE_BYTES / CHUNK + 2
+    CHUNK = 16384
 };
 
 typedef struct {
@@ -61,11 +60,11 @@ static bool make_parents(const char *root, const char *name) // NOLINT(bugprone-
 /* A file that cannot be read to its end, or that has more bytes than permitted,
  * is not the file of the list. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool copy_bytes(CpPlatformFile *from, CpPlatformFile *to, CpError *error)
+static bool copy_bytes(CpPlatformFile *from, CpPlatformFile *to, size_t most, CpError *error)
 {
     /* Too large for the stack. The engine has one thread. */
     static char chunk[CHUNK]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-    for (size_t i = 0U; i < (size_t)CHUNK_STEPS; ++i) {
+    for (size_t i = 0U; i < most / (size_t)CHUNK + 2U; ++i) {
         size_t got = 0U;
         if (cp_platform_file_read(from, chunk, sizeof chunk, &got) != CP_FILE_OK) {
             return source_changed(error);
@@ -99,7 +98,7 @@ static bool copy_file(const Work *w, const char *name)
         (void)cp_platform_file_close(&source);
         return write_failed(w->error);
     }
-    const bool copied = copy_bytes(&source, &target, w->error);
+    const bool copied = copy_bytes(&source, &target, cp_project_file_limit(name), w->error);
     const bool closed = cp_platform_file_close(&target);
     const bool good = (bool)(cp_platform_file_close(&source) && closed);
     return (bool)(copied && (good || write_failed(w->error)));

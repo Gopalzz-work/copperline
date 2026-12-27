@@ -53,7 +53,7 @@ static const CpRefusalRule board_rules[] = {
     {"invalid_destination", NULL, "destination", CP_REFUSAL_OUTPUT, "a name that cannot be used",
      "a new .kicad_pcb file in an existing directory"},
     {"limit_exceeded", "path of the copy", "destination", CP_REFUSAL_OUTPUT,
-     "a path that is too long", "1023 bytes, and 110 for the name"},
+     "a path that is too long", "1001 bytes, and 110 for the name"},
     {"destination_exists", NULL, "destination", CP_REFUSAL_OUTPUT, "a file with this name",
      "no file with this name"},
     {"staging_exists", NULL, "destination", CP_REFUSAL_OUTPUT, "a directory of an earlier copy",
@@ -65,6 +65,8 @@ static const CpRefusalRule board_rules[] = {
      "a copy with its name"},
     {"verify_failed", NULL, "write", CP_REFUSAL_OUTPUT, "a copy that is different",
      "a copy with equal bytes"},
+    {"cleanup_failed", "directory handle", "write", CP_REFUSAL_OUTPUT,
+     "a directory that did not close", "a directory that closes without an error"},
     {"cleanup_failed", NULL, "write", CP_REFUSAL_OUTPUT, "a temporary directory that stays",
      "no temporary directory"},
     /* The machine and the engine. */

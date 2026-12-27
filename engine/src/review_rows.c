@@ -157,7 +157,7 @@ static bool hash_evidence(CpReview *review, size_t index)
         return true;
     }
     return cp_review_refuse(&review->error, "unreadable_evidence",
-        "The evidence is not a file that can be read, or it is larger than 16 MiB.",
+        "The evidence is not a file that can be read, or it is larger than 16 MiB (128 MiB for a board).",
         row->evidence);
 }
 

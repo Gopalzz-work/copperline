@@ -1,3 +1,7 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +81,7 @@ static Script script; // NOLINT(cppcoreguidelines-avoid-non-const-global-variabl
 static char output[OUTPUT_CAP + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char other[OUTPUT_CAP + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char desk[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void check(bool condition, const char *label, const char *detail)
 {
@@ -499,9 +504,68 @@ static void test_reports(void)
           "an unknown tool");
 }
 
+#ifdef _WIN32
+/* A program that reads the directory and does not permit another one to write. */
+static HANDLE hold_desk(void)
+{
+    return CreateFileA(desk, FILE_LIST_DIRECTORY | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+static DWORD WINAPI release_later(LPVOID context)
+{
+    Sleep(200U);
+    return CloseHandle((HANDLE)context) != 0 ? 0U : 1U;
+}
+
+/* The first call uses all waits. */
+static int held_run(int argc, char **argv, CpSink *out)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_desk();
+    (void)argc;
+    (void)argv;
+    check(holder != INVALID_HANDLE_VALUE && !cp_platform_dir_open(&dir, desk)
+          && CloseHandle(holder) != 0, "waits", "a directory that stays held");
+    cp_sink_text(out, "{}\n");
+    return 0;
+}
+
+/* The next call waits again. */
+static int released_run(int argc, char **argv, CpSink *out)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_desk();
+    HANDLE thread = CreateThread(NULL, 0U, release_later, holder, 0U, NULL);
+    (void)argc;
+    (void)argv;
+    check(holder != INVALID_HANDLE_VALUE && thread != NULL
+          && cp_platform_dir_open(&dir, desk) && cp_platform_dir_close(&dir), "waits",
+          "a new operation has its own waits");
+    check(thread != NULL && WaitForSingleObject(thread, 5000U) == WAIT_OBJECT_0
+          && CloseHandle(thread) != 0, "waits", "thread");
+    cp_sink_text(out, "{}\n");
+    return 0;
+}
+
+static void test_waits(void)
+{
+    static const CpTool stubs[] = {
+        STUB("held", held_run, false), STUB("released", released_run, false)
+    };
+    static const CpTool *const table[] = {&stubs[0], &stubs[1], NULL};
+    begin();
+    config.tools = table;
+    idle(CALL("1", "held", "{}") CALL("2", "released", "{}"));
+    run("waits");
+    check(answer_has("1", "\"isError\":false") && answer_has("2", "\"isError\":false"), "waits",
+          "two operations of one server");
+}
+#endif
+
 /* Requests in a directory that the test can change */
 
-static char desk[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #define ASK(id, reason) \
     CALL(id, "request_decision", "{\"board\":\"b.kicad_pcb\",\"action\":\"approve\",\"reason\":\"" reason "\"}")
 
@@ -735,6 +799,61 @@ static void test_arguments(void)
     check(refused_with("1", "run_not_found", "an empty text", "0 found")
           && refused_with("2", "run_not_found", "an empty text", "0 found"), "arguments",
           "an empty run ID");
+}
+
+/* True if the text names each tool that writes, in the order of the table, and no
+ * other tool. */
+static bool names_writers(const char *text, const CpTool *const *tools, size_t count)
+{
+    char expected[1024];
+    CpText out;
+    size_t writers = 0U;
+    size_t at = 0U;
+    cp_text_init(&out, expected, sizeof expected);
+    for (size_t i = 0U; i < count; ++i) {
+        writers += tools[i]->writes ? 1U : 0U;
+    }
+    cp_text_add(&out, " and only ");
+    for (size_t i = 0U; i < count; ++i) {
+        if (tools[i]->writes) {
+            cp_text_add(&out, at == 0U ? "" : at + 1U == writers ? " and " : ", ");
+            cp_text_add(&out, tools[i]->name);
+            at++;
+        }
+    }
+    cp_text_add(&out, " write new files. ");
+    return (bool)(!out.failed && writers > 1U && strstr(text, expected) != NULL);
+}
+
+/* An agent reads in the instructions which tools write. */
+static void test_writers(void)
+{
+    enum { MOST_TOOLS = 64 };
+    static const CpTool later_writer = {.name = "zz_later", .writes = true};
+    static const CpTool later_reader = {.name = "zz_later", .writes = false};
+    const CpTool *tools[MOST_TOOLS + 1];
+    const char *text = cp_tool_extension.instructions;
+    size_t count = cp_tool_count();
+    check(count > 0U && count <= (size_t)MOST_TOOLS, "writers", "number of tools");
+    if (count == 0U || count > (size_t)MOST_TOOLS) {
+        return;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        tools[i] = cp_tool_at(i);
+    }
+    check(names_writers(text, tools, count), "writers", text);
+    tools[count] = &later_reader;
+    check(names_writers(text, tools, count + 1U), "writers", "a later tool that reads");
+    tools[count] = &later_writer;
+    check(!names_writers(text, tools, count + 1U), "writers", "a later tool that writes");
+    for (size_t i = 0U; i < count; ++i) {
+        CpTool changed = *tools[i];
+        const CpTool *saved = tools[i];
+        changed.writes = !changed.writes;
+        tools[i] = &changed;
+        check(!names_writers(text, tools, count), "writers", changed.name);
+        tools[i] = saved;
+    }
 }
 
 /* Each error has all its texts (L6). A command replaces measured only if the
@@ -1066,11 +1185,15 @@ int main(int argc, char **argv)
     test_slots();
     test_full_queue();
     test_reports();
+#ifdef _WIN32
+    test_waits();
+#endif
     test_stopped_request();
     test_pictures();
     test_tasks();
     test_revisions();
     test_arguments();
+    test_writers();
     test_refusals();
     test_findings();
     test_stopped();

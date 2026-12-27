@@ -1,0 +1,14 @@
+P  JOB   fab-pieces                                                             
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+327N1               U1    -1          A01X+040945Y-041339X0118Y0118R000 S2      
+327N2               U1    -2          A01X+043701Y-041339X0118Y0118R000 S2      
+327N3               U1    -3          A01X+040945Y-043701X0118Y0118R000 S2      
+327N4               U1    -4          A01X+040945Y-043701X0079Y0000R000 S3      
+327N5               U1    -5          A01X+045276Y-044094X0118Y0118R000 S2      
+327N6               U1    -6          A01X+046457Y-044094X0118Y0118R323 S2      
+327N7               U1    -7          A01X+046850Y-041339X0118Y0118R000 S2      
+999                                                                             

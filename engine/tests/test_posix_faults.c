@@ -693,7 +693,7 @@ static int run_args_probe(int argc, char **argv)
     if (wrote != 0) {
         return wrote;
     }
-    if (argc > 12) {
+    if (argc > CP_CHILD_MAX_ARGS) {
         return 3;
     }
     for (int i = 3; i < argc; ++i) {
@@ -736,10 +736,10 @@ static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
                          const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *what)
 {
-    if (extra_count > 9U) {
+    if (extra_count > (size_t)CP_CHILD_MAX_ARGS - 3U) {
         return fail_text(label, "probe vector too long");
     }
-    const char *argv[13];
+    const char *argv[CP_CHILD_MAX_ARGS + 1];
     argv[0] = fx->self;
     argv[1] = "--args-probe";
     argv[2] = marker;
@@ -765,8 +765,9 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
                                const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
                                const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *argv[14] = {fx->self, "--args-probe", marker, "a", "b", "c",
-                            "d", "e", "f", "g", "h", "i", "j", NULL};
+    const char *argv[CP_CHILD_MAX_ARGS + 2] = {fx->self, "--args-probe", marker, "a", "b", "c",
+                            "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+                            "n", NULL};
     char out[16] = "unchanged";
     size_t out_len = 1U;
     int exit_code = -1;
@@ -774,7 +775,7 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
         fx->root, out, sizeof out, &out_len, &exit_code);
     if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
         || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
-        return fail_text(label, "13 arguments was not rejected before launch");
+        return fail_text(label, "17 arguments was not rejected before launch");
     }
     return 0;
 }
@@ -888,11 +889,11 @@ static int run_spawn_args_test(const char *argv0)
         return failure;
     }
     char marker7[CP_PATH_CAP];
-    char marker12[CP_PATH_CAP];
-    char marker13[CP_PATH_CAP];
+    char marker16[CP_PATH_CAP];
+    char marker17[CP_PATH_CAP];
     if (!cp_path_join(marker7, fx.temp, "args7.marker")
-        || !cp_path_join(marker12, fx.temp, "args12.marker")
-        || !cp_path_join(marker13, fx.temp, "args13.marker")) {
+        || !cp_path_join(marker16, fx.temp, "args16.marker")
+        || !cp_path_join(marker17, fx.temp, "args17.marker")) {
         cleanup_quiet(fx.root, true);
         cleanup_quiet(fx.temp, true);
         return fail_text(label, "marker path join failed");
@@ -901,12 +902,14 @@ static int run_spawn_args_test(const char *argv0)
     failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
                             "7 arguments did not run as expected");
     if (failure == 0) {
-        const char *nine[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
-        failure = spawn_ok_case(&fx, marker12, nine, 9U, "a,b,c,d,e,f,g,h,i",
-                                label, "12 arguments did not run as expected");
+        const char *most[CP_CHILD_MAX_ARGS - 3] = {"a", "b", "c", "d", "e", "f", "g", "h",
+                                                   "i", "j", "k", "l", "m"};
+        failure = spawn_ok_case(&fx, marker16, most, CP_CHILD_MAX_ARGS - 3U,
+                                "a,b,c,d,e,f,g,h,i,j,k,l,m",
+                                label, "16 arguments did not run as expected");
     }
     if (failure == 0) {
-        failure = spawn_too_many_case(&fx, marker13, label);
+        failure = spawn_too_many_case(&fx, marker17, label);
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
@@ -915,8 +918,8 @@ static int run_spawn_args_test(const char *argv0)
         failure = run_spawn_validation_cases(&fx, label);
     }
     cleanup_quiet(marker7, false);
-    cleanup_quiet(marker12, false);
-    cleanup_quiet(marker13, false);
+    cleanup_quiet(marker16, false);
+    cleanup_quiet(marker17, false);
     if (cleanup_result(fx.root, true) != 0
         || cleanup_result(fx.temp, true) != 0) {
         if (failure == 0) {

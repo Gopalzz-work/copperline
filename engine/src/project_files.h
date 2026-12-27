@@ -39,9 +39,14 @@ size_t cp_project_files_find(const CpProjectFiles *files, const char *name);
 bool cp_project_entry_is_history(const char *name);
 /* True for a file that only the KiCad window uses. */
 bool cp_project_file_is_local(const char *name);
+/* True for a local file, and for a record of Copperline that KiCad never reads. A
+ * change of it is no change of the design. */
+bool cp_project_file_is_unread(const char *name);
 /* True for the lock file of an open KiCad editor, for example
  * "~board.kicad_sch.lck". */
 bool cp_project_file_is_lock(const char *name);
+/* The most bytes of a file with this name. A board can be larger than the others. */
+size_t cp_project_file_limit(const char *name);
 /* The SHA-256 of one regular file below the root. */
 bool cp_project_file_hash(const char *root, const char *path,
                           char out[CP_SHA256_CAP]);

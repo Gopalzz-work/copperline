@@ -177,8 +177,7 @@ target_sources(copperline_core PRIVATE ${_cp_absolute})
 # sources with a fault hook again.
 if(BUILD_TESTING)
   foreach(_cp_source IN LISTS _cp_absolute)
-    file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "${_cp_fault_hooks}")
+    copperline_has_fault_hook(_cp_fault_hook "${_cp_source}")
     if(_cp_fault_hook)
       target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
     endif()
@@ -248,6 +247,18 @@ elseif(APPLE)
 endif()
 foreach(_cp_name IN LISTS CP_PART_PROGRAMS)
   add_executable(${_cp_name} ${CP_PROGRAM_${_cp_name}_FILES})
+  if(_cp_name MATCHES "-stub$")
+    copperline_stub_profile(${_cp_name})
+  endif()
+  # A program with this end has the test faults of the platform.
+  if(_cp_name MATCHES "-fault-tests$")
+    target_sources(${_cp_name} PRIVATE "${COPPERLINE_PLATFORM_SOURCE}")
+    target_compile_definitions(${_cp_name} PRIVATE COPPERLINE_TEST_FAULTS=1)
+    set_target_properties(${_cp_name} PROPERTIES EXPORT_COMPILE_COMMANDS OFF)
+    if(MSVC)
+      target_compile_definitions(${_cp_name} PRIVATE COPPERLINE_COMPILER_MSVC=1)
+    endif()
+  endif()
   target_link_libraries(${_cp_name} PRIVATE copperline_core)
   target_include_directories(${_cp_name} PRIVATE engine/src)
   target_compile_definitions(${_cp_name} PRIVATE ${_cp_platform_definition})
@@ -327,10 +338,12 @@ foreach(_cp_name IN LISTS CP_PART_CASES)
   set_tests_properties(${_cp_name} PROPERTIES
     FIXTURES_REQUIRED installed_cli
     TIMEOUT ${CP_CASE_${_cp_name}_TIMEOUT} LABELS "${_cp_labels}")
-  # KiCad programs share one lock file in the temporary directory. Two at the
-  # same time can write a warning that these cases do not accept. No other test
-  # runs at the same time, so the other KiCad tests need no property for this.
+  # KiCad programs share one lock file in the temporary directory. Each case has
+  # its own directory (test_helpers.cmake), so cases can run at the same time. A
+  # case uses the places of two tests, so that KiCad has a processor. CTest starts
+  # it when two places are free, thus usually after the shorter tests. In the hosted
+  # run 51683569045, the longest of these cases needed 34 of its 120 seconds.
   if(_cp_real)
-    set_tests_properties(${_cp_name} PROPERTIES RUN_SERIAL ON)
+    set_tests_properties(${_cp_name} PROPERTIES PROCESSORS 2)
   endif()
 endforeach()

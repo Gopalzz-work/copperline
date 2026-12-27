@@ -13,6 +13,12 @@ typedef struct {
     /* The reference comes from the instances, which are after the fields. */
     CpRvLook reference;
     bool has_reference;
+    /* Read only what the names of the nets need. full says that an object did
+     * not fit. The reader then continues to count the names. */
+    bool names;
+    bool full;
+    /* The first alternate function of the symbol that the reader is in. */
+    size_t first_alternate;
 } Mapper;
 
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word)
@@ -41,14 +47,15 @@ static CpKlibStatus keep(CpRvMap *map, const char *text, CpRvWord *out)
     return CP_KLIB_OK;
 }
 
+static const char longer_text[] = "(text of more than 4095 bytes)";
+
 /* Read a text to the scratch buffer. A longer text keeps its start. */
 static CpKlibStatus take_scratch(Mapper *m)
 {
     CpKlibStatus status = cp_walk_text(&m->reader, m->map->scratch,
                                        sizeof m->map->scratch);
     if (status == CP_KLIB_LIMIT && m->reader.error == CP_SEXPR_OK) {
-        static const char longer[] = "(text of more than 4095 bytes)";
-        (void)cp_copy(m->map->scratch, sizeof m->map->scratch, longer);
+        (void)cp_copy(m->map->scratch, sizeof m->map->scratch, longer_text);
         status = CP_KLIB_OK;
     }
     return status;
@@ -228,7 +235,7 @@ static CpKlibStatus add_text(Mapper *m, CpRvTextKind kind, const char *text,
                              const CpRvLook *look)
 {
     CpRvMap *map = m->map;
-    if (look->hidden || text[0] == '\0') {
+    if (m->names || look->hidden || text[0] == '\0') {
         return CP_KLIB_OK;
     }
     if (look->size <= 0 || look->width <= 0) {
@@ -300,9 +307,17 @@ static CpKlibStatus take_field(Mapper *m)
     CpKlibStatus status = take_scratch(m);
     if (status != CP_KLIB_OK
         || !cp_copy(name, sizeof name, m->map->scratch)) {
-        return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;
+        return status == CP_KLIB_OK && !m->names ? CP_KLIB_LIMIT : status;
+    }
+    if (m->names && !cp_text_is(name, "Value")
+        && !cp_text_is(name, "Reference")) {
+        return CP_KLIB_OK;
     }
     status = take_word(m, &value);
+    if (m->names) {
+        settle_field(m, name, value);
+        return status;
+    }
     for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_STACK
                         && status == CP_KLIB_OK; ++i) {
         status = cp_walk_child(&m->reader, word);
@@ -329,7 +344,8 @@ static CpKlibStatus take_use(Mapper *m)
     char word[CP_WALK_WORD_CAP];
     const unsigned depth = m->reader.depth;
     if (map->use_count >= (size_t)CP_RV_MAX_USES) {
-        return CP_KLIB_LIMIT;
+        m->full = true;
+        return m->names ? CP_KLIB_OK : CP_KLIB_LIMIT;
     }
     CpRvUse *use = &map->uses[map->use_count];
     cp_zero_bytes(use, sizeof *use);
@@ -382,16 +398,22 @@ static CpKlibStatus take_instances(Mapper *m)
 
 /* Objects */
 
-static CpRvItem *new_item(const Mapper *m, CpRvKind kind)
+/* Without space, the last object of a map for names only is overwritten. */
+static CpRvItem *new_item(Mapper *m, CpRvKind kind)
 {
     static const CpSchemBox none = {1, 1, 0, 0};
     CpRvMap *map = m->map;
     if (map->item_count >= (size_t)CP_RV_MAX_ITEMS) {
-        return NULL;
+        if (!m->names) {
+            return NULL;
+        }
+        m->full = true;
+        map->item_count--;
     }
     CpRvItem *item = &map->items[map->item_count];
     cp_zero_bytes(item, sizeof *item);
     item->kind = kind;
+    item->start = m->reader.pos;
     item->box = none;
     item->style = 1U;
     item->unit = 1U;
@@ -445,6 +467,36 @@ static CpKlibStatus take_stroke(Mapper *m, CpRvItem *item)
     return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
 
+/* A pin of a placed symbol: (pin NUMBER (uuid U) (alternate NAME)). */
+static CpKlibStatus take_alternate(Mapper *m)
+{
+    CpRvMap *map = m->map;
+    char word[CP_WALK_WORD_CAP];
+    const unsigned depth = m->reader.depth;
+    CpRvWord number = 0U;
+    CpKlibStatus status = take_scratch(m);
+    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_STACK
+                        && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&m->reader, word);
+        if (status != CP_KLIB_OK || !cp_text_is(word, "alternate")) {
+            status = leave(m, depth, status);
+            continue;
+        }
+        if (map->alternate_count >= (size_t)CP_RV_MAX_ALTERNATES) {
+            m->full = true;
+            return CP_KLIB_OK;
+        }
+        /* The scratch buffer still has the number. */
+        status = keep(map, map->scratch, &number);
+        CpRvAlternate *out = &map->alternates[map->alternate_count];
+        out->number = number;
+        status = status == CP_KLIB_OK ? take_word(m, &out->name) : status;
+        map->alternate_count++;
+        return status;
+    }
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
+}
+
 static CpKlibStatus take_symbol_word(Mapper *m, const char *word,
                                      CpRvItem *item)
 {
@@ -458,6 +510,9 @@ static CpKlibStatus take_symbol_word(Mapper *m, const char *word,
     if (cp_text_is(word, "mirror")) {
         return take_letter(m, &item->mirror);
     }
+    if (cp_text_is(word, "pin") && m->names) {
+        return take_alternate(m);
+    }
     if (cp_text_is(word, "unit")) {
         return take_count(m, &item->unit);
     }
@@ -465,9 +520,24 @@ static CpKlibStatus take_symbol_word(Mapper *m, const char *word,
         ? take_count(m, &item->style) : CP_KLIB_OK;
 }
 
+/* False for a part of an object that has no effect on its connections. */
+static bool connects(const char *word)
+{
+    static const char *const others[] = {"effects", "stroke", "fill", "color"};
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        if (cp_text_is(word, others[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static CpKlibStatus take_item_word(Mapper *m, const char *word, CpRvItem *item,
                                    CpRvLook *look)
 {
+    if (m->names && !connects(word)) {
+        return CP_KLIB_OK;
+    }
     if (cp_text_is(word, "at") || cp_text_is(word, "effects")) {
         CpKlibStatus status = take_look(m, word, look);
         item->x = look->x;
@@ -549,6 +619,8 @@ static CpKlibStatus take_simple(Mapper *m, CpRvKind kind, size_t parent) // NOLI
         return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;
     }
     settle_item(item);
+    m->map->name_count += kind == CP_RV_LABEL || kind == CP_RV_GLOBAL
+        || kind == CP_RV_PORT ? 1U : 0U;
     item->colour = (bool)(item->colour || look.colour);
     return own_text(kind) && kind != CP_RV_DIRECTIVE
         ? add_text(m, CP_RV_OWN_TEXT, cp_rv_word(m->map, item->name), &look)
@@ -580,12 +652,12 @@ static CpKlibStatus take_sheet_pass(Mapper *m, size_t own, bool pins)
  * pins are read in a second pass and are objects after it. */
 static CpKlibStatus take_sheet(Mapper *m)
 {
-    const size_t own = m->map->item_count;
     const CpSexprReader start = m->reader;
     CpRvItem *item = new_item(m, CP_RV_SHEET);
     if (item == NULL) {
         return CP_KLIB_LIMIT;
     }
+    const size_t own = m->map->item_count - 1U;
     CpKlibStatus status = take_sheet_pass(m, own, false);
     if (status != CP_KLIB_OK) {
         return status;
@@ -610,30 +682,68 @@ static const CpRvDefinition *find_definition(const CpRvMap *map,
     return NULL;
 }
 
+/* A symbol can use another function of a pin, with another name and type. */
+static void take_function(Mapper *m, const CpRvDefinitionPin *pin,
+                          CpRvPin *out)
+{
+    CpRvMap *map = m->map;
+    for (size_t i = m->first_alternate; i < map->alternate_count; ++i) {
+        const CpRvAlternate *other = &map->alternates[i];
+        const char *name = cp_rv_word(map, other->name);
+        const CpPinType type = !cp_text_is(cp_rv_word(map, other->number),
+                                           cp_rv_word(map, pin->number))
+            ? CP_PIN_TYPE_NONE
+            : cp_symbol_pin_alternate(&m->reader, pin->start, name,
+                                      map->scratch, sizeof map->scratch);
+        if (type != CP_PIN_TYPE_NONE) {
+            out->type = type;
+            out->name = other->name;
+        }
+    }
+}
+
+static CpKlibStatus place_pin(Mapper *m, const CpRvDefinitionPin *pin,
+                              const CpRvItem *item)
+{
+    CpRvMap *map = m->map;
+    CpRvPin out = {map->item_count - 1U, pin->number, pin->name, pin->type,
+                   pin->unit, 0, 0, pin->hidden, false, 0U};
+    take_function(m, pin, &out);
+    /* A power flag is a power symbol too, but its pin is a power output and
+     * gives no name. */
+    out.names_net = (bool)(out.type == CP_PIN_POWER_IN
+                           && (item->power || (m->names && pin->hidden)));
+    out.net_name = item->power ? item->value : pin->name;
+    map->name_count += out.names_net ? 1U : 0U;
+    if (map->pin_count >= (size_t)CP_RV_MAX_PINS) {
+        m->full = true;
+        return m->names ? CP_KLIB_OK : CP_KLIB_LIMIT;
+    }
+    int64_t x = pin->x;
+    int64_t y = -pin->y;
+    cp_rv_turn(item->angle, item->mirror, &x, &y);
+    out.x = item->x + x;
+    out.y = item->y + y;
+    map->pins[map->pin_count] = out;
+    map->pin_count++;
+    return CP_KLIB_OK;
+}
+
 /* unit is a unit of the symbol, or 0 for the pins of all units. */
-static CpKlibStatus place_pins(CpRvMap *map, const CpRvDefinition *definition,
+static CpKlibStatus place_pins(Mapper *m, const CpRvDefinition *definition,
                                const CpRvItem *item, unsigned unit)
 {
-    for (size_t i = 0U; i < definition->pin_count; ++i) {
+    CpKlibStatus status = CP_KLIB_OK;
+    for (size_t i = 0U; i < definition->pin_count && status == CP_KLIB_OK;
+         ++i) {
         const CpRvDefinitionPin *pin =
-            &map->definition_pins[definition->pin_start + i];
-        if (pin->unit != unit
-            || (pin->style != 0U && pin->style != item->style)) {
-            continue;
+            &m->map->definition_pins[definition->pin_start + i];
+        if (pin->unit == unit
+            && (pin->style == 0U || pin->style == item->style)) {
+            status = place_pin(m, pin, item);
         }
-        if (map->pin_count >= (size_t)CP_RV_MAX_PINS) {
-            return CP_KLIB_LIMIT;
-        }
-        int64_t x = pin->x;
-        int64_t y = -pin->y;
-        cp_rv_turn(item->angle, item->mirror, &x, &y);
-        const CpRvPin out = {map->item_count - 1U, pin->number, item->x + x,
-                             item->y + y, pin->hidden,
-                             pin->power_input};
-        map->pins[map->pin_count] = out;
-        map->pin_count++;
     }
-    return CP_KLIB_OK;
+    return status;
 }
 
 static void add_box(CpSchemBox *box, const CpSchemBox *other)
@@ -674,11 +784,12 @@ static unsigned use_unit(const CpRvMap *map, const CpRvItem *item, size_t use)
 
 /* Each instance of the sheet can have another unit of the symbol at this place,
  * so the map has the pins of all of them. */
-static CpKlibStatus place_units(CpRvMap *map, const CpRvDefinition *definition,
+static CpKlibStatus place_units(Mapper *m, const CpRvDefinition *definition,
                                 CpRvItem *item, size_t first_use)
 {
+    const CpRvMap *map = m->map;
     place_body(definition, item, 0U);
-    CpKlibStatus status = place_pins(map, definition, item, 0U);
+    CpKlibStatus status = place_pins(m, definition, item, 0U);
     const size_t end = map->use_count > first_use ? map->use_count
                                                   : first_use + 1U;
     for (size_t i = first_use; i < end && status == CP_KLIB_OK; ++i) {
@@ -690,7 +801,7 @@ static CpKlibStatus place_units(CpRvMap *map, const CpRvDefinition *definition,
         }
         if (!seen) {
             place_body(definition, item, unit);
-            status = place_pins(map, definition, item, unit);
+            status = place_pins(m, definition, item, unit);
         }
     }
     return status;
@@ -766,6 +877,7 @@ static CpKlibStatus take_symbol(Mapper *m)
         return CP_KLIB_LIMIT;
     }
     m->has_reference = false;
+    m->first_alternate = map->alternate_count;
     CpRvLook look = plain_look;
     CpKlibStatus status = take_turn(m, item);
     for (size_t i = 0U; i < (size_t)RV_CHILDREN && status == CP_KLIB_OK; ++i) {
@@ -781,15 +893,16 @@ static CpKlibStatus take_symbol(Mapper *m)
     bool letter = false;
     if (definition != NULL) {
         letter = many_units(map, definition);
+        item->definition = definition->name;
         item->power = definition->power;
         item->power_local = definition->power_local;
-        status = place_units(map, definition, item, first_use);
+        status = place_units(m, definition, item, first_use);
         if (status != CP_KLIB_OK) {
             return status;
         }
     }
     item->link = 0U;
-    return add_reference(m, first_use, letter);
+    return m->names ? CP_KLIB_OK : add_reference(m, first_use, letter);
 }
 
 /* Definitions */
@@ -805,8 +918,7 @@ static CpKlibStatus keep_pins(CpRvMap *map, CpRvDefinition *definition)
         CpRvDefinitionPin *out =
             &map->definition_pins[map->definition_pin_count];
         const CpRvDefinitionPin copy = {0U, pin->unit, pin->style, pin->hidden,
-                                        pin->x, pin->y,
-                                        (bool)(pin->type == CP_PIN_POWER_IN)};
+                                        pin->x, pin->y, pin->type, 0U, 0U};
         *out = copy;
         CpKlibStatus status = keep(map, pin->number, &out->number);
         if (status != CP_KLIB_OK) {
@@ -816,6 +928,66 @@ static CpKlibStatus keep_pins(CpRvMap *map, CpRvDefinition *definition)
         definition->pin_count++;
     }
     return CP_KLIB_OK;
+}
+
+/* A name that is too long keeps the text that take_scratch gives. */
+static CpKlibStatus keep_token(Mapper *m, const CpSexprToken *token,
+                               CpRvWord *out)
+{
+    CpRvMap *map = m->map;
+    if (token->kind == CP_SEXPR_TOKEN_EOF) {
+        return CP_KLIB_OK;
+    }
+    const CpSexprStatus text = cp_symbol_text(&m->reader, token, map->scratch,
+                                              sizeof map->scratch);
+    if (text == CP_SEXPR_LIMIT) {
+        (void)cp_copy(map->scratch, sizeof map->scratch, longer_text);
+    } else if (text != CP_SEXPR_OK) {
+        return CP_KLIB_MALFORMED;
+    }
+    return keep(map, map->scratch, out);
+}
+
+static CpKlibStatus keep_symbol_pin(Mapper *m, CpRvDefinition *definition,
+                                    const CpSymbolPin *pin)
+{
+    CpRvMap *map = m->map;
+    if (map->definition_pin_count >= (size_t)CP_RV_MAX_DEFINITION_PINS) {
+        return CP_KLIB_LIMIT;
+    }
+    CpRvDefinitionPin *out = &map->definition_pins[map->definition_pin_count];
+    const CpRvDefinitionPin copy = {0U, pin->unit, pin->style, pin->hidden,
+        pin->x, pin->y, pin->type, 0U, pin->start};
+    *out = copy;
+    map->definition_pin_count++;
+    definition->pin_count++;
+    const CpKlibStatus status = keep_token(m, &pin->number, &out->number);
+    return status == CP_KLIB_OK ? keep_token(m, &pin->name, &out->name)
+                                : status;
+}
+
+/* The pins only, for the names of the nets. The reader is after the name. */
+static CpKlibStatus take_pins(Mapper *m, CpRvDefinition *definition)
+{
+    CpSymbolPins pins;
+    CpKlibStatus status = CP_KLIB_OK;
+    definition->pin_start = m->map->definition_pin_count;
+    cp_symbol_pins_start(&pins, &m->reader);
+    for (size_t i = 0U; i <= (size_t)CP_RV_MAX_DEFINITION_PINS
+                        && status == CP_KLIB_OK; ++i) {
+        CpSymbolPin pin;
+        status = cp_symbol_pins_next(&pins, &pin);
+        status = status == CP_KLIB_OK ? keep_symbol_pin(m, definition, &pin)
+                                      : status;
+    }
+    m->reader = pins.reader;
+    definition->power = pins.power;
+    definition->power_local = pins.power_local;
+    m->map->definition_count++;
+    if (status == CP_KLIB_OK) {
+        return CP_KLIB_LIMIT;
+    }
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
 
 /* The reader is after the keyword of the definition. */
@@ -829,10 +1001,15 @@ static CpKlibStatus take_definition(Mapper *m, size_t start)
     CpRvDefinition *definition = &map->definitions[map->definition_count];
     cp_zero_bytes(definition, sizeof *definition);
     CpKlibStatus status = take_word(m, &definition->name);
+    if (m->names) {
+        return status == CP_KLIB_OK ? take_pins(m, definition) : status;
+    }
     status = leave(m, depth - 1U, status);
-    status = status == CP_KLIB_OK
-        ? cp_klib_symbol_at(m->reader.text, m->reader.pos, start, &map->symbol)
-        : status;
+    if (status != CP_KLIB_OK) {
+        return status;
+    }
+    status = cp_klib_symbol_at(m->reader.text, m->reader.pos, start,
+                               &map->symbol);
     if (status != CP_KLIB_OK) {
         return status;
     }
@@ -1037,8 +1214,25 @@ typedef struct {
     CpRvKind kind;
 } KindWord;
 
+/* False for a part of the sheet that has no effect on the nets. */
+static bool has_names(const char *word)
+{
+    static const char *const words[] = {"wire", "bus", "bus_entry", "junction",
+        "label", "global_label", "hierarchical_label", "netclass_flag",
+        "directive_label", "no_connect", "symbol", "sheet", "lib_symbols"};
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        if (cp_text_is(word, words[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static CpKlibStatus take_child(Mapper *m, const char *word)
 {
+    if (m->names && !has_names(word)) {
+        return CP_KLIB_OK;
+    }
     static const KindWord kinds[] = {{"wire", CP_RV_WIRE}, {"bus", CP_RV_BUS},
         {"bus_entry", CP_RV_BUS_ENTRY}, {"junction", CP_RV_JUNCTION},
         {"no_connect", CP_RV_NO_CONNECT}, {"label", CP_RV_LABEL},
@@ -1088,6 +1282,7 @@ static void start_map(CpRvMap *map)
     map->use_count = 0U;
     map->definition_count = 0U;
     map->definition_pin_count = 0U;
+    map->alternate_count = 0U;
     map->uuid = 0U;
     map->paper = 0U;
     map->title = 0U;
@@ -1097,9 +1292,11 @@ static void start_map(CpRvMap *map)
     map->height = 0;
     map->store[0] = '\0';
     map->stored = 1U;
+    map->name_count = 0U;
 }
 
-CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
+static CpKlibStatus read_map(CpRvMap *map, const char *text, size_t length,
+                             bool names)
 {
     if (map == NULL || text == NULL) {
         return CP_KLIB_MALFORMED;
@@ -1108,15 +1305,28 @@ CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
     Mapper m;
     cp_zero_bytes(&m, sizeof m);
     m.map = map;
+    m.names = names;
     CpKlibStatus status = cp_walk_open(&m.reader, text, length, "kicad_sch");
     for (size_t i = 0U; i < (size_t)RV_ELEMENTS && status == CP_KLIB_OK; ++i) {
         char word[CP_WALK_WORD_CAP];
         status = cp_walk_child(&m.reader, word);
         if (status == CP_KLIB_END) {
-            return cp_walk_close(&m.reader);
+            status = cp_walk_close(&m.reader);
+            return status == CP_KLIB_OK && m.full ? CP_KLIB_LIMIT : status;
         }
         status = status == CP_KLIB_OK ? take_child(&m, word) : status;
         status = leave(&m, 1U, status);
     }
+    map->name_count = 0U;
     return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;
+}
+
+CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length)
+{
+    return read_map(map, text, length, false);
+}
+
+CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length)
+{
+    return read_map(map, text, length, true);
 }

@@ -211,7 +211,8 @@ cp_json_assert_type("${envelope}" "NULL" "report limit" error)
 cp_json_assert_off("${answer}" "report limit" result isError)
 
 # A child process that hangs: time limit, cancellation and end of input. The
-# sessions run at the same time, because the end of input takes ten seconds.
+# sessions run at the same time, because the end of input takes ten seconds. The
+# child must start before the time limit of 5 seconds, also on a slow computer.
 function(hanging_input name first second)
   file(WRITE "${base}/${name}-first.jsonl" "${first}")
   file(WRITE "${base}/${name}-second.jsonl" "${second}")
@@ -244,7 +245,7 @@ set(hanging ${environment} "${CMAKE_COMMAND}" "-DBASE=${base}" "-DCLI=${CLI}"
 set(script -P "${SCRIPTS}/mcp_hanging.cmake")
 execute_process(
   COMMAND ${hanging} -DNAME=cancel -DWAIT=2 -DLIMIT=120000 ${script}
-  COMMAND ${hanging} -DNAME=limit -DWAIT=3 -DLIMIT=1000 ${script}
+  COMMAND ${hanging} -DNAME=limit -DWAIT=6 -DLIMIT=5000 ${script}
   COMMAND ${hanging} -DNAME=close -DWAIT=0 -DLIMIT=120000 ${script}
   RESULTS_VARIABLE results ERROR_VARIABLE hanging_err TIMEOUT 90)
 cp_assert_eq("${results}" "0;0;0" "hanging sessions (${hanging_err})")

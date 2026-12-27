@@ -107,6 +107,12 @@ const char *cp_platform_utf8_locale(void);
 bool cp_platform_temp_directory(char out[CP_PATH_CAP]);
 bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
+/* On Windows, another program can stop the open, the removal or the rename of a
+ * file or directory for a short time. The calls of one operation then wait,
+ * together at most about one second for opens, two for removals and three for
+ * renames. A process starts with one operation, and a server calls this for each
+ * later one. */
+void cp_platform_operation_begin(void);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
                                   bool *limit_exceeded, bool *scan_error);
 
@@ -244,7 +250,9 @@ enum {
     CP_TEST_FS_CLEANUP_ROOT = 3,
     CP_TEST_FS_CLEANUP_FINAL = 4,
     /* The input of a child is written, but not sealed yet (Linux). */
-    CP_TEST_FS_INPUT_SEAL = 5
+    CP_TEST_FS_INPUT_SEAL = 5,
+    /* The first try of a removal or a rename failed, and a wait starts (Windows). */
+    CP_TEST_FS_WAIT = 6
 };
 void cp_test_set_fs_hook(void (*hook)(int event));
 /* The next flush of a file or a directory fails. */
@@ -304,7 +312,7 @@ bool cp_platform_stdout_write(const char *data, size_t len);
 enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
 /* The most arguments of a child with its own name, and the longest time for
  * one that captures its output. A check of a large board needs some minutes. */
-enum { CP_CHILD_MAX_ARGS = 12, CP_CHILD_MAX_TIMEOUT_MS = 1800000 };
+enum { CP_CHILD_MAX_ARGS = 16, CP_CHILD_MAX_TIMEOUT_MS = 1800000 };
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to

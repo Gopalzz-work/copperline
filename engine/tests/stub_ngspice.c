@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include "../src/cp_limits.h"
 #include "../src/platform/platform.h"
 #include "../src/status.h"
@@ -61,6 +62,26 @@ static int flood(void)
     return fflush(stdout) == 0 ? 0 : 1;
 }
 
+/* Wait for the milliseconds that are in the file stub-late, after the text of the
+ * version. So a test can use the time before the first run of a slow computer. */
+static void end_late(const char *directory)
+{
+    char path[CP_PATH_CAP];
+    char line[16] = "";
+    if (!marker(directory, "stub-late")
+        || !side_path(path, directory, "stub-late")) {
+        return;
+    }
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return;
+    }
+    const bool good = fgets(line, (int)sizeof line, file) != NULL;
+    if (fclose(file) == 0 && good) {
+        cp_platform_sleep_ms((unsigned)strtoul(line, NULL, 10));
+    }
+}
+
 static int version(const char *directory)
 {
     char path[CP_PATH_CAP];
@@ -73,9 +94,13 @@ static int version(const char *directory)
             return 1;
         }
     }
-    return fputs("******\n** ", stdout) == EOF || fputs(line, stdout) == EOF
+    if (fputs("******\n** ", stdout) == EOF || fputs(line, stdout) == EOF
         || fputs(" : Circuit level simulation program\n", stdout) == EOF
-        || fflush(stdout) != 0 ? 1 : 0;
+        || fflush(stdout) != 0) {
+        return 1;
+    }
+    end_late(directory);
+    return 0;
 }
 
 /* ngspice must get no setting of the user, and it must write text. */

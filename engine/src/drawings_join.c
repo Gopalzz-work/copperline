@@ -22,7 +22,8 @@ typedef enum {
     PLACE_PIN = 2,
     PLACE_LABEL = 3,
     PLACE_DOT = 4,
-    PLACE_KINDS = 5
+    PLACE_MARK = 5,
+    PLACE_KINDS = 6
 } PlaceKind;
 
 /* A node is an item of the map, or a pin after all items. */
@@ -173,6 +174,8 @@ static void collect_item(size_t node)
         add_name(SCOPE_SHEET, node, item->name);
     } else if (item->kind == CP_RV_DIRECTIVE) {
         add_place(PLACE_LABEL, node, item->x, item->y);
+    } else if (item->kind == CP_RV_NO_CONNECT) {
+        add_place(PLACE_MARK, node, item->x, item->y);
     }
 }
 
@@ -190,7 +193,7 @@ static int order_places(const void *context, size_t left, size_t right)
     return left < right ? -1 : (int)(left > right);
 }
 
-static void collect(const CpRvMap *map)
+static void start(const CpRvMap *map)
 {
     joins.map = map;
     joins.place_count = 0U;
@@ -200,6 +203,11 @@ static void collect(const CpRvMap *map)
         joins.nets[i] = 0U;
     }
     collect_lines();
+}
+
+static void collect(const CpRvMap *map)
+{
+    start(map);
     for (size_t i = 0U; i < map->item_count; ++i) {
         collect_item(i);
     }
@@ -207,10 +215,32 @@ static void collect(const CpRvMap *map)
         const CpRvPin *pin = &map->pins[i];
         const size_t node = (size_t)CP_RV_MAX_ITEMS + i;
         add_place(PLACE_PIN, node, pin->x, pin->y);
-        /* A power flag is a power symbol too, but its pin is a power output
-         * and gives no name. */
-        if (map->items[pin->item].power && pin->power_input) {
-            add_name(SCOPE_SHEET, node, map->items[pin->item].value);
+        if (pin->names_net) {
+            add_name(SCOPE_SHEET, node, pin->net_name);
+        }
+    }
+    cp_index_order(joins.order, joins.place_count, order_places, NULL);
+}
+
+/* The buses and what names them, or the wires too. A bus follows the rules of a
+ * wire, so it is in the list of the wires here. */
+static void collect_buses(const CpRvMap *map, bool wires)
+{
+    start(map);
+    joins.wire_count = wires ? joins.wire_count : 0U;
+    for (size_t i = 0U; i < joins.bus_count; ++i) {
+        joins.wires[joins.wire_count] = joins.buses[i];
+        joins.wire_count++;
+    }
+    for (size_t i = 0U; i < joins.wire_count; ++i) {
+        const CpRvItem *line = &map->items[joins.wires[i]];
+        add_place(PLACE_END, joins.wires[i], line->x, line->y);
+        add_place(PLACE_END, joins.wires[i], line->x2, line->y2);
+    }
+    for (size_t i = 0U; i < map->item_count; ++i) {
+        const CpRvKind kind = map->items[i].kind;
+        if (kind != CP_RV_WIRE && kind != CP_RV_BUS_ENTRY) {
+            collect_item(i);
         }
     }
     cp_index_order(joins.order, joins.place_count, order_places, NULL);
@@ -274,9 +304,17 @@ static int order_names(const void *context, size_t left, size_t right)
     return left < right ? -1 : (int)(left > right);
 }
 
+static void join_places(void)
+{
+    for (size_t at = 0U; at < joins.place_count;) {
+        at += join_place(at);
+    }
+    cp_index_order(joins.name_order, joins.name_count, order_names, NULL);
+}
+
 /* Keep the names */
 
-/* The kind of the item of a name. A pin has the name of its power symbol. */
+/* The kind of the item of a name. A pin with a name has the kind of a symbol. */
 static CpRvKind kind_of(const Name *name)
 {
     return name->node < (size_t)CP_RV_MAX_ITEMS
@@ -334,10 +372,7 @@ bool cp_drawings_joins(CpDrawings *drawings, size_t file)
 {
     CpRvFile *own = &drawings->files[file];
     collect(&drawings->map);
-    for (size_t at = 0U; at < joins.place_count;) {
-        at += join_place(at);
-    }
-    cp_index_order(joins.name_order, joins.name_count, order_names, NULL);
+    join_places();
     own->name_start = drawings->net_name_count;
     for (size_t i = 0U; i < joins.name_count; ++i) {
         if (!keep_name(drawings, own->name_start,
@@ -352,6 +387,50 @@ bool cp_drawings_joins(CpDrawings *drawings, size_t file)
 size_t cp_drawings_joined(size_t pin)
 {
     return joins.nets[top_of((size_t)CP_RV_MAX_ITEMS + pin)];
+}
+
+/* The names of a pin of a child sheet are last in the order. KiCad joins the
+ * other names of one sheet with one text. */
+size_t cp_rv_follow(const CpRvMap *map, CpRvLines lines)
+{
+    size_t count = 0U;
+    if (lines != CP_RV_WIRES) {
+        collect_buses(map, lines == CP_RV_ALL_LINES);
+    } else {
+        collect(map);
+    }
+    join_places();
+    while (count < joins.name_count
+           && joins.names[joins.name_order[count]].scope == SCOPE_SHEET) {
+        const Name *name = &joins.names[joins.name_order[count]];
+        const Name *last = count == 0U
+            ? name : &joins.names[joins.name_order[count - 1U]];
+        if (cp_text_is(cp_rv_word(map, last->text), cp_rv_word(map, name->text))) {
+            join(last->node, name->node);
+        }
+        count++;
+    }
+    return count;
+}
+
+size_t cp_rv_group(size_t node)
+{
+    return top_of(node);
+}
+
+CpRvDriver cp_rv_driver(size_t index)
+{
+    const Name *name = &joins.names[joins.name_order[index]];
+    const bool pin = (bool)(name->node >= (size_t)CP_RV_MAX_ITEMS);
+    const CpRvPin *own = pin
+        ? &joins.map->pins[name->node - (size_t)CP_RV_MAX_ITEMS] : NULL;
+    const CpRvItem *item = pin ? NULL : &joins.map->items[name->node];
+    const CpRvDriver driver = {kind_of(name),
+        cp_rv_word(joins.map, pin ? 0U : item->uuid),
+        cp_rv_word(joins.map, name->text), pin ? own->x : item->x,
+        pin ? own->y : item->y, top_of(name->node),
+        (bool)(pin && !joins.map->items[own->item].power)};
+    return driver;
 }
 
 /* Groups */

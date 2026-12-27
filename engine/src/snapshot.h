@@ -19,7 +19,8 @@ enum {
     CP_SNAP_MAX_PINS = 65536,
     CP_SNAP_MAX_NETS = 65536,
     CP_SNAP_MAX_FINDINGS = 8192,
-    CP_SNAP_MAX_ITEMS = 16384,
+    /* Each finding can have the list of a net with nine items. */
+    CP_SNAP_MAX_ITEMS = 9 * CP_SNAP_MAX_FINDINGS,
     CP_SNAP_MAX_IGNORED = 128,
     CP_SNAP_MAX_SETTINGS = 512,
     CP_SNAP_MAX_FILES = CP_MAX_TREE_FILES,
@@ -88,8 +89,12 @@ typedef struct {
     int64_t y;
 } CpSnapItem;
 
-/* One finding of the electrical rules check. sheet is an instance path. */
+/* One finding of the electrical rules check. sheet is an instance path. state is
+ * a hash of the inputs that the rule reads, or a word that says why they are not
+ * sure, with the digest of all files. It is empty for an expectation of an earlier
+ * version. */
 typedef struct {
+    CpSnapText state;
     CpSnapText rule;
     CpSnapText severity;
     CpSnapText sheet;
@@ -131,6 +136,8 @@ typedef struct {
     size_t drawing_count;
     bool has_findings;
     bool all_fields;
+    /* The digest of the files and the libraries of this side, or empty. */
+    CpSnapText digest;
     char text[CP_SNAP_TEXT_BYTES];
     size_t text_used;
     bool overflow;

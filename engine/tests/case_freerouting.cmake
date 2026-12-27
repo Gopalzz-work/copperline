@@ -10,7 +10,7 @@ set(variables
   FREEROUTING__ROUTER__RESULT_JSON FREEROUTING__ROUTER__RESULTJSON
   FREEROUTING__API_SERVER__ENABLED FREEROUTING__MCP_SERVER__ENABLED
   JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS)
-set(unset "")
+set(unset "--unset=MALLOC_ARENA_MAX")
 foreach(name IN LISTS variables)
   list(APPEND unset "--unset=${name}")
 endforeach()
@@ -26,8 +26,13 @@ function(run_router_tests label)
   endif()
 endfunction()
 
+set(programs "${ROUTER_TESTS}")
 set(mode "")
 run_router_tests(process)
+set(mode uncertain)
+set(ROUTER_TESTS "${ROUTER_FAULTS}")
+run_router_tests(uncertain "COPPERLINE_TEST_STAGE_IDENTITY_FAIL=1" "COPPERLINE_TEST_FAIL_DIR_CLOSE=1")
+set(ROUTER_TESTS "${programs}")
 set(mode environment)
 foreach(name IN LISTS variables)
   run_router_tests("refuse-${name}" "${name}=x")

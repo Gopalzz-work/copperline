@@ -300,13 +300,8 @@ static bool use_model(CpSystemWork *work, CpSimReport *report)
 
 static bool simulate(CpSystemWork *work, CpSimReport *report)
 {
-    CpError error;
-    cp_error_clear(&error);
     const bool good = use_model(work, report);
-    const bool closed = cp_omc_close(&work->omc, &error);
-    if (!closed && report->error.status == CP_STATUS_OK) {
-        report->error = error;
-    }
+    const bool closed = cp_omc_close(&work->omc, &report->error);
     return (bool)(good && (closed
         || internal(&report->error, "cleanup_failed",
                     "The private directory of OpenModelica cannot be closed.")));
@@ -363,9 +358,7 @@ static bool publish(CpSystemWork *work, CpSimReport *report)
 static CpStatus produce(const CpSystemRequest *request, CpSystemWork *work,
                         CpSimReport *report)
 {
-    CpError error;
     CpStatus status = CP_STATUS_INTERNAL;
-    cp_error_clear(&error);
     if (!cp_sim_stage_output(&work->output, request->output, NULL,
                              &report->error)) {
         return fail(report);
@@ -378,10 +371,7 @@ static CpStatus produce(const CpSystemRequest *request, CpSystemWork *work,
         status = conclude(report);
         good = publish(work, report);
     }
-    if (!cp_sim_stage_close(&work->output, &error)) {
-        if (report->error.status == CP_STATUS_OK) {
-            report->error = error;
-        }
+    if (!cp_sim_stage_close(&work->output, &report->error)) {
         good = false;
     }
     return good ? status : fail(report);

@@ -12,7 +12,7 @@
  *   system-scenario system-model system-variables system-series
  *   variation-study variation-samples
  *   sheet-merge review-json decision-json
- *   drawings-sheet drawings-facts
+ *   drawings-sheet drawings-facts handoff-json
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -47,6 +47,8 @@
  * record is written again, and the reader and the writer must agree about it.
  * drawings-sheet reads a sheet for a review and does all checks of its drawing.
  * drawings-facts reads a facts file and compares it with a small netlist.
+ * handoff-json calls the reader of the list of a package. An accepted list has
+ * only relative paths, and no path two times.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -58,6 +60,7 @@
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
 #include "../src/decision.h"
+#include "../src/handoff_internal.h"
 #include "../src/erc_report.h"
 #include "../src/expectation.h"
 #include "../src/json_parse.h"
@@ -67,6 +70,7 @@
 #include "../src/library_convert.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
+#include "../src/net_members.h"
 #include "../src/netlist_read.h"
 #include "../src/part_binding.h"
 #include "../src/part_import.h"
@@ -84,6 +88,7 @@
 #include "../src/sexpr.h"
 #include "../src/sheet_marks.h"
 #include "../src/sheet_merge.h"
+#include "../src/sheet_pins.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
 #include "../src/sink.h"
@@ -98,11 +103,13 @@
 #include "fuzz_simulate.h"
 #include "fuzz_vary.h"
 
-enum { CP_FUZZ_INPUT_CAP = 1048576 };
+enum { CP_FUZZ_INPUT_CAP = 1048576, CP_FUZZ_PINS_CAP = 8388608 };
 
 /* The harness keeps one bounded input buffer and one bounded parsed document
  * for the lifetime of the process. */
 static CpDrawings fuzz_drawings; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPinWork fuzz_pins; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_pin_text[CP_FUZZ_PINS_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_input[CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitWorkspace fuzz_circuit_workspace; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitGraph fuzz_circuit_graph; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -148,6 +155,7 @@ static CpMergeList fuzz_merge_list; // NOLINT(cppcoreguidelines-avoid-non-const-
 static CpReview fuzz_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReviewFile fuzz_review_file; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpDecision fuzz_decision; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpHandoffList fuzz_handoff; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_again[CP_DECISION_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_merged[2U * CP_FUZZ_INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -868,6 +876,8 @@ static void fuzz_rules_json(size_t len, unsigned *sink)
     CpError other = {0};
     const bool known = cp_erc_settings(fuzz_input, len, &fuzz_snapshot,
                                        &fuzz_erc, &other);
+    cp_project_read(&fuzz_drawings.check.states.objects.project, fuzz_input,
+                    len, &fuzz_erc.pull);
     *sink ^= (unsigned)known ^ (unsigned)fuzz_snapshot.setting_count;
 }
 
@@ -895,6 +905,20 @@ static void fuzz_expectation(size_t len, unsigned *sink)
     *sink ^= (unsigned)good;
 }
 
+/* A sheet with all its pins must be readable. */
+static bool complete_pins(size_t len)
+{
+    const CpPinSheet sheet = {fuzz_input, len, "a.kicad_sch", &fuzz_marks,
+                              &fuzz_marks};
+    size_t written = 0U;
+    cp_pins_reset(&fuzz_pins);
+    return (bool)(cp_pins_complete(&fuzz_pins, &sheet, fuzz_pin_text,
+                                   sizeof fuzz_pin_text, &written) != CP_KLIB_OK
+                  || written == 0U
+                  || cp_marks_read(&fuzz_marks, fuzz_pin_text, written)
+                      == CP_KLIB_OK);
+}
+
 static void fuzz_sheet_marks(size_t len, unsigned *sink)
 {
     const CpKlibStatus status = cp_marks_read(&fuzz_marks, fuzz_input, len);
@@ -903,7 +927,7 @@ static void fuzz_sheet_marks(size_t len, unsigned *sink)
         cp_marks_check(&fuzz_marks, "a", &fuzz_result);
         fuzz_result.count = 0U;
         cp_marks_compare(&fuzz_marks, &fuzz_marks, "a", &fuzz_result);
-        if (fuzz_result.count > 0U) {
+        if (fuzz_result.count > 0U || !complete_pins(len)) {
             *sink = 0xFFFFFFFFU;
             return;
         }
@@ -1103,6 +1127,92 @@ static bool start_drawings(void)
     return true;
 }
 
+/* The names of the nets, along the wires and along the buses. */
+static unsigned follow_names(const CpRvMap *map)
+{
+    static const CpRvLines lines[] = {CP_RV_WIRES, CP_RV_BUSES,
+                                      CP_RV_ALL_LINES};
+    unsigned found = 0U;
+    for (size_t i = 0U; i < 3U; ++i) {
+        const size_t count = cp_rv_follow(map, lines[i]);
+        for (size_t k = 0U; k < count; ++k) {
+            const CpRvDriver driver = cp_rv_driver(k);
+            found ^= (unsigned)(unsigned char)driver.name[0]
+                ^ (unsigned)(unsigned char)driver.uuid[0]
+                ^ (unsigned)driver.group;
+        }
+    }
+    return found;
+}
+
+/* Findings of KiCad at the first objects of the sheet, one rule after another. */
+static bool add_net_findings(CpSnapshot *s, const CpRvMap *map)
+{
+    const size_t rules = cp_rule_inputs_count();
+    CpSnapSheet *sheet = cp_snap_add_sheet(s);
+    if (sheet == NULL) {
+        return false;
+    }
+    sheet->path = cp_snap_store(s, "/r");
+    sheet->file = cp_snap_store(s, "f");
+    for (size_t i = 0U; i < 4U * rules && i < map->item_count; ++i) {
+        CpSnapFinding *finding = cp_snap_add_finding(s);
+        CpSnapItem *item = cp_snap_add_item(s);
+        if (finding == NULL || item == NULL) {
+            return false;
+        }
+        finding->rule = cp_snap_store(s, cp_rule_inputs_at(i % rules)->rule);
+        finding->sheet = sheet->path;
+        finding->text = cp_snap_store(s, i % 2U == 0U ? "Pin with " : "Net");
+        item->uuid = cp_snap_store(s, cp_rv_word(map, map->items[i].uuid));
+        item->text = cp_snap_store(s, "Symbol U1 Pin 1 [A]");
+        item->x = map->items[i].x;
+        item->y = map->items[i].y;
+    }
+    return true;
+}
+
+/* The reader of the names accepts more sheets than that of the drawings. */
+static unsigned follow_members(CpDrawings *r, size_t len)
+{
+    CpSnapshot *s = &r->check.sides[0].snapshot;
+    CpNetMembers *members = &r->check.members;
+    CpFindingStates *states = &r->check.states;
+    if (cp_rv_names_read(&r->map, fuzz_input, len) != CP_KLIB_OK
+        || !add_net_findings(s, &r->map)) {
+        return 0U;
+    }
+    const CpNetSheet sheet = {s, &r->map, NULL, &r->check.places, 0U};
+    cp_members_start(members, s);
+    cp_findings_start(states, s);
+    cp_project_read(&states->objects.project, fuzz_input, len,
+                    &r->check.erc_work.pull);
+    cp_project_table(&states->objects.project, CP_TABLE_SYMBOLS, fuzz_input, len,
+                     &r->check.sides[0].files);
+    cp_findings_text(states, "f", fuzz_input, len, false);
+    cp_net_read_places(&sheet);
+    cp_members_sheet(members, &sheet, "f", false);
+    cp_findings_read(states, &sheet, "f", false);
+    cp_members_join(members, s);
+    cp_findings_join(states, s);
+    cp_members_sheet(members, &sheet, "f", true);
+    cp_findings_text(states, "f", fuzz_input, len, true);
+    cp_findings_read(states, &sheet, "f", true);
+    cp_findings_finish(states, s);
+    cp_members_finish(members, s);
+    cp_findings_explain(s, r->check.text, sizeof r->check.text);
+    size_t used = 0U;
+    for (size_t i = 0U; i < s->finding_count; ++i) {
+        const CpSnapRange items = s->findings[i].items;
+        if (items.start != used || items.count == 0U
+            || items.count > (size_t)CP_MEMBERS_LISTED + 1U) {
+            abort();
+        }
+        used += items.count;
+    }
+    return used == s->item_count ? (unsigned)used : 0U;
+}
+
 static void fuzz_drawings_sheet(size_t len, unsigned *sink)
 {
     CpDrawings *r = &fuzz_drawings;
@@ -1114,6 +1224,7 @@ static void fuzz_drawings_sheet(size_t len, unsigned *sink)
     if (status == CP_KLIB_OK) {
         r->files[0].width = r->map.width;
         r->files[0].height = r->map.height;
+        *sink ^= follow_names(&r->map);
         cp_drawings_contacts(r, 0U);
         cp_drawings_overlaps(r, 0U);
         if (cp_drawings_spots(r, 0U) && cp_drawings_groups(r)) {
@@ -1127,7 +1238,8 @@ static void fuzz_drawings_sheet(size_t len, unsigned *sink)
             *sink ^= (unsigned)(unsigned char)zone[0];
         }
     }
-    *sink ^= (unsigned)status ^ (unsigned)r->finding_count;
+    *sink ^= (unsigned)status ^ (unsigned)r->finding_count
+        ^ follow_members(r, len);
 }
 
 static void fuzz_drawings_facts(size_t len, unsigned *sink)
@@ -1142,6 +1254,28 @@ static void fuzz_drawings_facts(size_t len, unsigned *sink)
     }
     *sink ^= (unsigned)(unsigned char)fuzz_drawings.error.reason[0]
         ^ (unsigned)fuzz_drawings.finding_count;
+}
+
+static void fuzz_handoff_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    cp_error_clear(&error);
+    if (!cp_handoff_parse(fuzz_input, len, &fuzz_handoff, &error)) {
+        /* A refused list has a reason, and nothing of it stays. */
+        *sink = error.reason[0] == '\0' || fuzz_handoff.files.count != 0U
+            || fuzz_handoff.approved || fuzz_handoff.complete
+            ? 0xFFFFFFFFU : 0U;
+        return;
+    }
+    bool good = (bool)(cp_sha256_text_ok(fuzz_handoff.manifest)
+                       && fuzz_handoff.files.count
+                           <= (size_t)CP_HANDOFF_MAX_FILES);
+    for (size_t i = 0U; good && i < fuzz_handoff.files.count; ++i) {
+        const CpHandoffFile *file = &fuzz_handoff.files.files[i];
+        good = (bool)(cp_is_relative_name(file->path)
+                      && cp_handoff_find(&fuzz_handoff.files, file->path) == i);
+    }
+    *sink = good ? 1U : 0xFFFFFFFFU;
 }
 
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
@@ -1174,7 +1308,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"review-json", fuzz_review_json},
         {"decision-json", fuzz_decision_json},
         {"drawings-sheet", fuzz_drawings_sheet},
-        {"drawings-facts", fuzz_drawings_facts}};
+        {"drawings-facts", fuzz_drawings_facts},
+        {"handoff-json", fuzz_handoff_json}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

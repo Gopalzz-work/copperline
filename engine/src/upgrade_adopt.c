@@ -355,7 +355,12 @@ static bool write_output(CpUpgrade *u)
     if (complete_stage(u, stage) && publish(u, stage, &owned)) {
         return true;
     }
-    (void)cp_platform_remove_owned_tree(stage, &owned);
+    if (!cp_platform_remove_owned_tree(stage, &owned)) {
+        cp_error_cleanup(&u->error, "internal",
+            "The incomplete upgraded copy cannot be removed.", stage,
+            " The project is unchanged.");
+        return false;
+    }
     return cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "copy_failed",
         "The upgraded copy cannot be made.",
         "Check the free space and run the command again.");

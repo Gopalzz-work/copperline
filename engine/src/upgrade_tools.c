@@ -29,6 +29,8 @@ bool cp_upgrade_find_tools(CpUpgrade *u, const char *root)
     if (!cp_toolchain_list(tools, root, &u->error)) {
         return false;
     }
+    /* Only the search for a target looks for an untested KiCad. */
+    u->untested_index = tools->candidate_count;
     if (tools->limit_exceeded) {
         return cp_upgrade_refuse(u, CP_STATUS_ENV, "limit_exceeded",
             "More KiCad installations were found than Copperline can compare.",

@@ -639,7 +639,7 @@ static bool run_schematic(const Run *run)
 {
     CpCheck *check = &storage->schematic.check;
     const CpCheckRequest request = {CP_CHECK_DESIGN, run->path, NULL,
-                                    run->other, run->root};
+                                    run->other, run->root, false};
     run->view->status = cp_check_run(&request, &storage->schematic.context,
                                      check);
     if (check->error.status == CP_STATUS_OK) {

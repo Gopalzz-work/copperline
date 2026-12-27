@@ -235,10 +235,9 @@ static void drop_stage(Package *p)
 {
     if (!cp_platform_remove_owned_at(&p->parent, p->stage_name,
                                      p->stage_path, &p->stage, &p->owned)) {
-        cp_error_set(&p->drawings->error, CP_STATUS_INTERNAL, "internal",
-            "cleanup_failed",
+        cp_error_cleanup(&p->drawings->error, "internal",
             "The staging directory cannot be removed after a failure.",
-            "Remove the staging directory after you check who owns it. The project is unchanged.");
+            p->stage_path, " The project is unchanged.");
     }
 }
 

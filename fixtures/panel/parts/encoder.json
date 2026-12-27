@@ -1,0 +1,117 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPS311",
+  "source": {
+    "title": "Synthetic rotary encoder with a switch, not a data sheet",
+    "locator": "fixtures/panel/README.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000002708"
+  },
+  "package": {
+    "name": "Encoder with switch",
+    "terminal_count": 6,
+    "pitch_mm": 2.5,
+    "body_mm": null,
+    "numbering": "other",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": ["Device:RotaryEncoder_Switch_MP"]},
+  "footprint": "Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm",
+  "model": {"applicable": false, "reason": "Synthetic part"},
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "A",
+      "function": "A",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["A"]
+    },
+    {
+      "number": "B",
+      "function": "B",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["B"]
+    },
+    {
+      "number": "C",
+      "function": "C",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["C"]
+    },
+    {
+      "number": "S1",
+      "function": "S1",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["S1"]
+    },
+    {
+      "number": "S2",
+      "function": "S2",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["S2"]
+    },
+    {
+      "number": "MP",
+      "function": "MP",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["MP"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "contact voltage",
+        "conditions": "any",
+        "min": -12,
+        "max": 12,
+        "unit": "V",
+        "evidence": "Page 2"
+      },
+      {
+        "parameter": "ambient temperature",
+        "conditions": "any",
+        "min": -30,
+        "max": 85,
+        "unit": "degC",
+        "evidence": "Page 2"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "storage temperature",
+        "conditions": "any",
+        "min": -65,
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ]
+  }
+}

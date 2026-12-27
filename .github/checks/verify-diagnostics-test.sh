@@ -33,7 +33,8 @@ base="$tmp_root/base"
 mkdir -p "$base"
 (
   cd "$repo_root"
-  git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
+  # "S" is a file that reuse.mjs removed, because it is no input.
+  git ls-files -z -t --cached --others --exclude-standard | sed -z '/^S /d; s/^. //' | tar --null -T - -cf -
 ) | tar -xf - -C "$base"
 assert_exists "$base/.github/checks/verify.sh"
 assert_exists "$base/.agents/skills/c-cpp-project/references/c-cpp/clang-tidy.yaml"
@@ -85,7 +86,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
   installed_unicode_texts installed_unicode_texts_real_kicad \
   installed_roundtrip_integrity \
-  unit_cmake_config \
+  unit_cmake_config unit_cmake_multi unit_cmake_roots unit_cmake_programs \
   installed_posix_descriptors unit_posix_faults \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation \
@@ -106,7 +107,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic_check \
   unit_sim_result unit_system_sim unit_system_omc unit_system_report \
   installed_system_simulation \
-  unit_snapshot_compare \
+  unit_snapshot_compare unit_sheet_rules unit_net_members unit_net_property unit_rule_inputs \
   unit_expectation \
   unit_kicad_readers \
   unit_pcb installed_constraints \
@@ -121,7 +122,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_simulate_real \
   unit_vary_math unit_vary_study installed_simulate_variation \
   installed_variation_real \
-  unit_eval installed_eval \
+  unit_eval installed_eval installed_eval_merge installed_eval_parts installed_eval_apply \
   unit_preview \
   unit_project_tx unit_tx_faults installed_tx \
   unit_sheet_merge \
@@ -129,9 +130,11 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_decision unit_decision_faults \
   unit_review installed_review \
   unit_authority unit_authority_faults \
-  installed_eval_real_kicad installed_upgrade_real_kicad \
+  installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad \
+  installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad \
-  installed_schematic_real_drawings unit_drawings installed_drawings)
+  installed_schematic_real_drawings unit_drawings installed_drawings \
+  unit_handoff installed_handoff)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -181,7 +184,7 @@ write_pass_logs() {
     preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
     eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
     xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-    expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+    expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c net_members.c finding_state.c net_graph.c net_bus.c label_pairs.c object_inputs.c project_inputs.c rule_inputs.c symbol_inputs.c net_sheet.c net_state.c symbol_pins.c check_files.c check_verdict.c check_report.c check_cli.c \
     pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
     pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
     sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
@@ -196,9 +199,10 @@ write_pass_logs() {
     stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
     stress_report.c stress_cli.c \
     project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-    upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+    upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
     decision_record.c decision_log.c \
-    review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+    review.c review_input.c review_check.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+    output_stage.c table_write.c bom.c bom_cli.c handoff.c handoff_check.c handoff_collect.c handoff_list.c handoff_names.c handoff_page.c handoff_report.c handoff_cli.c \
     authority_ssh.c \
     drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
     drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
@@ -310,7 +314,8 @@ run_verify() {
   (
     cd "$copy"
     env VERIFY_PROPERTY_LOGDIR="$logdir" \
-      CANDIDATE_REVISION="$copy_revision" "$@" bash .github/checks/verify.sh
+      CANDIDATE_REVISION="$copy_revision" "$@" \
+      bash .github/checks/verify.sh "${verify_scope:-all}"
   ) >"$logdir/verify.stdout" 2>"$logdir/verify.stderr"
   status=$?
   set -e
@@ -556,8 +561,69 @@ scenario_lost() {
   printf 'PASS verify diagnostics: %s is in no part\n' "$case"
 }
 
+# The two jobs of the workflow each run one scope. "local" passes without a
+# production build, and still fails for a lost case. "production" does not run the
+# local verifier, and it fails if the production build fails.
+scenario_scopes() {
+  local copy="$tmp_root/scopes" logdir="$tmp_root/scopes-logs" expected verify_scope
+  new_copy "$copy"
+  printf 'cmake_minimum_required(VERSION 3.19)\nproject(copperline)\n%s\n%s\n' \
+    '# COPPERLINE_KICAD_BUILDS_FILE' 'message(FATAL_ERROR "production build reached")' |
+    cat - "$base/CMakeLists.txt" > "$copy/CMakeLists.txt"
+  git -C "$copy" add CMakeLists.txt
+  git -C "$copy" -c user.name="Copperline Property" \
+    -c user.email="copperline-property@example.invalid" \
+    -c commit.gpgsign=false commit -qm "expected property-test stop"
+  for verify_scope in local production other; do
+    rm -rf -- "$copy/evidence" "$copy/build"
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
+    case "$verify_scope" in
+      local) expected=0 ;;
+      production) expected=1 ;;
+      *) expected=2 ;;
+    esac
+    [[ "$(cat "$logdir/verify.exit")" -eq "$expected" ]] ||
+      fail "scope $verify_scope: exit status $(cat "$logdir/verify.exit")"
+    if [[ "$verify_scope" = local ]]; then
+      assert_exists "$copy/evidence/local-real-schematic.json"
+    else
+      assert_absent "$copy/evidence/local.json"
+    fi
+    if [[ "$verify_scope" = production ]]; then
+      assert_contains "$logdir/verify.stderr" "production build reached" "scope"
+    else
+      assert_not_contains "$logdir/verify.stderr" "production build reached" "scope"
+    fi
+  done
+  verify_scope=local
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+    VERIFY_PROPERTY_LOST_CASE=unit_path_join
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "scope local: a lost case passes"
+  # Each job of the workflow runs one part. Together the jobs require each case.
+  local lost total=0 count
+  for lost in other:unit_path_join real-kicad:installed_real_kicad \
+      real-schematic:installed_schematic_real_kicad; do
+    verify_scope="local-${lost%%:*}"
+    rm -rf -- "$copy/evidence" "$copy/build"
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
+    [[ "$(cat "$logdir/verify.exit")" -eq 0 ]] || fail "scope $verify_scope: exit status"
+    [[ "$(cd "$copy/evidence" && echo local-*.json)" = "$verify_scope.json" ]] ||
+      fail "scope $verify_scope: other parts"
+    count="$(sed -nE 's/^c-cpp local: ([0-9]+) of [0-9]+ mandatory.*/\1/p' "$logdir/verify.stdout")"
+    total=$((total + count - 2))
+    run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+      VERIFY_PROPERTY_LOST_CASE="${lost#*:}"
+    [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "scope $verify_scope: a lost case passes"
+  done
+  # The two fixture cases are in each part.
+  [[ "$((total + 2))" -eq "$(wc -l < "$verify_cases")" ]] ||
+    fail "the parts check $((total + 2)) mandatory cases"
+  printf 'PASS verify diagnostics: scopes local and production\n'
+}
+
 scenario_small
 scenario_large
+scenario_scopes
 scenario_lost unit_path_join
 scenario_lost installed_real_kicad
 scenario_lost installed_schematic_real_kicad

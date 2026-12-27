@@ -223,13 +223,14 @@ bool cp_sim_stage_close(CpSimStage *stage, CpError *error)
     if (stage == NULL || error == NULL || !stage->open) {
         return true;
     }
-    bool good = cp_platform_remove_owned_at(&stage->parent, stage->name,
+    const bool removed = cp_platform_remove_owned_at(&stage->parent, stage->name,
         stage->path, &stage->root, &stage->owned);
-    good = (bool)(close_refs(stage) && good);
+    const bool good = (bool)(close_refs(stage) && removed);
     if (!good && error->status == CP_STATUS_OK) {
-        cp_error_set(error, CP_STATUS_INTERNAL, "internal", "cleanup_failed",
-            "A private directory cannot be removed.",
-            "Remove the directory copperline-simulation-* after you check who owns it.");
+        cp_error_cleanup(error, "internal",
+            "A private directory cannot be removed.", stage->path, "");
+    } else if (!removed) {
+        cp_error_add_directory(error, stage->path);
     }
     return good;
 }

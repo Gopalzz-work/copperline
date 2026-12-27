@@ -409,7 +409,7 @@ static bool read_path(Reader *reader, CpSesWire *wire)
 
 static bool read_wire(Reader *reader, uint32_t net)
 {
-    CpSesWire wire = {{{0, 0}, {0, 0}}, net, 0, reader->line, 0U, false, false};
+    CpSesWire wire = {{{0, 0}, {0, 0}}, net, 0, reader->line, 0U, false, false, false};
     uint32_t first = reader->session->wire_count;
     bool fixed = false;
     if (!next_list(reader)) {
@@ -434,7 +434,7 @@ static bool read_wire(Reader *reader, uint32_t net)
 static bool read_via(Reader *reader, uint32_t net)
 {
     CpRouterSession *session = reader->session;
-    CpSesVia via = {{0, 0}, net, 0U, reader->line, false, false};
+    CpSesVia via = {{0, 0}, net, 0U, reader->line, false, false, false};
     (void)next(reader);
     if (!read_index(reader, 'v', reader->job->via_type_count, &via.type)) {
         return refuse(reader, "session_via",

@@ -1,0 +1,91 @@
+# One client that calls prove_board while KiCad does not end. FIRST has this call with the
+# ID 1. When KiCad runs, STARTED has a text, and PRIVATE has the private directory. The
+# client then does one of these things:
+#   cancel  it sends cancel_run
+#   limit   it waits for the time limit of the server
+#   end     it ends the input of the server
+# For the first two, the private directory must go while the input is still open. ANSWER
+# gets the last answer of the server, or the time of the end of the input.
+cmake_policy(SET CMP0054 NEW)
+
+function(send file)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E cat "${file}" RESULT_VARIABLE sent)
+  if(NOT sent EQUAL 0)
+    message(FATAL_ERROR "The client cannot send a message: ${sent}")
+  endif()
+endfunction()
+
+# Wait for the answer with this ID.
+function(receive id)
+  foreach(at RANGE 1 600)
+    file(READ "${OUT}" text)
+    if("\n${text}" MATCHES "\n({\"jsonrpc\":\"2.0\",\"id\":${id},[^\n]*)\n")
+      set(answer "${CMAKE_MATCH_1}" PARENT_SCOPE)
+      return()
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.05)
+  endforeach()
+  message(FATAL_ERROR "The server gave no answer with the ID ${id}")
+endfunction()
+
+# Ask about the run with one of the tools for runs.
+function(ask id tool)
+  file(WRITE "${ANSWER}.next" "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"tools/call\",\"params\":{\"name\":\"${tool}\",\"arguments\":{\"run_id\":\"${run_id}\"},${META}}}\n")
+  send("${ANSWER}.next")
+  receive(${id})
+  file(WRITE "${ANSWER}" "${answer}")
+  set(answer "${answer}" PARENT_SCOPE)
+endfunction()
+
+# The last answer is the one after the end of the run.
+function(ask_for_end)
+  foreach(id RANGE 3 102)
+    ask(${id} inspect_run)
+    string(JSON state ERROR_VARIABLE none GET "${answer}" result structuredContent run state)
+    if(NOT "${state}" MATCHES "^(queued|running|stopping)$")
+      return()
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.05)
+  endforeach()
+  message(FATAL_ERROR "The run does not end: ${answer}")
+endfunction()
+
+function(wait_for_removal)
+  foreach(at RANGE 1 600)
+    file(GLOB left "${PRIVATE}/copperline*")
+    if(NOT left)
+      return()
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.05)
+  endforeach()
+  message(FATAL_ERROR "The private directory stays: ${left}")
+endfunction()
+
+send("${FIRST}")
+receive(1)
+string(JSON run_id GET "${answer}" result structuredContent run run_id)
+set(started 0)
+foreach(at RANGE 1 600)
+  if(EXISTS "${STARTED}")
+    file(SIZE "${STARTED}" started)
+  endif()
+  if(started GREATER 0)
+    break()
+  endif()
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.05)
+endforeach()
+file(GLOB left "${PRIVATE}/copperline*")
+if(started EQUAL 0 OR NOT left)
+  message(FATAL_ERROR "KiCad did not start in a private directory: ${left}")
+endif()
+if(MODE STREQUAL "cancel")
+  ask(2 cancel_run)
+  wait_for_removal()
+  ask_for_end()
+elseif(MODE STREQUAL "limit")
+  wait_for_removal()
+  ask_for_end()
+else()
+  string(TIMESTAMP now "%s" UTC)
+  file(WRITE "${ANSWER}" "${now}")
+endif()

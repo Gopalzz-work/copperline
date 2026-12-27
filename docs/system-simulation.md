@@ -8,7 +8,7 @@
 copperline simulate system <scenario.json> --output <new-directory>
 ```
 
-The command reads the scenario, a Circuit JSON file, a requirements file and one Modelica file. It compiles the model one time and runs it for each corner of each operating point. It writes a new directory with the evidence, and the same report to the standard output. It never changes an input. There is no MCP tool for it, because the [MCP server](mcp-server.md) only reads.
+The command reads the scenario, a Circuit JSON file, a requirements file and one Modelica file. It compiles the model one time and runs it for each corner of each operating point. It writes a new directory with the evidence, and the same report to the standard output. It never changes an input. There is no tool for it in the [MCP server](mcp-server.md).
 
 | Exit | Meaning |
 | ---: | --- |

@@ -1,0 +1,122 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.9-10.0.9~ubuntu24.04.1*%
+%TF.CreationDate,2026-12-26T01:42:20+07:00*%
+%TF.ProjectId,random,72616e64-6f6d-42e6-9b69-6361645f7063,A*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Paste,Bot*%
+%TF.FilePolarity,Positive*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 10.0.9-10.0.9~ubuntu24.04.1) date 2026-12-26 01:42:20*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+G04 Aperture macros list*
+%AMRoundRect*
+0 Rectangle with rounded corners*
+0 $1 Rounding radius*
+0 $2 $3 $4 $5 $6 $7 $8 $9 X,Y pos of 4 corners*
+0 Add a 4 corners polygon primitive as box body*
+4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*
+0 Add four circle primitives for the rounded corners*
+1,1,$1+$1,$2,$3*
+1,1,$1+$1,$4,$5*
+1,1,$1+$1,$6,$7*
+1,1,$1+$1,$8,$9*
+0 Add four rect primitives between the rounded corners*
+20,1,$1+$1,$2,$3,$4,$5,0*
+20,1,$1+$1,$4,$5,$6,$7,0*
+20,1,$1+$1,$6,$7,$8,$9,0*
+20,1,$1+$1,$8,$9,$2,$3,0*%
+%AMHorizOval*
+0 Thick line with rounded ends*
+0 $1 width*
+0 $2 $3 position (X,Y) of the first rounded end (center of the circle)*
+0 $4 $5 position (X,Y) of the second rounded end (center of the circle)*
+0 Add line between two ends*
+20,1,$1,$2,$3,$4,$5,0*
+0 Add two circle primitives to create the rounded ends*
+1,1,$1,$2,$3*
+1,1,$1,$4,$5*%
+%AMRotRect*
+0 Rectangle, with rotation*
+0 The origin of the aperture is its center*
+0 $1 length*
+0 $2 width*
+0 $3 Rotation angle, in degrees counterclockwise*
+0 Add horizontal line*
+21,1,$1,$2,0,0,$3*%
+%AMOutline5P*
+0 Free polygon, 5 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 5*
+0 $1 to $10 corner X, Y*
+0 $11 Rotation angle, in degrees counterclockwise*
+0 create outline with 5 corners*
+4,1,5,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$1,$2,$11*%
+%AMOutline6P*
+0 Free polygon, 6 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 6*
+0 $1 to $12 corner X, Y*
+0 $13 Rotation angle, in degrees counterclockwise*
+0 create outline with 6 corners*
+4,1,6,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$1,$2,$13*%
+%AMOutline7P*
+0 Free polygon, 7 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 7*
+0 $1 to $14 corner X, Y*
+0 $15 Rotation angle, in degrees counterclockwise*
+0 create outline with 7 corners*
+4,1,7,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$1,$2,$15*%
+%AMOutline8P*
+0 Free polygon, 8 corners , with rotation*
+0 The origin of the aperture is its center*
+0 number of corners: always 8*
+0 $1 to $16 corner X, Y*
+0 $17 Rotation angle, in degrees counterclockwise*
+0 create outline with 8 corners*
+4,1,8,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$1,$2,$17*%
+%AMFreePoly0*
+4,1,18,-0.705000,0.202928,-0.424765,0.483163,0.647020,0.483163,0.669208,0.478750,0.688018,0.466181,0.700587,0.447371,0.705000,0.425183,0.705000,-0.425183,0.700587,-0.447371,0.688018,-0.466181,0.669208,-0.478750,0.647020,-0.483163,-0.647020,-0.483163,-0.669208,-0.478750,-0.688018,-0.466181,-0.700587,-0.447371,-0.705000,-0.425183,-0.705000,0.202928,-0.705000,0.202928,$1*%
+%AMFreePoly1*
+4,1,5,0.920000,-1.317486,-0.920000,-0.388466,-0.920000,0.388467,0.920000,1.317486,0.920000,-1.317486,0.920000,-1.317486,$1*%
+%AMFreePoly2*
+4,1,5,0.352765,-0.560000,-0.320000,-0.560000,-0.320000,0.560000,0.352765,0.560000,0.352765,-0.560000,0.352765,-0.560000,$1*%
+G04 Aperture macros list end*
+%ADD10RotRect,1.360000X1.550000X45.000000*%
+%ADD11RoundRect,0.156800X0.020339X0.836504X-0.717290X-0.430869X-0.020339X-0.836504X0.717290X0.430869X0*%
+%ADD12R,1.325958X2.070000*%
+%ADD13FreePoly0,180.000000*%
+%ADD14HorizOval,0.838246X-0.107789X-0.105555X0.107789X0.105555X0*%
+%ADD15FreePoly1,202.100000*%
+%ADD16Outline7P,-0.230000X0.790000X0.032200X0.790000X0.230000X0.592200X0.230000X-0.592200X0.032200X-0.790000X-0.032200X-0.790000X-0.230000X-0.592200X180.000000*%
+%ADD17FreePoly2,135.000000*%
+%ADD18RoundRect,0.350400X0.275573X0.325615X-0.103499X0.413828X-0.275573X-0.325615X0.103499X-0.413828X0*%
+G04 APERTURE END LIST*
+D10*
+%TO.C,U3*%
+X122858579Y-107141421D03*
+D11*
+X127000000Y-107000000D03*
+D12*
+X127000000Y-103150000D03*
+%TD*%
+D13*
+%TO.C,U11*%
+X103000000Y-123000000D03*
+D14*
+X103062403Y-122432291D03*
+D15*
+X103000000Y-127000000D03*
+%TD*%
+D16*
+%TO.C,U20*%
+X143742382Y-132466545D03*
+D17*
+X143732540Y-132589846D03*
+D18*
+X142466545Y-136257618D03*
+%TD*%
+M02*

@@ -1,7 +1,7 @@
 #ifndef COPPERLINE_COPPERLINE_H
 #define COPPERLINE_COPPERLINE_H
 
-#define COPPERLINE_VERSION "0.1.0"
+#define COPPERLINE_VERSION "1.0.0"
 #define COPPERLINE_REPORT_SCHEMA "copperline.inspect.v1"
 /* The schema of the requirements file. Its report has another schema. */
 #define COPPERLINE_REQUIREMENTS_SCHEMA "copperline.requirements/1"

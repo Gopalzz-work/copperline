@@ -1048,6 +1048,9 @@ cp_run_stub("${base}/cleanup-deep" "${base}/empty" "${base}/cwd" out_cd err_cd r
   roundtrip "${base}/cleanup-deep-src" --copy "${base}/copy-cleanup-deep" --convert)
 cp_expect_error("${res_cd}" "${out_cd}" "1" "io_error" "cleanup_failed"
   "cleanup failure reported")
+cp_json_get(recovery_cd recovery_err_cd "${out_cd}" error recovery)
+cp_assert_match("${recovery_cd}" "/copy-cleanup-deep[.]copperline-stage'"
+  "cleanup failure names the directory")
 cp_assert_empty_stderr("${err_cd}" "cleanup failure reported")
 cp_assert_absent("${base}/copy-cleanup-deep" "cleanup failure destination")
 if(NOT EXISTS "${base}/copy-cleanup-deep.copperline-stage")

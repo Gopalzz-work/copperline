@@ -30,6 +30,16 @@ static const struct {
     {"disallow", "items_not_allowed"}, {"assertion", "assertion_failure"}
 };
 
+bool cp_proof_type_limits(const char *type, const char *check)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < sizeof uses / sizeof uses[0]; ++i) {
+        found = (bool)(cp_text_is(type, uses[i].type)
+                       && cp_text_is(check, uses[i].check));
+    }
+    return found;
+}
+
 bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy)
 {
     bool found = false;

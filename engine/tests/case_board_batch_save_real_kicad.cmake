@@ -4,6 +4,8 @@
 # KiCad saved, and KiCad saves the board again after them.
 include("${SCRIPTS}/test_helpers.cmake" NO_POLICY_SCOPE)
 cmake_policy(SET CMP0054 NEW)
+# The limits of the other cases with the real KiCad, for a busy computer.
+set(CP_RUN_TIMEOUT 60)
 foreach(required REAL_KICAD_CLI REAL_KICAD_SHARE BATCH_EXE CLI)
   if(NOT DEFINED ${required} OR NOT EXISTS "${${required}}")
     message(FATAL_ERROR "${required} is required")
@@ -24,7 +26,7 @@ function(run label status)
   cp_run("${base}" out err result "${CMAKE_COMMAND}" -E env "HOME=${base}/home"
     "XDG_CONFIG_HOME=${base}/home" "KICAD_CONFIG_HOME=${base}/home"
     "TMPDIR=${base}/home" "LC_ALL=C" "KICAD_CLI=${REAL_KICAD_CLI}"
-    "KICAD_SHARE=${REAL_KICAD_SHARE}" ${ARGN})
+    "KICAD_SHARE=${REAL_KICAD_SHARE}" "COPPERLINE_KICAD_TIMEOUT_MS=25000" ${ARGN})
   cp_assert_eq("${result}" "${status}" "${label} (${out}${err})")
   set(out "${out}" PARENT_SCOPE)
 endfunction()

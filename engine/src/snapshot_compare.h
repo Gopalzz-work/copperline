@@ -167,6 +167,7 @@ typedef struct {
     size_t item_order[CP_SNAP_MAX_ITEMS];
     size_t item_owner[CP_SNAP_MAX_ITEMS];
     CpSnapItem items[CP_SNAP_MAX_ITEMS];
+    CpSnapFinding findings[CP_SNAP_MAX_FINDINGS];
     /* The class of each finding of the actual side, and true for each expected
      * finding that KiCad still reports. */
     CpFindingClass right_class[CP_SNAP_MAX_FINDINGS];
@@ -191,6 +192,9 @@ void cp_compare_design(const CpSnapshot *expected, const CpSnapshot *actual,
  * items of each finding are put into a fixed order first. */
 void cp_compare_findings(CpSnapshot *expected, CpSnapshot *actual,
                          CpCompareWork *work, CpComparison *comparison);
+/* Put the findings and their items into a fixed order. KiCad gives them in the
+ * order in which it found them, and that is random. */
+void cp_order_findings(CpSnapshot *snapshot, CpCompareWork *work);
 void cp_compare_drawings(const CpSnapshot *expected, const CpSnapshot *actual,
                          CpCompareWork *work, CpComparison *comparison);
 

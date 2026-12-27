@@ -1,0 +1,55 @@
+P  JOB   fab-pins                                                               
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+P  NNAMEM0000 unconnected-(H1-Pad1)                                             
+P  NNAMEM0001 unconnected-(H1-Pad1)_1                                           
+P  NNAMEM0002 unconnected-(H1-Pad1)_2                                           
+P  NNAMEM0003 unconnected-(H1-Pad1)_3                                           
+P  NNAMEM0004 unconnected-(H1-Pad1)_4                                           
+P  NNAMEM0005 unconnected-(H1-Pad1)_5                                           
+P  NNAMEM0006 unconnected-(H1-Pad1)_6                                           
+P  NNAMEM0007 unconnected-(H1-Pad1)_7                                           
+P  NNAMEM0008 unconnected-(H1-Pad1)_8                                           
+P  NNAMEM0009 unconnected-(U1-DRAIN-Pad57)                                      
+P  NNAMEM000A unconnected-(U1-DRAIN-Pad57)_1                                    
+P  NNAMEM000B unconnected-(U1-DRAIN-Pad57)_2                                    
+P  NNAMEM000C unconnected-(U1-DRAIN-Pad57)_3                                    
+P  NNAMEM000D unconnected-(U1-DRAIN-Pad57)_4                                    
+P  NNAMEM000E unconnected-(U1-DRAIN-Pad57)_5                                    
+327+5V              U1    -2          A01X+003543Y-005118X0394Y0236R000 S2      
+327+5V              U2    -2          A01X+005906Y-008661X0394Y0394R000 S2      
+327+5V              J1    -2          A01X+004134Y-012598X0472Y0630R000 S2      
+327GND              U1    -1          A01X+003543Y-004331X0394Y0236R000 S2      
+327GND              U2    -1          A01X+004724Y-008661X0157Y0157R000 S2      
+327GND              J1    -1          A01X+003150Y-012598X0472Y0630R000 S2      
+317GND              H2    -1    D1260PA00X+011811Y-011024X2520Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+012756Y-011024X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+012479Y-011692X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+011811Y-011969X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+011143Y-011692X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+010866Y-011024X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+011143Y-010356X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+011811Y-010079X0354Y0000R000 S0      
+317GND              H2    -1    D0197PA00X+012479Y-010356X0354Y0000R000 S0      
+317M0000            H1    -1    D1260PA00X+011811Y-003937X2520Y0000R000 S0      
+317M0001            H1    -1    D0197PA00X+012756Y-003937X0354Y0000R000 S0      
+317M0002            H1    -1    D0197PA00X+012479Y-004605X0354Y0000R000 S0      
+317M0003            H1    -1    D0197PA00X+011811Y-004882X0354Y0000R000 S0      
+317M0004            H1    -1    D0197PA00X+011143Y-004605X0354Y0000R000 S0      
+317M0005            H1    -1    D0197PA00X+010866Y-003937X0354Y0000R000 S0      
+317M0006            H1    -1    D0197PA00X+011143Y-003269X0354Y0000R000 S0      
+317M0007            H1    -1    D0197PA00X+011811Y-002992X0354Y0000R000 S0      
+317M0008            H1    -1    D0197PA00X+012479Y-003269X0354Y0000R000 S0      
+327M0009            U1    -57         A01X+004724Y-004724X1181Y1181R000 S2      
+317M000A            U1    -57   D0118PA00X+004213Y-004370X0315Y0000R000 S0      
+317M000B            U1    -57   D0118PA00X+005079Y-004370X0315Y0000R000 S0      
+317M000C            U1    -57   D0118PA00X+004370Y-005079X0315Y0000R000 S0      
+317M000D            U1    -57   D0118PA00X+005079Y-005079X0315Y0000R000 S0      
+327M000E            U1    -57         A02X+004724Y-004724X1024Y1024R000 S1      
+327SPARE_A          J1    -3          A01X+005118Y-012598X0472Y0630R000 S2      
+327SPARE_B          J1    -4          A01X+006102Y-012598X0472Y0630R000 S2      
+327SPARE_C          U2    -3          A01X+003543Y-009843X0236Y0236R000 S2      
+999                                                                             

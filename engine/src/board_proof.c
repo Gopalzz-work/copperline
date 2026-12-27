@@ -279,36 +279,77 @@ static bool with_gap(const CpProofInput *input, const char *key)
                   || cp_text_is(key, "npth_inside_courtyard"));
 }
 
-static CpProofCheckState state_of(const CpProofInput *input, size_t check,
-                                  const Counts *count)
+static bool has_findings(const Counts *count)
+{
+    return (bool)(count->blocking + count->excluded + count->hidden
+                  + count->warnings > 0U);
+}
+
+/* open: KiCad did not compare each footprint with its library. */
+static CpProofExtent extent_of(const CpProofInput *input, size_t check,
+                               const Counts *count, bool open)
 {
     const CpDrcCheck *known = cp_drc_check_at(check);
     const char *key = cp_drc_key(input->reports.saved, check);
     if (input->reports.saved->ignored[check]) {
+        return CP_PROOF_EXTENT_IGNORED;
+    }
+    if (cut_length(&input->reports, check) > 0U) {
+        return CP_PROOF_EXTENT_CUT;
+    }
+    if (!input->rules->understood || !cp_proof_complete(&input->reports, key)) {
+        return CP_PROOF_EXTENT_NOT_PROVEN;
+    }
+    if (known == NULL) {
+        return CP_PROOF_EXTENT_NEW_CHECK;
+    }
+    if (!has_rule(input, known)) {
+        /* A finding shows that something else started the check. */
+        return has_findings(count) ? CP_PROOF_EXTENT_SILENT : CP_PROOF_EXTENT_NO_RULE;
+    }
+    if (open && cp_text_is(key, "lib_footprint_mismatch")) {
+        return CP_PROOF_EXTENT_LIBRARY;
+    }
+    if (with_gap(input, key)) {
+        return CP_PROOF_EXTENT_LEFT_OUT;
+    }
+    if (known->objects == 0U) {
+        return CP_PROOF_EXTENT_SILENT;
+    }
+    if (has_objects(&input->objects, known->objects)) {
+        return CP_PROOF_EXTENT_ALL;
+    }
+    return has_findings(count) ? CP_PROOF_EXTENT_SILENT : CP_PROOF_EXTENT_NO_OBJECTS;
+}
+
+/* A finding is stronger than a part that was not examined. */
+static CpProofCheckState state_of(const CpDrcReport *saved, size_t check,
+                                  const Counts *count, CpProofExtent extent)
+{
+    if (extent == CP_PROOF_EXTENT_IGNORED) {
         return CP_PROOF_CHECK_IGNORED;
     }
     /* A cut list is not a result, also if it has violations. */
-    if (cp_drc_cut(input->reports.saved, check)) {
+    if (cp_drc_cut(saved, check)) {
         return CP_PROOF_CHECK_NOT_CHECKED;
     }
     if (count->blocking + count->excluded + count->hidden > 0U) {
         return CP_PROOF_CHECK_FAILED;
     }
-    if (cut_length(&input->reports, check) > 0U || !input->rules->understood
-        || !cp_proof_complete(&input->reports, key)) {
+    if (extent == CP_PROOF_EXTENT_CUT || extent == CP_PROOF_EXTENT_NOT_PROVEN) {
         return CP_PROOF_CHECK_NOT_CHECKED;
     }
     if (count->warnings > 0U) {
         return CP_PROOF_CHECK_WARNED;
     }
-    if (!has_rule(input, known)) {
+    if (extent == CP_PROOF_EXTENT_NO_RULE) {
         return CP_PROOF_CHECK_NO_RULE;
     }
-    if (known == NULL || known->objects == 0U || with_gap(input, key)) {
-        return CP_PROOF_CHECK_UNPROVEN;
+    if (extent == CP_PROOF_EXTENT_NO_OBJECTS) {
+        return CP_PROOF_CHECK_NO_OBJECTS;
     }
-    return has_objects(&input->objects, known->objects)
-        ? CP_PROOF_CHECK_PASSED : CP_PROOF_CHECK_NO_OBJECTS;
+    return extent == CP_PROOF_EXTENT_ALL ? CP_PROOF_CHECK_PASSED
+                                         : CP_PROOF_CHECK_UNPROVEN;
 }
 
 static void judge_check(const CpProofInput *input, size_t check,
@@ -316,7 +357,6 @@ static void judge_check(const CpProofInput *input, size_t check,
 {
     const char *key = cp_drc_key(input->reports.saved, check);
     const size_t cut = cut_length(&input->reports, check);
-    result->states[check] = state_of(input, check, count);
     if (input->reports.saved->ignored[check] && cp_drc_mandatory(check)) {
         add_problem(result, CP_PROOF_MANDATORY_IGNORED, CP_PROOF_FAIL, key);
     }
@@ -333,29 +373,109 @@ static void judge_check(const CpProofInput *input, size_t check,
     }
 }
 
-/* KiCad compares a footprint with its library only if it finds the library. */
-static void judge_libraries(const CpProofInput *input,
-                            const Counts counts[CP_DRC_MAX_CHECKS],
-                            CpProofResult *result)
+/* What each report shows about each check */
+
+CpProofExtent cp_proof_extent(const CpProofResult *result, const char *key)
 {
-    const size_t check = cp_drc_check_find("lib_footprint_issues");
-    const Counts *found = &counts[check];
-    if (input->project.library_error
-        && (input->reports.saved->ignored[check]
-            || found->warnings + found->blocking + found->excluded > 0U)) {
-        add_problem(result, CP_PROOF_LIBRARY_MISSING, CP_PROOF_NOT_CHECKED,
-                    "lib_footprint_mismatch");
+    CpProofExtent extent = CP_PROOF_EXTENT_UNKNOWN;
+    for (size_t i = 0U; i < result->examined_count; ++i) {
+        if (cp_text_is(result->examined[i].key, key)) {
+            extent = result->examined[i].extent;
+        }
+    }
+    return extent;
+}
+
+bool cp_proof_extent_full(CpProofExtent extent)
+{
+    return (bool)(extent == CP_PROOF_EXTENT_ALL
+                  || extent == CP_PROOF_EXTENT_NO_OBJECTS
+                  || extent == CP_PROOF_EXTENT_NO_RULE);
+}
+
+bool cp_proof_explained(const CpProofResult *result, const CpProofProblem *problem)
+{
+    /* The subject of these codes is not a check. Each of them is a gap in this
+     * check. */
+    static const struct {
+        CpProofCode code;
+        const char *check;
+    } others[] = {{CP_PROOF_RULES_NOT_LOADED, "clearance"},
+                  {CP_PROOF_RULES_NOT_UNDERSTOOD, "clearance"},
+                  {CP_PROOF_STRICTER_NOT_RUN, "clearance"},
+                  {CP_PROOF_STRICTER_NOT_LOADED, "clearance"},
+                  {CP_PROOF_FILLS_NOT_COPIED, "clearance"},
+                  {CP_PROOF_ZONE_RULES, "clearance"},
+                  {CP_PROOF_PARITY_NOT_RUN, "extra_footprint"}};
+    const char *subject = problem->subject;
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        subject = others[i].code == problem->code ? others[i].check : subject;
+    }
+    bool found = false;
+    for (size_t i = 0U; !found && i < result->examined_count; ++i) {
+        const CpProofExamined *item = &result->examined[i];
+        found = (bool)(!cp_proof_extent_full(item->extent)
+                       && (cp_text_is(item->key, subject)
+                           || cp_proof_type_limits(subject, item->key)));
+    }
+    return found;
+}
+
+static void add_examined(CpProofResult *result, const char *key,
+                         CpProofExtent extent)
+{
+    if (result->examined_count < (size_t)CP_PROOF_MAX_CHECKS) {
+        CpProofExamined *item = &result->examined[result->examined_count];
+        item->key = key;
+        item->extent = extent;
+        result->examined_count++;
     }
 }
 
 /* The judge knows which checks a rule can change. It cannot know this for a
- * new check. */
+ * new check, also if only a stricter report has it. */
 static void judge_new_checks(const CpDrcReport *report, CpProofResult *result)
 {
-    if (report != NULL && report->new_count > 0U) {
-        add_problem(result, CP_PROOF_UNKNOWN_CHECK, CP_PROOF_NOT_CHECKED,
-                    report->new_keys[0]);
+    if (report == NULL || report->new_count == 0U) {
+        return;
     }
+    add_problem(result, CP_PROOF_UNKNOWN_CHECK, CP_PROOF_NOT_CHECKED,
+                report->new_keys[0]);
+    for (size_t i = 0U; i < report->new_count; ++i) {
+        if (cp_proof_extent(result, report->new_keys[i]) == CP_PROOF_EXTENT_UNKNOWN) {
+            add_examined(result, report->new_keys[i], CP_PROOF_EXTENT_NEW_CHECK);
+        }
+    }
+}
+
+/* KiCad compares a footprint with its library only if it finds the library. */
+static bool library_open(const CpProofInput *input,
+                         const Counts counts[CP_DRC_MAX_CHECKS])
+{
+    const size_t check = cp_drc_check_find("lib_footprint_issues");
+    const Counts *found = &counts[check];
+    return (bool)(input->reports.saved->ignored[check]
+                  || found->warnings + found->blocking + found->excluded > 0U);
+}
+
+static void judge_states(const CpProofInput *input,
+                         const Counts counts[CP_DRC_MAX_CHECKS],
+                         CpProofResult *result)
+{
+    const bool open = library_open(input, counts);
+    result->examined_count = 0U;
+    for (size_t i = 0U; i < result->check_count; ++i) {
+        const CpProofExtent extent = extent_of(input, i, &counts[i], open);
+        result->states[i] = state_of(input->reports.saved, i, &counts[i], extent);
+        add_examined(result, cp_drc_key(input->reports.saved, i), extent);
+    }
+    if (input->project.library_error && open) {
+        add_problem(result, CP_PROOF_LIBRARY_MISSING, CP_PROOF_NOT_CHECKED,
+                    "lib_footprint_mismatch");
+    }
+    judge_new_checks(input->reports.saved, result);
+    judge_new_checks(input->reports.limits, result);
+    judge_new_checks(input->reports.strictest, result);
 }
 
 void cp_proof_judge(const CpProofInput *input, CpProofResult *result)
@@ -371,9 +491,6 @@ void cp_proof_judge(const CpProofInput *input, CpProofResult *result)
     for (size_t i = 0U; i < result->check_count; ++i) {
         judge_check(input, i, &counts[i], result);
     }
-    judge_libraries(input, counts, result);
-    judge_new_checks(input->reports.saved, result);
-    judge_new_checks(input->reports.limits, result);
-    judge_new_checks(input->reports.strictest, result);
+    judge_states(input, counts, result);
     cp_proof_compare(input, result);
 }

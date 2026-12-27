@@ -816,14 +816,14 @@ static void test_group(void)
 static void draw_series(size_t count, const char *layout)
 {
     enum { MOST = 4 };
-    static char names[2 * MOST][2][64];
+    static char names[2 * MOST][2][160];
     static const Part root = {"J1", "h", "IN V5 GND - - - - -"};
     Part parts[2 * MOST + 2];
     (void)memset(parts, 0, sizeof parts);
     parts[0] = root;
     for (size_t i = 0U; i < count; ++i) {
-        char (*r)[64] = names[2U * i];
-        char (*u)[64] = names[2U * i + 1U];
+        char (*r)[160] = names[2U * i];
+        char (*u)[160] = names[2U * i + 1U];
         (void)snprintf(r[0], sizeof r[0], "R%zu", i + 1U);
         (void)snprintf(r[1], sizeof r[1], "N%zu M%zu", i, i);
         (void)snprintf(u[0], sizeof u[0], "U%zu", i + 1U);

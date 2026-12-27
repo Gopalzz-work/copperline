@@ -1,0 +1,17 @@
+P  JOB   fab-round                                                              
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+327?_SENSE          R1    -2          A01X+002677Y+006299X0394Y0472R000 S2      
+327?_SENSE          R2    -1          A01X+004452Y+006929X0394Y0472R330 S2      
+317AGND             VIA        MD0157PA00X+007677Y+006614X0315Y0000R000 S3      
+317AGND             VIA        MD0157PA00X+007677Y+002756X0315Y0000R000 S3      
+327AGND             R3    -2          A01X+007087Y+006614X0394Y0472R270 S2      
+327AGND             NT1   -2          A01X+004921Y+002756X0315Y0000R000 S3      
+327GND              R1    -1          A01X+002047Y+006299X0394Y0472R000 S2      
+327GND              NT1   -1          A01X+004528Y+002756X0315Y0000R000 S3      
+327OUT              R2    -2          A01X+004997Y+007244X0394Y0472R330 S2      
+327OUT              R3    -1          A01X+007087Y+005984X0394Y0472R270 S2      
+999                                                                             

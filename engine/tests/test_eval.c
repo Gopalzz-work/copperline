@@ -505,6 +505,50 @@ static void test_findings(void)
           "findings", "items");
 }
 
+/* KiCad examines one object of the net for some rules, at random. A finding of
+ * such a rule can go away while the fault stays. A finding with inputs that are not
+ * sure is the same one only if all files are the same. */
+static void test_random_rules(void)
+{
+    static const char *const rules[] = {"net_not_bus_member",
+        "bus_to_bus_conflict", "no_connect_connected", "pin_not_driven"};
+    static const char before[] = "warning: Copperline cannot find a new fault here, "
+        "because it cannot find this object or follow its net. Examine it in "
+        "KiCad. A and B "
+        "(inputs not_followed fnv1a64:0000000000000001): Label";
+    static const char after[] = "warning: Copperline cannot find a new fault here, "
+        "because it cannot find this object or follow its net. Examine it in "
+        "KiCad. A and B "
+        "(inputs not_followed fnv1a64:0000000000000002): Label";
+    eval.link_count = 0U;
+    eval.classes.count = 0U;
+    eval.open_decisions = 0U;
+    eval.pin_result.wrong = 0U;
+    eval.incidental = 0U;
+    eval.missing = 0U;
+    eval.plan.count = 1U;
+    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+        cp_compare_reset(&eval.effect, CP_COMPARE_DESIGN);
+        add_finding(CP_DIFF_FINDING_FIXED, rules[i], "warning: one: Label 'A'");
+        cp_eval_conclude(&eval);
+        check((bool)(eval.state == (i < 3U ? CP_EVAL_REVIEW : CP_EVAL_READY)),
+              "random rules", rules[i]);
+    }
+    cp_compare_reset(&eval.effect, CP_COMPARE_DESIGN);
+    add_finding(CP_DIFF_FINDING_NEW, "multiple_net_names", after);
+    add_finding(CP_DIFF_FINDING_FIXED, "multiple_net_names", before);
+    cp_eval_pair_findings(&eval.effect);
+    cp_eval_conclude(&eval);
+    check((bool)(eval.state == CP_EVAL_REVIEW), "random rules", "lost");
+    cp_compare_reset(&eval.effect, CP_COMPARE_DESIGN);
+    add_finding(CP_DIFF_FINDING_NEW, "multiple_net_names", before);
+    add_finding(CP_DIFF_FINDING_FIXED, "multiple_net_names", before);
+    cp_eval_pair_findings(&eval.effect);
+    cp_eval_conclude(&eval);
+    check((bool)(eval.state == CP_EVAL_READY), "random rules", "same files");
+    eval.plan.count = 0U;
+}
+
 /* The next command must keep each argument of the request. */
 static void test_next(void)
 {
@@ -617,6 +661,7 @@ int main(void)
     test_classes();
     test_parts();
     test_findings();
+    test_random_rules();
     test_next();
     test_next_units();
     test_members();

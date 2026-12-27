@@ -334,8 +334,10 @@ static void set_mode(const char *mode)
           "COPPERLINE_OMC_STUB");
 }
 
+/* Each case is one command, so it has its own waits for files in use. */
 static void open_stub(const char *label)
 {
+    cp_platform_operation_begin();
     cp_error_clear(&error);
     cp_zero_bytes(&result, sizeof result);
     check(cp_omc_open(&omc, &error), label, error.message);
@@ -577,6 +579,7 @@ static void test_settings(void)
 
 static void refuse_open(const char *label, CpStatus status, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
 {
+    cp_platform_operation_begin();
     cp_error_clear(&error);
     check((bool)(!cp_omc_open(&omc, &error) && error.status == status
                  && cp_text_is(error.reason, reason)), label, error.reason);

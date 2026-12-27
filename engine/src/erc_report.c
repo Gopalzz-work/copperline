@@ -821,10 +821,67 @@ static bool read_erc_group(const Settings *x)
     return read_groups(x, groups, 2U);
 }
 
+/* The order of the members has no effect: a bus joins them by name. KiCad ignores a
+ * value that is not a list of texts. */
+static bool read_alias(const Settings *x, uint64_t *sum)
+{
+    uint64_t name = CP_HASH_START;
+    uint64_t members = 0U;
+    cp_hash_fnv1a_text(&name, x->p->text);
+    if (!cp_json_pull_value(x->p)) {
+        return false;
+    }
+    if (x->p->token.kind != CP_JSON_TOKEN_ARRAY_BEGIN) {
+        return cp_json_pull_skip(x->p);
+    }
+    (void)cp_json_pull_array(x->p);
+    while (cp_json_pull_item(x->p)) {
+        uint64_t member = CP_HASH_START;
+        const bool text = (bool)(x->p->token.kind == CP_JSON_TOKEN_STRING);
+        if (!(text ? cp_json_pull_string(x->p) : cp_json_pull_skip(x->p))) {
+            return false;
+        }
+        cp_hash_fnv1a_text(&member, text ? x->p->text : "");
+        cp_hash_add(&members, member);
+    }
+    cp_hash_fnv1a_update(&name, (const unsigned char *)"\n", 1U);
+    for (size_t i = 0U; i < sizeof members; ++i) {
+        const unsigned char byte =
+            (unsigned char)((members >> (8U * i)) & 0xFFU);
+        cp_hash_fnv1a_update(&name, &byte, 1U);
+    }
+    cp_hash_add(sum, name);
+    return (bool)!x->p->failed;
+}
+
+/* The members of a bus with an alias are in this group. A rule of the buses needs
+ * them, and the sheets do not have them. The order and the spaces of the file say
+ * nothing. */
+static bool read_aliases(const Settings *x)
+{
+    const char *const words[3] = {"bus_aliases", NULL, NULL};
+    uint64_t sum = 0U;
+    bool any = false;
+    char value[32];
+    if (x->p->token.kind != CP_JSON_TOKEN_OBJECT_BEGIN) {
+        return cp_json_pull_skip(x->p);
+    }
+    (void)cp_json_pull_object(x->p);
+    while (cp_json_pull_member(x->p)) {
+        any = true;
+        if (!read_alias(x, &sum)) {
+            return false;
+        }
+    }
+    return (bool)(!x->p->failed && (!any || !cp_hash_format(value, sum)
+                                    || add_setting(x, words, value)));
+}
+
 static bool read_schematic_group(const Settings *x)
 {
-    static const SettingGroup groups[] = {{"connection_grid_size", read_grid}};
-    return read_groups(x, groups, 1U);
+    static const SettingGroup groups[] = {{"connection_grid_size", read_grid},
+        {"bus_aliases", read_aliases}};
+    return read_groups(x, groups, 2U);
 }
 
 bool cp_erc_settings(const char *text, size_t length, CpSnapshot *snapshot,

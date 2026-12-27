@@ -1,0 +1,11 @@
+P  JOB   fab-limits                                                             
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+327GND              U1    -1          A01X+043307Y-043307X0394Y0394R000 S2      
+327LONG             U1    -3          A01X+046457Y-050000X0118Y0118R000 S2      
+317SIG              VIA        MD0157PA00X+044882Y-045276X0315Y0000R000 S3      
+327SIG              U1    -2          A01X+044882Y-043307X0394Y0394R000 S2      
+999                                                                             

@@ -10,7 +10,6 @@ copperline_part(batch
     engine/src/board_batch_inner.c
     engine/src/board_batch_input.c
     engine/src/board_batch_library.c
-    engine/src/board_batch_refusal.c
     engine/src/board_batch_report.c
     engine/src/board_batch_save.c
     engine/src/board_batch_stage.c
@@ -75,8 +74,29 @@ copperline_part(batch
     RUN copperline-board-input-tests
     ARGS "@WORK@" "@SOURCE_DIR@"
     TIMEOUT 60
+  CASE unit_board_batch_size
+    RUN copperline-board-save-tests
+    ARGS "@WORK@" "sizes"
+    TIMEOUT 120
+  CASE unit_board_batch_limits
+    RUN copperline-board-save-tests
+    ARGS "@WORK@" "limits"
+    TIMEOUT 120
+  CASE unit_board_batch_growth
+    RUN copperline-board-save-tests
+    ARGS "@WORK@" "growth"
+    TIMEOUT 120
   CASE installed_board_batch_cli
     SCRIPT engine/tests/case_board_batch_cli.cmake
+    TIMEOUT 60
+  CASE installed_board_batch_large
+    SCRIPT engine/tests/case_board_batch_large.cmake
+    TIMEOUT 120
+  CASE installed_board_batch_copy_limit
+    SCRIPT engine/tests/case_board_batch_copy_limit.cmake
+    TIMEOUT 120
+  CASE installed_board_batch_review
+    SCRIPT engine/tests/case_board_batch_review.cmake
     TIMEOUT 60
   CASE installed_board_batch_save
     SCRIPT engine/tests/case_board_batch_save.cmake

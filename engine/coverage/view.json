@@ -4,20 +4,21 @@
   "measured_utc": "2026-12-23",
   "files": {
     "engine/src/png_write.c": {"line_percent": 97.0, "branch_percent": 91.0, "measured_line_percent": 99.15, "measured_branch_percent": 93.33},
-    "engine/src/view_board.c": {"line_percent": 95.0, "branch_percent": 91.0, "measured_line_percent": 97.11, "measured_branch_percent": 92.86},
-    "engine/src/view_canvas.c": {"line_percent": 97.0, "branch_percent": 84.0, "measured_line_percent": 99.19, "measured_branch_percent": 85.71},
-    "engine/src/view_cli.c": {"line_percent": 91.0, "branch_percent": 78.0, "measured_line_percent": 93.44, "measured_branch_percent": 79.59},
-    "engine/src/view_draw.c": {"line_percent": 95.0, "branch_percent": 88.0, "measured_line_percent": 97.01, "measured_branch_percent": 90.14},
-    "engine/src/view_facts.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.52, "measured_branch_percent": 94.91},
+    "engine/src/view_board.c": {"line_percent": 95.0, "branch_percent": 91.0, "measured_line_percent": 97.01, "measured_branch_percent": 93.90},
+    "engine/src/view_canvas.c": {"line_percent": 97.0, "branch_percent": 84.0, "measured_line_percent": 99.20, "measured_branch_percent": 86.33},
+    "engine/src/view_cli.c": {"line_percent": 91.0, "branch_percent": 78.0, "measured_line_percent": 94.44, "measured_branch_percent": 84.03},
+    "engine/src/view_cover.c": {"line_percent": 98.0, "branch_percent": 98.0, "measured_line_percent": 100.00, "measured_branch_percent": 100.00},
+    "engine/src/view_draw.c": {"line_percent": 95.0, "branch_percent": 88.0, "measured_line_percent": 98.01, "measured_branch_percent": 92.25},
+    "engine/src/view_facts.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.58, "measured_branch_percent": 95.52},
     "engine/src/view_frame.c": {"line_percent": 94.0, "branch_percent": 79.0, "measured_line_percent": 96.08, "measured_branch_percent": 81.03},
     "engine/src/view_label.c": {"line_percent": 97.0, "branch_percent": 93.0, "measured_line_percent": 98.53, "measured_branch_percent": 94.59},
-    "engine/src/view_names.c": {"line_percent": 97.0, "branch_percent": 91.0, "measured_line_percent": 98.73, "measured_branch_percent": 92.86},
-    "engine/src/view_object.c": {"line_percent": 97.0, "branch_percent": 80.0, "measured_line_percent": 98.93, "measured_branch_percent": 82.46},
-    "engine/src/view_report.c": {"line_percent": 93.0, "branch_percent": 75.0, "measured_line_percent": 94.95, "measured_branch_percent": 76.92},
-    "engine/src/view_ring.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 99.29, "measured_branch_percent": 90.91},
-    "engine/src/view_say.c": {"line_percent": 93.0, "branch_percent": 88.0, "measured_line_percent": 95.03, "measured_branch_percent": 90.48},
-    "engine/src/view_scene.c": {"line_percent": 95.0, "branch_percent": 87.0, "measured_line_percent": 97.11, "measured_branch_percent": 88.83},
+    "engine/src/view_names.c": {"line_percent": 97.0, "branch_percent": 91.0, "measured_line_percent": 98.73, "measured_branch_percent": 93.00},
+    "engine/src/view_object.c": {"line_percent": 97.0, "branch_percent": 80.0, "measured_line_percent": 99.30, "measured_branch_percent": 86.97},
+    "engine/src/view_report.c": {"line_percent": 93.0, "branch_percent": 75.0, "measured_line_percent": 100.00, "measured_branch_percent": 82.14},
+    "engine/src/view_ring.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 99.37, "measured_branch_percent": 93.68},
+    "engine/src/view_say.c": {"line_percent": 93.0, "branch_percent": 88.0, "measured_line_percent": 94.35, "measured_branch_percent": 89.22},
+    "engine/src/view_scene.c": {"line_percent": 95.0, "branch_percent": 87.0, "measured_line_percent": 97.25, "measured_branch_percent": 90.91},
     "engine/src/view_text.c": {"line_percent": 97.0, "branch_percent": 83.0, "measured_line_percent": 98.75, "measured_branch_percent": 85.42},
-    "engine/src/view_touch.c": {"line_percent": 97.0, "branch_percent": 83.0, "measured_line_percent": 98.70, "measured_branch_percent": 84.93}
+    "engine/src/view_touch.c": {"line_percent": 97.0, "branch_percent": 83.0, "measured_line_percent": 98.73, "measured_branch_percent": 85.53}
   }
 }
