@@ -27,6 +27,9 @@
 - `refill_zones` in the result says that new copper is in or near a zone of a different net, so KiCad must fill the zones again.
 - A board that already has a short circuit is refused with `board_short` before the router starts, also when only unlocked tracks cause it. The maintainer decided this on 2026-12-27.
 - A board that needs too much work for the check is refused before the router starts. The check needs less work for boards with many tracks.
+- A small board with curves, circles or arcs in custom pads is accepted. Before, 8 such pads could need more than the work limit.
+- `custom_rules` in the result says if the project has custom rules (`.kicad_dru`). Copperline and the router do not use them. `cp_dsn_rules_custom` looks for them.
+- The documentation says that the zones must be filled again before each DRC, also when `refill_zones` is false.
 - The proxy settings and the place of the result file are arguments of the router, so no environment variable changes them. A child process can have 16 arguments.
 - An oval hole with two equal sizes is a round hole, as in KiCad. A drill that is wider than 1 metre gives `limit_exceeded`.
 

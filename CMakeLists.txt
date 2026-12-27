@@ -944,6 +944,15 @@ if(BUILD_TESTING)
       TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
+  # unit_review waits for the disk most of the time: the engine stores 1,300 small files, and
+  # each one must be on the disk before it continues. A directory in memory has the same file
+  # functions, and other programs cannot delay it.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    execute_process(COMMAND test -d /dev/shm -a -w /dev/shm RESULT_VARIABLE _cp_no_memory)
+    if(_cp_no_memory EQUAL 0)
+      set_property(TEST unit_review PROPERTY ENVIRONMENT "TMPDIR=/dev/shm")
+    endif()
+  endif()
 
   add_executable(copperline-system-sim-tests
     engine/tests/test_system_sim.c engine/tests/test_system_scenario.c

@@ -9,6 +9,7 @@
 #include "../src/platform/platform.h"
 #include "../src/text.h"
 #include "../src/tx_run.h"
+#include "unit_root.h"
 
 /* The records and the history of the decisions. The program
  * copperline-decision-fault-tests has the same source with the test faults: it
@@ -1076,17 +1077,11 @@ static void test_faults(bool stops, bool older)
 
 int main(void)
 {
-    char root[CP_PATH_CAP];
     char path[CP_PATH_CAP];
 #ifdef COPPERLINE_TEST_FAULTS
-    static const char *const name = "copperline-decision-faults";
     cp_tx_test_faults(0U, 0U);
-#else
-    static const char *const name = "copperline-decision-unit";
 #endif
-    if (!cp_platform_temp_directory(root) || !cp_path_join(path, root, name)
-        || (cp_platform_entry_kind(path) == CP_ENTRY_NONE
-            && cp_platform_mkdir(path) != CP_DIR_OK)
+    if (!cp_unit_root(path, "copperline-decision")
         || !cp_path_join(directory, path, "amp.decisions")) {
         return 1;
     }

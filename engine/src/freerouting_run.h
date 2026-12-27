@@ -72,6 +72,8 @@ typedef struct {
  * The caller can stop the route with cp_platform_set_interrupt. Then the router and its
  * child processes end, the directory is removed, and the error is router_stopped. While
  * the router runs, no other part can use cp_platform_set_cleanup.
+ * report->copper.custom_rules says if the project has custom rules (.kicad_dru). The router and
+ * Copperline do not use them, so a command must show this to the user.
  *
  * Return true for every outcome except CP_ROUTER_FAILED. Then the tracks and
  * vias in storage->session with added = true replace all tracks and vias that are

@@ -26,6 +26,10 @@ typedef struct {
  * shapes that touch give true. */
 bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap);
 
+/* Return true when the boxes around the two shapes are so far apart that cp_ses_closer gives
+ * false. The work grows with the sum of the points, and not with the product. */
+bool cp_ses_apart(const CpSesShape *left, const CpSesShape *right, double gap);
+
 /* Return true when the point is in the polygon or on its line. */
 bool cp_ses_inside(const CpBoardPoint *points, uint32_t count, CpBoardPoint point);
 
