@@ -35,7 +35,7 @@ enum {
     TEXT_CAP = 98304,
     MEMORY_BYTES = 8388608,
     INDEX_BYTES = 4194304,
-    ITEMS = 4096
+    ITEMS = 16384
 };
 
 static char text[TEXT_CAP];
@@ -2137,6 +2137,67 @@ static void test_vague_pads(void)
           "an area with a circle");
 }
 
+/* L4 of the eighth review: the area of a back drill contains all copper of the pad, on each side of
+ * a pad with an offset. The far corner of the copper is at 1.5 mm and 1 mm. */
+static void test_drill_side(void)
+{
+    static const char *const offsets[] = {"0.5 0", "-0.5 0", "0 0.5", "0 -0.5"};
+    for (size_t i = 0U; i < sizeof offsets / sizeof offsets[0]; ++i) {
+        char body[TEXT_CAP / 8];
+        (void)snprintf(body, sizeof body, "%s(drill 1 (offset %s)) (layers \"*.Cu\") (net \"A\")"
+                       " (backdrill (size 1.3) (layers \"B.Cu\" \"In2.Cu\"))))",
+                       OUTLINE PAIR "(footprint \"T:P\" (layer \"F.Cu\") (at 20 10)"
+                       " (pad \"1\" thru_hole circle (at 0 0) (size 2 2) ", offsets[i]);
+        const bool made = make(body);
+        const CpDsnPad *pad = &board.job.pads[made ? board.job.pad_count - 1U : 0U];
+        check((bool)(made && pad->drill.point_count == 1U && pad->drill.width >= MM(3.605)
+                     && pad->drill.width <= MM(3.606)), offsets[i]);
+    }
+}
+
+/* L1 of the eighth review: each line of a circle, an arc or a curve is one piece of copper. The
+ * work for two pads must not grow with the third power of these pieces. Before, the usual limit
+ * refused such small boards, and the first one needed more than half of it. */
+static void test_rows(void)
+{
+    static const struct {
+        const char *form;
+        int pads;
+        int in_row;
+        /* The board needs less than this part of the usual limit. */
+        uint32_t parts;
+        const char *label;
+    } rows[] = {
+        {"(gr_curve (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)) (width 0.3))", 8, 8, 50U, "8 pads with a curve"},
+        {"(gr_circle (center 0 0) (end 1.6 0) (width 0.3) (fill no))", 80, 40, 1U, "80 pads with a circle"},
+        {"(gr_arc (start -1 0) (mid 0 1) (end 1 0) (width 0.3))", 290, 145, 1U, "290 pads with an arc"}
+    };
+    enum { USUAL_LIMIT = 1073741824 };
+    static char body[TEXT_CAP];
+    static CpSesWire wires[ITEMS];
+    static CpSesVia vias[ITEMS];
+    static unsigned char places[1];
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        CpRouterSession session = {wires, ITEMS, 0U, vias, ITEMS, 0U, places, 1U, 0U, 0U};
+        CpSesWork some = board_work;
+        int used = snprintf(body, sizeof body, "%s", "(gr_rect (start 0 0) (end 380 80) (stroke"
+                            " (width 0.1) (type solid)) (fill no) (layer \"Edge.Cuts\"))");
+        for (int k = 0; k < rows[i].pads && used > 0 && used < (int)sizeof body; ++k) {
+            used += snprintf(&body[used], sizeof body - (size_t)used,
+                             "(footprint \"T:P\" (layer \"F.Cu\") (at %.2f %.2f) (pad \"1\" thru_hole"
+                             " custom (at 0 0) (size 1.2 1.2) (drill 0.8) (layers \"*.Cu\") (net \"N%d\") "
+                             ALL_REMOVED " (options (anchor circle)) (primitives %s)))",
+                             3.0 + 2.54 * (k % rows[i].in_row), 3.0 + 2.54 * (k / rows[i].in_row), k % 5,
+                             rows[i].form);
+        }
+        some.steps = (uint64_t)USUAL_LIMIT / rows[i].parts;
+        check((bool)(used < (int)sizeof body && make(body)
+                     && board.job.pad_count == (uint32_t)rows[i].pads && board.job.pads[0].vague
+                     && board.job.pads[0].removes), "a board with rows of pads");
+        check(cp_ses_trial(&board.job, &session, &some, &error), rows[i].label);
+    }
+}
+
 /* Each solder mask margin of the board, and the areas that can connect copper. */
 static void test_contact_values(void)
 {
@@ -2205,6 +2266,10 @@ static void test_contact_values(void)
     check((bool)(make(OUTLINE PAIR "(arc (start 9 9) (mid 11 9.5) (end 13 9) (width 0.2) (layer \"F.Cu\")"
                       " (net \"A\"))") && board.job.wires[0].arc && board.job.wires[0].opening == 0),
           "a small arc");
+    /* Its parts over the edge are areas, so the margin of the job has this distance. */
+    check((bool)(make(OUTLINE PAIR "(arc (start 38 9) (mid 43 11) (end 38 13) (width 0.2) (layer \"F.Cu\")"
+                      " (net \"A\"))") && board.job.keepout_count > 0U && board.job.contact_margin >= MM(4)
+                 && board.job.contact_margin <= MM(4) + 2), "a large arc over the edge");
     check((bool)(make(OUTLINE PAIR SEGMENT(9, 9, 12, 9, "")) && board.job.wires[0].opening == 0), "a track");
 }
 
@@ -2223,6 +2288,24 @@ static void test_pad_areas(void)
           "the design file without this area");
     check((bool)(make(OUTLINE PAIR AREA_FOR("not_allowed", "allowed", "not_allowed"))
                  && board.job.keepouts[0].pads && board.job.keepouts[0].tracks), "an area for both");
+}
+
+/* The job says if the project has custom rules, and the result of the check repeats it. */
+static void test_custom_rules(void)
+{
+    CpSesResult count = {0};
+    check((bool)(make(OUTLINE PAIR) && board.job.custom_rules == CP_DSN_CUSTOM_UNKNOWN), "no answer");
+    cp_dsn_rules_custom(&rules, "(rule x)", 8U);
+    check((bool)(make(OUTLINE PAIR) && board.job.custom_rules == CP_DSN_CUSTOM_NOT_USED
+                 && cp_ses_count(&board.job, &board_work, &count, &error)
+                 && count.custom_rules == CP_DSN_CUSTOM_NOT_USED), "custom rules of the project");
+    CpSesResult result = {0};
+    check((bool)(add_track(OUTLINE PAIR PART("9 20", "(pad \"1\" smd rect (at 0 0) (size 1 1)"
+                                             " (layers \"F.Cu\") (net \"E\"))"),
+                           &(NewTrack){{9, 20}, {12, 20}, 0U}, &result)
+                 && result.custom_rules == CP_DSN_CUSTOM_NOT_USED), "custom rules in the result");
+    cp_dsn_rules_custom(&rules, NULL, 0U);
+    check((bool)(make(OUTLINE PAIR) && board.job.custom_rules == CP_DSN_CUSTOM_NONE), "no custom rules");
 }
 
 /* The writer gives an own clearance to a pad and to an area. */
@@ -2261,6 +2344,8 @@ int main(void)
     test_copper_back();
     test_unplated();
     test_vague_pads();
+    test_drill_side();
+    test_rows();
     test_contact_values();
     test_pad_areas();
     test_drawings();
@@ -2285,6 +2370,7 @@ int main(void)
     test_memory();
     test_classes();
     test_file();
+    test_custom_rules();
     (void)printf("%s: %d failures\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

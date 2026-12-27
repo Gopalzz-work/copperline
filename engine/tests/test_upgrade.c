@@ -5,6 +5,7 @@
 #include "../src/platform/platform.h"
 #include "../src/text.h"
 #include "../src/upgrade.h"
+#include "unit_root.h"
 
 /* The order of the versions, the paths and the record of an upgrade. */
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -425,14 +426,8 @@ static void test_longest_board(void)
 int main(void)
 {
     test_argument();
-    char root[CP_PATH_CAP];
     char path[CP_PATH_CAP];
-    if (!cp_platform_temp_directory(root)
-        || !cp_path_join(path, root, "copperline-upgrade-unit")) {
-        return 1;
-    }
-    (void)cp_platform_rmdir(path);
-    if (cp_platform_mkdir(path) != CP_DIR_OK) {
+    if (!cp_unit_root(path, "copperline-upgrade")) {
         return 1;
     }
     test_versions();
