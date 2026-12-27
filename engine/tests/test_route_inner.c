@@ -12,7 +12,7 @@ static CpRouteResult result;
 static CpRouteEnd ends[ENDS + 1];
 static CpBoardBox boxes[ENDS + 1];
 static CpBoardPoint new_points[2];
-static CpRouteVertex path[2];
+static CpRouteVertex path[4];
 static double between[CP_ROUTE_MAX_GROUPS * CP_ROUTE_MAX_GROUPS];
 /* Memory for the squares and for a small grid. */
 static uint64_t space_for_grid[CP_ROUTE_MIN_MEMORY / sizeof(uint64_t)];
@@ -95,6 +95,54 @@ static void test_joined(void)
     start();
     ends[2].shape.count = 0U;
     CHECK(!cp_route_is_joined(&run), "a distance that cannot be measured");
+}
+
+/* Each piece of a path touches the piece before it. A via changes the layer at one place. */
+static void test_continuous(void)
+{
+    const CpRouteVertex pieces[4] = {
+        {{5 * MM, 5 * MM}, 0U, 200 * UM}, {{7 * MM, 5 * MM}, 0U, 200 * UM},
+        {{7 * MM, 5 * MM}, 1U, 200 * UM}, {{9 * MM, 5 * MM}, 1U, 200 * UM}};
+    for (int32_t i = 0; i < 5; ++i) {
+        start();
+        ends[2].layers = 3U;
+        memcpy(path, pieces, sizeof pieces);
+        run.path_count = 4U;
+        path[1].at.x += i == 1 ? 1 : 0;
+        path[2].at.y -= i == 2 ? 1 : 0;
+        path[1].at.y += i == 3 ? MM : 0;
+        /* The first piece is a via that is not at one place. */
+        path[1].layer = i == 4 ? 1U : 0U;
+        CHECK(cp_route_is_joined(&run) == (i == 0), "a via that is not at the end of its track");
+    }
+}
+
+/* The pair of two sets has the numbers of the sets, their distance and their nearest ends. */
+static void test_pair_of(void)
+{
+    start();
+    ends[1].group = 2U;
+    cp_route_groups(&run);
+    cp_route_join(&run, 0U, 2U);
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        CpRoutePair pair = {0};
+        cp_route_pair_of(&run, i == 0U ? 2U : 1U, i == 0U ? 1U : 2U, &pair);
+        CHECK(pair.from == i && pair.to == 1U - i && pair.from_end == 1U + i
+                  && pair.to_end == 2U - i && pair.from_at.x == (i == 0U ? 5 : 9) * MM
+                  && fabs(pair.distance - 3.0 * MM) < 1.0, "the pair of two sets");
+    }
+}
+
+/* Two sets that become one are not closed any more, also when both were closed before. */
+static void test_join_of_closed(void)
+{
+    start();
+    run.dead = 3U;
+    run.why[0] = CP_ROUTE_NO_WAY;
+    CHECK(cp_route_reason(&run, 0U) == CP_ROUTE_NO_WAY, "a closed group");
+    cp_route_join(&run, 0U, 1U);
+    CHECK(run.dead == 0U && run.open == 1U && cp_route_reason(&run, 0U) == CP_ROUTE_WORK_LIMIT,
+          "the proof for one group is no proof for both");
 }
 
 /* A path gets into the result only after its measurement. */
@@ -579,6 +627,9 @@ void test_inner_parts(void)
     test_queue();
     test_shorten();
     test_joined();
+    test_continuous();
+    test_join_of_closed();
+    test_pair_of();
     test_put();
     test_reason();
     test_full_list();

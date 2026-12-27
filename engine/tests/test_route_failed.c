@@ -359,6 +359,62 @@ static void test_far_way(void)
     CHECK(result_is_correct() && board.outcome == CP_ROUTE_COMPLETE, "a way in a larger region");
 }
 
+/* The two pads are not on one grid. The opening has a line of the grid of the first pad, but not
+ * of the second one, whose box shows that there is no way. The list must name the wall. */
+static void test_pads_on_two_grids(void)
+{
+    static const int32_t lines[5][4] = {{7000, 8000, 7000, 9695}, {7000, 10405, 7000, 12000},
+                                        {7000, 8000, 11000, 8000}, {11000, 8000, 11000, 12000},
+                                        {7000, 12000, 11000, 12000}};
+    static const int32_t places[4] = {10007500, 10012500, 10017500, 10032500};
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        const CpBoardPoint first = {5 * MM, 10 * MM};
+        const CpBoardPoint second = {9 * MM, places[i]};
+        board_start(20 * MM, 20 * MM, 1U);
+        board.rule.via_size = 0;
+        add_end(0U, 1U, shape_of(&first, 1U, 100 * UM, false));
+        add_end(1U, 1U, shape_of(&second, 1U, 100 * UM, false));
+        for (uint32_t k = 0U; k < 5U; ++k) {
+            const CpBoardPoint wall[2] = {at(lines[k][0] * UM, lines[k][1] * UM),
+                                          at(lines[k][2] * UM, lines[k][3] * UM)};
+            const uint32_t item = add_item(CP_ROUTE_COPPER, OTHER, 1U,
+                                           shape_of(wall, 2U, 50 * UM, false));
+            board.items[item].clearance = 0;
+        }
+        route_board();
+        CHECK(result_is_correct() && (board.outcome == CP_ROUTE_COMPLETE || blockers_are_real()),
+              "two pads that are not on one grid");
+    }
+}
+
+/* Two walls with the same opening. A search that starts at the first pad sees only the second
+ * wall. The list grows until the router has a way, or it is not known. */
+static void test_walls_on_two_grids(void)
+{
+    for (int32_t i = 0; i < 8; ++i) {
+        const int32_t shift = i * 3125;
+        const CpBoardPoint places[2] = {{4 * MM, 10 * MM}, {16 * MM, 10 * MM + shift}};
+        board_start(20 * MM, 20 * MM, 1U);
+        board.rule.via_size = 0;
+        add_end(0U, 1U, shape_of(&places[0], 1U, 100 * UM, false));
+        add_end(1U, 1U, shape_of(&places[1], 1U, 100 * UM, false));
+        for (int32_t k = 0; k < 4; ++k) {
+            /* The space for the middle of the track is 6 um, beside the grid of one of the pads. */
+            const int32_t middle = 9 * MM + (k < 2 ? 0 : 1) * shift + 12500 * (i % 2);
+            const int32_t x = (k < 2 ? 8 : 12) * MM;
+            const CpBoardPoint wall[2] = {
+                {x, k % 2 == 0 ? 0 : middle + 303 * UM},
+                {x, k % 2 == 0 ? middle - 303 * UM : 20 * MM}};
+            const uint32_t item = add_item(CP_ROUTE_COPPER, OTHER, 1U,
+                                           shape_of(wall, 2U, 0, false));
+            board.items[item].clearance = 0;
+        }
+        route_board();
+        CHECK(result_is_correct() && (board.outcome == CP_ROUTE_COMPLETE || blockers_are_real()),
+              "two walls that are not on one grid");
+    }
+}
+
 static void test_many_objects(void)
 {
     enum { WALLS = 40 };
@@ -369,9 +425,36 @@ static void test_many_objects(void)
         (void)add_track(OTHER, 0U, at((10 + i) * MM, 0), at((10 + i) * MM, 6 * MM), 0U);
     }
     route_board();
-    CHECK(is_open(CP_ROUTE_NO_WAY) && board.result.more_blockers && board.result.blockers_known
+    CHECK(is_open(CP_ROUTE_NO_WAY) && board.result.more_blockers && !board.result.blockers_known
               && board.result.blocker_count == (uint32_t)CP_ROUTE_MAX_BLOCKERS,
           "more objects than the list can have");
+}
+
+/* The proof for the list writes its copper after that of the result. An array without space for it
+ * gives no proof, and the list is then empty. */
+static void test_proof_in_full_arrays(void)
+{
+    const CpBoardPoint low = {10 * MM, 8 * MM};
+    board_start(20 * MM, 20 * MM, 2U);
+    (void)add_pad(OWN, 0U, at(4 * MM, 4 * MM), at(MM, MM), 1U);
+    (void)add_pad(OWN, 1U, at(8 * MM, 4 * MM), at(MM, MM), 2U);
+    (void)add_pad(OWN, 2U, at(14 * MM, 12 * MM), at(MM, MM), 1U);
+    /* Without this copper on both layers, the last pad has a way. A via must go around a part of
+     * the board that has no tracks on the layer of this pad. */
+    const uint32_t cover = add_block(low, at(18 * MM, 16 * MM), 3U);
+    (void)add_wall(at(0, 6 * MM), at(20 * MM, 7 * MM), 1U);
+    route_board();
+    const CpRouteResult first = board.result;
+    CHECK(is_open(CP_ROUTE_END_CLOSED) && first.blockers_known && names(cover)
+              && first.blocker_count == 1U && first.partial_via == 1U && first.track_count > 0U,
+          "one object in the way");
+    route_board_with(first.track_count, TEST_VIAS);
+    CHECK(is_open(CP_ROUTE_END_CLOSED) && !board.result.blockers_known
+              && board.result.blocker_count == 0U && board.result.checked < first.checked,
+          "no space for the tracks of the proof");
+    route_board_with(TEST_TRACKS, first.via_count);
+    CHECK(is_open(CP_ROUTE_END_CLOSED) && !board.result.blockers_known
+              && board.result.blocker_count == 0U, "no space for the vias of the proof");
 }
 
 /* An array of the result that is too small never gives wrong numbers. */
@@ -383,7 +466,8 @@ static void test_full_arrays(void)
     (void)add_track(OTHER, 0U, at(10 * MM, 0), at(10 * MM, 20 * MM), 0U);
     route_board_with(0U, TEST_VIAS);
     CHECK(is_open(CP_ROUTE_WORK_LIMIT) && strcmp(board.result.detail, "tracks") == 0
-              && board.result.track_count == 0U, "no space for tracks");
+              && board.result.track_count == 0U && !board.result.blockers_known
+              && board.result.blocker_count == 0U, "no space for tracks, also not for the proof");
     route_board_with(TEST_TRACKS, 1U);
     CHECK(is_open(CP_ROUTE_WORK_LIMIT) && strcmp(board.result.detail, "vias") == 0
               && board.result.via_count <= 1U, "no space for vias");
@@ -488,8 +572,11 @@ void test_failed_nets(void)
         test_long_cover();
     }
     test_far_way();
+    test_pads_on_two_grids();
+    test_walls_on_two_grids();
     test_many_objects();
     test_full_arrays();
+    test_proof_in_full_arrays();
     test_near_vias();
     test_unknown_objects();
     test_object_at_end();

@@ -279,9 +279,10 @@ unit_route_again 13 3 35 35 13 3 8 3 16 6
 unit_route_around 20 5 58 57 20 5 12 5 27 9
 unit_route_check 1 1 3 3 1 1 1 1 1 1
 unit_route_ends 8 2 23 22 7 2 5 2 11 4
-unit_route_failed 20 5 62 58 18 5 12 5 30 9
+unit_route_failed 22 9 75 70 22 9 14 9 34 11
 unit_route_inner 1 1 2 2 1 1 1 1 2 1
-unit_route_mirror 20 6 63 60 20 6 12 6 28 9
+unit_route_lists 14 7 50 47 14 7 9 7 26 8
+unit_route_mirror 22 9 80 74 22 9 14 9 34 11
 unit_route_narrow 7 2 26 25 7 2 5 2 11 5
 unit_route_random 8 3 25 18 8 3 5 3 15 6
 unit_route_same 1 1 3 2 1 1 1 1 2 1

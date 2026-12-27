@@ -18,8 +18,7 @@ static void clear_result(CpRouteResult *result)
     *result = empty;
 }
 
-/* Reserve the memory that stays for all connections, and copy the ends. */
-static bool set_up(CpRouteRun *run)
+bool cp_route_start(CpRouteRun *run)
 {
     const CpRouteScene *scene = run->scene;
     CpRouteArena *arena = &run->arena;
@@ -52,6 +51,7 @@ static bool set_up(CpRouteRun *run)
     }
     run->end_count = scene->end_count;
     run->first_anchor = (uint32_t)holes;
+    cp_route_groups(run);
     return true;
 }
 
@@ -95,9 +95,22 @@ static bool is_on_copper(const CpRouteEnd *end, const CpRouteVertex *vertex)
                   && gap.distance <= 1);
 }
 
+/* Does each piece of the path touch the piece before it? A track goes from one corner to the
+ * next one. A via changes the layer, and it must do that at one place: put_part writes only its
+ * second corner. */
+static bool is_continuous(const CpRouteRun *run)
+{
+    bool joined = true;
+    for (uint32_t i = 1U; i < run->path_count && joined; ++i) {
+        const CpGeomSide piece = {run->path[i - 1U].at, run->path[i].at};
+        joined = (bool)(run->path[i - 1U].layer == run->path[i].layer || cp_geom_is_point(piece));
+    }
+    return joined;
+}
+
 bool cp_route_is_joined(const CpRouteRun *run)
 {
-    if (run->path_count == 0U || run->reached >= run->end_count) {
+    if (run->path_count == 0U || run->reached >= run->end_count || !is_continuous(run)) {
         return false;
     }
     const CpRouteEnd *goal = &run->ends[run->reached];
@@ -171,14 +184,15 @@ static bool connect_next(CpRouteRun *run)
     return *run->result->detail == '\0';
 }
 
-static void connect_all(CpRouteRun *run)
+void cp_route_connect_groups(CpRouteRun *run, uint32_t first, uint32_t second) // NOLINT(bugprone-easily-swappable-parameters)
 {
     /* After each new connection, some of the other groups can get a new try. */
     const uint32_t limit = (uint32_t)CP_ROUTE_MAX_GROUPS * (uint32_t)CP_ROUTE_MAX_GROUPS;
     bool more = true;
     run->result->connections = cp_route_open_count(run) - 1U;
     for (uint32_t i = 0U; i < limit && more; ++i) {
-        more = connect_next(run);
+        more = (bool)(connect_next(run)
+                      && (first == second || run->groups[first] != run->groups[second]));
     }
     run->result->missing = cp_route_open_count(run) - 1U;
 }
@@ -210,14 +224,13 @@ CpRouteOutcome cp_route_connect(const CpRouteScene *scene, const CpRouteRule *ru
     run.result = result;
     run.arena.bytes = memory->bytes;
     run.arena.size = memory->size;
-    if (!set_up(&run)) {
+    if (!cp_route_start(&run)) {
         result->reason = CP_ROUTE_TOO_LARGE;
         result->detail = "memory";
         return CP_ROUTE_REFUSED;
     }
-    cp_route_groups(&run);
     result->outcome = CP_ROUTE_PARTIAL;
-    connect_all(&run);
+    cp_route_connect_groups(&run, 0U, 0U);
     result->partial_track = result->track_count;
     result->partial_via = result->via_count;
     if (result->missing == 0U) {

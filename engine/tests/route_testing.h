@@ -90,6 +90,10 @@ bool are_connected(uint32_t first, uint32_t second);
  * true when it finds no way between ends that are not connected. */
 bool no_way_is_real(void);
 
+/* Take the objects in the way off the board, and route it again. Return true when the missing
+ * connection then has a way, or when the list is empty for a permitted reason. */
+bool blockers_are_real(void);
+
 /* The distance between a line without a width and a shape with its radius, by the test. */
 double test_space(CpBoardPoint from, CpBoardPoint to, const CpGeomShape *shape);
 
@@ -112,6 +116,7 @@ void test_narrow_ways(void);
 void test_sizes(void);
 void test_speed(void);
 void test_other_connections(void);
+void test_object_lists(uint64_t first, uint64_t last);
 void test_random_boards(uint64_t first, uint64_t last);
 void test_same_everywhere(void);
 

@@ -1,7 +1,17 @@
 #include "route_inner.h"
 
 /* What is left when a connection is missing: the best part of it, and the objects in
- * the way. */
+ * the way.
+ *
+ * A search on one grid is no proof for another grid, and each grid starts at one of the two
+ * ends. So the objects that a search names are only a proposal. The proof is a complete run of
+ * the router on the scene without them. */
+
+enum {
+    /* The number of proposals for the objects in the way. */
+    PROPOSALS = 4,
+    SIDES = 2
+};
 
 static uint64_t bit_of(uint32_t group)
 {
@@ -112,24 +122,131 @@ static bool find_through(CpRouteRun *run, const CpRoutePair *pair)
         return cp_route_add_hole(run, run->path[near].at);
     }
     follow_path(run);
-    run->result->blockers_known = true;
     return false;
 }
 
-/* Find the way through as little of the items as possible. */
-static void find_blockers(CpRouteRun *run, const CpRoutePair *pair)
+/* Find the way through as little of the items as possible, and add these items to the list of
+ * the result. The grid of one end can have an open way where the grid of the other end has none.
+ * So when the search from one end adds nothing, the next one starts from the other end. When the
+ * finest grid of an end is closed, its middle grid is closed too, because it is a part of it.
+ * Return false when no search added an object. */
+static bool propose(CpRouteRun *run, const CpRoutePair *pair)
 {
+    const CpRoutePair pairs[SIDES] = {*pair, cp_route_turn_around(pair)};
     const uint32_t holes = run->hole_count;
-    bool more = true;
-    run->result->blockers_known = false;
+    const uint32_t count = run->result->blocker_count;
     run->through = true;
     run->first_anchor = holes;
-    for (uint32_t i = 0U; i < (uint32_t)CP_ROUTE_HOLE_TRIES && more; ++i) {
-        more = find_through(run, pair);
+    for (uint32_t i = 0U; i < (uint32_t)SIDES && run->result->blocker_count == count
+             && !run->result->more_blockers; ++i) {
+        bool more = true;
+        for (uint32_t k = 0U; k < (uint32_t)CP_ROUTE_HOLE_TRIES && more; ++k) {
+            more = find_through(run, &pairs[i]);
+        }
+        run->hole_count = holes;
     }
-    run->hole_count = holes;
     run->first_anchor = (uint32_t)CP_ROUTE_MAX_NEW_HOLES;
     run->through = false;
+    return (bool)(run->result->blocker_count > count);
+}
+
+/* ---- The proof ---------------------------------------------------------------- */
+
+/* A second run of the router. Its scene has the items that are not in the list. Its copper is
+ * after that of the result, in the arrays of the caller. */
+typedef struct {
+    CpRouteScene scene;
+    CpRouteResult result;
+} Proof;
+
+/* Is this object in the list? */
+static bool is_listed(const CpRouteResult *list, uint32_t object)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < list->blocker_count && !found; ++i) {
+        found = (bool)(list->blockers[i] == object);
+    }
+    return found;
+}
+
+/* Copy the items that are not in the list. Return false when the memory is too small. */
+static bool leave_out(CpRouteRun *run, const CpRouteScene *scene, const CpRouteResult *list,
+                      Proof *proof)
+{
+    CpRouteItem *items = cp_route_reserve(&run->arena, scene->item_count, sizeof *items);
+    if (items == NULL) {
+        return false;
+    }
+    proof->scene = *scene;
+    proof->scene.items = items;
+    proof->scene.item_count = 0U;
+    for (uint32_t i = 0U; i < scene->item_count; ++i) {
+        if (!is_listed(list, scene->items[i].object)) {
+            items[proof->scene.item_count] = scene->items[i];
+            proof->scene.item_count++;
+        }
+    }
+    return true;
+}
+
+/* Prepare the second run. It replaces all data of the run. */
+static bool start_proof(CpRouteRun *run, const CpRouteScene *scene, const CpRouteResult *list,
+                        Proof *proof)
+{
+    static const char none[] = "";
+    const CpRouteRule *rule = run->rule;
+    const CpRouteArena arena = {run->arena.bytes, run->arena.size, 0U, false};
+    const bool tracks = (bool)(list->track_count < list->track_capacity);
+    const bool vias = (bool)(list->via_count < list->via_capacity);
+    *proof = (Proof){0};
+    proof->result.detail = none;
+    proof->result.tracks = tracks ? &list->tracks[list->track_count] : NULL;
+    proof->result.track_capacity = list->track_capacity - list->track_count;
+    proof->result.vias = vias ? &list->vias[list->via_count] : NULL;
+    proof->result.via_capacity = list->via_capacity - list->via_count;
+    *run = (CpRouteRun){0};
+    run->rule = rule;
+    run->arena = arena;
+    run->result = &proof->result;
+    run->scene = &proof->scene;
+    return leave_out(run, scene, list, proof) && cp_route_start(run);
+}
+
+/* Fill the list, and look if the router connects the two open ends without these objects. If it
+ * does not, search for more objects on this smaller scene. After PROPOSALS runs, the answer is
+ * not known. An incomplete list is no answer: it stays only when it is full. */
+static void find_blockers(CpRouteRun *run, const CpRoutePair *pair)
+{
+    const CpRouteScene *scene = run->scene;
+    CpRouteResult *result = run->result;
+    const uint32_t from = scene->ends[result->open_from].group;
+    const uint32_t to = scene->ends[result->open_to].group;
+    CpRoutePair open = *pair;
+    Proof proof = {0};
+    bool more = true;
+    for (uint32_t i = 0U; i < (uint32_t)PROPOSALS && more; ++i) {
+        run->result = result;
+        if (!propose(run, &open) || result->more_blockers) {
+            break;
+        }
+        more = start_proof(run, scene, result, &proof);
+        if (more) {
+            cp_route_connect_groups(run, from, to);
+            result->searched += proof.result.searched;
+            result->checked += proof.result.checked;
+            result->blockers_known = (bool)(run->groups[from] == run->groups[to]);
+            /* More objects do not help when the arrays are full. */
+            more = (bool)(!result->blockers_known && *proof.result.detail == '\0');
+        }
+        if (more) {
+            cp_route_pair_of(run, from, to, &open);
+        }
+    }
+    if (!result->blockers_known && !result->more_blockers) {
+        result->blocker_count = 0U;
+    }
+    run->result = result;
+    run->scene = scene;
 }
 
 /* The layers on which a track can start at this group. */

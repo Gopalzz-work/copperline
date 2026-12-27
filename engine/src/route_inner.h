@@ -487,6 +487,8 @@ void cp_route_nearest_ends(const CpRouteRun *run, uint32_t count, CpRoutePair *p
 /* The two nearest sets. With only_new, none of them is closed, and at least one had no search
  * for ends that are so far away. The search starts at from. */
 bool cp_route_pair(const CpRouteRun *run, bool only_new, CpRoutePair *pair);
+/* The pair of the sets of these two groups. */
+void cp_route_pair_of(const CpRouteRun *run, uint32_t from, uint32_t to, CpRoutePair *pair);
 /* The same pair with the start and the goal exchanged. */
 CpRoutePair cp_route_turn_around(const CpRoutePair *pair);
 void cp_route_join(CpRouteRun *run, uint32_t group, uint32_t other);
@@ -516,7 +518,13 @@ CpRouteFault cp_route_put(CpRouteRun *run, CpRouteCheck *check);
 
 /* ---- route.c ------------------------------------------------------------ */
 
-/* Does the path start on copper of its start group, and end on copper of another group? */
+/* Reserve the memory that stays for all connections, copy the ends and prepare the groups. The
+ * run has its scene, rule, result and arena. Return false when the memory is too small. */
+bool cp_route_start(CpRouteRun *run);
+/* Connect all groups, or stop when these two are connected. Two equal numbers mean all. */
+void cp_route_connect_groups(CpRouteRun *run, uint32_t first, uint32_t second);
+/* Does the path start on copper of its start group, and end on copper of another group, and
+ * does each piece touch the piece before it? */
 bool cp_route_is_joined(const CpRouteRun *run);
 
 /* ---- route_why.c ------------------------------------------------------- */

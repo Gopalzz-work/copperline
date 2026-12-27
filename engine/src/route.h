@@ -23,9 +23,12 @@
  *
  * The search runs on a square grid, and a track can also start and end between
  * the points of the grid. The distance to each item is measured with the real
- * shape of the item, not with its box. So a track goes through each opening
- * that has at least one line of the finest grid, which has a step of 25 um. An
- * opening with less space can stay unused: "no way" means no way on the finest grid.
+ * shape of the item, not with its box. A grid starts at a pad or track of the net, and the
+ * finest one has a step of 25 um. A straight opening with at least 25 um more space than the
+ * smallest track needs has a line of each finest grid. An opening with less space can have a
+ * line on the grid of one end and none on that of the other end, and it can stay unused. So
+ * "no way" means no way on the finest grid of one end of the connection. For such an
+ * opening, the outcome can also depend on the order of the ends, the items and their points.
  * When the memory is too small for this grid, the reason is CP_ROUTE_WORK_LIMIT and
  * not "no way".
  *
@@ -210,21 +213,30 @@ typedef enum {
  * connections. When a connection is missing, those after them are the best part of
  * the shortest one: from one end to the place that is nearest to the other. It
  * can be empty. open_from and open_to are the numbers of an end in each of
- * the two groups. blockers has the objects in the way: without them, this
- * connection has a way. It is one possible set, and it is chosen so that the track goes
- * through as little of the objects as possible. The objects are in the order of the
- * way from one of the two groups to the other. more_blockers is true when there are
- * more objects than the array can have. The list is only an answer when blockers_known is
- * true. It is then empty when no object is the cause: for CP_ROUTE_NO_LAYER, and for an area
- * that is narrower than min_width. When blockers_known is false, the search for the objects
- * found no way through them: it did not have sufficient memory, or each way needs a via that
- * is too near to another new via. The list is then empty, and there can be objects in the way.
+ * the two groups.
+ *
+ * blockers has the objects in the way. It is only an answer when blockers_known is true. The
+ * router then ran again on the scene without all items of these objects, and it connected
+ * open_from and open_to. The list then has at least one object, with one exception:
+ * CP_ROUTE_NO_LAYER. There, the rule closes the way, also on an empty board. The list is one
+ * possible set. The search goes through as little of the objects as possible, but when its
+ * first set is not sufficient, it adds more objects. The objects of each such search are in the
+ * order of the way from one of the two groups to the other.
+ *
+ * When blockers_known is false, nothing is proved, and there can be objects in the way:
+ *   - The list is full, and more_blockers is true. It has the first objects, but not all.
+ *   - In each other case the list is empty. The search found no object, for example in an area
+ *     that is narrower than min_width, or where each via is too near to another new via. Or
+ *     four sets were not sufficient. Or the memory, or the space in tracks and vias after the
+ *     copper of this result, is too small for the proof.
+ * The proof writes into tracks and vias after track_count and via_count. This copper is not a
+ * part of the result.
  *
  * step is the grid of the last new path. When a connection is missing, it is the grid of
  * the search that gave the reason, or 0 when no search did. checked is the number of
  * distances that the second calculation measured. searched is the number of places that
- * all searches took from their queues, as a measure of the work that does not depend on
- * the computer. length is the length of all new tracks. */
+ * all searches took from their queues, also those of the proof for blockers. It is a measure
+ * of the work that does not depend on the computer. length is the length of all new tracks. */
 typedef struct {
     CpRouteTrack *tracks;
     uint32_t track_capacity;

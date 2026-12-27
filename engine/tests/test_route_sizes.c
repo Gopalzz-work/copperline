@@ -308,6 +308,32 @@ static void test_exact_limits(void)
     CHECK(cp_route_input(&scene, &rule, &least, &detail) == CP_ROUTE_TOO_LARGE, "8 more points");
 }
 
+/* The proof for the objects in the way needs a copy of all items. Without memory for it, the
+ * objects are not known. */
+static void test_memory_of_proof(void)
+{
+    static CpRouteItem items[CP_ROUTE_MAX_ITEMS];
+    static uint64_t work[CP_ROUTE_MIN_MEMORY / sizeof(uint64_t) * 4U];
+    board_start(2 * MM, MM, 1U);
+    (void)add_pad(OWN, 0U, at(300 * UM, 500 * UM), at(200 * UM, 200 * UM), 1U);
+    (void)add_pad(OWN, 1U, at(1700 * UM, 500 * UM), at(200 * UM, 200 * UM), 1U);
+    const uint32_t wall = add_track(OTHER, 0U, at(MM, 0), at(MM, MM), 0U);
+    for (uint32_t i = 0U; i < CP_ROUTE_MAX_ITEMS; ++i) {
+        /* Copper of the net closes nothing. */
+        items[i] = board.items[i == 0U ? wall : 0U];
+    }
+    board.scene.items = items;
+    board.scene.item_count = CP_ROUTE_MAX_ITEMS;
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        const CpRouteMemory memory = {work, i == 0U ? (size_t)CP_ROUTE_MIN_MEMORY : sizeof work};
+        CpRouteResult result = {.tracks = board.tracks, .track_capacity = TEST_TRACKS};
+        CHECK(cp_route_connect(&board.scene, &board.rule, &memory, &result) == CP_ROUTE_PARTIAL
+                  && result.reason == CP_ROUTE_NO_WAY && result.blockers_known == (i == 1U)
+                  && result.blocker_count == i && !result.more_blockers,
+              "a list of objects only with memory for the proof");
+    }
+}
+
 void test_sizes(void)
 {
     test_missing_input();
@@ -319,5 +345,6 @@ void test_sizes(void)
     test_rule();
     test_shapes();
     test_memory();
+    test_memory_of_proof();
     test_largest_net();
 }

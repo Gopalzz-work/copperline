@@ -1,6 +1,6 @@
 /* The local router on small boards with a known result.
  * Usage: copperline-route-tests cases|check|ends|failed|narrow|same|sizes|speed
- *        copperline-route-tests random FIRST LAST */
+ *        copperline-route-tests random|lists FIRST LAST */
 #include "route_testing.h"
 
 /* The result has a complete net with these numbers of tracks and vias. */
@@ -562,6 +562,25 @@ static CpRouteFault via_fault(CpBoardPoint first, CpBoardPoint second)
     return check.fault;
 }
 
+/* The path ends beside the middle line of a track, 30 um away. The short track to the middle line
+ * goes on at 45 degrees. A right angle there would be as short, but it is not permitted. */
+static void test_corner_at_track(void)
+{
+    for (int32_t i = 0; i < 4; ++i) {
+        const int32_t beside = (i % 2 == 0 ? 30 : -30) * UM;
+        const bool flat = i < 2;
+        const CpBoardPoint pad = flat ? at(2 * MM, 5 * MM + beside) : at(5 * MM + beside, 2 * MM);
+        board_start(20 * MM, 20 * MM, 1U);
+        (void)add_pad(OWN, 0U, pad, at(MM, MM), 1U);
+        (void)add_track(OWN, 1U, flat ? at(10 * MM, 5 * MM) : at(5 * MM, 10 * MM),
+                        flat ? at(15 * MM, 5 * MM) : at(5 * MM, 15 * MM), 0U);
+        route_board();
+        const CpRouteTrack *last = &board.tracks[board.result.track_count - 1U];
+        CHECK(is_complete(2U, 0U) && last->to.x == (flat ? 10030 * UM : 5 * MM)
+                  && last->to.y == (flat ? 5 * MM : 10030 * UM), "a corner at an existing track");
+    }
+}
+
 static void test_second_check(void)
 {
     uint32_t item = 0U;
@@ -628,6 +647,7 @@ static void test_basic(void)
     test_way_or_vias();
     test_channel_corner();
     test_junctions();
+    test_corner_at_track();
     test_track_ends();
     test_copper_areas();
     test_beside_diagonal();
@@ -676,15 +696,16 @@ int main(int argc, char **argv)
         test_turned(TURN_MIRROR);
     } else if (strcmp(group, "speed") == 0) {
         test_speed();
-    } else if (strcmp(group, "random") == 0 && argc == 4 && atoi(argv[2]) > 0
-               && atoi(argv[2]) <= atoi(argv[3])) {
-        test_random_boards((uint64_t)atoi(argv[2]), (uint64_t)atoi(argv[3]));
+    } else if (argc == 4 && atoi(argv[2]) > 0 && atoi(argv[2]) <= atoi(argv[3])
+               && (strcmp(group, "random") == 0 || strcmp(group, "lists") == 0)) {
+        (strcmp(group, "random") == 0 ? test_random_boards : test_object_lists)(
+            (uint64_t)atoi(argv[2]), (uint64_t)atoi(argv[3]));
     } else if (strcmp(group, "same") == 0) {
         test_same_everywhere();
     } else {
         fputs("usage: copperline-route-tests "
               "again|around|cases|check|ends|failed|inner|mirror|narrow|same|sizes|speed|"
-              "random FIRST LAST\n", stderr);
+              "random FIRST LAST|lists FIRST LAST\n", stderr);
         return 2;
     }
     if (failures == 0) {

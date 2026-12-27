@@ -653,6 +653,9 @@ bool result_is_correct(void)
     }
     return result->missing > 0U && result->missing <= result->connections
         && result->reason != CP_ROUTE_REASON_NONE
-        && (result->blockers_known || (result->blocker_count == 0U && !result->more_blockers))
+        /* A list is known, full, or empty. Only a rule without a layer has no object. */
+        && result->blockers_known == (!result->more_blockers
+               && (result->blocker_count > 0U || result->reason == CP_ROUTE_NO_LAYER))
+        && (!result->more_blockers || result->blocker_count == (uint32_t)CP_ROUTE_MAX_BLOCKERS)
         && result->reason != CP_ROUTE_CHECK_FAILED && connected < board.scene.end_count;
 }

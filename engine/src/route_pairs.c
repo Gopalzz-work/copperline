@@ -132,6 +132,8 @@ void cp_route_join(CpRouteRun *run, uint32_t group, uint32_t other) // NOLINT(bu
     }
     run->open &= ~bit_of(other);
     run->tried_at[group] = -1.0;
+    /* One group was closed, but the other one can have a way. The proof for one of them is no proof
+     * for both, and cp_route_reason must not give it. */
     run->dead &= ~both;
 }
 
@@ -243,6 +245,15 @@ bool cp_route_pair(const CpRouteRun *run, bool only_new, CpRoutePair *pair)
     }
     set_places(run, pair);
     return true;
+}
+
+void cp_route_pair_of(const CpRouteRun *run, uint32_t from, uint32_t to, CpRoutePair *pair) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    *pair = (CpRoutePair){0};
+    pair->from = run->groups[from];
+    pair->to = run->groups[to];
+    pair->distance = *between(run, pair->from, pair->to);
+    set_places(run, pair);
 }
 
 /* ---- New copper -------------------------------------------------------------- */

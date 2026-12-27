@@ -269,7 +269,7 @@ static bool is_repeatable(void)
 }
 
 /* Without the objects in the way, the missing connection has a way. */
-static bool blockers_are_real(void)
+bool blockers_are_real(void)
 {
     const CpRouteResult first = board.result;
     uint32_t count = 0U;

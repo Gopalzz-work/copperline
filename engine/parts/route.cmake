@@ -23,6 +23,7 @@ copperline_part(route
       engine/tests/test_route_ends.c
       engine/tests/test_route_failed.c
       engine/tests/test_route_inner.c
+      engine/tests/test_route_lists.c
       engine/tests/test_route_narrow.c
       engine/tests/test_route_random.c
       engine/tests/test_route_sizes.c
@@ -52,11 +53,15 @@ copperline_part(route
   CASE unit_route_failed
     RUN copperline-route-tests
     ARGS "failed"
-    TIMEOUT 60
+    TIMEOUT 120
   CASE unit_route_inner
     RUN copperline-route-tests
     ARGS "inner"
     TIMEOUT 60
+  CASE unit_route_lists
+    RUN copperline-route-tests
+    ARGS "lists" "2650" "2850"
+    TIMEOUT 120
   CASE unit_route_mirror
     RUN copperline-route-tests
     ARGS "mirror"
