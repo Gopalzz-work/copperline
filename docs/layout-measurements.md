@@ -123,7 +123,7 @@ A `fail` stays only if more copper cannot correct it. So on a board without fill
 
 **An old fill.** An edit after the last fill makes the fill old: there can be too much copper and too little copper. If `fills_old` is set, a check that read filled copper never gives a `pass`. It gives a `fail` only if no new fill can correct the value. **The engine cannot find an old fill itself.** For example, after the deletion of a track the fill is too small, but it is a possible fill. So the caller must fill the zones after each edit, or set `fills_old`. The answer says if it depends on filled copper (`CpMeasureAnswer.fills`).
 
-There is one case that the engine finds: a zone without a fill is above the filled copper of a zone that must go around it. This is a zone with a lower priority. With the same priority and another net, KiCad compares the UUIDs of the two zones, and so does the engine. So the zone is newer than the fill, and the engine sets `fills_old` itself. All fills of the board are then old: in one test, a new zone also changed which parts of another zone, 14 mm away, KiCad deleted.
+There is one case that the engine finds: a zone without a fill is above the filled copper of a zone that must go around it, or nearer to it than the clearance of the two zones. This is a zone with a lower priority. With the same priority and another net, KiCad compares the UUIDs of the two zones, and so does the engine. So the zone is newer than the fill, and the engine sets `fills_old` itself. All fills of the board are then old: in one test, a new zone also changed which parts of another zone, 14 mm away, KiCad deleted.
 
 ### Parts that are not fitted
 

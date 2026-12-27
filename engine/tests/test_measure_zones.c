@@ -470,7 +470,7 @@ static void test_new_zone(void)
         int priority;
         CpBoardBox area;
         bool higher; /* The plane has the priority 2. */
-        bool around; /* The plane has an opening with the size of the zone. */
+        bool around; /* The plane has an opening with the size of the zone. KiCad rounds, so it is 2 um smaller. */
         bool old;
         const char *name; /* With the same priority, the zone with the last name in the alphabet comes first. */
     } New;
@@ -484,10 +484,13 @@ static void test_new_zone(void)
                          {"a zone with a smaller priority", "OUT", 1, small, true, false, false, "zone"},
                          {"a zone of the same net with the same priority", "GND", 0, small, false, false, false, "zone"},
                          {"the plane ends at the zone of the same net", "GND", 1, small, false, true, false, "zone"},
+                         {"a new zone beside the plane", "OUT", 1, box(99.1, 40, 99.9, 50), false, false, true, "zone"},
+                         {"the plane keeps its clearance", "OUT", 1, box(99.2, 40, 99.9, 50), false, false, false, "zone"},
                          {"no place of the zone has copper", "OUT", 1, box(1, 79.5, 99, 79.9), false, false, false, "zone"}};
     for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
         const New *zone = &zones[i];
         const Form next = {(int)FILLED, false, 0};
+        const CpBoardBox opening = cp_measure_larger_box(zone->area, -(int64_t)2 * UM);
         form = next;
         mt_board();
         if (zone->higher) {
@@ -496,7 +499,7 @@ static void test_new_zone(void)
                    "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))\n"
                    "(filled_polygon (layer \"In1.Cu\") (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79))))\n");
         } else {
-            zone_with("GND", "In1.Cu", most, &zone->area, zone->around ? 1U : 0U);
+            zone_with("GND", "In1.Cu", most, &opening, zone->around ? 1U : 0U);
         }
         zone_with("SIG", "F.Cu", box(5, 5, 9, 9), NULL, 0U);
         mt_add("(zone (net \"%s\") (layer \"In1.Cu\") (uuid %s) (hatch edge 0.5) (priority %d)\n"

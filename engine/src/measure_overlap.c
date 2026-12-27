@@ -5,12 +5,14 @@
  *
  * KiCad fills a zone around each zone of another net that comes first, and around the area of each zone of the same net
  * that has a higher priority. So if a zone has no fill, and the copper of another zone is at its
- * place, somebody made the zone after the last fill. Then all fills are old: the next fill takes this copper away, and it
- * can also change the areas that KiCad deletes on the same layer. The caller does not always know that the fills are
- * old, so this file finds it in this case. Another old fill cannot be found, because it looks as a correct one. */
+ * place or nearer than its clearance, somebody made the zone after the last fill. Then all fills are old: the next fill
+ * takes this copper away, and it can also change the areas that KiCad deletes on the same layer. The caller does not
+ * always know that the fills are old, so this file finds it in this case. Another old fill cannot be found, because it
+ * looks as a correct one. */
 
 enum {
-    INSIDE = 10000, /* The fill of a zone of the same net comes to the outline, so only copper in the area counts. */
+    INSIDE = 10000, /* The fill of a zone of the same net comes to the outline, so only copper in the area counts. Another
+                     * fill is so much nearer than its clearance. */
     PLACES = 8,     /* On each line of the outline. */
     UUID_SIZE = 36
 };
@@ -24,6 +26,7 @@ typedef struct {
     const CpBoardIndex *index;
     const CpBoardPolygon *outline; /* Of the zone without a fill. */
     const CpBoardPolygon *fill;
+    int32_t gap; /* The smallest distance between the two after a fill. */
 } Overlap;
 
 static CpBoardPoint corner(const CpBoardIndex *index, const CpBoardPolygon *polygon, uint32_t number)
@@ -47,12 +50,27 @@ static CpBoardBox box_of(Line line)
     return box;
 }
 
-/* The lines have a common point. */
-static bool meets(Line one, Line two)
+/* The distance from the line to a point. */
+static double distance_to(Line line, CpBoardPoint at)
 {
-    return (bool)(cp_measure_boxes_touch(box_of(one), box_of(two))
-                  && side_of(one, two.from) * side_of(one, two.to) <= 0.0
-                  && side_of(two, one.from) * side_of(two, one.to) <= 0.0);
+    const double x = (double)line.to.x - line.from.x;
+    const double y = (double)line.to.y - line.from.y;
+    const double left = (double)at.x - line.from.x;
+    const double top = (double)at.y - line.from.y;
+    const double square = x * x + y * y;
+    const double part = square > 0.0 ? fmin(1.0, fmax(0.0, (left * x + top * y) / square)) : 0.0;
+    return hypot(left - part * x, top - part * y);
+}
+
+/* The lines have a common point, or they are nearer than the gap. */
+static bool meets(Line one, Line two, double gap)
+{
+    if (side_of(one, two.from) * side_of(one, two.to) <= 0.0 && side_of(two, one.from) * side_of(two, one.to) <= 0.0
+        && cp_measure_boxes_touch(box_of(one), box_of(two))) {
+        return true;
+    }
+    return (bool)(fmin(distance_to(one, two.from), distance_to(one, two.to)) < gap
+                  || fmin(distance_to(two, one.from), distance_to(two, one.to)) < gap);
 }
 
 static bool meets_outline(const Overlap *overlap, Line line)
@@ -60,7 +78,7 @@ static bool meets_outline(const Overlap *overlap, Line line)
     bool found = false;
     for (uint32_t i = 0U; !found && i < overlap->outline->point_count; ++i) {
         const Line edge = {corner(overlap->index, overlap->outline, i), corner(overlap->index, overlap->outline, i + 1U)};
-        found = meets(line, edge);
+        found = meets(line, edge, (double)overlap->gap);
     }
     return found;
 }
@@ -81,10 +99,11 @@ static bool is_inside(const CpBoardIndex *index, const CpBoardPolygon *polygon, 
 
 static bool overlaps(const Overlap *overlap)
 {
+    const CpBoardBox near = cp_measure_larger_box(overlap->outline->box, (int64_t)overlap->gap);
     bool found = false;
     for (uint32_t i = 0U; !found && i < overlap->fill->point_count; ++i) {
         const Line edge = {corner(overlap->index, overlap->fill, i), corner(overlap->index, overlap->fill, i + 1U)};
-        found = (bool)(cp_measure_boxes_touch(box_of(edge), overlap->outline->box) && meets_outline(overlap, edge));
+        found = (bool)(cp_measure_boxes_touch(box_of(edge), near) && meets_outline(overlap, edge));
     }
     return (bool)(found || is_inside(overlap->index, overlap->fill, corner(overlap->index, overlap->outline, 0U))
                   || is_inside(overlap->index, overlap->outline, corner(overlap->index, overlap->fill, 0U)));
@@ -153,9 +172,11 @@ static bool is_above(const CpBoardIndex *index, const CpBoardZone *zone, const C
         || !is_first(index, zone, other)) {
         return false;
     }
-    const Overlap overlap = {index, &index->polygons[zone->first_polygon], fill};
-    return (bool)(cp_measure_boxes_touch(fill->box, overlap.outline->box)
-                  && (zone->net == other->net ? overlaps_deep(&overlap) : overlaps(&overlap)));
+    const bool same = (bool)(zone->net == other->net);
+    const int32_t clearance = (zone->clearance > other->clearance ? zone->clearance : other->clearance) - (int32_t)INSIDE;
+    const Overlap overlap = {index, &index->polygons[zone->first_polygon], fill, same || clearance < 0 ? 0 : clearance};
+    return (bool)(cp_measure_boxes_touch(fill->box, cp_measure_larger_box(overlap.outline->box, (int64_t)overlap.gap))
+                  && (same ? overlaps_deep(&overlap) : overlaps(&overlap)));
 }
 
 void cp_measure_find_new_zones(CpMeasure *m)

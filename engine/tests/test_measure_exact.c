@@ -294,9 +294,62 @@ static void test_steps(void)
     }
 }
 
+/* ---- The list of what a rule read ------------------------------------------------------------------- */
+
+/* A rule that is complete, and that read one more thing before its end. No rule has code for the zone. */
+typedef enum { NOTHING, OTHER_AREA, OTHER_LAYER, AREA, AREA_OF_NET, NET, READS } Read;
+
+static bool is_complete_after(CpOblRuleId rule, Read read, const char *net)
+{
+    const CpMeasureRange range = {MM, MM, 0};
+    const CpBoardBox near = {at(48, 48), at(60, 60)};
+    const CpBoardBox far = {at(60, 60), at(70, 70)};
+    CpMeasure *m = mt_work(tr_item(rule));
+    cp_measure_value(m, range);
+    cp_measure_examined(m, 1U);
+    cp_measure_step(m, UINT32_MAX, true);
+    if (read == OTHER_AREA || read == AREA) {
+        cp_measure_reads_area(m, cp_measure_layer_set(1U), read == AREA ? near : far);
+    } else if (read == OTHER_LAYER) {
+        cp_measure_reads_area(m, cp_measure_layer_set(2U), near);
+    } else if (read == AREA_OF_NET) {
+        cp_measure_reads_area_of(m, mt_net(net), cp_measure_layer_set(1U), near);
+    } else if (read == NET) {
+        cp_measure_reads_net(m, mt_net(net));
+    } else {
+        /* Only the objects of the obligation. */
+    }
+    cp_measure_prove(m, rule);
+    return (bool)!m->answer->value.incomplete;
+}
+
+/* A zone without a fill counts if it is in the list of what the rule read, and only then. */
+static void test_zone_in_list(void)
+{
+    static const struct {
+        CpOblRuleId rule;
+        bool area; /* The copper of other nets has an effect too. */
+    } rules[] = {{CP_OBL_CRITICAL_LAYERS, true}, {CP_OBL_SENSE_OFF_PAD_STARTS, true}, {CP_OBL_PROTECTION_TRACE_WIDTH, false}};
+    mt_board();
+    ma_board(&(MaBoard){.layers = 4U});
+    mt_zone("ZONE", "F.Cu", (CpBoardBox){at(40, 40), at(50, 50)}, NULL, NULL, 0U);
+    mt_via("OV", at(90, 70), "ALONE");
+    CHECK(mt_open(), "a zone without a fill");
+    tr_start();
+    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+        const char *name = cp_obl_rule(rules[i].rule)->name;
+        for (int read = 0; read < (int)READS; ++read) {
+            const bool counts = (bool)((read == (int)AREA && rules[i].area) || read == (int)AREA_OF_NET || read == (int)NET);
+            CHECK(is_complete_after(rules[i].rule, (Read)read, "ZONE") == !counts, name);
+            CHECK(is_complete_after(rules[i].rule, (Read)read, "ALONE") == !(read == (int)AREA && rules[i].area), name);
+        }
+    }
+}
+
 void test_measure_exact(void)
 {
     test_steps();
+    test_zone_in_list();
     test_slanted_lines();
     test_clearance_of_pads();
     test_equal_vias();
