@@ -671,6 +671,37 @@ static void test_far_counterbores(void)
     }
 }
 
+/* The sides are 7 mm apart. A counterbore at one of the two ends can take the copper there away, so a FAIL is not sure. A
+ * hatched shape of one side has copper at a place that is not known. So a PASS is not sure if it can be nearer. */
+static void test_unknown_copper_near(void)
+{
+    static const double bores[2] = {45.0, 55.0};
+    static const struct {
+        const char *net;
+        double x;
+        CpOblState state;
+    } shapes[] = {{"GND", 48.0, CP_OBL_NOT_CHECKED}, {"GND_ISO", 51.0, CP_OBL_NOT_CHECKED}, {"GND", 30.0, CP_OBL_PASS},
+                  {"LOOSE", 48.0, CP_OBL_PASS}};
+    mt_board();
+    for (size_t i = 0U; i < 2U; ++i) {
+        mt_again();
+        ti_parts();
+        mt_add("(via (at %.1f 40) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+               " (front_post_machining counterbore (size 1) (depth 0.2)) (net \"LOOSE\") (uuid bore0))\n", bores[i]);
+        open_again("a counterbore at one end");
+        const uint32_t item = mt_obligation(CP_OBL_ISOLATION_CLEARANCE, ti_objects, 8 * MM, -1);
+        CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "the copper at one end is possibly not there");
+    }
+    for (size_t i = 0U; i < sizeof shapes / sizeof shapes[0]; ++i) {
+        mt_again();
+        ti_parts();
+        mt_add("(gr_rect (start %.1f 39) (end %.1f 41) (stroke (width 0) (type solid)) (fill hatch) (layer \"F.Cu\")"
+               " (net \"%s\") (uuid hatched))\n", shapes[i].x, shapes[i].x + 1.0, shapes[i].net);
+        open_again("a hatched shape");
+        CHECK(mt_judge(clearance_rule())->state == shapes[i].state, shapes[i].net);
+    }
+}
+
 /* A pad without a net in the middle of the coupler, and a text on copper. */
 static void test_bridge_kinds(void)
 {
@@ -722,5 +753,6 @@ void test_measure_isolation(void)
     test_bridge_of_hole();
     test_bridge_kinds();
     test_far_counterbores();
+    test_unknown_copper_near();
     test_measure_isolation_creepage();
 }
