@@ -215,6 +215,14 @@ typedef struct {
     bool power_flag;
 } CpSchemLocalNet;
 
+/* The state of the pin index of a sheet. NOT_APPLICABLE is a sheet without a
+ * part that has a table, or a style without this index. */
+typedef enum {
+    CP_INDEX_NOT_APPLICABLE = 0,
+    CP_INDEX_ON_SHEET = 1,
+    CP_INDEX_OMITTED = 2
+} CpPinIndex;
+
 /* One sheet file. first is its first instance: the file has the components and
  * nets of that instance. */
 typedef struct {
@@ -230,6 +238,10 @@ typedef struct {
     char paper[4];
     size_t group_start;
     size_t group_count;
+    size_t note_start;
+    size_t note_count;
+    /* The result of the layout. */
+    CpPinIndex pin_index;
 } CpSchemSheet;
 
 /* A functional group. first is the first component that the plan lists, and it
@@ -254,6 +266,8 @@ typedef struct {
 
 typedef struct {
     char project[CP_STEM_CAP];
+    /* The revision for the title blocks, or an empty text. */
+    char revision[CP_PLAN_REVISION_CAP];
     CpCircuitGraph graph;
     /* The item after the last part is the symbol of the power flags. */
     CpSchemPart parts[CP_PLAN_MAX_PARTS + 1];
@@ -278,6 +292,8 @@ typedef struct {
     CpSchemGroup groups[CP_PLAN_MAX_GROUPS];
     size_t group_count;
     CpSchemOverview overview;
+    CpPlanNote notes[CP_PLAN_MAX_NOTES];
+    size_t note_count;
     char definitions[CP_SCHEM_DEFINITION_CAP];
     size_t definition_used;
 } CpSchematic;
@@ -291,8 +307,8 @@ bool cp_schem_limit(CpSchemError *error, const char *subject);
  * already in the design. */
 bool cp_schem_model_build(CpSchematic *design, const CpSchemPlan *plan,
                           CpSchemError *error);
-/* Give the sheets the styles and the groups of the plan. cp_schem_model_build
- * calls this after the sheets have their names. */
+/* Give the sheets the styles, the groups and the notes of the plan.
+ * cp_schem_model_build calls this after the sheets have their names. */
 bool cp_schem_join_layouts(CpSchematic *design, const CpSchemPlan *plan,
                            CpSchemError *error);
 /* Give the child sheets the roles and the order of the plan. */

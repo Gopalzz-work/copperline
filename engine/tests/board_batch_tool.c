@@ -280,6 +280,11 @@ static size_t read_script(const char *path)
         if (end != NULL) {
             *end = '\0';
         }
+        /* An editor on Windows can write CR LF. */
+        size_t len = strlen(text);
+        if (len > 0U && text[len - 1U] == '\r') {
+            text[len - 1U] = '\0';
+        }
         if (*text != '\0' && *text != '#') {
             if (!read_line(count, text)) {
                 fprintf(stderr, "cannot read the edit: %s\n", text);

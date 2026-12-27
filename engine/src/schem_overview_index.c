@@ -326,18 +326,46 @@ static bool fill_path(const CpDrawing *g, size_t index, CpText text[COLUMNS],
 
 /* Pins of the controller */
 
-/* The name of the net on this sheet, or else on the sheet of the part. */
-static const char *pin_net_name(const CpDrawing *g, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
-                                size_t net)
+/* The name of the net on the sheet of the part. The drawing of a reused sheet
+ * has the nets of its first instance, so the pin at the same place there has
+ * the label. */
+static int own_net(const CpSchematic *d, size_t component, const char *number)
 {
-    const CpSchematic *d = g->design;
     const CpSchemInstance *own = &d->instances[d->components[component].instance];
     const CpSchemSheet *sheet = &d->sheets[own->sheet];
+    const int same = sheet->first == d->components[component].instance
+        ? (int)component
+        : cp_schem_counterpart(d, d->instances[sheet->first].path,
+              d->graph.components[component].display_reference);
+    const int pin = same < 0 ? CP_SCHEM_NONE
+        : cp_schem_graph_pin(d, (size_t)same, number);
+    const int net = pin < 0 ? CP_SCHEM_NONE : d->graph.pins[pin].net_index;
+    return net < 0 ? CP_SCHEM_NONE
+                   : cp_schem_local_net(d, sheet, (size_t)net);
+}
+
+/* The name of the net on this sheet, or else on the sheet of the part. If a net
+ * of this sheet has the same name, the path of the other sheet comes first. */
+static void add_net_name(const CpDrawing *g, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
+                         size_t net, const char *number, CpText *text)
+{
+    const CpSchematic *d = g->design;
     int local = cp_schem_local_net(d, g->sheet, net);
-    if (local < 0 && sheet->first == d->components[component].instance) {
-        local = cp_schem_local_net(d, sheet, net);
+    bool same = false;
+    if (local < 0) {
+        local = own_net(d, component, number);
+        for (size_t i = 0U; i < g->sheet->net_count && local >= 0; ++i) {
+            same = (bool)(same || cp_schem_same_name(d->nets[local].name,
+                d->nets[g->sheet->net_start + i].name));
+        }
     }
-    return local < 0 ? d->graph.nets[net].name : d->nets[local].name;
+    if (same) {
+        cp_text_add(text,
+                    d->instances[d->components[component].instance].path);
+        cp_text_char(text, '/');
+    }
+    cp_text_add(text, local < 0 ? d->graph.nets[net].name
+                                : d->nets[local].name);
 }
 
 static void add_targets(const CpSchematic *d, size_t pin, CpText *text)
@@ -376,7 +404,7 @@ static bool fill_pin(const CpDrawing *g, size_t component, size_t index, // NOLI
                                                              : "open");
         return true;
     }
-    cp_text_add(&text[2], pin_net_name(g, component, (size_t)net));
+    add_net_name(g, component, (size_t)net, record->number, &text[2]);
     if (cp_overview_power_net(d, (size_t)net)) {
         cp_text_add(&text[3], "power");
     } else {
@@ -590,11 +618,15 @@ static bool put_lines(Strip *s, const Lines *lines, const char *key)
             p->blank++;
             continue;
         }
+        /* Empty lines before the first one keep all columns at one height. */
+        size_t feeds = p->blank;
         if (p->text.len == 0U) {
-            p->y = s->y;
+            p->y = s->y - ((int64_t)p->blank * (int64_t)CP_DRAW_LINE);
             (void)cp_copy(p->key, sizeof p->key, key);
+        } else {
+            feeds++;
         }
-        for (size_t k = 0U; k <= p->blank && p->text.len > 0U; ++k) {
+        for (size_t k = 0U; k < feeds; ++k) {
             cp_text_char(&p->text, '\n');
         }
         p->blank = 0U;

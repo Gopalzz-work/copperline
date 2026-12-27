@@ -133,6 +133,9 @@ cp_view_has("Board area: x 104 to 116 mm, y 107 to 113 mm." "area")
 cp_view_has("In the area: 1 part, 2 pins, 2 tracks, 0 vias, 0 zones, 0 copper shapes." "area")
 cp_view_has("Net VIN: 1 pin, 1 track, 0 vias, 0 zones on the picture; 3 other pins." "area")
 cp_view_has_not("Part U1" "area")
+cp_view("${board}" --area "105,115,10,10")
+cp_view_page()
+cp_view_has("Copper of zone GND on B.Cu: 64 % of this area (4 x 4 cells from the top left, in %: 4 20 20 20 / 20 100 100 100 / 20 100 100 100 / 20 100 100 100)\n" "cells")
 
 # A finding: its objects by UUID, with its message.
 cp_picture(finding 1024 1014 "fnv1a64:1a4779feb1a2cf58" --object "59000000-0000-4000-8000-000000000020" --object "59000000-0000-4000-8000-000000000021"
@@ -141,7 +144,7 @@ cp_view_has("Subject: Tracks are too near. Other objects are dim." "finding")
 cp_view_has("Via ~{OUT} at (118, 110)" "finding")
 
 # Select layers, a side and a size.
-cp_picture(layer 640 495 "fnv1a64:daebaff1dbf45c6c" --layers B.Cu --side bottom --size 640)
+cp_picture(layer 640 495 "fnv1a64:1ba220e76f6901f0" --layers B.Cu --side bottom --size 640)
 cp_view_has("Copper layers: B.Cu." "layer")
 cp_view_has_not(" F.Cu width" "layer")
 
@@ -168,7 +171,7 @@ while(NOT next STREQUAL "" AND pages LESS 20)
   cp_json_assert_eq("${out}" "${next}" "first line of the page" "text" "first_line")
   cp_view_page()
   string(LENGTH "${text}" length)
-  if(length GREATER 4096)
+  if(length GREATER 2400)
     cp_fail("a page has ${length} bytes")
   endif()
   string(APPEND all "${text}")
@@ -225,13 +228,31 @@ string(REPEAT "1" 40 digits)
 cp_refused(usage "an area with a long text" --area "1.${digits},1.${digits},1.${digits},1.${digits}")
 cp_view("${board}" --output "${base}/missing/new.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a missing directory")
-# A path that is not possible is not an existing file.
-# Windows gives the letter as one byte, which is not valid UTF-8.
-foreach(bytes "195;169" "233")
+# A path that is not possible is not an existing file. On Windows, each command
+# refuses other letters before it reads the options.
+file(GLOB before_letters RELATIVE "${base}/out" "${base}/out/*")
+# There, CMake cannot start a command with the byte 233, which is not valid UTF-8.
+# But the C runtime makes this byte from the first letter in the code page 1252.
+# The second letter is not in this code page.
+set(reason invalid_destination)
+set(letters "195 169" "208 150" "233")
+if(CMAKE_HOST_WIN32)
+  set(reason usage)
+  set(letters "195 169" "208 150")
+endif()
+foreach(bytes IN LISTS letters)
+  string(REPLACE " " ";" bytes "${bytes}")
   string(ASCII ${bytes} letter)
   cp_view("${board}" --output "${base}/out/${letter}.png")
-  cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a path with other letters")
+  cp_expect_error("${res}" "${out}" 2 invalid_input "${reason}" "a path with other letters")
+  if(CMAKE_HOST_WIN32)
+    # Another wrong option also gives usage.
+    cp_json_assert_match("${out}" "ASCII characters only" "a path with other letters: message"
+      "error" "message")
+  endif()
 endforeach()
+file(GLOB pictures RELATIVE "${base}/out" "${base}/out/*")
+cp_assert_eq("${pictures}" "${before_letters}" "no picture for a path with other letters")
 cp_view("${base}/in/none.kicad_pcb")
 cp_assert_eq("${res}" "2" "a missing board (${out})")
 cp_json_assert_off("${out}" "a missing board" "ok")
@@ -256,8 +277,11 @@ file(WRITE "${base}/work/work.kicad_pcb"
   "(footprint \"T:B\" (layer \"F.Cu\") (at 0 0)\n"
   "(property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n"
   "${pads}))\n")
+# The amount of work is always the same, but a sanitizer makes each step slower.
+set(CP_RUN_TIMEOUT 300)
 cp_view("${base}/work/work.kicad_pcb" --part U1 --output "${base}/out/work.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input limit_exceeded "too much work for the text")
+unset(CP_RUN_TIMEOUT)
 if(EXISTS "${base}/out/work.png")
   cp_fail("a picture remains after too much work")
 endif()

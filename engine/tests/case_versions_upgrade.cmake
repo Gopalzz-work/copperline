@@ -1,0 +1,227 @@
+# The board in "copperline upgrade" (#76) with two stubs: the findings of the two
+# builds, the adoption, the way back, and the other files of the project. See
+# versions_upgrade_helpers.cmake.
+cmake_policy(SET CMP0054 NEW)
+include("${SCRIPTS}/versions_upgrade_helpers.cmake" NO_POLICY_SCOPE)
+
+# 1. The same board, rules and findings (U2). The check of the schematic does not
+# say that the board was not compared.
+fresh_board()
+make_preview("same")
+cp_json_assert_on("${out}" "same" board compared)
+cp_json_assert_on("${out}" "same" board complete)
+cp_json_assert_eq("${out}" "${name}.kicad_pcb" "same" board file)
+string(JSON before GET "${out}" board before)
+cp_json_assert_eq("${out}" "${before}" "same" board after)
+cp_json_assert_eq("${out}" "0" "same" board new_problems)
+cp_json_assert_off("${out}" "same" board differences_cut)
+cp_json_assert_eq("${out}" "0" "same" changes rewritten_files)
+counts("same" 2 0 0 0 0)
+summary("same" "Board: no difference found\\. 2 KiCad findings are the same\\. The project ignores these checks, so no KiCad did them: 21 \\([a-z_, ]+ and 17 more; 'ignored_checks'\\)\\.$")
+cp_json_length("${out}" count board unexamined_checks)
+cp_assert_eq("${count}" "0" "same: unexamined checks")
+set(found "")
+foreach(index RANGE 20)
+  string(JSON check GET "${out}" board ignored_checks ${index})
+  list(APPEND found "${check}")
+endforeach()
+set(expected ${default_checks} ${silent_checks})
+list(SORT expected)
+list(SORT found)
+cp_assert_eq("${found}" "${expected}" "same: ignored checks")
+summary("same" "excluded\\. No design file")
+cp_json_assert_eq("${out}" "other_edits" "same" not_checked 0 code)
+foreach(file IN ITEMS kicad_pcb kicad_dru kicad_pro kicad_sch)
+  cp_assert_file_equal("${amp}/${name}.${file}" "${preview}/project/${name}.${file}" "same")
+endforeach()
+
+# The adoption does not examine the board, and it says where the result is.
+command("same: adopt" 0 adopted amp --adopt "${digest}")
+cp_json_assert_eq("${out}" "board" "same: adopt" not_checked 0 code)
+cp_json_assert_match("${out}" "result of the preview is in 'board'" "same: adopt"
+  not_checked 0 message)
+
+# The adopted copy has edits before the way back (U5). The original stays, and
+# the copy with the edits stays too.
+file(APPEND "${copy}/${name}.kicad_pcb" "\n")
+cp_snapshot("${copy}" edited)
+run("same: back" 0 amp-kicad-${new_version} --back)
+cp_json_assert_eq("${out}" "original_ready" "same: back" state)
+cp_json_assert_on("${out}" "same: back" newer_copy_has_edits)
+cp_json_assert_eq("${out}" "${old_version}" "same: back" source_toolchain version)
+cp_snapshot("${copy}" after)
+cp_assert_unchanged("${edited}" "${after}" "same: back keeps the copy")
+
+# 2. The new KiCad finds one more violation. A person must look at it.
+fresh_board()
+add_findings(new 1 "Clearance violation (rule 'wide')")
+command("new finding" 3 needs_review amp)
+counts("new finding" 2 0 1 0 0)
+summary("new finding" "Board: the two KiCad builds give different results\\. Findings: 1 new, 0 resolved, 0 changed and 0 unknown \\(clearance\\)\\. 2 KiCad findings are the same\\. The project")
+string(JSON count LENGTH "${out}" board differences)
+set(found "")
+math(EXPR last "${count}-1")
+foreach(index RANGE ${last})
+  string(JSON kind GET "${out}" board differences ${index} kind)
+  if(kind STREQUAL "finding")
+    string(JSON found GET "${out}" board differences ${index})
+  endif()
+endforeach()
+cp_json_assert_eq("${found}" "new" "new finding" change)
+cp_json_assert_eq("${found}" "clearance" "new finding" check)
+cp_json_assert_on("${found}" "new finding" blocking)
+cp_json_assert_eq("${found}" "Clearance violation (rule 'wide')" "new finding" description)
+cp_json_assert_eq("${found}" "44444444-0000-4000-8000-000000009101" "new finding" objects 0)
+string(JSON digest GET "${out}" digest)
+refuse_upgrade("not reviewed" 3 review_not_confirmed --adopt "${digest}")
+command("reviewed" 0 adopted amp --adopt "${digest}" --reviewed)
+
+# 3. A finding that is gone can also be a rule that has no effect now.
+fresh_board()
+add_findings(old 1 "Clearance violation")
+command("resolved" 3 needs_review amp)
+counts("resolved" 2 0 0 1 0)
+summary("resolved" "different results\\. Findings: 0 new, 1 resolved, 0 changed and 0 unknown \\(clearance\\)\\.")
+
+# A finding with another text or severity is not the same.
+fresh_board()
+add_findings(old 1 "Clearance violation")
+add_findings(new 1 "Clearance violation")
+edit_report(new "\"severity\": \"error\", \"type\": \"clearance\""
+  "\"severity\": \"warning\", \"type\": \"clearance\"")
+command("changed severity" 3 needs_review amp)
+counts("changed severity" 2 1 0 0 0)
+cp_json_assert_eq("${out}" "error" "changed severity" board differences 0 severity_before)
+cp_json_assert_eq("${out}" "warning" "changed severity" board differences 0 severity_after)
+fresh_board()
+add_findings(old 1 "Clearance violation (0.2 mm)")
+add_findings(new 1 "Clearance violation (0.1 mm)")
+command("changed" 3 needs_review amp)
+counts("changed" 2 1 0 0 0)
+cp_json_assert_eq("${out}" "changed" "changed" board differences 0 change)
+
+# 4. The list in the preview is short, and the numbers are complete. A very long
+# text of KiCad is left out.
+fresh_board()
+string(REPEAT "long text " 80 long)
+add_findings(new 40 "${long}")
+command("many" 3 needs_review amp)
+counts("many" 2 0 40 0 0)
+cp_json_length("${out}" count board differences)
+cp_assert_eq("${count}" "16" "many: list")
+cp_json_assert_on("${out}" "many" board differences_cut)
+cp_json_type(kind missing "${out}" board differences 15 description)
+cp_assert_match("${missing}" "not found" "many: no cut text")
+
+# KiCad cuts a list at its limit, so a missing finding can be there.
+fresh_board()
+add_findings(old 1 "Clearance violation")
+add_findings(new 499 "Another violation")
+command("cut list" 3 needs_review amp)
+cp_json_assert_off("${out}" "cut list" board complete)
+summary("cut list" "comparison of the board is not complete")
+string(JSON count GET "${out}" board new_problems)
+if(count LESS 1)
+  cp_fail("cut list: the new problem is not in the report")
+endif()
+cp_json_assert_eq("${out}" "list_cut" "cut list" board differences 0 kind)
+
+# Both builds cut the list of a check that is not mandatory. The findings that
+# KiCad shows are the same, but nobody knows the others.
+fresh_board()
+set(finding_type via_dangling)
+add_findings(old 199 "Via")
+add_findings(new 199 "Via")
+set(finding_type clearance)
+command("two cut lists" 3 needs_review amp)
+counts("two cut lists" 201 0 0 0 0)
+cp_json_assert_off("${out}" "two cut lists" board complete)
+cp_json_assert_eq("${out}" "0" "two cut lists" board new_problems)
+cp_json_assert_eq("${out}" "list_cut" "two cut lists" board differences 0 kind)
+cp_json_assert_eq("${out}" "same" "two cut lists" board differences 0 change)
+cp_json_assert_eq("${out}" "via_dangling" "two cut lists" board differences 0 check)
+
+# A mandatory check is off in the project, so no build does it.
+fresh_board()
+foreach(build IN ITEMS old new)
+  edit_report(${build} "\"ignored_checks\": ["
+    "\"ignored_checks\": [{\"description\": \"NPTH inside courtyard\", \"key\": \"npth_inside_courtyard\"}, ")
+endforeach()
+command("check off" 3 needs_review amp)
+counts("check off" 2 0 0 0 0)
+summary("check off" "comparison of the board is not complete")
+cp_json_assert_eq("${out}" "mandatory_ignored" "check off" board differences 0 kind)
+cp_json_assert_eq("${out}" "npth_inside_courtyard" "check off" board differences 0 check)
+
+# 5. A board with another name has no project settings, so it is only copied.
+fresh_board()
+file(COPY_FILE "${amp}/${name}.kicad_pcb" "${amp}/panel.kicad_pcb")
+make_preview("two boards")
+cp_json_assert_eq("${out}" "board" "two boards" not_checked 0 code)
+cp_json_assert_on("${out}" "two boards" board compared)
+file(REMOVE "${amp}/${name}.kicad_pcb")
+make_preview("other board")
+cp_json_assert_eq("${out}" "board" "other board" not_checked 0 code)
+cp_json_type(kind missing "${out}" board)
+cp_assert_match("${missing}" "not found" "other board: no result")
+command("other board: adopt" 0 adopted amp --adopt "${digest}")
+cp_json_assert_eq("${out}" "board" "other board: adopt" not_checked 0 code)
+cp_json_assert_match("${out}" "^Each board is copied without a change\\. " "other board: adopt"
+  not_checked 0 message)
+
+# A project without a schematic has no upgrade. The answer names the missing sheet
+# and not a newer board. inspect reads the board and shows its format.
+fresh_board()
+file(REMOVE "${amp}/${name}.kicad_sch")
+cp_schem_edit("${amp}/${name}.kicad_pcb" "(version 20260206)" "(version 20991231)")
+refuse_upgrade("no schematic" 2 missing_sheet)
+
+# The decisions of a person about a project with a board stay as they are (U4).
+# The report names those that do not apply to the new KiCad.
+fresh_board()
+cp_review_place("${base}/work" amp amp)
+cp_review_decide("${base}/work/amp.review.json" approve part-u1 schematic)
+file(GLOB_RECURSE decisions "${base}/work/amp.review.json" "${base}/work/amp.decisions/*")
+set(before "")
+foreach(file IN LISTS decisions)
+  file(SHA256 "${file}" hash)
+  list(APPEND before "${hash}")
+endforeach()
+make_preview("decisions")
+cp_review_effects(found "${out}" 4 decisions)
+cp_assert_eq("${found}" "part-u1=unchanged;schematic=obsolete" "decisions")
+command("decisions: adopt" 0 adopted amp --adopt "${digest}")
+set(after "")
+foreach(file IN LISTS decisions)
+  file(SHA256 "${file}" hash)
+  list(APPEND after "${hash}")
+endforeach()
+cp_assert_eq("${after}" "${before}" "decisions: files")
+list(LENGTH before count)
+cp_assert_eq("${count}" "2" "decisions: review and record")
+
+# 6. The digest of the preview has the result of the board.
+fresh_board()
+make_preview("first digest")
+set(first "${digest}")
+add_findings(new 1 "Clearance violation")
+command("second digest" 3 needs_review amp)
+refuse_upgrade("stale" 4 digest_mismatch --adopt "${first}" --reviewed)
+
+# 7. A board above 16 MiB stops the upgrade before it replaces the earlier preview.
+fresh_board()
+make_preview("before the large board")
+cp_snapshot("${amp}.copperline-upgrade" preview)
+string(REPEAT "                                                               \n" 270000 space)
+file(APPEND "${amp}/${name}.kicad_pcb" "${space}")
+unset(space)
+file(SIZE "${amp}/${name}.kicad_pcb" size)
+refuse_upgrade("large board" 2 limit_exceeded)
+cp_json_assert_match("${out}" "${name}.kicad_pcb' has ${size} bytes.*16777216 bytes .16 MiB." "large board: message"
+  error message)
+cp_snapshot("${amp}.copperline-upgrade" now)
+cp_assert_unchanged("${preview}" "${now}" "large board: the earlier preview")
+if(preview STREQUAL "")
+  cp_fail("large board: no earlier preview")
+endif()
+message(STATUS "PASS installed_versions_upgrade")

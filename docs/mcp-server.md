@@ -1,6 +1,6 @@
 # MCP server
 
-`copperline mcp` gives an AI agent the read-only operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file.
+`copperline mcp` gives an AI agent operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file of a design. Two tools write new files: `request_decision` adds a file with a [request to the engineer](board-requests.md), and `edit_board` writes a new directory with the changed project, as a [preview](board-edits.md). No tool applies a preview.
 
 **A successful tool call is not a verified design. No tool can approve, waive or sign off.**
 
@@ -64,8 +64,8 @@ The server refuses an argument that it does not know. It does not ignore it.
 
 The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
 
-- The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
-- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation, because the command writes a file.
+- The round-trip copy is available only as [a command](roundtrip-cli.md).
+- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation.
 - Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
 
 ## Result
@@ -176,6 +176,7 @@ These rules apply on each operating system. The engine also examines each opened
 | -32601 | An unknown method |
 | -32602 | An unknown tool, an unsupported operation, incorrect parameters, a cursor or no protocol version. In revision `2025-06-18`, also incorrect tool arguments. |
 | -32603 | An internal error |
+| -32021 | A task method without the extension for tasks in the request |
 | -32022 | An unsupported protocol version |
 | -31000 | Too many pending calls. Send the call again later. |
 | -31001 | The input ended before the call was complete. |
@@ -223,16 +224,16 @@ One operation runs at a time. While it runs, the server reads its input at each 
 - a failure of standard output.
 - 10 seconds after the end of standard input.
 
-The server cannot stop between these points. A short calculation on data that it already read finishes first. A stopped child process is terminated. A stopped search is never complete, so it gives no match and no miss. The next call does not use data of a stopped call.
+The server cannot stop between these points. A short calculation on data that it already read finishes first. A stopped child process is terminated. This can take about 6 seconds on a machine that stalls, and the server does not read its input during that time. A stopped search is never complete, so it gives no match and no miss. The next call does not use data of a stopped call.
 
 ## Signals
 
-On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This takes at most about one second, with two exceptions:
+On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. There are two exceptions: `simulate variation` after its first simulation (see [variation study](variation-study.md#cancel)), and `check board`, which stops with exit code 6 after it removed its private files. The exception for `check board` is only for SIGHUP, SIGINT and SIGTERM. SIGQUIT ends it by the signal, and if `kicad-cli` does not run at that time, its private directory with a copy of the project remains. If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This usually takes some milliseconds, and at most about 6 seconds on a machine that stalls, with two exceptions:
 
 - A process that waits in the kernel, for example for a disk or a network file system, does not end before that wait ends. The command then ends without it, and `kicad-cli` can stay for a longer time.
 - While the server writes an answer to a client that does not read, a signal can wait until that write ends. The limit is 60 seconds.
 
-A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain.
+A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain. For the tool `prove_board`, it has a copy of the project. To prevent this, close standard input and wait for the end of the server.
 
 No program can catch SIGKILL. After SIGKILL, a running `kicad-cli` process continues until it ends by itself.
 
@@ -255,3 +256,55 @@ On Windows, `kicad-cli` is in a job. The system stops it when the server ends fo
 | A stopped part check gives no match and no miss | `unit_part_library` |
 | Stream, interrupt and signal functions of the platform | `unit_posix_faults`, `unit_win32_faults` |
 | Message reader with hostile input | `fuzz_replay` and `engine-fuzz`, mode `mcp-message` |
+
+## Board tools
+
+These tools give an agent the board commands. The list has them after the other tools, sorted by name. A build without board parts does not have them. The [guide for agents](agent-guide.md) says how to use them, and the tool `read_guide` gives that text.
+
+| Tool | Command | Result |
+| --- | --- | --- |
+| `cancel_run` | none | Stops a run |
+| `check_obligations` | `copperline check obligations` | The [layout obligations](layout-obligations.md#command) of a board, the failures first |
+| `compare_board` | `copperline eval --compare` | What somebody else changed since a [preview](board-edits.md) |
+| `edit_board` | `copperline eval --preview` | A [preview](board-edits.md) of board edits in a new directory. The project does not change |
+| `inspect_board` | `copperline inspect` | [Facts about a board](kicad-board-format.md) or one of its objects |
+| `inspect_run` | none | The state of a run, and its result when it is complete |
+| `list_requests` | `copperline review` | The open [requests to the engineer](board-requests.md) |
+| `prove_board` | `copperline check board` | The [proof of a board](board-proof.md) with the design rules check of KiCad |
+| `read_guide` | `copperline guide` | The guide for agents |
+| `request_decision` | `copperline review --request` | Always a refusal. The request is then in the list of the engineer |
+| `view_board` | `copperline inspect view` | A [picture](board-pictures.md) and its facts as text |
+
+The text block of a reply has the same bytes as the output of the command with the absolute path of the board. `structuredContent` has the same JSON value. A board, its obligations file and its profile must be below the root directory of the server.
+
+**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No report has more than 16,000 bytes, which is less than 8,000 tokens. A byte outside ASCII counts as two. The path of the board is in a reply up to three times. So with an absolute path of more than 400 ASCII bytes, a default reply can be larger. `check_obligations` with `obligation` gives all facts of one obligation, which can need more than 3,000 bytes. A reply has the report two times, in `content` for older clients and in `structuredContent`. The limits are for one of them. `read_guide` has at most 5,000 bytes of text. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
+
+**Errors.** `error` has the members `check`, `object`, `measured`, `limit`, `message` and `recovery` for each refusal of a command, a run or an argument, and none of them is empty. These errors do not have the members, because the protocol gives their form: a message that is not correct JSON-RPC, an unknown method or tool, a call without an object as `arguments`, a call that was not complete when the server closed, and each wrong argument in the revision 2025-06-18.
+
+### Runs
+
+A call that needs more than two seconds gives a `run_id`, and the work continues. The server has no hidden state: a later call must give the `run_id`, and the server remembers nothing else of a call.
+
+1. The reply has the schema `copperline.board-run.v1` with `state`, `time_left_ms` and `poll_ms`.
+2. `inspect_run` gives the state. When the work is complete, it gives the same report as a short call.
+3. `cancel_run` stops the work at its next check.
+
+| Limit | Value |
+| --- | --- |
+| Time of one run | `--time-limit-ms`. After that, the result is the refusal `run_time_limit` |
+| Calls that can wait | 16. One more board call gets the refusal `too_many_calls` |
+| Runs that the server keeps | 32, so each long call gets a run ID |
+| Time that a result stays | 10 minutes. If a new run needs its place, a result goes earlier: first one that the client has read, then the oldest one |
+| Pictures of runs that the server keeps | 1, the last one. For an older picture, the text stays |
+
+One operation runs at a time. A call during a run waits, and gets a `run_id` too if it waits more than two seconds. When standard input ends, the work has 10 seconds to finish. Then the server ends, and all runs end with it.
+
+A client of the revision 2026-07-28 can declare the extension `io.modelcontextprotocol/tasks` in a request. It then gets a task in place of a `run_id` and can use `tasks/get` and `tasks/cancel`. The ID of the task is the `run_id`. The revision 2025-11-25 has another form of tasks, which this server does not offer.
+
+### Verification of the board tools
+
+| Behaviour | Test |
+| --- | --- |
+| Runs, time limit, cancellation at each check, tasks, wrong arguments, the text of each refusal | `unit_tool` |
+| Each refusal of the commands with its members | `installed_tool_refusals` |
+| The same reply through the command line and two revisions, sizes, pages, schemas, names that contain instructions, requests to the engineer, and the examples of the guide | `installed_tool_session` |

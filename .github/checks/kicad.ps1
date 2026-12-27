@@ -1,7 +1,9 @@
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 $installer = "$env:RUNNER_TEMP\kicad.exe"
-curl.exe -fL --retry 3 -o $installer https://github.com/KiCad/kicad-source-mirror/releases/download/10.0.9/kicad-10.0.9-x86_64.exe
+# 929 MB needed 5 seconds in run 51660951512. Less than 3 MB/s for 30 seconds, or
+# 300 seconds, ends a try, so a slow server cannot use the time of the tests.
+curl.exe -fL --retry 2 --retry-delay 5 --connect-timeout 30 --speed-limit 3000000 --speed-time 30 --max-time 300 -o $installer https://github.com/KiCad/kicad-source-mirror/releases/download/10.0.9/kicad-10.0.9-x86_64.exe
 if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '57FBBDDD41A2A5B9D12D7C650BB159033D508396088582BE2E79AC9C1286130A') {
   throw 'KiCad checksum mismatch'
 }

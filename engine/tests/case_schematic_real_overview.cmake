@@ -106,5 +106,22 @@ foreach(pin RANGE 1 14)
   cp_assert_eq("${target}" "${others}" "pin index: pin ${pin}")
 endforeach()
 
+# Ticket #15: the review reads this drawing without a finding, before and after
+# the re-save. A changed line of the pin index is stale, and nothing else is.
+foreach(name IN ITEMS motor-1 saved)
+  copperline("review ${name}" 0 generate review "${base}/${name}" --output
+    "${base}/${name}-review")
+  cp_json_assert_eq("${out}" "no_errors" "review ${name}" result)
+  cp_json_assert_eq("${out}" "no_findings" "review ${name}" drawing result)
+  cp_json_assert_eq("${out}" "checked" "review ${name}" drawing index_check)
+endforeach()
+cp_schem_edit("${base}/saved/motor-control.kicad_sch" "U3.1 p" "U3.9 p")
+copperline("stale index" 3 generate review "${base}/saved" --output
+  "${base}/stale-review")
+string(JSON count LENGTH "${out}" drawing findings)
+cp_assert_eq("${count}" "1" "stale index: findings ${out}")
+cp_json_assert_eq("${out}" "stale_index" "stale index" drawing findings 0 rule)
+cp_json_assert_eq("${out}" "0" "stale index" electrical errors)
+
 check_installation()
 message(STATUS "PASS installed_schematic_real_overview")

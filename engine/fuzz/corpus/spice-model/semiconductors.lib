@@ -1,0 +1,9 @@
+.model dd d(is=1e-14 n=1.2)
+.model qq npn bf=100
+.param a=1
+.func f(x) {x*2}
+.subckt s a b params: r={a}
+d1 a b dd
+r1 a b {r}
++ tc1=0
+.ends s

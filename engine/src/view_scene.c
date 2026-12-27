@@ -299,6 +299,22 @@ bool cp_view_shows(const CpViewScene *scene, const CpBoardIndex *index, CpBoardR
                   && on_copper(scene, facts.layers));
 }
 
+bool cp_view_has_pin_layer(const CpViewScene *scene, const CpBoardIndex *index, uint32_t part)
+{
+    const CpBoardFootprint *footprint = &index->footprints[part];
+    bool pins = false;
+    for (uint32_t i = 0U; i < footprint->pad_count; ++i) {
+        CpBoardLayerSet layers = index->pads[footprint->first_pad + i].layers;
+        for (uint32_t layer = 0U; layer < index->copper_count; ++layer) {
+            pins = (bool)(pins || cp_board_layer_has(layers, (CpBoardLayer)layer));
+        }
+        if (on_copper(scene, layers)) {
+            return true;
+        }
+    }
+    return !pins;
+}
+
 CpBoardLayerSet cp_view_unfilled(const CpViewScene *scene, const CpBoardIndex *index,
                                  const CpBoardZone *zone)
 {

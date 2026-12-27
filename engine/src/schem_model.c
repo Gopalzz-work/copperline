@@ -1196,6 +1196,7 @@ bool cp_schem_model_build(CpSchematic *design, const CpSchemPlan *plan,
     }
     const Build b = {design, plan, error};
     put(design->project, sizeof design->project, plan->project);
+    put(design->revision, sizeof design->revision, plan->revision);
     if (design->graph.component_count == 0U) {
         return cp_schem_refuse(error, "empty_design", design->project,
             "The circuit has no components.");

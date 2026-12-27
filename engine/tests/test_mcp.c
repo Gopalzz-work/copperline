@@ -460,7 +460,7 @@ static void test_descriptions(void)
     CpSink sink;
     const CpMcpId id = {true, true, "1"};
     cp_sink_buffer(&sink, list, sizeof list);
-    cp_mcp_write_tools(&sink, &id, CP_MCP_ERA_MODERN);
+    cp_mcp_write_tools(&sink, &id, CP_MCP_ERA_MODERN, NULL);
     check(!sink.failed && sink.len < sizeof list, "description", "tools list");
     list[sink.len < sizeof list ? sink.len : 0U] = '\0';
     check(listed(list, "\"file\":{\"description\":\"Relative path of the requirements",

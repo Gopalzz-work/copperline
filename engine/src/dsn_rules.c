@@ -43,7 +43,8 @@ typedef enum {
     FIELD_VIA,
     FIELD_DRILL,
     FIELD_PATTERN,
-    FIELD_CLASS_NAME
+    FIELD_CLASS_NAME,
+    FIELD_TUNING
 } Field;
 
 typedef struct {
@@ -111,6 +112,7 @@ static const FieldRow FIELDS[] = {
     {"track_width", PLACE_CLASS, FIELD_TRACK},
     {"via_diameter", PLACE_CLASS, FIELD_VIA},
     {"via_drill", PLACE_CLASS, FIELD_DRILL},
+    {"tuning_profile", PLACE_CLASS, FIELD_TUNING},
     {"pattern", PLACE_PATTERN, FIELD_PATTERN},
     {"netclass", PLACE_PATTERN, FIELD_CLASS_NAME}
 };
@@ -132,10 +134,10 @@ static const MinimumRow MINIMUMS[] = {
 };
 
 /* The class "Default" of a new project. */
-static const CpDsnNetRule STANDARD = {200000, 200000, 600000, 300000};
+static const CpDsnNetRule STANDARD = {200000, 200000, 600000, 300000, false};
 
 static const CpDsnNetRule NO_RULE = {CP_DSN_NO_VALUE, CP_DSN_NO_VALUE, CP_DSN_NO_VALUE,
-                                     CP_DSN_NO_VALUE};
+                                     CP_DSN_NO_VALUE, false};
 
 static bool refuse(CpError *error, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
                    const char *recovery)
@@ -345,6 +347,10 @@ static bool take_string(Reader *reader, const CpJsonToken *token)
         reader->has_class = true;
         return keep_text(reader, token, &reader->open_link.class_name);
     }
+    if (reader->field == FIELD_TUNING) {
+        reader->open_class.rule.tuned = (bool)(token->decoded_len > 0U);
+        return true;
+    }
     if (place == PLACE_ASSIGNMENT || place == PLACE_ASSIGNMENTS) {
         CpDsnRuleLink link = {reader->net, 0U, false};
         /* Before version 4, a net without a class could have an empty name. */
@@ -412,6 +418,7 @@ static bool take_number(Reader *reader, const CpJsonToken *token)
     case FIELD_NAME:
     case FIELD_PATTERN:
     case FIELD_CLASS_NAME:
+    case FIELD_TUNING:
     default:
         return true;
     }
@@ -455,7 +462,7 @@ static bool finish(const Reader *reader)
         || reader->version > (int32_t)LAST_VERSION) {
         return refuse(reader->error, "unsupported_project_file",
                       "The net classes in the project file are from another KiCad version.",
-                      "Open the project in KiCad 10 and save it.");
+                      "Open the project in the selected KiCad and save it.");
     }
     for (uint32_t i = 0U; reader->version < (int32_t)PRIORITY_VERSION
                           && i < rules->class_count; ++i) {
@@ -560,15 +567,23 @@ static void add_choice(const CpDsnRules *rules, Choice *choice, const char *name
         choose(rules, one, rule->track_width, &choice->track_width, &best->track_width);
         choose(rules, one, rule->via_size, &choice->via_size, &best->via_size);
         choose(rules, one, rule->via_drill, &choice->via_drill, &best->via_drill);
+        best->tuned = (bool)(best->tuned || rule->tuned);
     }
+}
+
+/* The work to compare a name with one that starts with the same letters. */
+static uint64_t name_steps(const char *name)
+{
+    return 1U + (uint64_t)strlen(name) / 16U;
 }
 
 static bool find_classes(const CpDsnRules *rules, const char *net, Choice *choice)
 {
+    const uint64_t compare = name_steps(net);
     for (uint32_t i = 0U; i < rules->link_count; ++i) {
         const CpDsnRuleLink *link = &rules->links[i];
         const char *text = &rules->text[link->net];
-        if (!spend(choice->steps, 1U)) {
+        if (!spend(choice->steps, compare)) {
             return false;
         }
         CpDsnMatch match = strcmp(text, net) == 0 ? CP_DSN_MATCH_YES : CP_DSN_MATCH_NO;
@@ -579,8 +594,9 @@ static bool find_classes(const CpDsnRules *rules, const char *net, Choice *choic
             return false;
         }
         if (match == CP_DSN_MATCH_YES) {
-            (void)spend(choice->steps, rules->class_count);
-            add_choice(rules, choice, &rules->text[link->class_name]);
+            const char *name = &rules->text[link->class_name];
+            (void)spend(choice->steps, rules->class_count * name_steps(name));
+            add_choice(rules, choice, name);
         }
     }
     return true;
@@ -618,6 +634,7 @@ static void complete(const CpDsnRules *rules, CpDsnNetRule *rule)
     rule->track_width = pick(rule->track_width, base->track_width, least->track_width);
     rule->via_size = pick(rule->via_size, base->via_size, least->via_size);
     rule->via_drill = pick(rule->via_drill, base->via_drill, least->hole_size);
+    rule->tuned = (bool)(rule->tuned || base->tuned);
     int64_t size = (int64_t)rule->via_drill + 2 * (int64_t)least->via_ring;
     rule->via_size = larger(rule->via_size, size > INT32_MAX ? INT32_MAX : (int32_t)size);
 }

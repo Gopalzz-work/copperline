@@ -8,6 +8,9 @@ foreach(required SOURCE_DIR WORK C_COMPILER)
     message(FATAL_ERROR "${required} is required")
   endif()
 endforeach()
+# The sources of this test have a new path, so ccache never has an object for them. It
+# only cost 11 to 13 seconds in the Release jobs on Linux.
+set(ENV{CCACHE_DISABLE} 1)
 set(base "${WORK}/parts-build")
 set(root "${base}/source")
 file(REMOVE_RECURSE "${base}")
@@ -78,7 +81,8 @@ function(cp_entries out_var build source)
   set(${out_var} "${count}" PARENT_SCOPE)
 endfunction()
 # The fault program compiles a part source again only if it has a fault hook. A
-# new hook starts a new configuration. The compile database does not have the
+# new hook starts a new configuration. Each name of the pattern in CMakeLists.txt
+# is a hook without the others. The compile database does not have the
 # entries of the fault program, so look for its object.
 set(fault_object "${base}/build/CMakeFiles/copperline-fault-cli.dir/engine/src/zz_sample.c.*")
 cp_entries(count build "/engine/src/zz_sample[.]c")
@@ -86,14 +90,45 @@ file(GLOB found "${fault_object}")
 if(NOT count EQUAL 1 OR found)
   message(FATAL_ERROR "Without a fault hook: ${count} compile entries of zz_sample.c, and '${found}'.")
 endif()
-file(APPEND "${root}/engine/src/zz_sample.c" "#ifdef COPPERLINE_TEST_FAULTS\n#endif\n")
-cp_step("the build with a fault hook" out "${CMAKE_COMMAND}" --build "${base}/build"
-  --target copperline copperline-fault-cli copperline-zz-sample-tests)
-cp_entries(count build "/engine/src/zz_sample[.]c")
-file(GLOB found "${fault_object}")
-if(NOT count EQUAL 1 OR NOT found)
-  message(FATAL_ERROR "With a fault hook: ${count} compile entries of zz_sample.c, and '${found}'.")
-endif()
+file(READ "${root}/engine/src/zz_sample.c" sample_text)
+foreach(hook COPPERLINE_TEST_FAULTS CP_UPGRADE_STOP)
+  file(GLOB found "${fault_object}")
+  if(found)
+    file(REMOVE ${found})
+  endif()
+  file(WRITE "${root}/engine/src/zz_sample.c" "${sample_text}#ifdef ${hook}\n#endif\n")
+  cp_step("the build with a fault hook" out "${CMAKE_COMMAND}" --build "${base}/build"
+    --target copperline copperline-fault-cli copperline-zz-sample-tests)
+  cp_entries(count build "/engine/src/zz_sample[.]c")
+  file(GLOB found "${fault_object}")
+  if(NOT count EQUAL 1 OR NOT found)
+    message(FATAL_ERROR "With ${hook}: ${count} compile entries of zz_sample.c, and '${found}'.")
+  endif()
+endforeach()
+
+# The installed test names programs of the first release too. A new CTest does not
+# start a test if a program in its command is missing, so build all of them. The
+# list is from the generated tests.
+file(STRINGS "${base}/build/CTestTestfile.cmake" lines REGEX "^add_test.*zz_sample")
+string(REGEX MATCHALL "/parts-build/build/[^/\"]*copperline-[^/\"]*\"" lines "${lines}")
+set(programs "")
+foreach(line IN LISTS lines)
+  string(REGEX REPLACE "^.*/|\"$" "" line "${line}")
+  list(APPEND programs "${line}")
+endforeach()
+list(REMOVE_DUPLICATES programs)
+foreach(name copperline-kicad-stub copperline-zz-sample-tests copperline-zz-sample-stub)
+  if(NOT "${name}${EXE_SUFFIX}" IN_LIST programs)
+    message(FATAL_ERROR "The new tests do not name ${name}: ${programs}")
+  endif()
+endforeach()
+cp_step("the programs of the new tests" out "${CMAKE_COMMAND}" --build "${base}/build"
+  --target ${programs})
+foreach(name IN LISTS programs)
+  if(NOT EXISTS "${base}/build/${name}")
+    message(FATAL_ERROR "A new test needs ${name}, and the build did not make it:\n${out}")
+  endif()
+endforeach()
 
 # The new tests run in the build. The installed test uses the new command. Each
 # test runs two times and fails if its work directory is not empty.
@@ -240,14 +275,20 @@ cp_entries(count local "/zz_sample[.]c")
 if(NOT count EQUAL 0)
   message(FATAL_ERROR "The local preset compiles ${count} files of a part.")
 endif()
-# The verifier reads at most 256 compile entries and gives no reason for more. The
+# The verifier has a limit for the compile entries and gives no reason for more. The
 # number does not depend on the parts, so it is the number of the repository.
 cp_entries(count local "")
-math(EXPR reserve "256 - ${count}")
-if(count LESS 100 OR reserve LESS 0)
-  message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most 256.")
+file(STRINGS "${SOURCE_DIR}/.agents/skills/c-cpp-project/tools/src/verify.h" limit
+  REGEX "[ ,]SOURCES = [0-9]+")
+if(NOT limit MATCHES "[ ,]SOURCES = ([0-9]+)")
+  message(FATAL_ERROR "verify.h does not have the limit for the compile entries.")
 endif()
-message(STATUS "The local preset has ${count} compile entries of 256, reserve ${reserve}.")
+set(limit "${CMAKE_MATCH_1}")
+math(EXPR reserve "${limit} - ${count}")
+if(count LESS 100 OR reserve LESS 0)
+  message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most ${limit}.")
+endif()
+message(STATUS "The local preset has ${count} compile entries of ${limit}, reserve ${reserve}.")
 # This build has no command of a part.
 cp_step("the local build" out "${CMAKE_COMMAND}" --build "${base}/local" --target copperline)
 cp_step("the local help text" out "${base}/local/copperline${EXE_SUFFIX}" --help)

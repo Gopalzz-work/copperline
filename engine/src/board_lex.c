@@ -1,5 +1,11 @@
 #include "board_lex.h"
+#include "platform/platform.h"
 #include "text.h"
+
+enum {
+    /* About 5 ms. */
+    CHECK_TOKENS = 16384
+};
 
 void cp_board_lex_init(CpBoardLexer *lexer, const char *text, size_t len)
 {
@@ -9,6 +15,7 @@ void cp_board_lex_init(CpBoardLexer *lexer, const char *text, size_t len)
     lexer->line = 1U;
     lexer->line_start = 0U;
     lexer->blank_line = true;
+    lexer->tokens = 0U;
     lexer->problem = NULL;
 }
 
@@ -155,6 +162,10 @@ static void read_symbol(CpBoardLexer *lexer, CpBoardToken *token)
 
 void cp_board_lex_next(CpBoardLexer *lexer, CpBoardToken *token)
 {
+    lexer->tokens++;
+    if (lexer->tokens % (unsigned)CHECK_TOKENS == 0U && cp_platform_interrupted()) {
+        lexer->problem = "The read was stopped.";
+    }
     if (lexer->problem == NULL) {
         skip_space(lexer);
     }

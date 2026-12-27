@@ -13,7 +13,7 @@ const mm = (um) => Number((um / 1000).toFixed(6));
 export function visibleLayers(design) {
   const names = new Set(design.classes.filter((item) => item.routed)
     .flatMap((item) => item.layers));
-  return design.layers.filter((name) => names.has(name));
+  return design.layers.filter((name) => names.has(name) && design.signals.includes(name));
 }
 
 export function routerLayer(index, count) {

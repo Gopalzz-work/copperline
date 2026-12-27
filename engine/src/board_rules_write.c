@@ -291,6 +291,8 @@ static void put_tests(const Writer *w)
     }
 }
 
+/* KiCad does not use an assertion that it cannot read. The last text has
+ * characters of three scripts, so the canary also proves that KiCad reads UTF-8. */
 static void put_canary(CpSink *sink)
 {
     cp_sink_text(sink,
@@ -298,7 +300,8 @@ static void put_canary(CpSink *sink)
         "\t(condition \"A.Type == 'Footprint' && A.Reference == '"
         CP_DRC_CANARY_NAME "'\")\n"
         "\t(constraint assertion \"A.Reference != '"
-        CP_DRC_CANARY_NAME "'\")\n)\n");
+        CP_DRC_CANARY_NAME "' && A.Reference != '"
+        "\xC2\xB5\xD0\x96\xE6\xBC\xA2" "'\")\n)\n");
 }
 
 void cp_rules_write(const char *text, size_t len, const CpRules *rules,

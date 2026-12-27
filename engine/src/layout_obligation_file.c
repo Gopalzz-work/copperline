@@ -1,5 +1,6 @@
 #include "layout_obligation_file.h"
 #include "layout_obligation_json.h"
+#include "platform/platform.h"
 #include "text.h"
 
 #define COUNT_OF(array) (sizeof (array) / sizeof (array)[0])
@@ -719,6 +720,9 @@ static bool read_lines(Loader *l, CpJsonTree *tree, const char *text, size_t len
             end++;
         }
         l->r.line++;
+        if (l->r.line % 64U == 0U && cp_platform_interrupted()) {
+            return cp_obl_fail(&l->r, CP_JSON_TREE_NONE, "stopped", "The read was stopped.");
+        }
         if (!read_line(l, tree, &text[start], end - start)) {
             return false;
         }

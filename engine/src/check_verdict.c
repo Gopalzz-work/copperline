@@ -182,7 +182,7 @@ static void write_summary(CpCheck *c)
             cp_text_char(&out, ' ');
         }
         add_counts(c, &out);
-        cp_text_add(&out, cp_check_has_board(c)
+        cp_text_add(&out, cp_check_has_board(c) && !c->board_elsewhere
             ? " The board was not compared." : "");
         if (c->verdict != CP_VERDICT_PASS && has_added_ids(&c->comparison)) {
             cp_text_add(&out, " Some objects have no identifier in the source. Save the source with KiCad one time and run the check again.");

@@ -1,0 +1,5 @@
+"Refs","Value","Footprint","Qty","DNP","LCSC"
+"J1","IN","fab:Pin3","1","","C1"
+"U1","MARGINS","fab:Margins","1","","C1"
+"U2","4k7/2W","fab:Row","1","","C1"
+"U3","FREE","fab:Free","1","","C1"

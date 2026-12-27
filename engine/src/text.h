@@ -46,8 +46,13 @@ bool cp_text_is_path(const char *text);
 size_t cp_json_char(const char *text, size_t left, char out[CP_JSON_CHAR_CAP]);
 bool cp_is_relative_name(const char *name);
 bool cp_text_is(const char *value, const char *expected);
+/* The start of an FNV-1a hash. */
+#define CP_HASH_START 14695981039346656037ULL
 void cp_hash_fnv1a_update(uint64_t *hash, const unsigned char *data, size_t len);
 void cp_hash_fnv1a_text(uint64_t *hash, const char *text);
+/* Add the hash of one part to a sum that has no order. The plain sum is not good:
+ * two small changes of an FNV hash can cancel each other. */
+void cp_hash_add(uint64_t *sum, uint64_t hash);
 bool cp_hash_format(char out[32], uint64_t hash);
 bool cp_is_hex(const char *text, size_t min_len, size_t max_len);
 bool cp_hex_equals_ci(const char *left, const char *right);

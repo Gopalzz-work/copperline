@@ -1,6 +1,6 @@
 # Copperline design documents
 
-Copperline is a proposed Python-free KiCad engine for AI agents. The first deliverable is a schematic that an engineer can inspect and edit in KiCad. The second is a PCB and a verified manufacturing package. The documents describe the target, not shipped software.
+Copperline is a Python-free KiCad engine for AI agents. The first deliverable is a schematic that an engineer can inspect and edit in KiCad. The second is a PCB and a verified manufacturing package. The specifications and the architecture describe the target. [The release notes](release-notes-1.0.0.md) describe version 1.0.0 of the schematic program.
 
 **Prerequisite:** A supported KiCad installation (initial target: KiCad 10) with `kicad-cli` and the official symbol and footprint libraries. Copperline [uses stock symbols first](specs/2026-12-17-copperline.md#symbol-selection-and-creation) and creates missing symbols in the project library.
 
@@ -22,13 +22,22 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I draw an overview with blocks and traceable paths? | [Schematic overview](schematic-overview.md) |
 | How do I check rail budgets, logic levels, connectors and power sequences? | [Rail check](rail-check.md) |
 | How do I check a schematic with KiCad, or compare a project with its upgrade? | [Schematic check and upgrade check](schematic-check.md) |
+| How do I calculate net classes, track widths and clearances and put them in KiCad? | [PCB constraints](pcb-constraints.md) |
+| How do I check rail sequences and load steps with a system model? | [System simulation](system-simulation.md) |
+| How do I test a circuit against its requirements with ngspice? | [Circuit simulation](circuit-simulation.md) |
+| How do I examine the effect of component variation on a circuit? | [Variation study](variation-study.md) |
+| How do I check derating, tolerances and the effects of faults? | [Stress check](stress-check.md) |
 | How do I find the pins of a net, or see the result of one edit, without a start of KiCad? | [Fast lookups and previews](native-previews.md) |
 | How fast are they, and how is this measured? | [Benchmark](benchmark.md) |
+| How do I make drawings for a review, and what does Copperline find in them? | [Review drawings](review-drawings.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
 | What do the checks prove, and how does a person approve a design? | [Review a design and record decisions](review.md) |
+| How do I give a complete design to a person or to the board phase? | [Package a design](package.md) and [the review of the first release](release-review.md) |
 | How do I recover an interrupted change, or undo a finished one? | [Transactions](transactions.md) |
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade a project](upgrade.md), [upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
+| What does version 1.0.0 do, and how do I install it? | [Release notes](release-notes-1.0.0.md) |
+| Which exceptions must the maintainer accept or question for version 1.0.0? | [Exceptions](release-exceptions-1.0.0.md) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | What does the board (PCB) work change, and where are its documents? | [Changes of each part](changes/) |
 | How do I register board sources, tests and commands? | [Board parts](agents/board-parts.md) |

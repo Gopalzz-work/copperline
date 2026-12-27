@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "index_review.h"
+#include "index_rows.h"
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
 #include "../src/schem_expect.h"
@@ -50,12 +52,20 @@ static Lines marks;
 static Lines layouts;
 static Lines overviews;
 static Lines blocks;
+static Lines flags;
+/* The component whose pins an overview lists, or an empty text. */
+static char controller[32];
 /* The sheets with child sheets have the overview style. */
 static bool with_overviews;
 static uint32_t seed;
 static char net_names[MAX_NETS][32];
 static int net_count;
 static size_t links;
+static size_t index_rows;
+static size_t mixed_rows;
+static size_t wrong_rows;
+static size_t stated_controllers;
+static IndexSheet index_sheet;
 /* Wires that join two stages of a signal path, and feedback wires. */
 static size_t joints;
 static size_t loops;
@@ -251,6 +261,22 @@ static void add_instance(const Template *t, int index, int number)
     }
 }
 
+/* A flag of a reused sheet is a flag in each instance. */
+static void add_flags(int first, int uses)
+{
+    const unsigned net = pick((unsigned)LOCAL_NETS);
+    const int count = pick(2U) == 0U ? uses : 0;
+    for (int i = 0; i < count; ++i) {
+        char name[32];
+        (void)snprintf(name, sizeof name, "I%d_%u", first + i, net);
+        for (int k = 0; k < net_count; ++k) {
+            if (strcmp(net_names[k], name) == 0) {
+                LINE(&flags, "\"%s\"", name);
+            }
+        }
+    }
+}
+
 static void add_template(int index, int *number)
 {
     Template t;
@@ -265,6 +291,7 @@ static void add_template(int index, int *number)
         t.outside[n] = (bool)(pick(2U) == 0U);
     }
     int uses = 1 + (int)pick(3U);
+    const int first = *number;
     char list[128] = "";
     for (int i = 0; i < uses; ++i) {
         size_t length = strlen(list);
@@ -277,6 +304,7 @@ static void add_template(int index, int *number)
         }
         *number += 1;
     }
+    add_flags(first, uses);
     if (t.reused) {
         LINE(&sheets, "{\"file\":\"template-%d\",\"instances\":[%s]}", index,
              list);
@@ -334,7 +362,16 @@ static void write_texts(void)
     }
     append(plan, "],\"overview\":{\"blocks\":[");
     join(plan, &blocks);
-    append(plan, "]},\"power_flags\":[\"ROOT0\"]}");
+    append(plan, "]");
+    if (controller[0] != '\0') {
+        append(plan, ",\"controller\":\"");
+        append(plan, controller);
+        append(plan, "\"");
+    }
+    append(plan, "},\"power_flags\":[\"ROOT0\"");
+    append(plan, flags.count > 0U ? "," : "");
+    join(plan, &flags);
+    append(plan, "]}");
 }
 
 static void make_design(void)
@@ -346,6 +383,8 @@ static void make_design(void)
     layouts.count = 0U;
     overviews.count = 0U;
     blocks.count = 0U;
+    flags.count = 0U;
+    controller[0] = '\0';
     net_count = 0;
     LINE(&circuit, "{\"type\":\"source_board\",\"source_board_id\":\"b\","
          "\"name\":\"board\"}");
@@ -365,6 +404,11 @@ static void make_design(void)
     /* A part on the overview makes a label of each net that it has. */
     count = overview && pick(2U) == 0U ? 1 : count;
     unsigned nets = chains ? 2U + pick(20U) : (unsigned)ROOT_NETS;
+    if (overview && pick(2U) == 0U) {
+        const char *line = components.text[pick((unsigned)components.count)];
+        (void)sscanf(line, "{\"component\":\"%31[^\"]", controller);
+        stated_controllers++;
+    }
     if (overview) {
         LINE(&overviews, "{\"sheet\":\"random\",\"style\":\"overview\"}");
     } else {
@@ -462,6 +506,110 @@ static bool rules_obeyed(void)
         links += linked_parts();
         joints += wires_of(40U);
         loops += wires_of(41U);
+    }
+    return true;
+}
+
+/* The end of this line of a text in the file. */
+static size_t cell_length(const char *text)
+{
+    size_t length = 0U;
+    while (text[length] != '\0' && text[length] != '"'
+           && text[length] != '\\') {
+        length++;
+    }
+    return length;
+}
+
+static bool is_net(const char *text, size_t length)
+{
+    return (bool)((length > 4U && strncmp(text, "ROOT", 4U) == 0)
+                  || (length > 3U && text[0] == 'I' && text[1] >= '0'
+                      && text[1] <= '9'));
+}
+
+/* The lines of the texts of a sheet that are the name of a net. The labels are
+ * other objects, so these lines are the column Net of the index. */
+static size_t find_nets(char *text, char *names[], size_t cap)
+{
+    size_t count = 0U;
+    for (char *at = strstr(text, "(text \""); at != NULL;
+         at = strstr(at, "(text \"")) {
+        at += 7;
+        for (bool more = true; more;) {
+            const size_t length = cell_length(at);
+            if (is_net(at, length) && count < cap) {
+                names[count] = at;
+                count++;
+            }
+            at += length;
+            more = (bool)(strncmp(at, "\\n", 2U) == 0);
+            at += more ? 2 : 0;
+        }
+    }
+    return count;
+}
+
+/* One line of an index gets the name of another net of the sheet. The review
+ * must find it, also for a supply. */
+static bool wrong_net_found(size_t sheet)
+{
+    const HarnessFile *file =
+        harness_file(harness.design.sheets[sheet].file);
+    char *text = &harness.store[file->start];
+    char *names[64];
+    const size_t count = find_nets(text, names, 64U);
+    if (count < 2U) {
+        return true;
+    }
+    char *own = names[pick((unsigned)count)];
+    const char *other = names[pick((unsigned)count)];
+    const size_t length = cell_length(own);
+    if (cell_length(other) != length || strncmp(own, other, length) == 0) {
+        return true;
+    }
+    char kept[32];
+    (void)memcpy(kept, own, length);
+    (void)memcpy(own, other, length);
+    const char *result = index_review();
+    (void)memcpy(own, kept, length);
+    wrong_rows++;
+    return (bool)(strncmp(result, "stale_index", 11U) == 0);
+}
+
+/* Each sheet in the style detail has a table for each part that needs one, and
+ * each row has the pins of the graph. */
+static bool index_agrees(void)
+{
+    for (size_t i = 0U; i < harness.design.sheet_count; ++i) {
+        /* The table of an overview has its own tests. */
+        if (harness.design.sheets[i].style == CP_STYLE_OVERVIEW) {
+            continue;
+        }
+        const char *result = index_compare(i, &index_sheet);
+        if (result[0] != '\0' || index_sheet.omitted) {
+            (void)cp_schem_refuse(&harness.error,
+                result[0] == '\0' ? "index_omitted" : "index_differs",
+                harness.design.sheets[i].file, result);
+            return false;
+        }
+        index_rows += index_sheet.row_count;
+        mixed_rows += index_sheet.mixed;
+    }
+    /* The review of the same files finds no fault. */
+    const char *review = index_review();
+    if (review[0] != '\0') {
+        (void)cp_schem_refuse(&harness.error, "review_differs",
+                              harness.design.project, review);
+        return false;
+    }
+    for (size_t i = 0U; i < harness.design.sheet_count; ++i) {
+        if (harness.design.sheets[i].style != CP_STYLE_OVERVIEW
+            && !wrong_net_found(i)) {
+            (void)cp_schem_refuse(&harness.error, "wrong_net_not_found",
+                harness.design.sheets[i].file, "The review accepts it.");
+            return false;
+        }
     }
     return true;
 }
@@ -585,7 +733,8 @@ static bool run_once(uint32_t start)
     make_design();
     write_texts();
     const char *reason = harness_run();
-    if (reason[0] != '\0' || !layout_clean() || !rules_obeyed()) {
+    if (reason[0] != '\0' || !layout_clean() || !rules_obeyed()
+        || !index_agrees()) {
         (void)fprintf(stderr, "FAIL seed %u%s: %s%s %s: %s\n", start,
                       with_overviews ? " overview"
                           : harness_vertical ? " detail" : "", reason,
@@ -606,6 +755,7 @@ static bool run_once(uint32_t start)
     shuffle(&layouts);
     shuffle(&overviews);
     shuffle(&blocks);
+    shuffle(&flags);
     write_texts();
     reason = harness_run();
     if (reason[0] != '\0' || harness.store_used != used
@@ -632,7 +782,7 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[9] = {0U};
+    size_t totals[13] = {0U};
     size_t routes[ROUTE_KINDS] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         /* The detail style, the simple style, and overviews with sheets in the
@@ -653,10 +803,14 @@ int main(int argc, char **argv)
         count_routes(routes);
     }
     totals[6] = links;
-    totals[7] = joints;
-    totals[8] = loops;
+    totals[7] = index_rows;
+    totals[8] = mixed_rows;
+    totals[9] = wrong_rows;
+    totals[10] = stated_controllers;
+    totals[11] = joints;
+    totals[12] = loops;
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 9U; ++i) {
+    for (size_t i = 0U; i < 13U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
@@ -670,8 +824,9 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "FAIL no overview\n");
         return 1;
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu joints, %zu feedback wires\n",
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu rows in pin indexes, %zu of them with a supply in some instances only, %zu wrong names in an index, %zu stated controllers, %zu joints, %zu feedback wires\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
-                 totals[5], totals[6], totals[7], totals[8]);
+                 totals[5], totals[6], totals[7], totals[8], totals[9],
+                 totals[10], totals[11], totals[12]);
     return 0;
 }

@@ -28,10 +28,22 @@ mkdir "$4"
 case "$CASE" in
     fifo) mkfifo "$4/compile_commands.json" ;;
     target) printf "[{\"file\":\"%s/main.c\",\"command\":\"cc -fsanitize=fuzzer\",\"output\":\"CMakeFiles/other.dir/main.c.o\"}]" "$MARKERS" > "$4/compile_commands.json" ;;
+    entries-*) cp "$MARKERS/$CASE.json" "$4/compile_commands.json" ;;
 esac
 ' > "$tmp/cmake"
 chmod +x "$tmp/cmake"
-for CASE in success target group fifo; do
+for count in 257 512 513; do
+    awk -v count="$count" -v root="$physical" 'BEGIN {
+        entry = "{\"file\":\"" root "/main.c\",\"command\":\"cc -fsanitize=fuzzer\",\"output\":\"CMakeFiles/upload.dir/main.c.o\"}"
+        printf "[%s", entry
+        for (i = 1; i < count; i++) {
+            printf ",%s", entry
+        }
+        printf "]"
+    }' > "$tmp/entries-$count.json"
+done
+# The project can have 512 source entries. One more stops the run before a build.
+for CASE in success target group fifo entries-257 entries-512 entries-513; do
     export CASE
     if [ "$CASE" = success ] || [ "$CASE" = group ]; then
         # Require a successful launch both with and without a background child.
@@ -47,7 +59,10 @@ for CASE in success target group fifo; do
         "$workspace_root"/c-cpp-??????/report.json) rm -rf -- "${run%/report.json}" ;;
         *) exit 1 ;;
     esac
-    test ! -e "$tmp/unintended"
+    case "$CASE" in
+        entries-257|entries-512) test -e "$tmp/unintended"; rm -- "$tmp/unintended" ;;
+        *) test ! -e "$tmp/unintended" ;;
+    esac
 done
 sleep 2
 test ! -e "$tmp/late"

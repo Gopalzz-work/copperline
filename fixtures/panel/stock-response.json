@@ -1,0 +1,168 @@
+{
+  "schema": "copperline.stock-response.v1",
+  "provider": "jlcpcb",
+  "origin": "synthetic",
+  "observed_at": "2026-12-23T12:00:00Z",
+  "results": [
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPJ103", "package": "Header 1x3"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2701",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPJ103",
+          "package": "Header 1x3",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPD106", "package": "SMA"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2702",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPD106",
+          "package": "SMA",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPQ203", "package": "SOT-23"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2703",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPQ203",
+          "package": "SOT-23",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPR533", "package": "SOT-23-5"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2704",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPR533",
+          "package": "SOT-23-5",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPR-0603", "package": "0603"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2705",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPR-0603",
+          "package": "0603",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPC-0603", "package": "0603"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2706",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPC-0603",
+          "package": "0603",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPT-TP1", "package": "Pad"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2707",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPT-TP1",
+          "package": "Pad",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPC110D", "package": "SOIC-14"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2708",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPC110D",
+          "package": "SOIC-14",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPD104", "package": "SOD-323"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2709",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPD104",
+          "package": "SOD-323",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {
+        "manufacturer": "Copperline Test Parts",
+        "orderable_id": "CPS311",
+        "package": "Encoder with switch"
+      },
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2710",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPS311",
+          "package": "Encoder with switch",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPL601", "package": "0603"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2711",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPL601",
+          "package": "0603",
+          "stock": 5000
+        }
+      ]
+    },
+    {
+      "query": {"manufacturer": "Copperline Test Parts", "orderable_id": "CPA358D", "package": "SOIC-8"},
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-2712",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPA358D",
+          "package": "SOIC-8",
+          "stock": 5000
+        }
+      ]
+    }
+  ]
+}

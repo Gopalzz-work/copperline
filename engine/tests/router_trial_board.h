@@ -26,7 +26,7 @@ typedef struct {
 
 typedef struct {
     CpDsnJob job;
-    CpBoardPoint points[4 + 4 + 4 * TRIAL_PADS];
+    CpBoardPoint points[4 + 4 + 5 * TRIAL_PADS];
     CpDsnNet nets[TRIAL_NETS];
     CpDsnComponent components[TRIAL_PARTS + 2 * TRIAL_LOCKED];
     CpDsnPad pads[TRIAL_PADS];

@@ -1,19 +1,24 @@
 {
   "schema": "copperline.parts-coverage.v1",
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set",
-  "measured_utc": "2026-12-23",
+  "measured_utc": "2026-12-24",
   "files": {
-    "engine/src/board_drc.c": {"line_percent": 94.0, "branch_percent": 87.0, "measured_line_percent": 96.29, "measured_branch_percent": 89.38},
+    "engine/src/board_drc.c": {"line_percent": 94.0, "branch_percent": 87.0, "measured_line_percent": 96.38, "measured_branch_percent": 89.54},
     "engine/src/board_drc_catalog.c": {"line_percent": 98.0, "branch_percent": 98.0, "measured_line_percent": 100.00, "measured_branch_percent": 100.00},
-    "engine/src/board_rules.c": {"line_percent": 95.0, "branch_percent": 91.0, "measured_line_percent": 97.83, "measured_branch_percent": 93.13},
-    "engine/src/board_rules_classes.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.37},
-    "engine/src/board_rules_expression.c": {"line_percent": 97.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.17},
-    "engine/src/board_rules_write.c": {"line_percent": 96.0, "branch_percent": 91.0, "measured_line_percent": 98.99, "measured_branch_percent": 93.48},
-    "engine/src/board_proof.c": {"line_percent": 97.0, "branch_percent": 93.0, "measured_line_percent": 99.10, "measured_branch_percent": 95.07},
-    "engine/src/board_proof_collect.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.92},
-    "engine/src/board_proof_copy.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 99.66, "measured_branch_percent": 91.57},
-    "engine/src/board_proof_needs.c": {"line_percent": 98.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 96.25},
-    "engine/src/board_proof_project.c": {"line_percent": 95.0, "branch_percent": 92.0, "measured_line_percent": 97.64, "measured_branch_percent": 94.33},
-    "engine/src/board_proof_report.c": {"line_percent": 92.0, "branch_percent": 74.0, "measured_line_percent": 94.32, "measured_branch_percent": 76.92}
+    "engine/src/board_rules.c": {"line_percent": 95.0, "branch_percent": 91.0, "measured_line_percent": 98.03, "measured_branch_percent": 94.50},
+    "engine/src/board_rules_classes.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.22},
+    "engine/src/board_rules_expression.c": {"line_percent": 97.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.46},
+    "engine/src/board_rules_write.c": {"line_percent": 96.0, "branch_percent": 91.0, "measured_line_percent": 99.15, "measured_branch_percent": 95.15},
+    "engine/src/board_proof.c": {"line_percent": 97.0, "branch_percent": 93.0, "measured_line_percent": 99.49, "measured_branch_percent": 97.64},
+    "engine/src/board_proof_collect.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.54},
+    "engine/src/board_proof_copy.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 99.85, "measured_branch_percent": 94.65},
+    "engine/src/board_proof_needs.c": {"line_percent": 98.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 99.43},
+    "engine/src/board_proof_project.c": {"line_percent": 95.0, "branch_percent": 92.0, "measured_line_percent": 97.36, "measured_branch_percent": 93.71},
+    "engine/src/board_proof_report.c": {"line_percent": 95.0, "branch_percent": 82.0, "measured_line_percent": 96.98, "measured_branch_percent": 87.23},
+    "engine/src/board_proof_answer.c": {"line_percent": 94.0, "branch_percent": 84.0, "measured_line_percent": 95.93, "measured_branch_percent": 86.51},
+    "engine/src/board_proof_cli.c": {"line_percent": 98.0, "branch_percent": 80.0, "measured_line_percent": 100.00, "measured_branch_percent": 80.36},
+    "engine/src/board_proof_env.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 100.00, "measured_branch_percent": 93.67},
+    "engine/src/board_proof_files.c": {"line_percent": 85.0, "branch_percent": 71.0, "measured_line_percent": 87.36, "measured_branch_percent": 72.15},
+    "engine/src/board_proof_run.c": {"line_percent": 85.0, "branch_percent": 70.0, "measured_line_percent": 88.63, "measured_branch_percent": 75.47}
   }
 }

@@ -42,7 +42,7 @@ static unsigned char components[NET_CAP];
 static CpSesItem items[ITEM_CAP];
 static uint32_t order[ITEM_CAP];
 static uint32_t open_nets[NET_CAP];
-static const CpSesWork work = {items, order, ITEM_CAP, open_nets, NET_CAP};
+static const CpSesWork work = {items, order, ITEM_CAP, open_nets, NET_CAP, 0U};
 
 static int stop(const char *reason, const char *message)
 {

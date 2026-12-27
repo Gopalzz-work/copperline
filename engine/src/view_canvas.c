@@ -1,10 +1,12 @@
 #include "view_canvas.h"
+#include "platform/platform.h"
 
 enum {
     SAMPLES = 4,
     SAMPLE_STEP = CP_CANVAS_UNIT / SAMPLES,
     SAMPLE_HALF = SAMPLE_STEP / 2,
     ALL_SAMPLES = 16,
+    CHECK_SHIFT = 22,
     ARC_STEPS = 256,
     PATH_POINTS = (2 * ARC_STEPS) + 1,
     /* The work for one sample line without its pixels. */
@@ -70,10 +72,17 @@ static bool radius_ok(int32_t radius)
     return (bool)(radius >= 0 && radius <= CP_CANVAS_MAX_COORD);
 }
 
+/* About each 10 ms, look if the caller stops the operation. A stopped picture
+ * is a picture with too much work. */
 void cp_canvas_add_work(CpCanvas *canvas, uint64_t work)
 {
-    uint64_t free_work = UINT64_MAX - canvas->work;
+    uint64_t before = canvas->work;
+    uint64_t free_work = UINT64_MAX - before;
     canvas->work += work < free_work ? work : free_work;
+    if ((before >> CHECK_SHIFT) != (canvas->work >> CHECK_SHIFT)
+        && cp_platform_interrupted()) {
+        canvas->work = UINT64_MAX;
+    }
 }
 
 bool cp_canvas_too_much_work(const CpCanvas *canvas)

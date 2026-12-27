@@ -1,0 +1,82 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "panel",
+  "circuit": "panel.circuit.json",
+  "parts": [
+    {"id": "connector", "record": "parts/connector.json"},
+    {"id": "surge-clamp", "record": "parts/surge-clamp.json"},
+    {"id": "transistor", "record": "parts/transistor.json"},
+    {"id": "regulator", "record": "parts/regulator.json"},
+    {"id": "resistor", "record": "parts/resistor.json"},
+    {"id": "capacitor", "record": "parts/capacitor.json"},
+    {"id": "test-point", "record": "parts/test-point.json"},
+    {"id": "controller", "record": "parts/controller.json"},
+    {"id": "esd-clamp", "record": "parts/esd-clamp.json"},
+    {"id": "encoder", "record": "parts/encoder.json"},
+    {"id": "lamp", "record": "parts/lamp.json"},
+    {"id": "amplifier", "record": "parts/amplifier.json"}
+  ],
+  "components": [
+    {"component": "c_j1", "part": "connector", "fitted": true},
+    {"component": "c_d1", "part": "surge-clamp", "fitted": true},
+    {"component": "c_q1", "part": "transistor", "fitted": true},
+    {"component": "c_u1", "part": "regulator", "fitted": true},
+    {"component": "c_r1", "part": "resistor", "value": "33k", "fitted": true},
+    {"component": "c_r2", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_c1", "part": "capacitor", "value": "1uF", "fitted": true},
+    {"component": "c_c2", "part": "capacitor", "value": "1uF", "fitted": true},
+    {"component": "c_tp1", "part": "test-point", "fitted": true},
+    {"component": "c_tp2", "part": "test-point", "fitted": true},
+    {"component": "c_tp3", "part": "test-point", "fitted": true},
+    {"component": "c_u2", "part": "controller", "fitted": true},
+    {"component": "c_d2", "part": "esd-clamp", "fitted": true},
+    {"component": "c_sw1", "part": "encoder", "fitted": true},
+    {"component": "c_r3", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_r4", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_r5", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_r6", "part": "resistor", "value": "1k", "fitted": true},
+    {"component": "c_d3", "part": "lamp", "fitted": true},
+    {"component": "c_c3", "part": "capacitor", "value": "100nF", "fitted": true},
+    {"component": "c_u3", "part": "amplifier", "fitted": true},
+    {"component": "c_c4", "part": "capacitor", "value": "100nF", "fitted": true},
+    {"component": "c_tp4", "part": "test-point", "fitted": true},
+    {"component": "c_tp5", "part": "test-point", "fitted": true},
+    {"component": "c_a_r1", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_a_r2", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_a_c1", "part": "capacitor", "value": "100nF", "fitted": true},
+    {"component": "c_b_r1", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_b_r2", "part": "resistor", "value": "10k", "fitted": true},
+    {"component": "c_b_c1", "part": "capacitor", "value": "100nF", "fitted": true}
+  ],
+  "sheets": [
+    {"file": "power", "title": "Supply", "instances": ["/POWER"]},
+    {"file": "control", "title": "Controller and knob", "instances": ["/CONTROL"]},
+    {"file": "level", "title": "Supply monitors", "instances": ["/LEVEL"]},
+    {
+      "file": "channel",
+      "title": "Monitor channel",
+      "instances": ["/LEVEL/CH_A", "/LEVEL/CH_B"],
+      "labels": [{"name": "SUPPLY", "component": "R11", "pin": 1}, {"name": "REF", "component": "R11", "pin": 2}]
+    }
+  ],
+  "layouts": [
+    {"sheet": "panel", "style": "overview"},
+    {"sheet": "power", "style": "detail"},
+    {"sheet": "control", "style": "detail"},
+    {"sheet": "level", "style": "detail"},
+    {"sheet": "channel", "style": "detail"}
+  ],
+  "overview": {
+    "controller": "c_u2",
+    "blocks": [
+      {"instance": "/POWER", "role": "Protects the 5 V input and makes 3.3 V for the logic."},
+      {
+        "instance": "/CONTROL",
+        "role": "Reads the knob, the host and the two supply monitors. Drives the lamp."
+      },
+      {"instance": "/LEVEL", "role": "Gives half of each supply to the controller."}
+    ]
+  },
+  "no_connects": ["p_u1_5", "p_u2_6", "p_u2_10", "p_u2_12", "p_u2_13", "p_u2_14"],
+  "power_flags": ["VIN", "GND", "V5"]
+}

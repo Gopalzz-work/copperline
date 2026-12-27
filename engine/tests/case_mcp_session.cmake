@@ -74,6 +74,15 @@ expect_lines(6 "session")
 expect_text([=["id":1,"result":{"protocolVersion":"2025-11-25"]=] "initialize")
 expect_text([=["id":2,"error":{"code":-32600]=] "before initialized")
 expect_text([=["id":3,"result":{"tools":[{"name":"inspect_project"]=] "list")
+# A build without board parts has no command "guide", and only the eleven tools
+# of the first release.
+execute_process(COMMAND "${CLI}" guide OUTPUT_VARIABLE guide ERROR_QUIET)
+string(REGEX MATCHALL "\"inputSchema\"" tools "${session_out}")
+list(LENGTH tools tools)
+if(guide MATCHES "\"reason\":\"usage\"" AND NOT tools EQUAL 11
+   OR NOT guide MATCHES "\"reason\":\"usage\"" AND NOT tools GREATER 11)
+  cp_fail("The server offers ${tools} tools, and the command 'guide' gives ${guide}")
+endif()
 expect_text([=["id":4,"result":{"content":[{"type":"text"]=] "call")
 expect_text([=["id":10,"result":{}}]=] "ping")
 expect_text([=["id":10,"error":{"code":-32600]=] "repeated ID")
@@ -202,7 +211,8 @@ cp_json_assert_type("${envelope}" "NULL" "report limit" error)
 cp_json_assert_off("${answer}" "report limit" result isError)
 
 # A child process that hangs: time limit, cancellation and end of input. The
-# sessions run at the same time, because the end of input takes ten seconds.
+# sessions run at the same time, because the end of input takes ten seconds. The
+# child must start before the time limit of 5 seconds, also on a slow computer.
 function(hanging_input name first second)
   file(WRITE "${base}/${name}-first.jsonl" "${first}")
   file(WRITE "${base}/${name}-second.jsonl" "${second}")
@@ -235,7 +245,7 @@ set(hanging ${environment} "${CMAKE_COMMAND}" "-DBASE=${base}" "-DCLI=${CLI}"
 set(script -P "${SCRIPTS}/mcp_hanging.cmake")
 execute_process(
   COMMAND ${hanging} -DNAME=cancel -DWAIT=2 -DLIMIT=120000 ${script}
-  COMMAND ${hanging} -DNAME=limit -DWAIT=3 -DLIMIT=1000 ${script}
+  COMMAND ${hanging} -DNAME=limit -DWAIT=6 -DLIMIT=5000 ${script}
   COMMAND ${hanging} -DNAME=close -DWAIT=0 -DLIMIT=120000 ${script}
   RESULTS_VARIABLE results ERROR_VARIABLE hanging_err TIMEOUT 90)
 cp_assert_eq("${results}" "0;0;0" "hanging sessions (${hanging_err})")

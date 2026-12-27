@@ -19,8 +19,7 @@ enum {
     CP_SHEET_FILE_CAP = 512,
     CP_EXACT_BUILD_CAP = 104,
     CP_ERROR_CAP = 512,
-    /* The recovery text of a usage error names each command. */
-    CP_RECOVERY_CAP = 4096,
+    CP_RECOVERY_CAP = 1024,
     CP_SUMMARY_CAP = 512,
     CP_MAX_SHEETS = 256,
     CP_MAX_PARTS = 2048,
@@ -38,6 +37,9 @@ enum {
     CP_MAX_TREE_DEPTH = 8,
     CP_MAX_TREE_FILE_BYTES = 16777216,
     CP_MAX_TREE_TOTAL_BYTES = 67108864,
+    /* All .kicad_pcb files of a project together. They are not in the total above. No
+     * buffer has this size: a command reads a board in blocks, or allocates its size. */
+    CP_MAX_TREE_BOARD_BYTES = 134217728,
     CP_MAX_SEXPR_DEPTH = 32,
     CP_MAX_TOKENS = 262144,
     CP_MAX_SHEET_TOKENS = 4194304,

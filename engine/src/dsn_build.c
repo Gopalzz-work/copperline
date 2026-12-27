@@ -16,7 +16,8 @@ size_t cp_dsn_record_size(CpDsnListKind kind)
     static const size_t sizes[CP_DSN_LIST_COUNT] = {
         sizeof(CpBoardPoint), sizeof(CpDsnCopper), sizeof(CpDsnPad),
         sizeof(CpDsnComponent), sizeof(CpDsnWire), sizeof(CpDsnVia),
-        sizeof(CpDsnKeepout), sizeof(CpDsnContour), sizeof(CpDsnPlane)
+        sizeof(CpDsnKeepout), sizeof(CpDsnContour), sizeof(CpDsnPlane),
+        sizeof(CpBoardBox)
     };
     return sizes[kind];
 }
@@ -132,8 +133,9 @@ bool cp_dsn_too_complex(const CpDsnBuild *build)
 
 int32_t cp_dsn_net_clearance(const CpDsnBuild *build, uint32_t net)
 {
-    return build->rules[net < build->index->net_count ? net : build->index->net_count]
-        .clearance;
+    const int32_t clearance =
+        build->rules[net < build->index->net_count ? net : build->index->net_count].clearance;
+    return clearance > (int32_t)CP_DSN_GRID_NM ? clearance : (int32_t)CP_DSN_GRID_NM;
 }
 
 CpBoardLayerSet cp_dsn_all_layers(const CpDsnBuild *build)
@@ -249,7 +251,8 @@ void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t wid
         CpDsnCopper copper = {build->layers, shape, build->hole_only};
         cp_dsn_put(build, CP_DSN_LIST_COPPER, &copper);
     } else {
-        CpDsnKeepout area = {build->layers, shape, true, true, build->area_clearance};
+        CpDsnKeepout area = {build->layers, shape, true, true, build->area_clearance, 0,
+                             false, build->area_net, build->area_span};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
 }

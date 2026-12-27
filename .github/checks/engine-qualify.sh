@@ -56,7 +56,8 @@ manifest_sha="$(sha256sum "$manifest" | awk '{print $1}')"
 # Current engine built from source with the reviewed default profile data.
 run_logged cmake -S . -B build/qualify-current -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build build/qualify-current --target copperline copperline-kicad-stub
 current_engine="$repo_root/build/qualify-current/copperline"
 stub_bin="$repo_root/build/qualify-current/copperline-kicad-stub"
@@ -89,6 +90,7 @@ EOF
 run_logged cmake -S . -B build/qualify-candidate -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   "-DCOPPERLINE_KICAD_BUILDS_FILE=${candidate_profile}"
 run_logged cmake --build build/qualify-candidate --target copperline
 candidate_engine="$repo_root/build/qualify-candidate/copperline"

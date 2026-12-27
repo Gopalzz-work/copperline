@@ -21,6 +21,7 @@ enum {
     CP_MCP_METHOD_NOT_FOUND = -32601,
     CP_MCP_INVALID_PARAMS = -32602,
     CP_MCP_INTERNAL_ERROR = -32603,
+    CP_MCP_MISSING_CAPABILITY = -32021,
     CP_MCP_UNSUPPORTED_VERSION = -32022,
     CP_MCP_TOO_MANY_PENDING = -31000,
     CP_MCP_CLOSING = -31001
@@ -32,6 +33,15 @@ typedef enum {
     CP_MCP_NOTIFICATION = 2,
     CP_MCP_RESPONSE = 3
 } CpMcpMessageKind;
+
+/* How the answer is written. Only the 2026-07-28 revision has a result type
+ * and the server information in each result. */
+typedef enum {
+    CP_MCP_ERA_NONE = 0,
+    CP_MCP_ERA_OLD = 1,
+    CP_MCP_ERA_LEGACY = 2,
+    CP_MCP_ERA_MODERN = 3
+} CpMcpEra;
 
 /* text is the decoded string, or the integer as the client wrote it. */
 typedef struct {

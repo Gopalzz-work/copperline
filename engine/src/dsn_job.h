@@ -22,6 +22,15 @@ enum {
     CP_DSN_TOLERANCE_NM = 200,
     /* The square of a distance must fit in 64 bits. */
     CP_DSN_MAX_NM = 1000000000,
+    /* Sum of the errors of two outlines of pads or arcs. Each one is at most half of this
+     * value from the outline in KiCad. */
+    CP_DSN_OUTLINE_ERROR_NM = 20000,
+    /* The largest distance between an arc and its short straight parts. The parts of an arc are
+     * wider by two times this value. */
+    CP_DSN_ARC_ERROR_NM = 500,
+    /* Copper of the same net that is farther from a pad cannot bring back its unused copper. The
+     * largest error of KiCad that we know is 0.083 mm, at a very small arc. */
+    CP_DSN_CONTACT_NM = 100000,
     /* Farther from its origin, Freerouting uses a coarser grid. */
     CP_DSN_REACH_NM = 600000000,
     /* Thinner copper has no meaning, and the tolerance would hide it. */
@@ -54,10 +63,11 @@ typedef struct {
     uint32_t net_class;
 } CpDsnNet;
 
-/* A kind of via, round on every layer of the set. */
+/* A kind of via, round on every layer of the set. The router does not get the drill. */
 typedef struct {
     int32_t size;
     CpBoardLayerSet layers;
+    int32_t drill;
 } CpDsnViaType;
 
 /* The pads of one footprint are the records from first_pad. */
@@ -70,8 +80,14 @@ typedef struct {
  * layer with copper of the pad, the position must be in one of the shapes. net
  * is CP_BOARD_NONE for a pad without a net. clearance is for a pad that needs more
  * than its net class, and 0 for all others. A pad with no_zone is not connected by
- * the zones that it touches. hole is only for a pad that has copper with hole_only,
- * and point_count is 0 for all others. */
+ * the zones that it touches. hole is necessary for a pad that has copper with hole_only.
+ * A different pad with a hole can have it too, and point_count is 0 for a pad without one.
+ * span has the layers of the pad for its connections in KiCad, also those without copper. With
+ * removes, KiCad removes the unused copper of the pad, also when it has no layer for that. via is
+ * true for a via that is a pad here. drill is a disc around the hole of a back drill and all
+ * copper of the pad. plated is false for a pad that KiCad connects only on its first layer.
+ * vague is true for a pad with a form that KiCad possibly sees in a different way: a circle, an
+ * arc or a curve in its outline, or a back drill. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
@@ -80,6 +96,12 @@ typedef struct {
     int32_t clearance;
     bool no_zone;
     CpDsnShape hole;
+    CpBoardLayerSet span;
+    bool removes;
+    bool via;
+    CpDsnShape drill;
+    bool plated;
+    bool vague;
 } CpDsnPad;
 
 /* The copper of a pad on the layers of the set, in its place on the board. With
@@ -93,13 +115,19 @@ typedef struct {
 
 /* A straight track. The router must keep a locked track. It can keep, change or
  * remove any other track. All tracks and vias of a class with routed = false must be
- * locked. An arc is a number of straight tracks. */
+ * locked. An arc is a number of straight tracks with arc = true, next to each other in the list.
+ * Each one except the first has follows = true, and it starts where the one before it ends.
+ * opening is the distance between the ends of an arc that is larger than half of a circle, or
+ * 0. KiCad can see such an arc as a complete circle. */
 typedef struct {
     CpBoardPoint ends[2];
     uint32_t net;
     int32_t width;
     CpBoardLayer layer;
     bool locked;
+    bool arc;
+    int32_t opening;
+    bool follows;
 } CpDsnWire;
 
 typedef struct {
@@ -109,14 +137,24 @@ typedef struct {
     bool locked;
 } CpDsnVia;
 
-/* An area without new tracks, vias or both. New copper has the clearance of its
- * net class to the area, or clearance if that is larger. */
+/* An area without new tracks, vias or both, or without pads. New copper has the clearance of its
+ * net class to the area, or clearance if that is larger. When clearance is not 0, the
+ * check accepts a part of a track in the area where it is completely in a pad of its
+ * own net: it adds no copper there. drill is for the area of a round hole: its diameter,
+ * with the hole in the only point of the shape. It is 0 for all others. An area with neither
+ * a clearance nor a drill is a rule area. pads is only for a rule area, and the router does not
+ * get an area that is only for pads. net is the net of the copper in the area, or CP_BOARD_NONE.
+ * span has the layers that this copper connects in KiCad. It is empty when it connects nothing. */
 typedef struct {
     CpBoardLayerSet layers;
     CpDsnShape shape;
     bool tracks;
     bool vias;
     int32_t clearance;
+    int32_t drill;
+    bool pads;
+    uint32_t net;
+    CpBoardLayerSet span;
 } CpDsnKeepout;
 
 /* A closed line of the board outline, or of a hole in the board. */
@@ -126,12 +164,25 @@ typedef struct {
     bool hole;
 } CpDsnContour;
 
-/* The outline of a copper zone that connects the pads of its net. */
+typedef enum {
+    /* The zone connects the pads of its net. The router gets it. */
+    CP_DSN_PLANE_JOINS = 0,
+    /* A zone with a hole in its outline, or that does not connect its pads, or a teardrop. The
+     * router does not get it, but it can bring back the unused copper of a pad or via. */
+    CP_DSN_PLANE_PARTLY = 1,
+    /* A zone without a net. */
+    CP_DSN_PLANE_APART = 2
+} CpDsnPlaneUse;
+
+/* The outline of a copper zone. net is CP_BOARD_NONE only with CP_DSN_PLANE_APART.
+ * clearance is that of the zone itself. */
 typedef struct {
     uint32_t net;
     CpBoardLayer layer;
     uint32_t first_point;
     uint32_t point_count;
+    int32_t clearance;
+    CpDsnPlaneUse use;
 } CpDsnPlane;
 
 typedef struct {
@@ -175,6 +226,13 @@ typedef struct {
     /* What to do with a new track or via that leaves the board. If false, the
      * complete session is refused. If true, only this copper is not used. */
     bool drop_outside;
+    /* KiCad can see a contact of copper that is so far away, in addition to CP_DSN_CONTACT_NM.
+     * This is the largest margin of the solder mask, because KiCad also looks for contacts in its
+     * openings. */
+    int32_t contact_margin;
+    /* The net of the tracks and vias without a net, or CP_BOARD_NONE. The router must not
+     * change it. */
+    uint32_t bare_net;
 } CpDsnJob;
 
 /* Check every index, count and length of a job. The other functions need a job

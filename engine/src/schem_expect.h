@@ -10,5 +10,7 @@
  * file of a generated project is read. The statement has the fields
  * Manufacturer and MPN only, and no findings. */
 bool cp_schem_expect(const CpSchematic *design, CpSnapshot *snapshot);
+/* True for a rule that KiCad ignores in a new project. */
+bool cp_schem_default_ignored(const char *rule);
 
 #endif

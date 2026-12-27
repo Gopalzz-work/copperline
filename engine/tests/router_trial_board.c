@@ -12,7 +12,9 @@ enum {
     /* Of 100 pads: the first ones are ground, then power. */
     GROUND_SHARE = 18,
     POWER_SHARE = 26,
-    POWER_NETS = 3
+    POWER_NETS = 3,
+    /* The drill of a pad, in percent of its width. */
+    HOLE_SHARE = 60
 };
 
 static const CpDsnClass classes[] = {
@@ -76,10 +78,17 @@ static bool add_pad(TrialJob *out, uint32_t net, CpBoardPoint at, const PadPlan 
     corner[1] = (CpBoardPoint){at.x + x, at.y - y};
     corner[2] = (CpBoardPoint){at.x + x, at.y + y};
     corner[3] = (CpBoardPoint){at.x - x, at.y + y};
+    /* A pad on more than one layer has a hole. The board for KiCad has the same drill. */
+    const bool hole = layers.bits[0] != cp_dsn_layer_only(0U).bits[0];
+    corner[4] = at;
     out->pads[index] = (CpDsnPad){.net = net, .position = at, .first_copper = index,
-                                  .copper_count = 1U};
+                                  .copper_count = 1U, .span = layers, .plated = hole};
+    if (hole) {
+        out->pads[index].hole = (CpDsnShape){job->point_count + 4U, 1U,
+            plan->width / 100 * HOLE_SHARE, false};
+    }
     out->copper[index] = (CpDsnCopper){.layers = layers, .shape = {job->point_count, 4U, 0, true}};
-    job->point_count += 4U;
+    job->point_count += 5U;
     job->pad_count++;
     job->copper_count++;
     return true;
@@ -119,7 +128,8 @@ static void start_job(const TrialBoard *board, TrialJob *out)
     job->class_count = 3U;
     job->nets = out->nets;
     job->net_count = 1U + (uint32_t)POWER_NETS;
-    out->via = (CpDsnViaType){MM(0.6), {{(UINT64_C(1) << board->layers) - 1U, 0U}}};
+    out->via = (CpDsnViaType){MM(0.6), {{(UINT64_C(1) << board->layers) - 1U, 0U}}, MM(0.3)};
+    job->bare_net = CP_BOARD_NONE;
     job->via_types = &out->via;
     job->via_type_count = 1U;
     job->components = out->components;
@@ -150,7 +160,7 @@ static void set_outline(TrialJob *out, uint32_t columns, uint32_t rows)
     out->points[6] = (CpBoardPoint){right - gap, bottom - gap};
     out->points[7] = (CpBoardPoint){gap, bottom - gap};
     out->outline = (CpDsnContour){0U, 4U, false};
-    out->ground = (CpDsnPlane){(uint32_t)GROUND, 1U, 4U, 4U};
+    out->ground = (CpDsnPlane){(uint32_t)GROUND, 1U, 4U, 4U, MM(0.2), CP_DSN_PLANE_JOINS};
 }
 
 static bool add_parts(const TrialBoard *board, TrialJob *out, uint32_t columns, uint32_t *state)
@@ -196,7 +206,8 @@ static bool add_locked(TrialJob *out, uint32_t columns, uint32_t rows)
                 return false;
             }
         }
-        out->wires[job->wire_count] = (CpDsnWire){{ends[0], ends[1]}, net, MM(0.25), 0U, true};
+        out->wires[job->wire_count] = (CpDsnWire){.ends = {ends[0], ends[1]}, .net = net,
+                                                  .width = MM(0.25), .layer = 0U, .locked = true};
         job->wire_count++;
     }
     return true;

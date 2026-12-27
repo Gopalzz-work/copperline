@@ -47,6 +47,20 @@ test("the second router gets no weaker limit", () => {
   assert.ok(problem.obstacles.some((item) => near(item.width, 2.6) && near(item.height, 1.6)));
 });
 
+test("a layer without routing is not for the second router, also with a zone", () => {
+  // Each class of the design file names each layer that has a zone.
+  assert.ok(design.classes.every((item) => item.layers.includes("l1")));
+  const layersOf = (source) => toRouteJson(readDesign(source, settings)).layers;
+  assert.deepEqual(layersOf(text), ["l0", "l2"]);
+  assert.deepEqual(layersOf(text.replace("(layer l1 (type power))", "(layer l1 (type signal))")), ["l0", "l1", "l2"]);
+  assert.deepEqual(layersOf(text.replace("(layer l2 (type signal))", "(layer l2 (type power))")), ["l0"]);
+  // A layer that no class for the router has is not for it either.
+  assert.deepEqual(layersOf(text.replace("(layer l1 (type power))", "(layer l1 (type signal))")
+    .replaceAll("(use_layer l0 l1 l2)", "(use_layer l0 l2)")), ["l0", "l2"]);
+  assert.throws(() => layersOf(text.replace("(layer l1 (type power))", "(layer l1 (type mixed))")),
+    { reason: "invalid_design" });
+});
+
 test("the router gets only the connections that are missing", () => {
   const names = (...joined) => toRouteJson(design, false, ...joined).problem.connections
     .map((item) => item.name);

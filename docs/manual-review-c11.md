@@ -59,13 +59,31 @@ The historical counts, assertion inventory and analyzer exceptions below describ
 
 These `NOLINT` annotations are in OS adapters or owned policy scopes and are recorded for reviewer acceptance in the ticket #3 scope. The ticket #6 annotations are listed under Current inventory and ticket #6 evidence:
 
-- `platform/posix.c`: `getenv`, `readdir`, `environ` and test fault counters. `getenv`/`readdir` are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. The engine creates no threads.
+- `platform/posix.c`: `getenv`, `setenv`, `unsetenv`, `readdir` (`concurrency-mt-unsafe`), `environ` and test fault counters. These functions are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. `setenv` and `unsetenv` change the variables of this process before it starts another program. The engine creates no threads. Risk: with a second thread, one thread could read a value while another one changes it. See [all annotations](#all-analyzer-annotations-of-version-100).
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
 - `sexpr.c`: `bugprone-easily-swappable-parameters` on `move_tail`, which has two offsets and a count. Shorter, equal and longer edits in `installed_roundtrip_line_endings` cover their order.
 - `roundtrip.c`: `cppcoreguidelines-avoid-non-const-global-variables` on `rt_planned_sheet`, the copy (at most 16 MiB) of the edit sheet at planning time. It is static because it is too large for the stack. One run of the command uses it, and the engine has one thread. `installed_roundtrip_integrity` covers each comparison with it.
 - `roundtrip.c`: `bugprone-easily-swappable-parameters` on `rt_check_staged` and `rt_verify_staged`, which have the staging name and the staging path. The order is the same as in the other staging functions.
 - `platform/posix.c`: `<signal.h>` and one SIGPIPE handler with an empty body (MISRA C signal guidance). It makes a write to a pipe without a reader return an error. A handler is used because an ignored signal is inherited by `kicad-cli`. The handler reads and writes no data. Human reviewer acceptance is pending.
 - `platform/posix.c`/`win32.c`: platform includes and Win32/POSIX types stay behind platform adapters; core modules use ISO C11 only.
+
+### Two calls of `memset` and `memcpy`
+
+- **Rule:** `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`. It asks for the functions of Annex K of ISO C11, such as `memset_s`.
+- **Place:** `text.c`, `memset` in `cp_zero_bytes` and `memcpy` in `cp_copy_bytes`. Each call has a `NOLINTNEXTLINE` comment for this check only. No other file of the engine calls these functions.
+- **Reason:** a run clears and copies work areas of many megabytes. In a build without optimization, the loop over the bytes needed a large part of the time of the tests: it ran 180 thousand million times in one coverage run. An optimized build makes the same call from the loop. Annex K is optional. glibc does not have it, and the library of MSVC has no `memset_s`.
+- **Bounds:** each caller gives the size. The check for `NULL` stays before the call, because `memset` and `memcpy` with a null pointer are undefined, also with the size 0. A size of 0 changes nothing.
+- **No overlap:** `memcpy` needs two separate areas. `cp_copy_bytes` had `restrict` before, so this requirement is not new. All 17 calls in 7 files were examined, and no call can overlap:
+  - `board_request.c` (3): a local array and one row, or two different rows of `names`.
+  - `native_preview.c` (2): the text of the preview, and a text of the session or a number on the stack.
+  - `session.c` (7): the two models of a session, which are never the same one, or the text of a project and the edited text or the list of texts.
+  - `sha256.c` (1): the block of 64 bytes in the state of the digest, and the data of the caller. No caller gives the state as its data. `add_part` copies only the bytes that have space in the block.
+  - `sheet_pins.c` (1): the work area of the pins and the text of the sheet.
+  - `sheet_reuse.c` (1, for 8 kinds of records): the new and the earlier project. They are in the two models of a session.
+  - `tool_server.c` (2): the store of the runs, and the report of the current call or the picture of the view command.
+- **Risk:** a wrong size writes after the area, as the loop did. A later caller with two areas that overlap gives an undefined result. The compiler does not report it. AddressSanitizer stops at a call of `memcpy` with an overlap that a test reaches.
+- **Evidence:** `unit_path_join` tests both functions with `NULL`, 0, 1, 4,095, 4,096 and 1,048,579 bytes, and it compares the bytes before and after the area. `unit_script_policy` fails if a third place in `engine/src` or `engine/include` switches off this check. The ASan, UBSan and TSan jobs run both functions.
+- **Status:** accepted. On 26 December 2026 the maintainer accepted these two calls and no others.
 
 ## Board reader (ticket #53)
 
@@ -282,6 +300,25 @@ This section records the additions of ticket #18. It does not claim approval.
 - **Accepted risk:** a digest finds accidental changes. It does not resist a person who makes a collision on purpose, and it does not prove who wrote a review.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 22-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #22 inventory and evidence
+
+This section records the additions of ticket #22. It does not claim approval.
+
+| Item | Inventory after ticket #22 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 100 | 85 before ticket #22 plus 15: `engine/src/pcb_read.c`, `pcb_model.c`, `pcb_math.c`, `pcb_load.c`, `pcb_join.c`, `pcb_trace.c`, `pcb_width.c`, `pcb_spacing.c`, `pcb_eval.c`, `pcb_nets.c`, `pcb_rules.c`, `pcb_files.c`, `pcb_text.c`, `pcb_report.c` and `pcb_cli.c`. |
+| Headers | 64 | 59 before ticket #22 plus 5: `pcb.h`, `pcb_model.h`, `pcb_read.h`, `pcb_math.h` and `pcb_eval.h`. |
+| Owned static and coverage sources | 99 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the rail check runs as it is, and its results are read. The sheet reader finds the nets of the schematic, and the staged publication, the bounded file reader, the JSON tree, the JSON writer and the hash are the existing ones.
+- **Exact values:** `pcb_math.c` uses integers only. The power formula uses a binary logarithm with 28 binary places and a bound of 2 units for its error, and each use takes the side that makes the width larger. The search for the width has at most 64 steps. The products stay below 2^57, and the comment of the function gives the reason (CERT INT30-C, INT32-C).
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object has about 99 MB of zero storage in `pcb_cli.c`. Most of it is the existing sheet reader and rail check, and a check without `--project` does not touch the sheet reader.
+- **Stack:** the largest frame of the new sources is 4624 bytes, in `cp_pcb_publish`. The deepest path is `cp_pcb_cli_run` with 22864 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library and without calls through a pointer). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call. They use the functions of `platform/`.
+- **Text for KiCad:** one error in a rule file disables all of its rules without a message. A class name has letters, digits, `-` and `_` only. A net name in a rule cannot have a quotation mark, a backslash, a wildcard or the start of a KiCad variable (`${`, `@{`). The KiCad case does the design rule check of a board that violates each kind of rule.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** the behaviour of the rules comes from tests with KiCad 10.0.8 and 10.0.9. A later version can change it. The registered KiCad case finds that when it runs with the new version.
+
 ## Ticket #16 inventory and evidence
 
 This section records the additions of ticket #16. It does not claim approval.
@@ -323,7 +360,7 @@ This section records the additions of ticket #17. It does not claim approval.
 - **OS calls:** they are only in `platform/`. `project_tx.c` moves files through pinned directory handles, and no move replaces a file. It has the lock of the transaction directory of the project (`fcntl` on POSIX, a file without sharing on Windows), so one process at a time changes a project. The system frees the lock when the process ends.
 - **SHA-256:** `sha256.c` is tested with published values, also with one million bytes in parts. It finds changes. It does not show who confirmed a preview.
 - **Test hooks:** `COPPERLINE_TEST_FAULTS` adds stops and failures for the transaction and the upgrade. The installed program does not have them.
-- **Accepted risk:** the lock check finds a KiCad editor that has the project open at the start of a change, but it does not prevent a later start. Windows has no flush for the names in a directory. A board in a project is copied, and its content is not compared.
+- **Accepted risk:** the lock check finds a KiCad editor that has the project open at the start of a change, but it does not prevent a later start. Windows has no flush for the names in a directory. A board in a project is copied. KiCad checks only the board with the name of the project: with the new build, and with the old one if the project has its record and it is installed ([the board](upgrade.md#the-board)). The content of another board is not compared.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
 - `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
@@ -360,8 +397,110 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Integers:** positions are 64-bit integers in nanometres. The largest page is A0, so a sum of positions cannot overflow.
 - **Texts:** titles, roles and notes go through the same text checks as the other texts of a sheet. A long name makes its block wider, a long role gets more lines, and a list of ends that is too long for a note is in the index of the paths. A text that is too wide for the paper is refused. No function cuts one.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
-- **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
+- **Known limit:** a drawing with more than 8192 texts is refused with `limit_exceeded`. Ticket #15 raised the limit from 1024, because a pin index has many texts.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.9 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #15 inventory and evidence
+
+This section records the additions of ticket #15. It does not claim approval.
+
+| Item | Inventory after ticket #15 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 170 | 150 before ticket #15 plus 20: `engine/src/drawings_cli.c`, `drawings_contact.c`, `drawings_draw.c`, `drawings_facts.c`, `drawings_files.c`, `drawings_html.c`, `drawings_index.c`, `drawings_join.c`, `drawings_map.c`, `drawings_nets.c`, `drawings_overlap.c`, `drawings_page.c`, `drawings_report.c`, `drawings_run.c`, `drawings_scan.c`, `drawings_shape.c`, `drawings_tables.c`, `schem_layout_index.c`, `schem_layout_notes.c` and `schem_layout_sides.c`. |
+| New headers of ticket #15 | 7 | `drawings.h`, `drawings_cli.h`, `drawings_html.h`, `drawings_map.h`, `schem_layout_index.h`, `schem_layout_notes.h` and `schem_layout_sides.h`. |
+| Owned static and coverage sources | 169 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy, the netlist, the rules check and the open pins are those of ticket #16. The drawings come from `kicad-cli sch export svg`. The review changes no byte of the project and does not make a drawing itself.
+- **Separate proof:** the review finds the contacts from the bytes of the sheets and has no code of the layout. The real KiCad case compares the contacts with the netlist of KiCad. The overview and detail cases find no fault in a generated drawing, before and after a save by KiCad.
+- **No score:** `cp_drawings_result` gives the worst of the electrical result and the drawing result. No function subtracts a finding. The exit status comes from the same result.
+- **Untrusted text:** each text of a sheet, of the netlist and of the facts file goes to a page through one function that escapes `<`, `>`, `&` and both quotes. The pages have no script, and their security policy permits only styles and images of the package. A drawing is shown as an image, so its content cannot run.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The points of a sheet and the areas of its texts are sorted with `index_sort.c`. The search for a wire, a bus, a dot or a near object compares one point with each object of the sheet, so its time grows with the square of the number of objects. The limit is 16,384 objects on one sheet. A sheet with 8,000 wires and 8,000 texts took 2.9 s. The names of nets need a time that grows with the number of nets multiplied by the number of different global names: 5,000 nets and 60,000 different names took 5.3 s, and 8,000 nets and 262,144 different names took 33 s. A name that many sheets have counts one time. The totals count each finding. The list has space for a fixed number, a listed warning gives its place to an error, and the report has the number of findings that are not in the list.
+- **Stack:** the largest frame of the new review sources has 4880 bytes, in `drawings_map.c`. The deepest path of the command has about 25300 bytes, in the round trip (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Function pointers (rule 9):** `ReadItem` in `drawings_facts.c`, `WriteContent` in `drawings_files.c` and `UseComponent` in `drawings_index.c` have one level and a fixed set of static functions in the same source.
+- **Static storage:** the operation object of the command has about 210 MB of zero storage. It is a member of `CpCommandStorage`, so it does not make the program larger. The work objects for the names of nets have about 18 MB. The system gives memory only for the pages that a run uses.
+- **Integers:** positions are integers in nanometres. The reader refuses a coordinate above 1.25 m, so a product of two distances fits in 64 bits. The sum of two products does not, so `is_near` examines the range first.
+- **OS calls:** the new sources contain no OS call. The package uses the functions of `platform/` for the staged publication.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects.
+- **Accepted risks:** the areas of texts are estimates of the KiCad font. The text of a table cell that a person changes to another valid pin is compared with the netlist, but the path table and the notes of an overview are not. The column `Function` is not compared. Tables and rule areas are not read. `not_checked` in the report says so.
+- Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck with zero findings in the new sources, the 33-mode `fuzz_replay`, a mutation run of 582,874 sheets and 13,660 facts files with the sanitizers, 3,600 random designs that the review reads without an error, and the cases with KiCad 10. AFL++, MSVC and the hosted jobs did not run locally. The first tracing exercise of a person found the detail pages hard to read. In a second exercise with new drawings, two of three answers were correct. One answer had a wrong pin and a missing pin. The reader said that this answer was confusing. The wrong pin counts as a fault of the drawing until the human review decides it. The human review is pending.
+
+## Ticket #21 inventory and evidence
+
+This section records the additions of ticket #21, and the sources that it shares with ticket #20. It does not claim approval. The numbers are those of ticket #21 on ticket #16 alone. With tickets #13, #14, #18 and #20 there are 184 owned C sources, 119 headers, 183 static and coverage sources and 38 modes of `fuzz_replay`.
+
+| Item | Inventory after ticket #21 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 106 | 89 after ticket #16, 3 shared with ticket #20 (`engine/src/sim_result.c`, `sim_report.c` and `sim_tool.c`) and 14: `sim_decimal.c`, `system_read.c`, `system_scenario.c`, `system_scenario_tests.c`, `system_bind.c`, `system_source.c`, `system_variables.c`, `system_series.c`, `system_measure.c`, `system_omc.c`, `system_report.c`, `system_inputs.c`, `system_operation.c` and `system_cli.c`. |
+| Headers | 77 | 68 after ticket #16 and 9: `sim_result.h`, `sim_tool.h`, `sim_decimal.h`, `system_sim.h`, `system_internal.h`, `system_omc.h`, `system_report.h`, `system_operation.h` and `system_cli.h`. |
+| Owned static and coverage sources | 105 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static. It has one buffer of 16 MiB, which holds one file at a time.
+- **Stack:** the deepest path of `simulate system` has 20280 bytes, and the largest frame of the new sources has 4592 bytes, in `cp_omc_run` (GCC, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Numbers:** the scenario, the values for the model and the series are integers with a fixed number of decimal places. A measured value becomes a floating-point number only for the comparison in `sim_result.c`, which accepts a difference below a part in 10^12 as a rounding error (CERT FLP).
+- **External program:** a model is code that runs as the user. The filter of the language, the private directory and the limits are not a sandbox. The [document](system-simulation.md#isolation) tells this to the user. Five variables that change the build are removed, and each variable is restored (CERT ENV).
+- **OS calls:** they are only in `platform/`. The new sources use the spawn adapter and the directory functions of `sim_tool.c`.
+- **Paths:** each input is opened inside the directory of the scenario, and the open file is checked, so a link cannot leave it (CERT FIO). The output is a new directory next to its final name and gets that name last.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects of `system_cli.c`.
+- **Accepted risk:** the reviewer of a scenario is a stated text, and the hashes do not resist a collision on purpose. A command that is stopped by a signal can leave a private directory.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with Clang, clang-tidy and Cppcheck with zero findings, the 29-mode `fuzz_replay`, tests with OpenModelica 1.28.0-dev.beta.2, and deliberate errors in the operation and the report, each found by a test. MSVC, AFL++ and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #20 inventory and evidence
+
+This section records the additions of ticket #20. It does not claim approval. The table has the numbers of the ticket alone. After the merge with tickets #13, #14, #16 and #18 there are 170 owned production C sources, 112 headers, 169 static and coverage sources, and 34 modes of `fuzz_replay`. The program then has about 1,062 MB of zero storage.
+
+| Item | Inventory after ticket #20 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 109 | 89 before ticket #20 plus 20: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_syntax.c`, `spice_expression.c`, `spice_element.c`, `spice_source.c`, `spice_names.c`, `spice_scope.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_notes.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
+| Headers | 80 | 68 before ticket #20 plus 12: `sim_result.h`, `sim_tool.h`, `spice_model.h`, `spice_syntax.h`, `spice_expression.h`, `spice_element.h`, `spice_names.h`, `spice_raw.h`, `spice_bench.h`, `spice_deck.h`, `simulate.h` and `simulate_cli.h`. |
+| Owned static and coverage sources | 107 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy and the netlist are those of the schematic check (`cp_check_netlist`). The requirements loader, the JSON tree, the spawn adapter and the publication of a directory are the existing ones. `platform/` is not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static, and the command uses the storage of the schematic check. The program has about 820 MB of zero storage. The system gives memory only for the pages that a run uses.
+- **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate circuit` has 23624 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). No frame is above 16384 bytes. MSVC was not measured.
+- **Floating point:** a measured value is a `double` until its comparison. It is then rounded to a millionth of the unit of the limit. A value that is not finite never has a result (CERT FLP03-C and FLP04-C). The numbers in the input of ngspice are integers with an exponent.
+- **Child process:** ngspice gets four environment variables, which are restored later. It gets no start file of the user, and no text of a model or a bench without a filter (CERT STR02-C and ENV03-C).
+- **Accepted risk:** ngspice is not isolated by the system. The time, the memory and the size of its files are limited as for `kicad-cli`. The hashes find accidental changes only.
+- Local evidence includes a build with GCC and with Clang, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, all tests with KiCad 10.0.9 and ngspice 42, the `fuzz_replay`, libFuzzer runs with more than 24 million inputs for the model reader, comparisons of the model reader with ngspice 42, and deliberate errors in the guards.
+- The complete case with recorded answers also ran with a Windows build of MinGW in Wine. The Windows program `ngspice_con` was not tested. AFL++ did not run locally. Human review is pending.
+
+## Ticket #23 inventory and evidence
+
+This section records the additions of ticket #23. It does not claim approval. The table has the numbers after ticket #20 alone. After the merge with tickets #13, #14, #16 and #18 there are 182 owned production C sources, 117 headers and 180 sources in the static and coverage lists.
+
+| Item | Inventory after ticket #23 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 121 | 109 before ticket #23 plus 12: `engine/src/vary_math.c`, `vary_stats.c`, `vary_samples.c`, `vary_study.c`, `vary_check.c`, `vary_run.c`, `vary_judge.c`, `vary_notes.c`, `vary_report.c`, `vary_cli.c`, `platform/stop_posix.c` and `platform/stop_win32.c`. |
+| Headers | 85 | 80 before ticket #23 plus 5: `vary.h`, `vary_study.h`, `vary_run.h`, `vary_cli.h` and `platform/stop.h`. |
+| Owned static and coverage sources | 119 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
+
+- **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` has the new files `stop.h`, `stop_posix.c` and `stop_win32.c`. Its other files are not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. A study has at most 1000 samples and 16 parameters. The operation object is static. The program has about 1,079 MB of zero storage after the merge, and 17 MB of it are from this ticket.
+- **Stack:** the deepest path of the command line has 30168 bytes after the merge, as before this ticket, and the path of `simulate variation` has 24616 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Floating point:** the samples need only basic operations, `erfc`, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `erfc` and `log` in another way. The report has whole millionths only.
+- **Function pointers (rule 9):** `CpVaryStop` asks if the study must stop, and `CpVaryWatch` starts and ends the use of the signals. Both have one level and are set only by `vary_cli.c`. They keep the signals out of the study, so another caller can use it. This is a recorded exception.
+- **Signals:** on POSIX, the handler only sets one `volatile sig_atomic_t` (CERT SIG30-C and SIG31-C). `sigaction` keeps it after a signal, so a burst of signals does not end the program, and there is no exception to CERT SIG34-C. An ignored signal is never caught. On Windows, the console handler runs in another thread and only sets an interlocked flag. Both are installed only from the first corner to the end of the evidence. Before that, the guard of `platform/posix.c` ends KiCad with the command, and on Windows the job does.
+- **Children and Ctrl+C:** on POSIX, each child has its own process group. On Windows, each child starts with `CREATE_NO_WINDOW`, so it has another console, and in a job that ends with the command. Thus a Ctrl+C in the terminal does not reach a simulator.
+- **Accepted risk:** the digest of a review finds accidental changes only.
+- `platform/win32.c` and Ctrl+C on Windows were not tested locally. `platform/stop_win32.c` was only compiled, with mingw-w64 GCC. In the tests on Windows, the program calls its console handler directly, because a real event goes to each process of the console. AFL++ did not run locally. Human review is pending.
+
+## Ticket #19 inventory and evidence
+
+This section records the additions of ticket #19. It does not claim approval.
+
+| Item | Inventory after ticket #19 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 167 | 150 before ticket #19 plus 17: `engine/src/stress_model.c`, `stress_read.c`, `stress_join.c`, `stress_load.c`, `stress_math.c`, `stress_values.c`, `stress_eval.c`, `stress_ambient.c`, `stress_part.c`, `stress_network.c`, `stress_guard.c`, `stress_fault.c`, `stress_expose.c`, `stress_scope.c`, `stress_text.c`, `stress_report.c` and `stress_cli.c`. |
+| Headers | 105 | 100 before ticket #19 plus 5: `stress.h`, `stress_eval.h`, `stress_fault.h`, `stress_model.h` and `stress_read.h`. |
+| Owned static and coverage sources | 166 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the rail check, its scaling and its text of values, the JSON tree and writer, the record loader, the units and the hash are the existing ones. No source of the rail check changed.
+- **Exact values:** `stress_math.c` uses the scaling of `rail_math.c` with 128-bit products. Each rounding makes the margin smaller. There is no floating-point number.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The search for the nets of a fault stops after 64 passes. If the state is not stable then, the result is `no_effect_model` and not a pass. The operation object has about 30 MB of zero storage in `stress_cli.c`.
+- **Stack:** the largest frame of the new sources is 7136 bytes, in `check_fault`. The deepest path is `cp_stress_cli_run` with 27104 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** the fault rules are a static model of the declared parts. A path through a part with more than two pins that the rail model does not state as a source is not followed. `not_checked` says so in each report.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 32-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
 ## Shared command storage
 
@@ -408,6 +547,109 @@ This section records the additions of ticket #26. It does not claim approval.
 - **Accepted risk:** the libraries that `kicad-cli` loads are not compared, so no operation that runs KiCad uses the session. A person can change a file after the last comparison.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static session and report objects.
 - Human review is pending.
+
+## All tickets up to #26 together
+
+The sections of the tickets count each one alone or on an earlier base. This section has the numbers after the merge of tickets #15, #17, #19 to #23, #25 and #26. It does not claim approval.
+
+| Item | Inventory | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 310 | 212 with ticket #26, 20 of ticket #15, 17 of ticket #19, 20 of ticket #20, 14 of ticket #21, 15 of ticket #22 and 12 of ticket #23 |
+| Headers | 169 | 128 with ticket #26, 7 of ticket #15, 5 of ticket #19, 12 of ticket #20, 7 of ticket #21, 5 of ticket #22 and 5 of ticket #23 |
+| Owned static and coverage sources | 308 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
+
+- **Static storage:** the program needs about 978 MiB (`size`, GCC 13.3.0, `-O3`). The objects of `check constraints`, `generate constraints`, `check stress`, `simulate circuit`, `simulate system`, `simulate variation` and `generate review` are members of `CpCommandStorage` too. `drawings_cli.c`, `pcb_cli.c`, `stress_cli.c`, `simulate_cli.c`, `system_cli.c` and `vary_cli.c` name it. The netlist check that `simulate circuit` and `simulate variation` need is in the same struct as their own object.
+- **Stack:** the deepest path of the command line has 31,480 bytes. It is `generate schematic` with the pin index of a detail sheet. One error object of `schem_layout_sides.c` is static for this. The deepest path of the server has 30,560 bytes, in the tool `check_schematic`. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The recovery text of an error now has 1,024 bytes instead of 512.
+- **Fuzzing:** `fuzz_replay` has 47 modes.
+- **Verifier:** the bundled verifier reads 512 source entries. The build has more than 256.
+
+## Ticket #27 inventory and evidence
+
+This section records the additions of ticket #27. It does not claim approval.
+
+| Item | Inventory after ticket #27 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 323 | 310 after ticket #26 and 13 new: `bom.c`, `bom_cli.c`, 8 `handoff*.c`, `output_stage.c`, `review_check.c` and `table_write.c`. |
+| Headers | 174 | 169 and 5 new. |
+| Owned static and coverage sources | 321 | The two sources for Windows stay in the Windows MSVC job. |
+
+- **One manifest:** a package has no approval of its own. `handoff.c` and `handoff_check.c` read the review file again and use the result of `authority_ssh.c`. The list `handoff.json` states a claim only, and `check handoff` makes the list and the pages again and compares the bytes.
+- **Results without a requirement:** `review_check.c` reads the result of a check, of the review drawings and of each simulation in an input. A text that is not a report of the right check did not pass, and a `.json` file that is not valid JSON blocks its input, so an error in this reader blocks and never approves. A text that reaches a limit of the JSON reader (nesting or number of tokens) counts as a file of another program.
+- **Copies:** `output_stage.c` compares the digest of each copied file with the digest of the review before the directory gets its name. If the program stops before that, there is no package at the destination. It never replaces a directory.
+- **Untrusted text:** `table_write.c` writes a mark in front of a cell that a spreadsheet program can read as a formula. The HTML page writes all text of a project as text. The names of files in `handoff.json` go through the same check of paths as the names in a review.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The large objects are in `CpCommandStorage`. The list of the names in a directory is static in `handoff_check.c`, and the text of a JSON file (16 MiB) in `review.c`. The program needs about 995 MiB.
+- **OS calls:** the new sources contain no OS call.
+- **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one variable that stops the copy after a number of files. The installed program does not have it.
+- **Fuzzing:** the mode `handoff-json` reads the list. `fuzz_replay` has 48 modes.
+- **Accepted risk:** a person can change a file of the package after the check. Do the check again before you use the package. `check handoff` proves that the files are those of the review. It does not prove that the design is good.
+- **Analyzer annotations for reviewer acceptance:** 31 of `bugprone-easily-swappable-parameters` and 5 of `cppcoreguidelines-avoid-non-const-global-variables` for static objects.
+- **Not run locally:** Windows and macOS. The review of a person is pending. See [review of the first release](release-review.md).
+
+## Ticket #158 inventory and evidence
+
+This section records the additions of ticket #158. It does not claim approval.
+
+- **New sources:** `check_rules.c` (the rules check of a side, from `check_side.c`), `sheet_pins.c` and `net_names.c`, with the headers `sheet_pins.h` and `net_names.h`.
+- **Private copy:** `check_rules.c` gives an old sheet another name, writes the sheet with all pins, runs KiCad, and puts the old sheet back, also after a failure or a timeout of KiCad. The other steps read the files as the user gave them. An error stops the check with `copy_failed`.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. Each loop over a file has the token limit of the reader. `net_names.c` sorts the names and the findings of KiCad and finds them with a binary search. It does not read a finding again that it added, so the time is that of the sorts and of the result. The output of `sheet_pins.c` ends at the first pin that does not fit. The two work areas are members of `CpCheck`, so each command that has a `CpCheck` needs more static storage.
+- **OS calls:** the new sources contain no OS call.
+- **Fuzzing:** the modes `sheet-marks` and `drawings-sheet` also read the pins and the names. The number of modes is the same.
+- **Accepted risk:** a net that the reader of the drawings follows in another way than KiCad keeps the finding of KiCad, and its second name can change. A hidden pin whose alternate function is a power input is not in the count of the names. Ticket #162 corrects the [other findings](schematic-check.md#the-inputs-of-a-rule) that KiCad takes at random.
+- Human review is pending.
+
+## Ticket #162 inventory and evidence
+
+This section records the additions of ticket #162. It does not claim approval.
+
+- **New sources:** `net_members.c` (all objects of a net for a finding), `net_sheet.c` (the objects of one sheet file by their places), `net_graph.c` (the nets of all sheets), `net_state.c` (the hash of the connections of a net), `net_bus.c` (the members of a bus by name), `label_pairs.c` (labels without UUIDs that KiCad takes at random), `rule_inputs.c` (the table of the inputs of each rule), `object_inputs.c` (the texts of an object), `symbol_inputs.c` (a symbol definition without the order of its parts), `project_inputs.c` (text variables, net classes and libraries), `finding_state.c` (the hash of the inputs of each finding) and `symbol_pins.c` (the pins of a symbol definition with each text of a number), with their headers.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. Each loop over a file has the token limit of the reader. The places and the names are sorted with `index_sort.c` and found with a binary search, and the nets of all sheets are joined with a union-find list. So the time grows with n log n. The wires that go through a place are found with a binary search in sorted rows. Only many long wires on top of each other need more time. A net with 10,000 objects is a unit test. A group has at most 8 objects in the list, and one sum of hashes for all.
+- **Bounds:** a net of all sheets can use 524,288 nets of single sheets and 524,288 names of ports and global nets. A finding can have more than one net, and all findings have at most 262,144 nets. With more, each finding of a net needs a review. A finding has at most two objects with texts. A project has at most 4,096 text variables and 1,024 rows in its library tables, and a group in a symbol definition has at most 32 levels. Over a limit, the finding has the reason `limit`. Only the limit of the library tables is different: with more than 1,024 rows, a finding that depends on a library has the reason [`other_library`](schematic-check.md#inputs-that-are-not-sure). The work areas are members of `CpCheck`.
+- **Stack and static storage:** the largest frame of the new sources is 2,592 bytes, in `cp_symbol_inputs_read` (GCC 13.3.0, `-O3 -fstack-usage`). The installed program needs 1,120 MiB (before: 1,040 MiB), and the limit of `installed_image_size` stays 1,280 MiB. With the board commands it needs 1,143 MiB.
+- **Hash:** parts without an order are a sum of hashes. `cp_hash_add` mixes each hash first, because two small changes of a plain FNV-1a hash can cancel each other, for example `V` to `W` in one text and `W` to `V` in another one. The sums find accidental changes only. An equal sum of two different nets is possible, but not by accident in practice. The hash is not a protection against a person who wants to hide a change.
+- **OS calls:** the new sources contain no OS call.
+- **Fuzzing:** the mode `drawings-sheet` also makes the lists and the inputs of all rules, and reads the text as a project file and a library table. The number of modes is the same.
+- **Accepted risk:** the table of the inputs is for KiCad 10.0.9. A later version can read one more input for a rule in the table, so examine `erc.cpp` and `connection_graph.cpp` before you support it. The fingerprint of the libraries of KiCad has their table and one library, so another change of an installed library is not an input. Copperline can join two nets that KiCad does not connect. More changes then need a review. If Copperline divides a net that KiCad connects, a change of the other part does not change the finding. To prevent this, the nets for the connections join all that touches, all that has one name, and all that the netlist of KiCad connects, and a net with a name that only KiCad can resolve is never the same one. KiCad can also [give no finding](schematic-check.md#faults-that-kicad-does-not-report) for a new fault.
+- Human review is pending.
+
+## Ticket #167 inventory and evidence
+
+- **Loops:** each repetition in `win32.c` uses one wait of a counter: 20 for opens, 40 for removals, 60 for renames, with 50 ms for each wait. `cp_platform_operation_begin` sets the counters to zero for the next MCP call. Another command starts with zero.
+- **Identity:** each open is of the object itself and does not follow a link. In a tree, the caller of `win_open_to_remove` compares the identity of the handle with that of the list or of the owned root. For a single object, `win_open_same` reads the identity before the first try with a handle that needs no sharing, and it compares each later handle. The removal, the move and the rename then use this handle and not the name. All waits have such a comparison, also those of `win_open_owned_at`. `cp_platform_dir_open` and `cp_platform_dir_open_at` only open a directory.
+- **POSIX rules of Windows:** `cp_platform_unlink` and `cp_platform_rmdir` first use `FileDispositionInfoEx`, as `DeleteFileA` does, so the name is free at once. On a drive or a Windows without it, they use the older method. The other removals use only the older method and wait for the name.
+- **One try only:** `dispose_new_handle` and the capture files, because this process has the handle since the file was made. `cp_platform_lock_at`, because a lock in use is its answer. `cp_platform_remove_link`, because no command calls it. The binding of a preview and the output of an expectation do not report a partial file that stays.
+- **POSIX:** `unlinkat` and `renameat` do not depend on open files, so `posix.c` has only an empty `cp_platform_operation_begin`. An open file in a directory on NFS keeps a name there, and the cleanup then fails with the name of the directory. This was not tested.
+- **Accepted risks:** a file that stays open for more than two seconds keeps the private directory, and the error names it. A private file that another program moves out during the cleanup stays at its new place without a report: a removed file that another program had open looks the same, and a virus scanner can move a file to its quarantine. A FAT drive can give a new file the identity of the first one.
+- **Board commands:** the copy of a board, the router, the proof, the preview of board edits, the requests and the pictures use the same functions, and no other call of Windows removes or moves a file. The copy of a board has three messages of `cleanup_failed` for a directory handle that does not close, and the router has one. They name a directory only if an earlier error named it, because it then stays. If Copperline removed the directory, they name none. The same applies to each error that replaces an earlier one (`cp_error_replace` and `cp_error_keep_directories`). A partial picture or request that cannot be removed stays: the error of a picture says so, and that of a request does not.
+- Human review is pending.
+
+## All analyzer annotations of version 1.0.0
+
+This section completes the entries above. It does not claim approval. A script compared each `NOLINT` in `engine/src` and `engine/include` at 1be43991 with this document. An entry counted if it named the rule and the file, or the rule and the new sources of its ticket. The tests, the fuzz harness and the benchmark are not in the numbers.
+
+| Rule | Marks | Files | Reason | Risk |
+| --- | ---: | ---: | --- | --- |
+| `bugprone-easily-swappable-parameters` | 1,036 | 269 | A function has parameters of one type next to each other, for example two indexes. The order is that of the related functions. | A caller can exchange two values, and the compiler does not report it. Only the tests find it. |
+| `cppcoreguidelines-avoid-non-const-global-variables` | 158 | 78 | Large objects are static, because the stack is limited and there is no dynamic allocation. The other ones are the `environ` of the system, records of signals, and hooks and counters of test builds. | The objects are not safe for more than one thread, and a function can find data of an earlier call. One process runs one command, and the MCP server runs one operation at a time. |
+| `concurrency-mt-unsafe` | 7 | 2 | `getenv`, `setenv`, `unsetenv` and three calls of `readdir` in `platform/posix.c`, and `gmtime` in `decision_record.c` for the date of a decision. ISO C11 without its optional Annex K has no other function for `gmtime`. | With a second thread, the result can be wrong. The engine has one thread, and it uses the result of `gmtime` at once. |
+| `readability-avoid-nested-conditional-operator` | 1 | 1 | `order_net_pin` in `expectation.c` gives -1, 0 or 1 in one line. | Style only: the line is more difficult to read. |
+| `readability-non-const-parameter` | 1 | 1 | `cp_expect_write` in `expectation.c` writes the digest to its parameter `e` through another function. A tool that does not see this can ask for `const`, and that would be wrong. | Style only. |
+
+The policy in `.clang-tidy` does not select the last two rules. So these two marks have no effect now, and a later change can remove them.
+
+The comparison found these marks without an entry. The table above is their entry:
+
+- **`bugprone-easily-swappable-parameters`:** 181 marks in 52 files: `check_rules.c` (5), `circuit.h`, `circuit_inspect.c` (2), `decision_log.c` (2), `decision_record.c` (3), `finding_state.c` (9), `inspect.c`, `json_write.h`, `kicad_adapter.c` (3), `label_pairs.c` (2), `net_bus.c` (3), `net_graph.c` (3), `net_members.c` (13), `net_names.c` (7), `net_sheet.c` (5), `net_state.c` (5), `object_inputs.c` (2), `project_inputs.c` (4), `requirements_operation.c`, `review_affected.c` (3), `review_decide.c` (3), `review_find.c` (7), `review_input.c` (7), `review_items.c`, `review_report.c`, `review_rows.c`, `review_show.c`, `simulate.c` (3), `simulate_run.c` (18), `spice_bench.c` (6), `spice_bench_check.c` (2), `spice_bind.c` (15), `spice_deck.c`, `spice_deck.h`, `spice_element.c`, `spice_expression.c`, `spice_measure.c`, `spice_model.c` (4), `spice_model.h`, `spice_names.c` (2), `spice_notes.c` (5), `spice_raw.c`, `spice_scope.c` (3), `spice_syntax.c` (4), `symbol_pins.c`, `vary_check.c` (2), `vary_math.c` (2), `vary_notes.c` (2), `vary_run.c`, `vary_samples.c` (2), `vary_stats.c` (3), `vary_study.c` (3).
+- **`cppcoreguidelines-avoid-non-const-global-variables`:** 27 marks in 11 files: `decision_log.c` (4), `decision_record.c`, `platform/stop_posix.c` (2), `platform/stop_win32.c` (2), `review_affected.c` (3), `review_cli.c` (4), `review_find.c` (6), `review_input.c`, `review_sign.c` (2), `simulate_cli.c`, `vary_cli.c`.
+- **`concurrency-mt-unsafe`:** `gmtime` in `decision_record.c`, and `setenv` and `unsetenv` in `platform/posix.c`.
+- **Both `readability` rules:** the two marks in `expectation.c`.
+
+A number in parentheses is the number of marks in the file. This command gives the numbers of the table:
+
+```sh
+git grep -h -o -E 'NOLINT(NEXTLINE)?\([^)]*\)' -- engine/src engine/include | sed 's/.*(//' | sort | uniq -c
+```
+
+[The list for the maintainer](release-exceptions-1.0.0.md) explains the exceptions without the terms of C. Nobody has accepted them yet. Human review is pending.
 
 ## Human review record
 

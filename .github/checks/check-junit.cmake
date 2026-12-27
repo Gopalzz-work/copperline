@@ -2,9 +2,16 @@
 # with status "run", no failures, no errors and no skipped tests.
 # Usage:
 #   cmake -DJUNIT=<file> -DPLATFORM=posix|windows [-DSYNTHETIC_ONLY=ON]
+#         [-DPART=<k>/<n> -DKIND=<column of test-seconds.txt> -DTESTS=<file>]
 #         [-DRESULT=<json>] -P .github/checks/check-junit.cmake
+# PART: the report has the tests of one part of test-parts.cmake, and no other test.
+# TESTS is the list of all tests of the build (ctest --show-only). The parts run on
+# different computers, so the tests of the build must be the mandatory tests, a fixed
+# list. Then all computers divide the same tests, and each test is in one part.
 
+cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
 if(NOT DEFINED JUNIT OR "${JUNIT}" STREQUAL "")
   message(FATAL_ERROR "JUNIT is required")
 endif()
@@ -24,8 +31,13 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
     installed_schematic_real_kicad installed_schematic_real_local
     installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad
     installed_schematic_real_check
-    installed_eval_real_kicad installed_upgrade_real_kicad
-    installed_native_real_kicad)
+    installed_constraints_real_kicad
+    installed_simulate_real
+    installed_variation_real
+    installed_eval_real_kicad installed_findings_real_kicad installed_states_real_kicad installed_files_real_kicad
+    installed_upgrade_real_kicad
+    installed_native_real_kicad
+    installed_schematic_real_drawings)
 endif()
 # required_cases.cmake adds the cases of engine/parts. PARTS_ONLY checks a report
 # that has only these cases.
@@ -94,6 +106,55 @@ if(NOT "${reported_tests}" STREQUAL "${case_count}")
   cp_fail("invalid_evidence"
     "Test report tests attribute (${reported_tests}) does not match testcase count (${case_count}).")
 endif()
+if(DEFINED PART)
+  include("${CMAKE_CURRENT_LIST_DIR}/test-parts.cmake")
+  if("${TESTS}" STREQUAL "" OR NOT EXISTS "${TESTS}")
+    cp_fail("absent_evidence" "The list of all tests is missing: ${TESTS}")
+  endif()
+  cp_test_part_error(error "${PART}" "${KIND}")
+  if(error)
+    cp_fail("invalid_evidence" "${error}")
+  endif()
+  cp_test_names(all_tests "${TESTS}")
+  set(mandatory ${required_cases})
+  list(REMOVE_DUPLICATES mandatory)
+  list(SORT mandatory)
+  list(SORT all_tests)
+  if(NOT mandatory STREQUAL all_tests)
+    set(more ${all_tests})
+    list(REMOVE_ITEM more ${mandatory})
+    list(REMOVE_ITEM mandatory ${all_tests})
+    cp_fail("other_tests"
+      "The tests of the build are not the mandatory tests. Missing: ${mandatory}. Not mandatory: ${more}.")
+  endif()
+  # Each test is in one part. This does not use the order or the work of the parts.
+  set(divided "")
+  string(REGEX REPLACE "^.*/" "" parts "${PART}")
+  foreach(number RANGE 1 ${parts})
+    cp_test_part(names "${number}/${parts}" "${KIND}" ${all_tests})
+    list(APPEND divided ${names})
+    if(PART STREQUAL "${number}/${parts}")
+      set(required_cases ${names} ${CP_TEST_BOTH})
+    endif()
+  endforeach()
+  list(SORT divided)
+  list(REMOVE_ITEM all_tests ${CP_TEST_BOTH})
+  if(NOT divided STREQUAL all_tests)
+    cp_fail("wrong_division" "The ${parts} parts do not have each test one time.")
+  endif()
+  set(reported ${case_tags})
+  list(TRANSFORM reported REPLACE "^.* name=\"([^\"]*)\".*$" "\\1")
+  set(expected_tests ${required_cases})
+  list(SORT expected_tests)
+  list(SORT reported)
+  if(NOT expected_tests STREQUAL reported)
+    set(more ${reported})
+    list(REMOVE_ITEM more ${expected_tests})
+    list(REMOVE_ITEM expected_tests ${reported})
+    cp_fail("wrong_part"
+      "Part ${PART} does not have each of its tests one time. Missing: ${expected_tests}. Not expected: ${more}.")
+  endif()
+endif()
 string(FIND "${xml}" "<failure" failure_pos)
 string(FIND "${xml}" "<error" error_pos)
 string(FIND "${xml}" "<skipped" skipped_pos)
@@ -105,6 +166,8 @@ if(NOT skipped_pos EQUAL -1)
 endif()
 
 set(failed_names "")
+set(tag_names "")
+set(tag_statuses "")
 foreach(tag IN LISTS case_tags)
   set(name "__MISSING__")
   set(status "__MISSING__")
@@ -117,31 +180,32 @@ foreach(tag IN LISTS case_tags)
   if(name STREQUAL "__MISSING__" OR status STREQUAL "__MISSING__")
     cp_fail("invalid_evidence" "Test case is missing name or status: ${tag}")
   endif()
+  # The character before each value keeps an empty value in its list.
+  list(APPEND tag_names "=${name}")
+  list(APPEND tag_statuses "=${status}")
   if(NOT status STREQUAL "run")
     list(APPEND failed_names "${name}:${status}")
   endif()
 endforeach()
 
+list(LENGTH tag_names last_name)
+math(EXPR last_name "${last_name}-1")
 foreach(required IN LISTS required_cases)
-  set(matches 0)
-  set(required_status "")
-  foreach(tag IN LISTS case_tags)
-    if("${tag}" MATCHES "name=\"([^\"]*)\"")
-      set(name "${CMAKE_MATCH_1}")
-      if(name STREQUAL required)
-        math(EXPR matches "${matches}+1")
-        if("${tag}" MATCHES "status=\"([^\"]*)\"")
-          set(required_status "${CMAKE_MATCH_1}")
-        endif()
-      endif()
-    endif()
-  endforeach()
-  if(matches EQUAL 0)
+  # A search in the list of names. A pattern for each pair of a mandatory case and a
+  # reported case needed most of the time of this script.
+  list(FIND tag_names "=${required}" position)
+  if(position EQUAL -1)
     cp_fail("missing_mandatory_case" "Mandatory test case is missing: ${required}")
   endif()
-  if(matches GREATER 1)
-    cp_fail("duplicate_mandatory_case"
-      "Mandatory test case appears more than once: ${required}")
+  list(GET tag_statuses ${position} required_status)
+  string(SUBSTRING "${required_status}" 1 -1 required_status)
+  if(NOT position EQUAL last_name)
+    math(EXPR position "${position}+1")
+    list(SUBLIST tag_names ${position} -1 more_names)
+    if("=${required}" IN_LIST more_names)
+      cp_fail("duplicate_mandatory_case"
+        "Mandatory test case appears more than once: ${required}")
+    endif()
   endif()
   if(NOT required_status STREQUAL "run")
     cp_fail("skipped_mandatory_case"

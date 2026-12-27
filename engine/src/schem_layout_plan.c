@@ -53,6 +53,25 @@ static bool join_group(CpSchematic *d, const CpSchemPlan *plan,
     return true;
 }
 
+/* Only the detail style draws notes. A note that is not on the sheet could be a
+ * limit that nobody sees. */
+static bool join_notes(CpSchematic *d, const CpSchemPlan *plan,
+                       CpSchemSheet *sheet, const CpPlanLayout *layout,
+                       CpSchemError *error)
+{
+    if (layout->note_count > 0U && layout->style != CP_STYLE_DETAIL) {
+        return cp_schem_refuse(error, "notes_not_supported", layout->sheet,
+            "Only the style detail draws the notes of a layout. Select this style or remove the notes.");
+    }
+    sheet->note_start = d->note_count;
+    sheet->note_count = layout->note_count;
+    for (size_t i = 0U; i < layout->note_count; ++i) {
+        d->notes[d->note_count] = plan->notes[layout->note_start + i];
+        d->note_count++;
+    }
+    return true;
+}
+
 static bool join_layout(CpSchematic *d, const CpSchemPlan *plan,
                         const CpPlanLayout *layout, CpSchemError *error)
 {
@@ -72,7 +91,7 @@ static bool join_layout(CpSchematic *d, const CpSchemPlan *plan,
         }
     }
     sheet->group_count = d->group_count - sheet->group_start;
-    return true;
+    return join_notes(d, plan, sheet, layout, error);
 }
 
 /* The style of each sheet without a layout. A person follows a wire from an
@@ -94,6 +113,7 @@ bool cp_schem_join_layouts(CpSchematic *design, const CpSchemPlan *plan,
         return false;
     }
     design->group_count = 0U;
+    design->note_count = 0U;
     for (size_t i = 0U; i < design->graph.component_count; ++i) {
         design->components[i].group = CP_SCHEM_NONE;
     }

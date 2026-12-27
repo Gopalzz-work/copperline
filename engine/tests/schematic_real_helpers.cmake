@@ -7,6 +7,10 @@ foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE NETS_EXE)
     message(FATAL_ERROR "${required} is required")
   endif()
 endforeach()
+# One command of Copperline starts KiCad more than one time, and each start has 25
+# seconds. In the hosted run 51652703371, the usual 30 seconds stopped a correct
+# command.
+set(CP_RUN_TIMEOUT 60)
 set(base "${WORK}/${real_case}")
 cp_make_empty("${base}")
 file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd" "${base}/profile/10.0")
@@ -42,7 +46,7 @@ function(copperline label status)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty" "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" ${ARGN})
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000" "${CLI}" ${ARGN})
   cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
   cp_assert_empty_stderr("${err}" "${label}")
   set(out "${out}" PARENT_SCOPE)

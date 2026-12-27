@@ -97,13 +97,54 @@ static int flood(void)
     return 0;
 }
 
-/* Java must stay below the memory limit of a child process. */
-static bool memory_ok(void)
+/* The router must stay below the memory limit of a child process. The native programs read
+ * the arguments, and Java reads the variable. */
+static bool memory_ok(char **argv)
 {
     const char *java = getenv("JAVA_TOOL_OPTIONS");
     const char *arenas = getenv("MALLOC_ARENA_MAX");
     return (bool)(java != NULL && strstr(java, "-Xmx2048m") != NULL && arenas != NULL
-                  && strcmp(arenas, "2") == 0);
+                  && strcmp(arenas, "2") == 0
+                  && strcmp(argv[9], "-XX:ReservedAddressSpaceSize=3g") == 0
+                  && strcmp(argv[10], "-Xmx2048m") == 0);
+}
+
+/* A variable has priority over the settings file, and an argument over the variable. */
+static bool offline_ok(char **argv, const char *data)
+{
+    static const char option[] = "--router.result_json=";
+    const char *path = argv[13] + strlen(option);
+    return (bool)(strcmp(argv[11], "--network.proxy_url=http://127.0.0.1:9") == 0
+                  && strcmp(argv[12], "--network.no_proxy=localhost") == 0
+                  && strncmp(argv[13], option, strlen(option)) == 0
+                  && strncmp(path, data, strlen(data)) == 0
+                  && strcmp(path + strlen(data) + 1U, "result.json") == 0);
+}
+
+/* Leave a file in the private directory for temporary files, as Freerouting does when it
+ * is stopped. Java gets the same directory in quotation marks. */
+static bool leave_temporary(const char *argument, const char *data)
+{
+    static const char option[] = "-Djava.io.tmpdir=";
+    const char *java = getenv("JAVA_TOOL_OPTIONS");
+    const char *place = java == NULL ? NULL : strstr(java, option);
+    char path[CP_PATH_CAP];
+    char quoted[CP_PATH_CAP + 2];
+    int written = snprintf(quoted, sizeof quoted, "\"%s\"", argument + strlen(option));
+    return (bool)(strncmp(argument, option, strlen(option)) == 0
+                  && strncmp(argument + strlen(option), data, strlen(data)) == 0
+                  && written > 0 && place != NULL && strcmp(place + strlen(option), quoted) == 0
+                  && join(path, argument + strlen(option), "freerouting-dsn-1.dsn")
+                  && save(path, "(pcb copperline)"));
+}
+
+/* Give the directory of Copperline another name. Some systems refuse this. */
+static int move_away(const char *root)
+{
+    char from[CP_PATH_CAP];
+    char to[CP_PATH_CAP];
+    return join(from, root, "copperline-route.stage") && join(to, root, "moved")
+        && rename(from, to) == 0 ? 0 : 1;
 }
 
 /* The files of Copperline must have the design and the offline settings. */
@@ -212,7 +253,7 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "--child") == 0) {
         return live(argv[2]);
     }
-    if (argc != 8 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
+    if (argc != 14 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
         || strncmp(argv[5], data_option, strlen(data_option)) != 0
         || strcmp(argv[6], "--usage_and_diagnostic_data.disable_analytics=true") != 0) {
         return 9;
@@ -225,7 +266,7 @@ int main(int argc, char **argv)
         return 8;
     }
     memcpy(mode, text, strlen(text) + 1U);
-    if (!memory_ok() || !inputs_ok(argv[2], data)) {
+    if (!memory_ok(argv) || !offline_ok(argv, data) || !leave_temporary(argv[8], data) || !inputs_ok(argv[2], data)) {
         return 7;
     }
     if (strcmp(mode, "crash") == 0) {
@@ -233,6 +274,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "error") == 0) {
         return 1;
+    }
+    if (strcmp(mode, "move") == 0) {
+        return move_away(root);
     }
     if (strcmp(mode, "flood") == 0) {
         return flood();

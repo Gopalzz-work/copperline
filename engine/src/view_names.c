@@ -73,13 +73,15 @@ static CpCanvasRect part_pixels(const Names *names, uint32_t part)
         ? cp_view_pixels(&names->view->scene.frame, facts.box) : nothing;
 }
 
-/* Name the parts with a number of pins from low to high. */
+/* Name the parts with a number of pins from low to high. A part without a pin on
+ * the layers of the picture has no name, but its line in the text. */
 static void add_parts(Names *names, bool subject, uint32_t low, uint32_t high)
 {
     for (uint32_t i = 0U; i < names->index->counts.footprints; ++i) {
         const CpBoardFootprint *part = &names->index->footprints[i];
         if (part->pad_count < low || part->pad_count > high
-            || part_is_subject(names, i) != subject) {
+            || part_is_subject(names, i) != subject
+            || (!subject && !cp_view_has_pin_layer(&names->view->scene, names->index, i))) {
             continue;
         }
         CpViewLabelRequest request = {CP_VIEW_LABEL_PART,

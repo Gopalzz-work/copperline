@@ -85,5 +85,28 @@ endforeach()
 intent_check("${base}/grid" "${base}/grid-1")
 intent_check("${base}/stacked" "${base}/stacked-1")
 
+# Ticket #15: the review of these pins, with a pin index. Pins at one point have
+# one place, and the number of a graphic pin gives each of its pads.
+cp_schem_edit("${base}/stacked/plan.json" "\"project\": \"stacked-pins\","
+  "\"project\": \"stacked-pins\", \"layouts\": [{\"sheet\": \"stacked-pins\", \"style\": \"detail\"}],")
+copperline("stacked detail" 0 generate schematic "${base}/stacked/plan.json"
+  --output "${base}/stacked-2")
+kicad_nets("${base}/stacked-2" stacked-pins detail_nets components)
+cp_assert_eq("${detail_nets}" "${nets}" "stacked detail: same nets")
+file(COPY "${base}/stacked-2/" DESTINATION "${base}/stacked-3")
+resave("${base}/stacked-3" stacked-pins "${nets}" "${components}"
+  "stacked detail" "${points}")
+foreach(name IN ITEMS grid-1 stacked-1 stacked-2 stacked-3)
+  copperline("review ${name}" 0 generate review "${base}/${name}" --output
+    "${base}/${name}-review")
+  cp_json_assert_eq("${out}" "no_errors" "review ${name}" result)
+  cp_json_assert_eq("${out}" "no_findings" "review ${name}: ${out}" drawing
+    result)
+  file(READ "${base}/${name}-review/drawings.json" text)
+  if(text MATCHES "\"zone\": *null")
+    cp_fail("review ${name}: a pin has no place")
+  endif()
+endforeach()
+
 check_installation()
 message(STATUS "PASS installed_schematic_real_numbers")

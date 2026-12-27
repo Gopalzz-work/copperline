@@ -1,4 +1,5 @@
 #include "board_batch_part.h"
+#include "platform/platform.h"
 #include "text.h"
 
 bool cp_batch_refuse(CpError *error, const char *reason, const char *message)
@@ -244,6 +245,11 @@ static bool run(CpBatchPlanner *planner)
     }
     for (size_t i = 0U; i < planner->request->edit_count; ++i) {
         planner->edit = i;
+        if (cp_platform_interrupted()) {
+            cp_error_set(planner->error, CP_STATUS_TIMEOUT, "timeout", "stopped",
+                "The command was stopped before it was complete.", "Run the command again.");
+            return false;
+        }
         if (!cp_batch_edit(planner, &planner->request->edits[i])) {
             return false;
         }

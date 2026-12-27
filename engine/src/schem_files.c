@@ -199,6 +199,7 @@ static bool write_sheets(Stage *s)
             || !write_file(s, run->design.sheets[i].file, out.data, out.len)) {
             return false;
         }
+        run->design.sheets[i].pin_index = run->layout.pin_index;
     }
     return true;
 }
@@ -584,10 +585,9 @@ static bool drop_stage(Stage *s)
     bool closed = cp_platform_dir_close(&s->stage);
     closed = (bool)(cp_platform_dir_close(&s->parent) && closed);
     if (!removed || !closed) {
-        CpError *error = &s->run->error.error;
-        cp_error_set(error, CP_STATUS_INTERNAL, "internal", "cleanup_failed",
+        cp_error_cleanup(&s->run->error.error, "internal",
             "The staging directory cannot be removed after a failure.",
-            "Remove the staging directory after you check who owns it. The earlier revision is unchanged.");
+            s->stage_path, " The earlier revision is unchanged.");
     }
     return false;
 }

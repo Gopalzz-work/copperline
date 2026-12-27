@@ -1,0 +1,13 @@
+{"schema": "copperline.scenario/1", "name": "rail-start",
+"circuit": "rails.circuit.json", "requirements": "requirements.json",
+"model": {"file": "RailSequence.mo", "name": "RailSequence", "revision": "1"},
+"reviewed": {"by": "A. Reviewer", "circuit": "fnv1a64:0000000000000001",
+"requirements": "fnv1a64:0000000000000002", "model": "fnv1a64:0000000000000003"},
+"reference": "GND",
+"ports": [
+{"name": "rail_5v", "variable": "v5", "unit": "V", "net": "+5V", "pins": [{"component": "c_u1", "pin": "3"}, {"component": "c_u2", "pin": "1"}]},
+{"name": "rail_3v3", "variable": "b.v[2]", "unit": "V", "net": "+3V3", "pins": [{"component": "c_u2", "pin": "3"}]},
+{"name": "in_5v", "variable": "i", "unit": "A", "net": "+5V", "pins": [{"component": "c_u2", "pin": "1"}]}],
+"assumptions": ["The source has no current limit."],
+"not_modelled": [{"behaviour": "Current limit of U1", "requirement": "PROT-01"}],
+

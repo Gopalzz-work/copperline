@@ -16,6 +16,7 @@ copperline_part(freerouting
     engine/src/ses_geom.c
     engine/src/ses_read.c
     engine/src/ses_check.c
+    engine/src/ses_space.c
     engine/src/freerouting_result.c
     engine/src/freerouting_run.c
 
@@ -45,6 +46,8 @@ copperline_part(freerouting
     FILES engine/tests/test_freerouting_stub.c
   PROGRAM copperline-router-tests
     FILES engine/tests/test_freerouting.c
+  PROGRAM copperline-router-fault-tests
+    FILES engine/tests/test_freerouting.c
 
   CASE unit_ses
     RUN copperline-ses-tests
@@ -58,12 +61,17 @@ copperline_part(freerouting
     TIMEOUT 60
   CASE unit_ses_changes
     RUN copperline-ses-changes
-    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 20000
+    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 20000 router
+    TIMEOUT 120
+  CASE unit_dsn_changes
+    RUN copperline-ses-changes
+    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 10000 board
     TIMEOUT 120
   CASE unit_freerouting
     SCRIPT engine/tests/case_freerouting.cmake
     DEFINES
       "ROUTER_TESTS=$<TARGET_FILE:copperline-router-tests>"
       "ROUTER_STUB=$<TARGET_FILE:copperline-router-stub>"
+      "ROUTER_FAULTS=$<TARGET_FILE:copperline-router-fault-tests>"
     TIMEOUT 120
 )

@@ -110,13 +110,36 @@ static void put_text(Writer *w, const char *key, const char *value) // NOLINT(bu
 }
 
 static const char *const verdict_names[] = {"pass", "not_checked", "fail"};
+static const char *const state_names[] = {"passed", "warned", "failed", "ignored",
+                                          "no_objects", "no_rule", "unproven",
+                                          "not_checked"};
+static const char *const change_names[] = {"", "same", "changed", "new", "resolved",
+                                           "unknown"};
+
+const char *cp_proof_verdict_name(CpProofVerdict verdict)
+{
+    return (size_t)verdict < sizeof verdict_names / sizeof verdict_names[0]
+        ? verdict_names[verdict] : "not_checked";
+}
+
+const char *cp_proof_state_name(CpProofCheckState state)
+{
+    return (size_t)state < sizeof state_names / sizeof state_names[0]
+        ? state_names[state] : "";
+}
+
+const char *cp_proof_change_name(CpProofChange change)
+{
+    return (size_t)change < sizeof change_names / sizeof change_names[0]
+        ? change_names[change] : "";
+}
 
 static const struct {
     const char *name;
     const char *message;
 } codes[] = {
     {"rules_not_loaded",
-     "KiCad did not apply the custom rules file. The test rule at its end found nothing, so one part of the file is wrong. KiCad gives no message about it."},
+     "KiCad did not apply the custom rules file. The test rule at its end found nothing, so one part of the file is wrong, or KiCad cannot read UTF-8 texts on this computer. KiCad gives no message about it."},
     {"mandatory_ignored",
      "The severity of this check is \"ignore\" in the project. Set it to \"error\"."},
     {"violations", "KiCad found violations of this check."},
@@ -154,6 +177,16 @@ static const struct {
      "The project has a clearance below 0 for this check, and KiCad then does not do the check. Set the clearance to 0 or more."},
     {"not_examined",
      "KiCad does not examine all objects or distances of the board in this check: a plated pad with other sizes on other layers, a hole that is not in its copper or on no copper layer, a via or pad without a ring on the front, a blind via in a rule area, a text box on copper near a pad, or copper near a solder mask opening."},
+    {"place_text",
+     "A text of the board or a text variable of the project uses the git revision, the path of the board file, the name of the design variant, a time, a random number, or a name that is made of parts, or KiCad calculates the text of a dimension with the language and the unit of the user. The value is different or not known in the private copy, so KiCad possibly examined another text. Write the value as a usual text. For a dimension, write its value and select a fixed unit, or put it on a layer for documents."},
+    {"font_text",
+     "The shape of a text in a font of the computer depends on the language and the fonts of each computer, so another computer can make another board. Use the font of KiCad, or convert the text to polygons."},
+    {"variant_text",
+     "A design variant gives a field another value, and a text on a layer with checks can show this field. KiCad examines only the default variant. Hide the field, or put the text on a layer for documents."},
+    {"environment_variable",
+     "A text uses a variable that the project does not define, but that the environment of this computer has. KiCad then gives no finding, and the text stays on the board as it is. Define the variable in the project with a usual text, or correct its name."},
+    {"library_missing",
+     "KiCad did not find the library of a footprint, or \"lib_footprint_issues\" is ignored, so it did not compare each footprint with its library. The project gives a difference the severity \"error\"."},
     {"unknown_check", "The report has a check that Copperline does not know."}
 };
 
@@ -163,6 +196,11 @@ _Static_assert(sizeof codes / sizeof codes[0] == (size_t)CP_PROOF_UNKNOWN_CHECK 
 const char *cp_proof_code_name(CpProofCode code)
 {
     return (size_t)code < sizeof codes / sizeof codes[0] ? codes[code].name : "";
+}
+
+const char *cp_proof_code_message(CpProofCode code)
+{
+    return (size_t)code < sizeof codes / sizeof codes[0] ? codes[code].message : "";
 }
 
 static void write_problems(Writer *w, const CpProofResult *result)
@@ -204,12 +242,9 @@ static void write_state(Writer *w, const char *name, CpProofCheckState state,
 static void write_checks(Writer *w, const CpProofInput *input,
                          const CpProofResult *result)
 {
-    static const char *const names[] = {"passed", "warned", "failed", "ignored",
-                                        "no_objects", "no_rule", "unproven",
-                                        "not_checked"};
     put_object(w, "checks");
-    for (size_t state = 0U; state < sizeof names / sizeof names[0]; ++state) {
-        write_state(w, names[state], (CpProofCheckState)state, input->reports.saved,
+    for (size_t state = 0U; state < sizeof state_names / sizeof state_names[0]; ++state) {
+        write_state(w, state_names[state], (CpProofCheckState)state, input->reports.saved,
                     result);
     }
     put_end(w);
@@ -226,14 +261,13 @@ static void write_raw(Writer *w, const char *key, CpDrcText text)
     }
 }
 
-static void write_uuid(Writer *w, const CpDrcItem *item)
+bool cp_proof_uuid(const CpDrcItem *item, char text[CP_DRC_UUID_CAP])
 {
     static const char hex[] = "0123456789abcdef";
-    char text[37];
     size_t at = 0U;
+    text[0] = '\0';
     if (!item->has_uuid) {
-        put_literal(w, NULL, "null");
-        return;
+        return false;
     }
     for (size_t i = 0U; i < (size_t)CP_DRC_ID_BYTES; ++i) {
         if (i == 4U || i == 6U || i == 8U || i == 10U) {
@@ -245,13 +279,21 @@ static void write_uuid(Writer *w, const CpDrcItem *item)
         at += 2U;
     }
     text[at] = '\0';
-    put_text(w, NULL, text);
+    return true;
+}
+
+static void write_uuid(Writer *w, const CpDrcItem *item)
+{
+    char text[CP_DRC_UUID_CAP];
+    if (cp_proof_uuid(item, text)) {
+        put_text(w, NULL, text);
+    } else {
+        put_literal(w, NULL, "null");
+    }
 }
 
 static void write_finding(Writer *w, const CpProofFinding *item)
 {
-    static const char *const changes[] = {"", "same", "changed", "new",
-                                          "resolved", "unknown"};
     const CpDrcFinding *finding = item->finding;
     put_object(w, NULL);
     put_text(w, "check", cp_drc_key(item->report, finding->check));
@@ -264,7 +306,7 @@ static void write_finding(Writer *w, const CpProofFinding *item)
     }
     put_bool(w, "hidden", item->hidden);
     if (item->change != CP_PROOF_NO_COMPARISON) {
-        put_text(w, "change", changes[item->change]);
+        put_text(w, "change", cp_proof_change_name(item->change));
     }
     write_raw(w, "description", finding->description);
     write_raw(w, "x_mm", finding->x);
@@ -313,20 +355,44 @@ static void write_runs(Writer *w, const CpProofReports *reports)
     put_end(w);
 }
 
+/* The SHA-256 of each file. A release can compare them with its own files. */
+static void write_files(Writer *w, const CpProofFiles *files)
+{
+    if (files == NULL) {
+        return;
+    }
+    put_array(w, "files");
+    for (size_t i = 0U; i < files->count; ++i) {
+        if (files->items[i].hash[0] != '\0') {
+            put_object(w, NULL);
+            put_text(w, "file", files->items[i].name);
+            put_text(w, "sha256", files->items[i].hash);
+            put_end(w);
+        }
+    }
+    put_end(w);
+}
+
+static void write_start(Writer *w, CpSink *sink)
+{
+    w->sink = sink;
+    w->depth = 0U;
+    put_object(w, NULL);
+    put_text(w, "schema", "copperline.board-proof.v1");
+    /* Results of Copperline's own checks are never in this document. */
+    put_text(w, "proof", "kicad");
+}
+
 bool cp_proof_write(const CpProofInput *input, const CpProofResult *result,
                     CpSink *sink)
 {
     Writer w;
-    w.sink = sink;
-    w.depth = 0U;
-    put_object(&w, NULL);
-    put_text(&w, "schema", "copperline.board-proof.v1");
-    /* Results of Copperline's own checks are never in this document. */
-    put_text(&w, "proof", "kicad");
+    write_start(&w, sink);
     put_text(&w, "kicad_version", input->version);
     put_text(&w, "board", input->board_name);
     put_text(&w, "rules", input->rules_name);
     put_text(&w, "verdict", verdict_names[result->verdict]);
+    write_files(&w, input->files);
     write_runs(&w, &input->reports);
     put_uint(&w, "rules_that_hide", input->facts->suppressing);
     write_problems(&w, result);

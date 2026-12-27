@@ -21,7 +21,7 @@ function(real_check status outcome label)
     "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}"
     "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000"
     "${CLI}" check part ${ARGN})
   cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
   cp_assert_empty_stderr("${err}" "${label}")

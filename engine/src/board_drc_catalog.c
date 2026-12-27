@@ -6,7 +6,7 @@ enum {
     HOLES = CP_DRC_OBJ_HOLE,
     PADSTACKS = CP_DRC_OBJ_VIA | CP_DRC_OBJ_PAD,
     PARTS = CP_DRC_OBJ_FOOTPRINT,
-    ANY = COPPER | PARTS | CP_DRC_OBJ_OTHER
+    ANY = (unsigned)COPPER | (unsigned)PARTS | (unsigned)CP_DRC_OBJ_OTHER
 };
 
 /* The checks of KiCad. A check is mandatory when KiCad gives it the severity
@@ -98,7 +98,8 @@ static const CpDrcCheck checks[] = {
 
 enum { CHECK_COUNT = sizeof checks / sizeof checks[0] };
 
-_Static_assert(CHECK_COUNT + CP_DRC_MAX_NEW_CHECKS <= CP_DRC_MAX_CHECKS,
+_Static_assert((size_t)CHECK_COUNT + (size_t)CP_DRC_MAX_NEW_CHECKS
+                   <= (size_t)CP_DRC_MAX_CHECKS,
                "each check needs a place in the report");
 
 size_t cp_drc_check_count(void)

@@ -1,4 +1,4 @@
-#include "schem_layout_parts.h"
+#include "schem_layout_sides.h"
 #include "text.h"
 
 /* The boundary of the layout: the style of each sheet, the papers with their
@@ -99,6 +99,7 @@ void cp_layout_set_paper(CpLayout *layout, size_t paper)
     layout->paper_width = papers[paper].width;
     layout->paper_height = papers[paper].height;
     set_frame(layout);
+    cp_sides_fit(layout);
 }
 
 void cp_layout_start(CpLayout *layout, size_t paper)
@@ -113,6 +114,7 @@ void cp_layout_start(CpLayout *layout, size_t paper)
     layout->label_count = 0U;
     layout->sheet_pin_count = 0U;
     layout->text_count = 0U;
+    layout->pin_index = CP_INDEX_NOT_APPLICABLE;
     cp_layout_set_paper(layout, paper);
 }
 
@@ -295,11 +297,12 @@ bool cp_layout_sheet(const CpSchematic *design, size_t sheet, CpLayout *layout,
         || sheet >= design->sheet_count) {
         return false;
     }
+    cp_zero_bytes(&layout->sides, sizeof layout->sides);
     switch (design->sheets[sheet].style) {
     case CP_STYLE_SIMPLE:
         return cp_layout_simple(design, sheet, layout, error);
     case CP_STYLE_DETAIL:
-        return cp_layout_detail(design, sheet, layout, error);
+        return cp_layout_with_sides(design, sheet, layout, error);
     case CP_STYLE_OVERVIEW:
         return cp_layout_overview(design, sheet, layout, error);
     default:

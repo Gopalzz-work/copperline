@@ -92,6 +92,12 @@ function ownClearance(items) {
   return Number(name.slice(1)) / 10;
 }
 
+function layerType(layer) {
+  const [, type] = part(layer, "type");
+  if (type !== "signal" && type !== "power") fail(`The layer type "${type}" is not known.`);
+  return type;
+}
+
 function structureOf(tree) {
   const structure = part(tree, "structure");
   const areas = [];
@@ -105,6 +111,8 @@ function structureOf(tree) {
   const edge = rules.find((rule) => rule[2]?.[1] === "default_edge");
   return {
     layers: parts(structure, "layer").map((layer) => layer[1]),
+    // The layers for new tracks. "use_layer" of a class also has the layers with a zone.
+    signals: parts(structure, "layer").filter((layer) => layerType(layer) === "signal").map((layer) => layer[1]),
     boundary: parts(structure, "boundary").map((item) => ring(item[1].slice(3))),
     areas,
     planes: parts(structure, "plane").map(([, net, shape]) => ({ net, shape: shapeOf(shape) })),

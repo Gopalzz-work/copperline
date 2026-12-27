@@ -67,7 +67,7 @@ foreach(start RANGE 1 491 10)
   file(WRITE "${base}/calls.jsonl" "${calls}")
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${base}/empty"
       "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-      "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" mcp --root "${base}"
+      "COPPERLINE_KICAD_TIMEOUT_MS=25000" "${CLI}" mcp --root "${base}"
       --report-limit-bytes 262144
     INPUT_FILE "${base}/calls.jsonl" OUTPUT_VARIABLE rest
     WORKING_DIRECTORY "${base}/cwd" RESULT_VARIABLE result

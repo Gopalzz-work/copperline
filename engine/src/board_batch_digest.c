@@ -1,6 +1,8 @@
 #include "board_batch_part.h"
 #include "text.h"
 
+enum { MAX_NAMES = 512 };
+
 static bool hex_digit(char c, uint64_t *value)
 {
     if (c >= '0' && c <= '9') {
@@ -129,13 +131,230 @@ static void set_name(CpDigestItem *item, const char *name, size_t len)
     cp_hash_fnv1a_update(&item->identity[0], (const unsigned char *)name, len);
 }
 
+static void hash_token(CpObjectText object, const CpBoardToken *token, uint64_t *hash)
+{
+    static const unsigned char end = ' ';
+    cp_hash_fnv1a_update(hash, (const unsigned char *)object.data + token->start, token->len);
+    cp_hash_fnv1a_update(hash, &end, 1U);
+}
+
+/* KiCad can save a board with other line endings than those that it opened, and it
+ * can write a list on one line that had more. So the hash has only the tokens that
+ * the reader finds, without the space and the comments. A damaged text counts from
+ * the damage to its end. */
+static void hash_object(CpObjectText object, uint64_t *hash)
+{
+    CpObjectWalk walk;
+    CpWalkEvent event = CP_WALK_VALUE;
+    cp_object_init(&walk, object);
+    for (size_t step = 0U; step <= object.len && event != CP_WALK_END && event != CP_WALK_BAD;
+         ++step) {
+        event = cp_object_next(&walk);
+        if (event == CP_WALK_BAD) {
+            cp_hash_fnv1a_update(hash, (const unsigned char *)object.data + walk.token.start,
+                                 object.len - walk.token.start);
+        } else if (event != CP_WALK_END) {
+            hash_token(object, &walk.token, hash);
+        }
+        if (event == CP_WALK_OPEN) {
+            hash_token(object, &walk.name, hash);
+        }
+    }
+}
+
+/* The sum of two FNV hashes can stay the same when two parts exchange a letter. This
+ * step of SplitMix64 makes each bit depend on all others. */
+static uint64_t mix(uint64_t value)
+{
+    uint64_t x = value;
+    x = (x ^ (x >> 30U)) * UINT64_C(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27U)) * UINT64_C(0x94d049bb133111eb);
+    return x ^ (x >> 31U);
+}
+
+/* The names of the fields and the members of the groups of a footprint that were
+ * read, as hashes. The order of all fields, texts and groups counts if one of them is in
+ * a form that KiCad does not write now. */
+typedef struct {
+    uint64_t names[MAX_NAMES];
+    size_t count;
+    bool all_ordered;
+} Names;
+
+/* KiCad sorts these parts of a footprint when it saves. The order of all others
+ * counts. */
+static bool is_sorted_part(CpObjectName type)
+{
+    static const CpObjectName types[] = {
+        CP_NAME_PAD, CP_NAME_FP_LINE, CP_NAME_FP_RECT, CP_NAME_FP_CIRCLE, CP_NAME_FP_ARC,
+        CP_NAME_FP_POLY, CP_NAME_FP_CURVE, CP_NAME_FP_TEXT, CP_NAME_FP_TEXT_BOX, CP_NAME_ZONE,
+        CP_NAME_PROPERTY, CP_NAME_POINT, CP_NAME_DIMENSION, CP_NAME_TABLE, CP_NAME_IMAGE,
+        CP_NAME_BARCODE, CP_NAME_GROUP
+    };
+    for (size_t i = 0U; i < sizeof types / sizeof types[0]; ++i) {
+        if (types[i] == type) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* False if the name was there before, or if there are too many names. */
+static bool add_name(Names *names, uint64_t name)
+{
+    if (names->count >= (size_t)MAX_NAMES) {
+        return false;
+    }
+    for (size_t i = 0U; i < names->count; ++i) {
+        if (names->names[i] == name) {
+            return false;
+        }
+    }
+    names->names[names->count] = name;
+    names->count++;
+    return true;
+}
+
+/* Read the UUIDs of the members of a group. With names, each one must be new too. */
+static bool read_members(CpObjectText group, Names *names)
+{
+    CpObjectWalk walk;
+    bool good = true;
+    cp_object_init(&walk, group);
+    for (size_t step = 0U; step <= group.len; ++step) {
+        const CpWalkEvent event = cp_object_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event == CP_WALK_VALUE && walk.depth == 2U && walk.names[2] == CP_NAME_MEMBERS) {
+            const CpObjectText token = {group.data + walk.token.start, walk.token.len};
+            uint64_t uuid[2];
+            good = (bool)(read_uuid(token, uuid)
+                && (names == NULL || add_name(names, mix(uuid[0]) ^ uuid[1])) && good);
+        }
+    }
+    return good;
+}
+
+/* KiCad reads two fields with one name, also if one name has escapes or no quotes,
+ * as one field. The old form of the reference and the value is a text. A member of a
+ * group can have more forms than a UUID in quotes. */
+static bool is_other_form(CpObjectText part, CpObjectName type)
+{
+    CpObjectSpan span;
+    if (type == CP_NAME_GROUP) {
+        return !read_members(part, NULL);
+    }
+    if (type != CP_NAME_PROPERTY && type != CP_NAME_FP_TEXT) {
+        return false;
+    }
+    if (!cp_object_value(part, 0U, &span)) {
+        return true;
+    }
+    const CpObjectText name = cp_object_part(part, span);
+    if (type == CP_NAME_FP_TEXT) {
+        return !cp_object_is(part, span, "user");
+    }
+    bool other = (bool)(name.len == 0U || name.data[0] != '"');
+    for (size_t i = 0U; i < name.len; ++i) {
+        other = (bool)(other || name.data[i] == '\\');
+    }
+    return other;
+}
+
+static void find_other_form(CpObjectText footprint, Names *names)
+{
+    CpObjectWalk walk;
+    size_t start = 0U;
+    cp_object_init(&walk, footprint);
+    for (size_t step = 0U; step <= footprint.len && !names->all_ordered; ++step) {
+        const CpWalkEvent event = cp_object_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event == CP_WALK_OPEN && walk.depth == 2U) {
+            start = walk.token.start;
+        } else if (event == CP_WALK_CLOSE && walk.depth == 2U) {
+            const CpObjectSpan span = {start, walk.token.start + 1U};
+            const CpObjectText part = cp_object_part(footprint, span);
+            names->all_ordered = is_other_form(part, cp_object_type(part));
+        }
+    }
+}
+
+static bool add_field(CpObjectText field, Names *names)
+{
+    CpObjectSpan name;
+    uint64_t hash = cp_board_hash_start();
+    if (!cp_object_value(field, 0U, &name)) {
+        return false;
+    }
+    const CpObjectText text = cp_object_part(field, name);
+    cp_hash_fnv1a_update(&hash, (const unsigned char *)text.data, text.len);
+    return add_name(names, hash);
+}
+
+/* The last of two fields with one name has the value in KiCad, and the last of two
+ * groups that name one object has the object. So the order of such a field or group
+ * counts, if an earlier one has the same name. */
+static bool is_ordered(CpObjectText part, Names *names)
+{
+    const CpObjectName type = cp_object_type(part);
+    if (type == CP_NAME_PROPERTY) {
+        return (bool)(names->all_ordered || !add_field(part, names));
+    }
+    if (type == CP_NAME_GROUP) {
+        return (bool)(names->all_ordered || !read_members(part, names));
+    }
+    return (bool)(!is_sorted_part(type) || (type == CP_NAME_FP_TEXT && names->all_ordered));
+}
+
+/* The parts that can have another order are in a sum, and the others in one hash.
+ * The space between the parts is in neither. */
+static uint64_t hash_parts(CpObjectText footprint)
+{
+    CpObjectWalk walk;
+    Names names;
+    uint64_t own = cp_board_hash_start();
+    uint64_t sum = 0U;
+    size_t start = 0U;
+    names.count = 0U;
+    names.all_ordered = false;
+    find_other_form(footprint, &names);
+    cp_object_init(&walk, footprint);
+    for (size_t step = 0U; step <= footprint.len; ++step) {
+        CpWalkEvent event = cp_object_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event == CP_WALK_VALUE && walk.depth == 1U) {
+            cp_hash_fnv1a_update(&own, (const unsigned char *)footprint.data + walk.token.start,
+                                 walk.token.len);
+        } else if (event == CP_WALK_OPEN && walk.depth == 2U) {
+            start = walk.token.start;
+        } else if (event == CP_WALK_CLOSE && walk.depth == 2U) {
+            CpObjectSpan span = {start, walk.token.start + 1U};
+            CpObjectText part = cp_object_part(footprint, span);
+            uint64_t hash = cp_board_hash_start();
+            bool ordered = is_ordered(part, &names);
+            hash_object(part, ordered ? &own : &hash);
+            sum += ordered ? 0U : mix(hash);
+        }
+    }
+    return mix(own) + sum;
+}
+
 void cp_batch_digest_item(CpObjectText object, CpDigestItem *item)
 {
     CpObjectWalk walk;
     CpObjectSpan uuid;
     item->type = cp_object_type(object);
     item->content = cp_board_hash_start();
-    cp_hash_fnv1a_update(&item->content, (const unsigned char *)object.data, object.len);
+    if (item->type == CP_NAME_FOOTPRINT) {
+        item->content = hash_parts(object);
+    } else {
+        hash_object(object, &item->content);
+    }
     item->has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
         && read_uuid(cp_object_part(object, uuid), item->identity));
     if (!item->has_uuid) {

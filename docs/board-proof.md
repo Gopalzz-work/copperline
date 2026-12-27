@@ -2,11 +2,55 @@
 
 Copperline uses the design rules check of KiCad as the independent proof of a board. KiCad can show no violation when a check did not run, when a weaker rule hides a stricter limit, or when its list is cut. This proof finds these cases. It never calls them a pass.
 
-**State of ticket #55:** the engine has all parts that read, prepare and judge. The command that starts KiCad follows when the KiCad runner of ticket #16 is on this branch. Until then the test program `copperline-board-proof-tool` and a test script do these steps.
+## Command
+
+```sh
+copperline check board <board.kicad_pcb> [--baseline <earlier.kicad_pcb>]
+    [--from N] [--limit N] [--report short|full]
+```
+
+An agent uses the tool [`prove_board`](mcp-server.md#board-tools). It gives the short report. The server stops each call after its `--time-limit-ms`: 2 minutes without this option, and at most 10 minutes. A large board can need more time, so start the server with a larger value, or use the command line.
+
+The project file `<board>.kicad_pro` must be in the same directory. Copperline also uses the schematic, the custom rules `<board>.kicad_dru` and the table `fp-lib-table` of this directory. With `--baseline`, it proves an earlier state of the board too, with the project files in the directory of that state, and compares the two. See [Comparison with an earlier state](#comparison-with-an-earlier-state).
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The verdict is `pass`. |
+| 3 | The proof ended with `fail` or `not_checked`. The problems have the reasons. |
+| 1, 2, 4, 5, 6, 7 | The proof did not end. See the [exit codes](architecture.md). |
+
+If the proof did not end, the document has the schema `copperline.board-proof-report.v1` with each value of `--report`. It has `"ok": false`, the verdict `not_checked` and an `error`. `error` has the `reason`, the `check`, the `object` that caused it, the `measured` value of this object, the `limit`, the `message` and the `recovery`. The document then has no `checks` or `findings`. `object` is the path of the board, the sheet, the project file or another file of the project, and it starts with the directory that you gave for the board or for the earlier state.
+
+A request to stop, such as Ctrl+C, gives the error `stopped` and the exit code 6. This error names the board that you gave.
+
+Copperline refuses a project if a private copy of it can give another result than the project:
+
+| `reason` | Cause |
+| --- | --- |
+| `linked_board` | The path of the board is a link to a file with another name or in another directory. KiCad then takes the project beside the link. A link to the directory is permitted. |
+| `linked_project` | The project file is a link to a file with another name or in another directory. |
+| `unsupported_top_level_sheet` | The project has another top-level sheet than the root sheet `<board>.kicad_sch`. |
+| `unsupported_drawing_sheet` | The drawing sheet file (`.kicad_wks`) of the board is not in the project directory. KiCad looks for text variables without a value in this file. The project can use `${KIPRJMOD}`, but no other variable, for its path. |
+| `missing_file` | The project has no file with the name of its drawing sheet file. KiCad ignores this, but it can also find the file at another place. Correct the page settings of the board. |
+| `unsupported_library_table` | The `fp-lib-table` of the project contains another table, has the project variable in another form than `"${KIPRJMOD}/..."`, or cannot be read. |
+| `project_changed` | A file changed during the proof. |
+
+KiCad works in a private directory below the directory for temporary files, with its own configuration. This directory must not be in the project. `copperline check board` removes it at the end, also after a time limit or a request to stop (Ctrl+C, or SIGHUP, SIGINT or SIGTERM on POSIX). The tool `prove_board` removes it at the end, after a time limit, after a cancellation, and if the client closes the input of the server. A signal to the MCP server during the call can leave this directory with a copy of the project, and so can a program that ends Copperline by force. If Copperline cannot remove the directory, the `recovery` of the error says so. One check of KiCad has 30 times the time of `COPPERLINE_KICAD_TIMEOUT_MS`. This is 300 seconds without a setting and at most 30 minutes.
+
+KiCad compares a footprint with its library only if the project or the official libraries of KiCad have this library. A library that is only in the settings of the user gives a `lib_footprint_issues` warning for each of its footprints. If there are 199 of them, the list is cut and the verdict is `not_checked`. Add the library to the `fp-lib-table` of the project. A library with an official name always has its official path, also if the settings of the user give it another path.
 
 ## Result
 
-The result is one JSON document, `copperline.board-proof.v1`. It has `"proof": "kicad"`. It never contains a result of Copperline's own checks.
+The result is one JSON document. It has `"proof": "kicad"`. It never contains a result of Copperline's own checks.
+
+| `--report` | Schema | Content |
+| --- | --- | --- |
+| `short`, or no option | `copperline.board-proof-report.v1` | The verdict, the number of checks with each result, and one page of findings. It has at most 3,000 bytes, or 16,000 with `--limit`, for a path of the board of up to 1,000 bytes. |
+| `full` | `copperline.board-proof.v1` | The complete record, with the hash of each file, the name of each check and all findings. Keep this one for a release. `--from` and `--limit` have no effect on it. |
+
+In the short report, `ok` is `true` only for the verdict `pass`. `findings` has the problems and the violations in one list. First are the problems with the verdict `fail`, then the violations that block a release, the other problems, the other violations, and the violations of the earlier state that are resolved or not known. `next` is the value for `--from` of the next page, and each page runs the checks again. A text of KiCad that needs more than 250 bytes in this report is cut and has `"cut": true`. An escape such as `\u202e` has 6 bytes, and a byte outside ASCII counts as two. An entry has at most 8 objects, and `object_count` says how many there are. The complete record has the full texts and all objects.
+
+The rest of this document describes the complete record.
 
 | `verdict` | Meaning |
 | --- | --- |
@@ -14,11 +58,11 @@ The result is one JSON document, `copperline.board-proof.v1`. It has `"proof": "
 | `fail` | There is a violation, an exclusion, an ignored mandatory check, a hidden violation, or a rules file that KiCad did not apply. |
 | `not_checked` | There is no failure, but one part of the proof is missing. |
 
-Only `pass` can support a release. `problems` gives each reason with a code, a subject and a count.
+Only `pass` can support a release. `files` has the name and the SHA-256 of each file that Copperline copied for KiCad, so a release can compare them with its own files. The footprint libraries are not in this list: KiCad reads them at their place, and Copperline does not find a change of a library during the proof. `problems` gives each reason with a code, a subject and a count.
 
 | Code | Verdict | Cause |
 | --- | --- | --- |
-| `rules_not_loaded` | `fail` | The test rule did not fire. `subject` is the rules file. |
+| `rules_not_loaded` | `fail` | The test rule did not fire: a part of the rules file is wrong, or KiCad cannot read UTF-8 texts on this computer. `subject` is the rules file. |
 | `violations` | `fail` | KiCad found violations of a mandatory check, or violations with the severity `error`. |
 | `excluded` | `fail` | A person excluded a violation in KiCad. An exclusion is not a waiver. This includes an excluded warning, because KiCad reports the severity of the project for it, not that of the rule. |
 | `mandatory_ignored` | `fail` | The project gives a mandatory check the severity `ignore`. |
@@ -38,6 +82,11 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `pair_clearance` | `not_checked` | The board has a differential pair, and the gap of the class `Default` or of another class of the net is below the clearance of its net class. KiCad then uses the gap as the clearance. |
 | `negative_clearance` | `not_checked` | The project has a clearance below 0 to the board edge or to the silkscreen, and KiCad then does not do this check. Projects of KiCad 5 have the clearance -0.01 mm to the edge. |
 | `not_examined` | `not_checked` | The board has objects or distances that KiCad does not examine in this check. `count` is the number of the objects. See [What KiCad does not examine](#what-kicad-does-not-examine). |
+| `place_text` | `not_checked` | A text of the board, also in its title block, or a text variable of the project uses the git revision, the path of the board file, the name or description of the design variant (`${VARIANT}`), a time or a random number, for example `${VCSHASH}`, `${FILEPATH}` or `@{vcsbranch()}`. This value can be different in the private copy, so KiCad examines another text than that of the project. A name that is made of parts, such as `${VCS${X}}`, counts too. `count` is the number of these texts on the board. In a text variable of the project, a character that is written as a number, such as `\u0024`, counts too. Write the value as a usual text before the release. A dimension on a layer with checks counts too if KiCad calculates its text: the language of the user selects the decimal point or the comma, and with automatic units the KiCad editor uses the unit of the user. Write the value of the dimension and select a fixed unit, or put the dimension on a layer for documents, such as `Dwgs.User`. |
+| `font_text` | `not_checked` | A visible text on the board uses a font of the computer, for example Arial, and not the font of KiCad. KiCad selects its shape with the language of the user, and with another font if this one is not installed. The German language, for example, makes the text "Tiefpassfilter" wider in some fonts. So another computer, or the export of the fabrication files, can give another board than the one that KiCad examined. `count` is the number of these texts. Use the font of KiCad, or convert the text to polygons. Texts on `F.Fab`, `B.Fab`, `Cmts.User`, `Dwgs.User`, `Eco1.User`, `Eco2.User` and the `User` layers do not count. |
+| `variant_text` | `not_checked` | A design variant gives a field of a footprint another value, for example `Value` or `Reference`, and a text on a layer with checks can show it. KiCad examines only the default variant, but it can export the fabrication files of each one. `count` is the number of the footprints with such a variant and such a visible field, and of the visible texts with a variable, for example `${R2:VALUE}`. If the variants change only the reference, a visible reference and the text `${REFERENCE}` count. If they change only other fields, a visible reference and the text `${REFERENCE}` do not count. Copperline does not calculate which field a text shows, so each other variable counts. Hide the field, or put it on a layer for documents, such as `F.Fab`. A variant that only leaves out parts does not count. |
+| `environment_variable` | `not_checked` | A text of the board or a text variable of the project uses a name that the project does not define, but that the environment of KiCad has, for example `${TEMP}`. KiCad then gives no `unresolved_variable` finding, and the text stays on the board as it is. The first word is sufficient for KiCad: the wrong text `${TEMP C}` also gives no finding if the environment has `TEMP`. `subject` is one of the names, and `count` is the number of the names. If more than 16 names of the environment are in the texts, the result is always `not_checked`, and `subject` can be empty. Copperline sets `TMPDIR`, `TMP`, `TEMP`, `LC_ALL`, `LANGUAGE` and the variables of KiCad for each check. The other names come from the shell of the user. Define the name in the project, or correct it. A definition counts only if its value has no `$`, `@` or backslash, because the value `${TEMP} C` for `TEMP` puts the name on the board again. The text after a backslash, such as `\${TEMP}`, always counts as such a text. |
+| `library_missing` | `not_checked` | The project gives `lib_footprint_mismatch` the severity `error`, but KiCad did not find the library of a footprint, or `lib_footprint_issues` is ignored. KiCad then does not compare this footprint with its library. |
 | `unknown_check` | `not_checked` | The report has a check that is not in the list of Copperline. |
 
 `checks` puts each check of KiCad in one list:
@@ -62,6 +111,8 @@ One wrong word in the custom rules file disables the rules, and KiCad gives no m
 Copperline gives KiCad a copy of the board with one more footprint and a copy of the rules with one more rule. The footprint has no pad and no shape. The rule is an assertion that is false for this footprint only, and it is the **last** rule. If KiCad reports it, KiCad compiled all rules before it.
 
 KiCad does not stop at an error in an assertion, for example a single number without a unit. The assertion is then true for each object. So Copperline also writes each assertion as the condition of a rule without an effect, before the canary. KiCad stops at an error in a condition, and the canary does not fire.
+
+KiCad reads the rules in the character set of its locale. With the locale `C`, it leaves out a condition or an assertion with a character that is not ASCII, for example in the net name `GND_µC`, and gives no message. So Copperline starts this check with a UTF-8 locale: `en_US.UTF-8` on macOS and `C.UTF-8` on other systems. The assertion of the canary also has characters of three scripts. If KiCad cannot read them, the canary does not fire, and the result is `rules_not_loaded`.
 
 The footprint is not in the schematic, so KiCad must also report it as an extra footprint. Without this finding, KiCad did not compare the board with the schematic. KiCad writes an empty list and no error when it cannot read the schematic.
 
@@ -98,7 +149,7 @@ KiCad compares the filled areas of two zones only if the rectangles around them 
 
 KiCad uses the track width, via size and drill of a net class only as defaults. They are limits only if a custom rule gives them. The size of a microvia in a net class is a limit without a custom rule.
 
-A net can have two or more net classes. KiCad then uses each value of the class with the highest priority, also if the value of another class is stricter. If a class can hide a stricter value of another one, the rules file `board_limits` has an assertion that finds each object with these two classes. Copperline then reports `class_priority`, so the person can change the priorities. The assertion compares two classes at a time, so a net with three classes can get `class_priority` although KiCad uses the strictest value. The same is true for two classes with different tuning profiles: KiCad uses only one profile for a net.
+A net can have two or more net classes. KiCad then uses each value of the class with the highest priority, also if the value of another class is stricter. If a class can hide a stricter value of another one, the rules file `board_limits` has an assertion that finds each object with these two classes. Copperline then reports `class_priority`, so the person can change the priorities. The same is true for two classes with different tuning profiles: KiCad uses only one profile for a net. The assertion compares two classes at a time, so a net with three classes can get `class_priority` although KiCad uses the strictest value.
 
 KiCad takes each two nets as a differential pair if their names differ only in `+` and `-`, or in `P` and `N`, at the end or before a last part of only digits and `_`. This includes two supply rails such as `V+` and `V-`. If the gap of their class is below its clearance, KiCad uses the gap as the clearance between them. Copperline accepts this only if a person gave the class its own gap, with another value than that of the class `Default`. The gap of the class `Default` itself is not a decision, because KiCad writes 0.25 mm in each new project. A class that only the schematic names, and the project does not have, gets the two values of the class `Default`. In each other case, an assertion in `board_limits` finds the pairs, and Copperline reports `pair_clearance`.
 
@@ -241,7 +292,9 @@ A finding without objects, such as a missing footprint, compares by its text. A 
 
 ## Original files
 
-Copperline reads the board and the rules, and writes the copies to another directory. KiCad saves only a copy. The real KiCad tests compare the hashes of all project files before and after each proof.
+Copperline opens the files of the project for reading only, and writes the copies to another directory. KiCad saves only a copy. The tests compare the hashes of all project files before and after each proof.
+
+Copperline looks for the sheets again in the private copy, because KiCad gives no message for a missing sheet file. After the checks of a board, it reads each file of its project again. If a sheet is missing or a file changed, or if a rules file or a library table appeared, the proof ends with `project_changed`. A result is never for a mix of two states. With `--baseline`, the checks of the earlier state come first. A later change of its files is not found, but their SHA-256 is not in the result, and they have an effect on the comparison only.
 
 ## Budgets
 
@@ -250,6 +303,9 @@ Copperline reads the board and the rules, and writes the copies to another direc
 | Findings in one report | 16,384 |
 | Objects of all findings in one report | 65,536 |
 | Report file | 32 MiB |
+| Project file | 64 KiB |
+| Library table | 256 KiB |
+| Sheets | 256 |
 | Checks in a report that Copperline does not know | 16 |
 | Rules file | 1 MiB, 4,096 rules and 8,192 constraints |
 
@@ -268,10 +324,12 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 | L1: the strictest limit | `installed_board_proof_strictest_limit`, `installed_board_proof_hidden_limits`, `installed_board_proof_changed_board`, `installed_board_proof_hidden_shorts`, `installed_board_proof_other_limits`, `installed_board_proof_one_place`, `installed_board_proof_project_limits` |
 | Objects that KiCad does not examine | `installed_board_proof_not_examined`, `installed_board_proof_left_out`, `unit_board_proof` |
 | L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
+| The command gives the same result as the steps of the test script | `installed_board_proof_command` |
+| Errors of KiCad, changed files and wrong inputs of the command | `installed_board_proof`, `installed_board_proof_inputs` and `installed_board_proof_stop`, with a program in place of KiCad |
 
 `unit_board_proof` uses written reports and needs no KiCad. It also reads reports, rules and boards with damaged bytes.
 
-We also ran the proof by hand on five demonstration boards of KiCad. The stricter checks gave no false finding. They found three hidden violations on `pic_programmer`: a jumper has a local clearance below that of its net class.
+We also ran the command one time on each project of the other real KiCad tests. The results were equal, except for the open connections that [Known limits](#known-limits) explains. We ran the proof by hand on demonstration boards of KiCad. The stricter checks gave no false finding. They found three hidden violations on `pic_programmer`: a jumper has a local clearance below that of its net class.
 
 ## Known limits
 
@@ -288,7 +346,14 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 - The gap that a person gave to a net class or to a tuning profile is the clearance between the tracks of its pairs, also if it is smaller than the clearance of the class.
 - A comparison such as `A.Net_Class == 'HV'` can match nothing: the property has all classes of the net in one text, for example `HV,Default`. Write `A.NetClass == 'HV'` or `A.hasNetclass('HV')`.
 - For a board, KiCad reads the net classes of a net from the project file only. If a schematic gives a net a class, but the project was not saved after that, the limits of this class are not in the proof.
+- A custom rule for a layer for documents, such as `User.1`, can examine a text in a font of the computer or a dimension. Copperline does not report this text as `font_text`, and a dimension on such a layer not as `place_text`.
+- A text with the date, such as `${CURRENT_DATE}` or `@{today()}`, has the value of the day of the proof. Its shape is different on another day, so do the proof again on the day of the export.
+- Copperline does not use the file `kicad_advanced` of the user. The proof uses the default values of these settings, for example of `DRCEpsilon`.
+- KiCad has its own names for directories, such as `${KIPRJMOD}`, `${KICAD10_3DMODEL_DIR}` and `${KICAD10_SYMBOL_DIR}`. A text on the board with such a name stays as it is, and KiCad gives no finding for it, also in the project itself. Copperline does not find it either.
+- A field of the schematic can have the git revision too. The private copy then has another value, and the comparison can give a false `footprint_symbol_mismatch` violation. The result is then `fail`, never a false `pass`.
+- An assertion without a condition is also false for the two hidden fields of the test footprint. KiCad does not name the object of such a finding, so the number of these violations is then two too high.
 - KiCad does not say that it examined a pair, so these checks are `unproven`.
-- The proof is for the board after KiCad filled its zones again. The result does not say if the saved filled areas of the user are different. That check is part of the export.
+- The proof is for the board after KiCad filled its zones again. The result does not say if the saved filled areas of the user are different. That check is part of the export. The local setting to show the prototype of a hatched zone as a solid zone has no effect on the proof.
 - KiCad gives a track without a connection to a pad the net of the copper that it touches. It reports such a track as `track_dangling`, not as a short.
+- The MCP server does not catch a signal, so a private copy of the project can stay. Close the input of the server and wait for its end.
 - Windows and macOS are not tested with a real KiCad.

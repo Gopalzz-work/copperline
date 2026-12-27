@@ -534,6 +534,35 @@ static bool moving_clock(void *context, uint64_t *now)
     return true;
 }
 
+/* The time after the end of the input at which each call starts. */
+static uint64_t late_ms; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool late_clock(void *context, uint64_t *now)
+{
+    (void)context;
+    *now = server.ended_at == 0U ? 1000U : server.ended_at + late_ms;
+    return true;
+}
+
+/* All received calls together have 10 seconds after the end of the input. */
+static void test_grace_limit(void)
+{
+    const CpMcpIo io = {script_read, script_write, late_clock, &script};
+    for (uint64_t extra = 0U; extra < 2U; ++extra) {
+        late_ms = 9999U + extra;
+        begin();
+        config.time_limit_ms = 600000U;
+        script.steps[0].text = CALL("1", "check_requirements", CHECK_ONE)
+            CALL("2", "check_requirements", CHECK_ONE);
+        script.steps[1] = (Step){"", true, true, false, 0U};
+        check(cp_mcp_server_run(&server, &config, &io) == 0, "grace limit", "exit");
+        check(count_of("\"isError\":false") == (extra == 0U ? 2U : 0U), "grace limit",
+              "results before the limit only");
+        check(count_of("\"code\":-31001") == (extra == 0U ? 0U : 2U), "grace limit",
+              "errors from the limit on");
+    }
+}
+
 static void test_grace_period(void)
 {
     begin();
@@ -610,6 +639,7 @@ int main(void)
     test_time_limit();
     test_closing();
     test_grace_period();
+    test_grace_limit();
     test_stream_failures();
     test_report_limit();
     if (failures != 0) {

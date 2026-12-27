@@ -1,20 +1,3 @@
 # Functions with a call path above the limit of docs/requirements.md, and the
 # bytes of that path. stack-use.sh permits each path up to this size. Do not add
 # a function: make its path smaller.
-#
-# These are the schematic commands and their callers. The Phase 1 branch has
-# smaller frames for them. Remove all lines when it is merged into
-# integration/phase-2 again.
-main 36992
-copperline_main 36960
-cp_mcp_cli_run 36736
-cp_mcp_server_run 36624
-cp_mcp_tool_run 36528
-cp_schem_cli_run 35648
-cp_schem_run 35488
-cp_schem_publish 35456
-cp_upgrade_cli_run 35272
-cp_upgrade_run 34840
-cp_upgrade_preview 34792
-cp_upgrade_adopt 33656
-upgrade_adopt.c:check_preview 33624

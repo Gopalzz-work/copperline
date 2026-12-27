@@ -300,13 +300,49 @@ static void write_outside(CpViewWriter *w)
     }
 }
 
-/* The complete outline of the board, also outside the area. */
+/* The box around the middle of the line of a shape, because this is the edge of
+ * the board. The index added half of the width, rounded up. Return false for a
+ * shape without points, which has no box. */
+static bool edge_box(const CpBoardShape *shape, CpBoardBox *box)
+{
+    int64_t half = shape->width > 0 ? ((int64_t)shape->width + 1) / 2 : 0;
+    if (shape->box.min.x > shape->box.max.x || shape->box.min.y > shape->box.max.y) {
+        return false;
+    }
+    box->min.x = (int32_t)((int64_t)shape->box.min.x + half);
+    box->min.y = (int32_t)((int64_t)shape->box.min.y + half);
+    box->max.x = (int32_t)((int64_t)shape->box.max.x - half);
+    box->max.y = (int32_t)((int64_t)shape->box.max.y - half);
+    return true;
+}
+
+static void add_box(CpBoardBox *sum, CpBoardBox box)
+{
+    sum->min.x = box.min.x < sum->min.x ? box.min.x : sum->min.x;
+    sum->min.y = box.min.y < sum->min.y ? box.min.y : sum->min.y;
+    sum->max.x = box.max.x > sum->max.x ? box.max.x : sum->max.x;
+    sum->max.y = box.max.y > sum->max.y ? box.max.y : sum->max.y;
+}
+
+/* The outline of the board. A crop has only the pieces near its area and the box
+ * of the complete outline. A shape without points is only in the text of the
+ * complete board. */
 static void write_edge(CpViewWriter *w)
 {
+    CpBoardBox box = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
     uint32_t count = 0U;
+    uint32_t all = 0U;
     for (uint32_t i = 0U; i < w->index->counts.shapes; ++i) {
         const CpBoardShape *shape = &w->index->shapes[i];
+        CpBoardBox place;
         if (shape->layer != w->scene->edge || shape->layer == CP_BOARD_NO_LAYER) {
+            continue;
+        }
+        if (edge_box(shape, &place)) {
+            add_box(&box, place);
+            all++;
+        }
+        if (w->scene->crop != CP_VIEW_BOARD && !cp_view_touches(&w->scene->frame, shape->box)) {
             continue;
         }
         cp_say(w, count == 0U ? "Board outline: " : "");
@@ -316,18 +352,54 @@ static void write_edge(CpViewWriter *w)
         cp_view_say_form(w, shape);
         count++;
     }
-    cp_say(w, count == 0U ? "The board has no outline on Edge.Cuts." : "");
+    if (all == 0U && count == 0U) {
+        cp_say(w, "The board has no outline on Edge.Cuts.");
+    } else if (count < all) {
+        cp_say(w, count == 0U ? "Board outline: not in this area. Box around the outline: "
+            : "; other pieces are not in this area. Box around the outline: ");
+        cp_say_box(w, box);
+    }
     cp_say_end(w);
+}
+
+/* A part can reach into the area without a pin there, or be on a side that the
+ * picture does not show. One list is sufficient for these parts. */
+static bool is_without_pin(const CpViewWriter *w, uint32_t at)
+{
+    return (bool)(!w->subject && cp_view_count_pins(w, at, true) == 0U
+                  && cp_view_count_pins(w, at, false) > 0U);
+}
+
+static void write_parts_without_pins(CpViewWriter *w)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < w->index->counts.footprints; ++i) {
+        const CpBoardFootprint *part = &w->index->footprints[i];
+        if (!in_pass(w, CP_BOARD_KIND_FOOTPRINT, i) || !is_without_pin(w, i)) {
+            continue;
+        }
+        cp_say(w, count == 0U ? "Parts without a pin in this area and on these layers: " : "");
+        if (!cp_say_wrap(w, "More parts without a pin: ")) {
+            cp_say(w, count > 0U ? "; " : "");
+        }
+        cp_say_text(w, part->reference);
+        cp_say(w, part->bottom ? " bottom" : " top");
+        count++;
+    }
+    if (count > 0U) {
+        cp_say_end(w);
+    }
 }
 
 static void write_parts(CpViewWriter *w)
 {
     bool pads = (bool)(w->scene->crop == CP_VIEW_AREA || w->subject);
     for (uint32_t i = 0U; i < w->index->counts.footprints; ++i) {
-        if (in_pass(w, CP_BOARD_KIND_FOOTPRINT, i)) {
+        if (in_pass(w, CP_BOARD_KIND_FOOTPRINT, i) && !is_without_pin(w, i)) {
             cp_view_say_part(w, i, pads);
         }
     }
+    write_parts_without_pins(w);
 }
 
 static Counts count_net(const CpViewWriter *w, const CpBoardNet *net)
@@ -433,6 +505,7 @@ static void write_areas(CpViewWriter *w)
     for (uint32_t i = 0U; i < w->index->counts.zones; ++i) {
         if (in_pass(w, CP_BOARD_KIND_ZONE, i)) {
             cp_view_say_zone(w, i);
+            cp_view_say_cover(w, i);
         }
     }
     for (uint32_t i = 0U; i < w->index->counts.shapes; ++i) {
@@ -479,6 +552,11 @@ bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     facts->next = 0U;
     facts->total = 0U;
     facts->len = 0U;
+    facts->weight = 0U;
+    facts->work = 0U;
+    if (facts->room == 0U) {
+        facts->room = (size_t)CP_VIEW_PAGE_BYTES;
+    }
     facts->text[0] = '\0';
     cp_text_init(&w.line, w.buffer, sizeof w.buffer);
     write_place(&w);
@@ -505,5 +583,6 @@ bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     w.subject = false;
     write_pass(&w);
     write_texts(&w);
+    facts->work = w.work;
     return cp_view_work_fits(w.work, error);
 }

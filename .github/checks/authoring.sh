@@ -75,9 +75,11 @@ fi
 
 tap="$out/tests.tap"
 status=0
-# Each file is independent. Three at once also on a host with fewer processors.
+# Each file is independent. Four at once also on a host with fewer processors. A
+# hosted runner has four. With three, the tests needed 314 seconds, and the longest
+# file needed 218 (run 51890938850).
 (cd adapters/tscircuit && COPPERLINE_EXE="$exe" "$node" --test \
-  --test-concurrency=3 --test-reporter=tap test/*.test.mjs) > "$tap" 2>&1 ||
+  --test-concurrency=4 --test-reporter=tap test/*.test.mjs) > "$tap" 2>&1 ||
   status=$?
 grep -E '^(ok|not ok|# (tests|pass|fail|cancelled|skipped|todo))' "$tap" |
   tee -a "$log"

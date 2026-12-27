@@ -17,7 +17,7 @@ Copperline draws a KiCad board as a PNG picture and gives the same facts as text
 copperline inspect view <board.kicad_pcb> [--output <NEW.png>]
     [--part <REF> | --net <NAME> | --area <X,Y,WIDTH,HEIGHT> | --object <UUID> ...]
     [--note <TEXT>] [--layers <LIST>] [--side top|bottom]
-    [--size <PIXELS>] [--line <NUMBER>]
+    [--size <PIXELS>] [--line <NUMBER>] [--picture]
 ```
 
 The command does not need a KiCad installation. It writes one JSON document with the schema `copperline.board-view.v1`. It never changes the board and never replaces an existing file. Without `--output` it writes only the text, and `picture` is `null` in the reply. The picture file is the last step, so there is no file after an error. If the computer stops during that step, a part of the new file can remain: delete it.
@@ -28,8 +28,11 @@ The command does not need a KiCad installation. It writes one JSON document with
 | `--side` | The side that is drawn over the other layers | The side of the part, otherwise top |
 | `--size` | The longest side of the picture, from 400 to 1280 pixels | 1024 |
 | `--line` | The first line of the text | 1 |
+| `--picture` | Draw the picture without a file, and give its size and hash in the reply | Off |
 
-A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 4,096 bytes, or about 1,500 tokens.
+An agent uses the tool [`view_board`](mcp-server.md#board-tools). With `picture` set to `true`, the reply also has the picture, so no file is necessary.
+
+A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 2,400 bytes, or about 1,200 tokens.
 
 ## Select a subject
 
@@ -50,6 +53,7 @@ A finding from KiCad or Copperline names its objects by UUID. Use its message as
 - The bottom side is seen through the board from the top. Nothing is mirrored, so a position is the same on both sides.
 - A white name is a part or a pin. A green name is a net. A line connects a name to its object when the object could be another one, for example when a name is on another part.
 - When a name has no space, it is not on the picture. The text gives the number of missing names. Select a smaller area to see them. The line of a net name can end on a pad, and then the picture does not show the number of this pad.
+- A part without a pin on the shown layers has no name on the picture, for example a part on the bottom side when you select `--layers F.Cu`.
 - A net with one object has no connection, so its name is only in the text, which gives the number of these nets.
 - A yellow frame shows a selected object. A selected line on a layer that is not copper is also yellow.
 - The legend at the bottom gives the colour of each copper layer. `+3` at its end means that there are three more layers. The text names all layers.
@@ -62,10 +66,10 @@ The text describes the area of the picture. All positions and sizes are exact an
 
 - The position of a pixel, the side, the copper layers and the subject.
 - The numbers of objects, and the numbers of names that have no space on the picture.
-- The corners of the board outline.
-- Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad.
+- The board outline. For a complete board, all its corners. For another crop, only the pieces that are near the area, and the box around the complete outline. This box can be 1 nm larger beside an arc, and it has the control points of a curve.
+- Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad. A part without a pin on the picture is only in a list with its side.
 - Each net with its number of objects on the picture, and its pins in other places.
-- Each track, via, zone, copper shape and text. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
+- Each track, via, zone, copper shape and text. For a selected area, each filled zone also has one line for each shown layer with a fill, with the part of the area that its copper covers. A teardrop has no such line, because its copper has the form of its outline. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
 
 The subject comes before the other objects. For a finding, each selected object has its own line.
 
@@ -74,6 +78,16 @@ One reply contains one page. `next_line` is the number for `--line` to get the n
 The text names what the picture does not show, for example a zone that KiCad has not filled, a part outside the board outline, or a layer that the board does not define.
 
 Names and notes from a board can contain any bytes. Bytes that are not valid text, control characters and marks that change the direction of a text become `?`, so a name cannot look like another line.
+
+### What is beneath a part
+
+1. Get the part with `--part`. Its line gives its `box`.
+2. Get this area on the layer of the other side, for example `--area 100,80,10,10 --layers F.Cu`. A box has the form `(left, top) to (right, bottom)`, and `--area` needs the left and top position, the width and the height.
+3. The reply has each part, pin, net, track and via there. The lines `Copper of zone` say how much of the area the copper of a zone covers. `100 %` is a full area. For other values, a table gives the percentage in 4 x 4 cells: from left to right, with `/` before the next row. `0` is a cell without copper and `100` is a full cell.
+
+The percentages are for the `Board area` in the first line of the text. It can be larger than the area that you selected: each side has at least 0.5 mm, and the longer side is at most 2.5 times as long as the shorter one. For a long and narrow part, select more than one area.
+
+The box is parallel to the edges of the picture. For a part at an angle such as 45 degrees, the corners of the box are outside the part. Compare the positions with the pins of the part.
 
 ## Removed copper
 

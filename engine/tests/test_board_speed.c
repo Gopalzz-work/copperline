@@ -126,9 +126,11 @@ static bool answer(Samples *samples, const CpBoardQuestion *question, FILE *out)
 {
     long longest = question->limit == 0U ? (long)CP_BOARD_REPLY_BYTES
         : (long)CP_BOARD_REPLY_MAX_BYTES;
+    CpSink sink;
+    cp_sink_file(&sink, out);
     double start = now_us();
     if (samples->count >= (size_t)MAX_SAMPLES || fseek(out, 0L, SEEK_SET) != 0
-        || !cp_board_answer(&result, &board_index, question, out) || fflush(out) != 0) {
+        || !cp_board_answer(&result, &board_index, question, &sink) || fflush(out) != 0) {
         return false;
     }
     times[samples->count] = now_us() - start;

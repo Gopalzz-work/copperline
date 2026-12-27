@@ -1,0 +1,23 @@
+Title: t
+Date: d
+Plotname: AC Analysis
+Flags: complex
+No. Variables: 3
+No. Points: 3       
+Variables:
+	0	frequency	frequency grid=3
+	1	v(n1)	voltage
+	2	v(n2)	voltage
+Values:
+0		1.000000e+01,0.0
+	3.000000e+00,5.000000e-01
+	1e-1,0
+
+1		1.000000e+02,0.0
+	2.000000e+00,5.000000e-01
+	1e-1,0
+
+2		1.000000e+03,0.0
+	1.000000e+00,5.000000e-01
+	1e-1,0
+

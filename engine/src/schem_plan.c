@@ -442,6 +442,27 @@ static bool read_group(const Loader *l, int node)
     return group->member_count > 0U ? true : fail(l, node, "missing_field");
 }
 
+static bool read_note(const Loader *l, int node)
+{
+    static const char *const keys[] = {"text", "source"};
+    CpSchemPlan *plan = l->plan;
+    const size_t start = plan->layouts[plan->layout_count].note_start;
+    if (plan->note_count >= (size_t)CP_PLAN_MAX_NOTES
+        || plan->note_count - start >= (size_t)CP_PLAN_MAX_SHEET_NOTES) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanNote *note = &plan->notes[plan->note_count];
+    const TextField fields[] = {
+        {"text", note->text, sizeof note->text, false},
+        {"source", note->source, sizeof note->source, true}};
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))) {
+        return false;
+    }
+    plan->note_count++;
+    return true;
+}
+
 static bool read_style(const Loader *l, int object, CpLayoutStyle *out)
 {
     static const char *const names[] = {"simple", "overview", "detail"};
@@ -470,7 +491,8 @@ static bool paper_ok(const char *paper)
 
 static bool read_layout(const Loader *l, int node)
 {
-    static const char *const keys[] = {"sheet", "style", "paper", "groups"};
+    static const char *const keys[] = {"sheet", "style", "paper", "groups",
+                                       "notes"};
     CpSchemPlan *plan = l->plan;
     if (plan->layout_count >= (size_t)CP_PLAN_MAX_LAYOUTS) {
         return fail(l, node, "limit_exceeded");
@@ -480,10 +502,12 @@ static bool read_layout(const Loader *l, int node)
         {"sheet", layout->sheet, sizeof layout->sheet, false},
         {"paper", layout->paper, sizeof layout->paper, true}};
     layout->group_start = plan->group_count;
+    layout->note_start = plan->note_count;
     if (!known(l, node, keys, COUNT_OF(keys))
         || !read_texts(l, node, fields, COUNT_OF(fields))
         || !read_style(l, node, &layout->style)
-        || !read_items(l, node, "groups", read_group)) {
+        || !read_items(l, node, "groups", read_group)
+        || !read_items(l, node, "notes", read_note)) {
         return false;
     }
     if (!paper_ok(layout->paper)) {
@@ -496,6 +520,7 @@ static bool read_layout(const Loader *l, int node)
         }
     }
     layout->group_count = plan->group_count - layout->group_start;
+    layout->note_count = plan->note_count - layout->note_start;
     plan->layout_count++;
     return true;
 }
@@ -567,15 +592,16 @@ static bool read_overview(const Loader *l)
 
 static bool read_document(const Loader *l)
 {
-    static const char *const keys[] = {"schema", "project", "circuit", "parts",
-        "components", "sheets", "no_connects", "power_flags", "layouts",
-        "overview"};
+    static const char *const keys[] = {"schema", "project", "circuit",
+        "revision", "parts", "components", "sheets", "no_connects",
+        "power_flags", "layouts", "overview"};
     CpSchemPlan *plan = l->plan;
     char schema[40] = {0};
     const TextField fields[] = {
         {"schema", schema, sizeof schema, false},
         {"project", plan->project, sizeof plan->project, false},
-        {"circuit", plan->circuit, sizeof plan->circuit, false}};
+        {"circuit", plan->circuit, sizeof plan->circuit, false},
+        {"revision", plan->revision, sizeof plan->revision, true}};
     if (!known(l, 0, keys, COUNT_OF(keys))
         || !read_texts(l, 0, fields, 1U)) {
         return false;

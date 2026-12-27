@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "check.h"
+#include "json_write.h"
 #include "preview_binding.h"
 #include "project_files.h"
 #include "review_affected.h"
@@ -20,7 +21,117 @@
 #define CP_UPGRADE_EVIDENCE "evidence.json"
 #define CP_UPGRADE_DIR_SUFFIX ".copperline-upgrade"
 
-enum { CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP };
+enum {
+    CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP,
+    CP_UPGRADE_NEWER_SHOWN = 16,
+    CP_UPGRADE_BOARD_SHOWN = 16,
+    CP_UPGRADE_BOARD_OBJECTS = 2,
+    CP_UPGRADE_BOARD_KEY = 64,
+    /* The checks of one proof, and the new ones of each report of the other. */
+    CP_UPGRADE_BOARD_CHECKS = 176,
+    CP_UPGRADE_BOARD_NAMES = 4,
+    CP_UPGRADE_BOARD_TEXT = 512
+};
+
+/* The board of the project before and after the upgrade. KiCad does the design
+ * rules check with each of the two builds. */
+typedef struct {
+    /* The same paths of the source and of the staged copy, and the two programs.
+     * source_tool is NULL if the recorded KiCad is not here. */
+    const char *source_board;
+    const char *target_board;
+    const char *source_tool;
+    const char *target_tool;
+} CpUpgradeBoardJob;
+
+/* One difference: a finding of KiCad, a reason against a proof, or a check that is
+ * off in one build only ("check_ignored"), or a footprint whose library only one
+ * build lacks ("library_missing"). change is "same" for a reason of both
+ * builds that leaves a gap in the comparison, and "not_compared" if only the new
+ * KiCad examined the board. */
+typedef struct {
+    const char *kind;
+    const char *change;
+    char check[CP_UPGRADE_BOARD_KEY];
+    bool blocking;
+    /* The severity in both KiCad builds, or "hidden" in one of them, if only that
+     * is different. Otherwise NULL. */
+    const char *level_before;
+    const char *level_after;
+    /* The two states of a check for "check_state". Otherwise NULL. */
+    const char *state_before;
+    const char *state_after;
+    /* A JSON string of KiCad, or "" if there is none or it is too long. */
+    char text[CP_UPGRADE_BOARD_TEXT];
+    char objects[CP_UPGRADE_BOARD_OBJECTS][CP_UUID_CAP];
+    /* The library and the name of a footprint, or "". */
+    char footprint[CP_FOOTPRINT_CAP];
+} CpUpgradeBoardItem;
+
+/* A check that does not show in both builds that it examined all its objects,
+ * with the reason of each build. before is NULL without the old KiCad. */
+typedef struct {
+    char check[CP_UPGRADE_BOARD_KEY];
+    const char *before;
+    const char *after;
+} CpUpgradeBoardCheck;
+
+/* The first names of a list for the summary, and the number of all. A name that is
+ * too long is "". */
+typedef struct {
+    char names[CP_UPGRADE_BOARD_NAMES][CP_FOOTPRINT_CAP];
+    size_t count;
+} CpUpgradeBoardNames;
+
+typedef struct {
+    /* The verdicts of the proof, or NULL if it did not run or did not end. */
+    const char *before;
+    const char *after;
+    /* Both proofs ended. complete: each check examined all its objects in both
+     * builds, or the project ignores it in both. */
+    bool compared;
+    bool complete;
+    CpUpgradeBoardCheck gaps[CP_UPGRADE_BOARD_CHECKS];
+    size_t gap_count;
+    /* What is different between the two builds: checks with a finding that is not
+     * the same, checks with another state, footprints without a library in one build, and reasons
+     * against the proof of one build. */
+    CpUpgradeBoardNames found;
+    CpUpgradeBoardNames states;
+    CpUpgradeBoardNames libraries;
+    CpUpgradeBoardNames reasons;
+    /* The equal gaps of both builds: those of this board, and those that KiCad has
+     * for each board. */
+    CpUpgradeBoardNames gaps_here;
+    CpUpgradeBoardNames gaps_usual;
+    /* The checks that the project itself ignores in both builds. */
+    const char *ignored[CP_UPGRADE_BOARD_CHECKS];
+    size_t ignored_count;
+    CpUpgradeBoardNames ignored_names;
+    /* The new KiCad does not apply the custom rules, and nothing shows that the
+     * old one also does not. */
+    bool rules_lost;
+    /* No KiCad applies the custom rules. */
+    bool rules_wrong;
+    size_t same;
+    size_t changed;
+    size_t added;
+    size_t resolved;
+    size_t unknown;
+    /* Reasons against a proof that the old KiCad did not have. */
+    size_t problems;
+    CpUpgradeBoardItem items[CP_UPGRADE_BOARD_SHOWN];
+    size_t item_count;
+    /* The list is full, and there are more differences. */
+    bool cut;
+    /* The cause if a proof did not end. */
+    CpError error;
+} CpUpgradeBoard;
+
+/* A build without the board parts has no such step. The step can use the storage
+ * of the check, so it runs before the check. */
+typedef void (*CpUpgradeBoardStep)(const CpUpgradeBoardJob *job,
+                                   CpUpgradeBoard *board);
 
 typedef enum {
     CP_UPGRADE_PREVIEW = 0,
@@ -39,7 +150,11 @@ typedef struct {
     const char *digest;
     /* NULL for "<project>-kicad-<version>". */
     const char *output;
+    /* For the way back: the directory of the last good revision, or NULL. */
+    const char *from;
     bool reviewed;
+    /* NULL: the board is not compared. */
+    CpUpgradeBoardStep board;
 } CpUpgradeRequest;
 
 typedef enum {
@@ -66,6 +181,33 @@ typedef struct {
     /* The two approval statements must be false. */
 } CpUpgradeRecord;
 
+/* One design file with a newer format than the supported one. */
+typedef struct {
+    char name[CP_SHEET_FILE_CAP];
+    const char *kind;
+    unsigned format;
+    unsigned supported;
+    /* The KiCad that wrote the file, for example "12.0", or an empty text. */
+    char version[CP_VERSION_CAP];
+} CpUpgradeNewerFile;
+
+/* What a newer KiCad saved. files has the first ones of total. */
+typedef struct {
+    CpUpgradeNewerFile files[CP_UPGRADE_NEWER_SHOWN];
+    size_t total;
+    size_t sheets;
+    size_t boards;
+    size_t libraries;
+    /* The board with the name of the project is newer. */
+    bool own_board;
+    /* The project is a copy of --adopt, and its original can be opened. */
+    bool copy;
+    bool original;
+    /* The newest KiCad, and one file that it saved. */
+    char version[CP_VERSION_CAP];
+    char example[CP_SHEET_FILE_CAP];
+} CpUpgradeNewer;
+
 /* State and result of one command. It is too large for the stack. */
 typedef struct {
     const CpUpgradeRequest *request;
@@ -89,11 +231,15 @@ typedef struct {
     CpUpgradeRecord record;
     /* What the copy means for the reviews next to the project. */
     CpAffected affected;
+    CpUpgradeNewer newer;
     char digest[CP_SHA256_CAP];
     char preview[CP_PATH_CAP];
     char output[CP_PATH_CAP];
     CpEvidenceKind evidence;
     bool conversion;
+    /* The name of the board of the project, or "" if it was not examined. */
+    char board_name[CP_NAME_CAP];
+    CpUpgradeBoard board;
     bool checked;
     bool copy_changed;
     char state[32];
@@ -117,6 +263,8 @@ bool cp_upgrade_report_write(const CpUpgrade *upgrade, bool stored,
 bool cp_upgrade_preview(CpUpgrade *upgrade);
 bool cp_upgrade_adopt(CpUpgrade *upgrade);
 bool cp_upgrade_back(CpUpgrade *upgrade);
+/* The way back to the revision of --from, after a newer KiCad saved the project. */
+bool cp_upgrade_return(CpUpgrade *upgrade);
 
 /* Shared steps. Each returns false after it set the error. */
 bool cp_upgrade_refuse(CpUpgrade *upgrade, CpStatus status, const char *reason,
@@ -150,6 +298,25 @@ bool cp_upgrade_write_file(CpUpgrade *upgrade, const char *directory,
 void cp_upgrade_request_digest(const CpPreviewTool *target,
                                CpEvidenceKind evidence, const char *reviews,
                                char out[CP_SHA256_CAP]);
+
+/* Open the revision in output with the KiCad of source_tool, and prove that its
+ * files still have the digest of the record. */
+bool cp_upgrade_open_kept(CpUpgrade *upgrade);
+/* True when the original of an upgraded copy is at its place without a change.
+ * The error must be clear, and it stays clear. */
+bool cp_upgrade_original_ready(CpUpgrade *upgrade);
+
+/* A project that a newer KiCad saved. The first function refuses a newer board
+ * of the project. The second one is for a preview that stopped with an error: if
+ * newer files are the reason, or no supported KiCad is installed for them, it
+ * sets the state "newer_project" and both choices. It always returns false. */
+bool cp_upgrade_check_board(CpUpgrade *upgrade);
+bool cp_upgrade_explain_newer(CpUpgrade *upgrade);
+/* The format of a schematic, board, symbol library or footprint, or 0. */
+unsigned cp_upgrade_format(const char *directory, const char *name);
+void cp_upgrade_newer_summary(const CpUpgrade *upgrade, CpText *out);
+void cp_upgrade_newer_command(const CpUpgrade *upgrade, CpText *out);
+void cp_upgrade_newer_write(const CpUpgrade *upgrade, CpJsonWriter *writer);
 
 /* copperline-upgrade.json */
 bool cp_upgrade_record_write(CpUpgrade *upgrade, const char *directory);

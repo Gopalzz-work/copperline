@@ -459,8 +459,9 @@ static void set_format_error(CpContext *context, unsigned found)
         message[0] = '\0';
     }
     cp_error_set(&context->error, CP_STATUS_SCOPE, "unsupported_format",
-        "unsupported_format", message,
-        "Open the project with a qualified Copperline profile or a tested KiCad build. The original files were not changed.");
+        "unsupported_format", message, found > cp_adapter_schematic_format()
+            ? "A newer KiCad saved this file. 'copperline upgrade <project>' explains the state and the two choices. The original files were not changed."
+            : "Open the project with a qualified Copperline profile or a tested KiCad build. The original files were not changed.");
 }
 
 static bool read_sheet_relative(CpContext *context, const char *relative, size_t *len)

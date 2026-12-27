@@ -2,7 +2,24 @@
 # Run the Safety-critical clang-tidy policy and Cppcheck on owned production C11
 # sources on a supported host. Diagnostic logs are retained under evidence/static.
 # Then measure the stack of each function and call path (stack-use.sh).
+# Usage: engine-static.sh [--part <k>/<n>]
+# Without a part, all checks run. With parts, each source gets clang-tidy in one
+# part. Part 1 also has the build and Cppcheck for all sources, because Cppcheck
+# compares the sources with each other. The last part also has the stack check. The
+# hosted jobs run one part each.
 set -euo pipefail
+
+part=1
+parts_total=1
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 2 || "$1" != "--part" || ! "$2" =~ ^([1-9])/([1-9])$ ]] ||
+     [[ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]]; then
+    echo "usage: engine-static.sh [--part <k>/<n>]" >&2
+    exit 2
+  fi
+  part="${BASH_REMATCH[1]}"
+  parts_total="${BASH_REMATCH[2]}"
+fi
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
@@ -36,10 +53,9 @@ fi
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_C_COMPILER=clang
-run_logged cmake --build "$build"
-
 # A program can include each header, so all headers together must compile. Two
 # types with one name fail here.
 for header in engine/src/*.h; do
@@ -131,6 +147,38 @@ sources=(
   engine/src/rail_text.c
   engine/src/rail_report.c
   engine/src/rail_cli.c
+  engine/src/pcb_read.c
+  engine/src/pcb_model.c
+  engine/src/pcb_math.c
+  engine/src/pcb_load.c
+  engine/src/pcb_join.c
+  engine/src/pcb_trace.c
+  engine/src/pcb_width.c
+  engine/src/pcb_spacing.c
+  engine/src/pcb_eval.c
+  engine/src/pcb_nets.c
+  engine/src/pcb_rules.c
+  engine/src/pcb_files.c
+  engine/src/pcb_text.c
+  engine/src/pcb_report.c
+  engine/src/pcb_cli.c
+  engine/src/stress_math.c
+  engine/src/stress_read.c
+  engine/src/stress_model.c
+  engine/src/stress_join.c
+  engine/src/stress_load.c
+  engine/src/stress_eval.c
+  engine/src/stress_values.c
+  engine/src/stress_ambient.c
+  engine/src/stress_part.c
+  engine/src/stress_network.c
+  engine/src/stress_guard.c
+  engine/src/stress_fault.c
+  engine/src/stress_expose.c
+  engine/src/stress_scope.c
+  engine/src/stress_text.c
+  engine/src/stress_report.c
+  engine/src/stress_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c
@@ -146,6 +194,9 @@ sources=(
   engine/src/schem_layout_simple.c
   engine/src/schem_layout_detail.c
   engine/src/schem_layout_bank.c
+  engine/src/schem_layout_sides.c
+  engine/src/schem_layout_index.c
+  engine/src/schem_layout_notes.c
   engine/src/schem_layout_flow.c
   engine/src/schem_layout_route.c
   engine/src/schem_layout_side.c
@@ -193,7 +244,39 @@ sources=(
   engine/src/check.c
   engine/src/check_files.c
   engine/src/check_side.c
+  engine/src/check_rules.c
+  engine/src/sheet_pins.c
+  engine/src/net_names.c
+  engine/src/finding_state.c
+  engine/src/net_graph.c
+  engine/src/net_sheet.c
+  engine/src/net_state.c
+  engine/src/net_bus.c
+  engine/src/label_pairs.c
+  engine/src/object_inputs.c
+  engine/src/project_inputs.c
+  engine/src/symbol_inputs.c
+  engine/src/rule_inputs.c
+  engine/src/net_members.c
+  engine/src/symbol_pins.c
   engine/src/kicad_run.c
+  engine/src/drawings_shape.c
+  engine/src/drawings_map.c
+  engine/src/drawings_scan.c
+  engine/src/drawings_contact.c
+  engine/src/drawings_join.c
+  engine/src/drawings_overlap.c
+  engine/src/drawings_nets.c
+  engine/src/drawings_index.c
+  engine/src/drawings_facts.c
+  engine/src/drawings_draw.c
+  engine/src/drawings_report.c
+  engine/src/drawings_html.c
+  engine/src/drawings_tables.c
+  engine/src/drawings_page.c
+  engine/src/drawings_files.c
+  engine/src/drawings_run.c
+  engine/src/drawings_cli.c
   engine/src/schem_expect.c
   engine/src/expectation.c
   engine/src/sheet_marks.c
@@ -226,6 +309,50 @@ sources=(
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/sim_result.c
+  engine/src/sim_report.c
+  engine/src/sim_tool.c
+  engine/src/sim_decimal.c
+  engine/src/system_read.c
+  engine/src/system_scenario.c
+  engine/src/system_scenario_tests.c
+  engine/src/system_bind.c
+  engine/src/system_source.c
+  engine/src/system_variables.c
+  engine/src/system_series.c
+  engine/src/system_measure.c
+  engine/src/system_omc.c
+  engine/src/system_report.c
+  engine/src/system_inputs.c
+  engine/src/system_operation.c
+  engine/src/system_cli.c
+  engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
+  engine/src/spice_raw.c
+  engine/src/spice_measure.c
+  engine/src/spice_bench.c
+  engine/src/spice_bench_check.c
+  engine/src/spice_bind.c
+  engine/src/spice_notes.c
+  engine/src/spice_deck.c
+  engine/src/simulate.c
+  engine/src/simulate_run.c
+  engine/src/simulate_cli.c
+  engine/src/vary_math.c
+  engine/src/vary_stats.c
+  engine/src/vary_samples.c
+  engine/src/vary_study.c
+  engine/src/vary_check.c
+  engine/src/vary_run.c
+  engine/src/vary_judge.c
+  engine/src/vary_notes.c
+  engine/src/vary_report.c
+  engine/src/vary_cli.c
   engine/src/project_tx.c
   engine/src/tx_run.c
   engine/src/tx_files.c
@@ -243,10 +370,12 @@ sources=(
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/upgrade_newer.c
   engine/src/decision_record.c
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -256,8 +385,21 @@ sources=(
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_names.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/posix.c
+  engine/src/platform/stop_posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
 )
@@ -288,18 +430,91 @@ for src in "${sources[@]}"; do
     echo "missing production source: $src" | tee -a "$log" >&2
     exit 1
   fi
-  name="$(printf '%s' "$src" | sed 's#[^A-Za-z0-9_.-]#_#g')"
-  file_log="$out/clang-tidy-${name}.log"
+done
+log_of() {
+  local name="${1//[^A-Za-z0-9_.-]/_}"
+  printf '%s/clang-tidy-%s.log' "$out" "$name"
+}
+# Print the sources of one part, or of all parts. The largest source that is left
+# goes to the part with the least work. Part 1 starts with the work of the build and
+# of Cppcheck, and the last part with that of the stack check: 24 % and 8 % of the
+# time of clang-tidy for all sources (run 51926134757).
+sources_of() {
+  wc -c "${sources[@]}" | awk '$2 != "total" || NF != 2 { print $1, $2 }' |
+    LC_ALL=C sort -k1,1nr -k2,2 | awk -v wanted="$1" -v parts="$parts_total" '
+      { size[NR] = $1; name[NR] = $2; total += $1 }
+      END {
+        if (parts > 1) { work[1] = total * 0.24; work[parts] += total * 0.08 }
+        for (i = 1; i <= NR; i++) {
+          least = 1
+          for (p = 2; p <= parts; p++) if (work[p] < work[least]) least = p
+          work[least] += size[i]
+          if (wanted == "all" || wanted == least) print name[i]
+        }
+      }'
+}
+all_count="${#sources[@]}"
+if [[ "$parts_total" -gt 1 ]]; then
+  for ((k = 1; k <= parts_total; k++)); do sources_of "$k"; done | LC_ALL=C sort > "$out/parts.txt"
+  if ! printf '%s\n' "${sources[@]}" | LC_ALL=C sort | cmp - "$out/parts.txt"; then
+    echo "the parts do not have each source one time" | tee -a "$log" >&2
+    exit 1
+  fi
+fi
+mapfile -t tidy_sources < <(sources_of "$part")
+if [[ "${#tidy_sources[@]}" -eq 0 ]]; then
+  echo "part ${part}/${parts_total} has no source" | tee -a "$log" >&2
+  exit 1
+fi
+echo "part ${part}/${parts_total}: clang-tidy for ${#tidy_sources[@]} of ${all_count} sources" | tee -a "$log"
+
+# Cppcheck uses one processor. It runs beside the build and clang-tidy, and its result
+# is read below. A missing result is a failure.
+cpp_log="$out/cppcheck.log"
+cpp_exit="$out/cppcheck.exit"
+if [[ "$part" -eq 1 ]]; then
+  {
+    echo "revision=${revision}"
+    echo "cppcheck=${cppcheck_version}"
+  } > "$cpp_log"
+  {
+    rc=0
+    cppcheck --std=c11 --enable=warning,performance,portability \
+      --error-exitcode=1 --inline-suppr \
+      -I engine/include -I engine/src -I "$build/generated" \
+      "${sources[@]}" >> "$cpp_log" 2>&1 || rc=$?
+    echo "$rc" > "$cpp_exit"
+  } &
+fi
+
+# The configuration made the generated headers, so the other parts need no build.
+if [[ "$part" -eq 1 ]]; then run_logged cmake --build "$build"; fi
+
+# One clang-tidy for each processor. One after the other, the job needed 981
+# seconds (run 51660951512). The exit status is in a file, and a source without
+# this file fails below.
+tidy_one() {
+  local src="$1" file_log rc=0
+  file_log="$(log_of "$src")"
   {
     echo "file=${src}"
     echo "revision=${revision}"
     echo "command=clang-tidy -p ${build} --config-file=.clang-tidy --header-filter=/generated/ ${src}"
   } > "$file_log"
-  set +e
   clang-tidy -p "$build" --config-file=.clang-tidy \
-    --header-filter='/generated/' "$src" >> "$file_log" 2>&1
-  rc=$?
-  set -e
+    --header-filter='/generated/' "$src" >> "$file_log" 2>&1 || rc=$?
+  echo "$rc" > "${file_log%.log}.exit"
+}
+export out revision build
+export -f log_of tidy_one
+printf '%s\0' "${tidy_sources[@]}" |
+  xargs -0 -n 1 -P "$(getconf _NPROCESSORS_ONLN)" bash -c 'tidy_one "$1"' tidy
+for src in "${tidy_sources[@]}"; do
+  file_log="$(log_of "$src")"
+  if ! read -r rc < "${file_log%.log}.exit"; then
+    echo "clang-tidy did not end for ${src}" | tee -a "$log" >&2
+    exit 1
+  fi
   findings="$(grep -cE '(^|: )(warning|error):' "$file_log" || true)"
   printf 'clang-tidy %s: exit=%s findings=%s log=%s\n' \
     "$src" "$rc" "$findings" "$file_log" | tee -a "$log"
@@ -314,32 +529,32 @@ for src in "${sources[@]}"; do
   fi
 done
 
-cpp_log="$out/cppcheck.log"
-{
-  echo "revision=${revision}"
-  echo "cppcheck=${cppcheck_version}"
-} > "$cpp_log"
-set +e
-cppcheck --std=c11 --enable=warning,performance,portability \
-  --error-exitcode=1 --inline-suppr \
-  -I engine/include -I engine/src -I "$build/generated" \
-  "${sources[@]}" >> "$cpp_log" 2>&1
-cpp_rc=$?
-set -e
-cpp_findings="$(grep -cE '(\[(warning|error|portability|performance)\])|(^|: )(warning|error):' "$cpp_log" || true)"
-printf 'cppcheck: exit=%s findings=%s log=%s\n' "$cpp_rc" "$cpp_findings" "$cpp_log" | tee -a "$log"
-if [[ "$cpp_rc" -ne 0 || "$cpp_findings" -ne 0 ]]; then
-  status=1
+cpp_rc=null
+cpp_findings=null
+if [[ "$part" -eq 1 ]]; then
+  wait
+  if ! read -r cpp_rc < "$cpp_exit"; then
+    echo "Cppcheck did not end" | tee -a "$log" >&2
+    exit 1
+  fi
+  cpp_findings="$(grep -cE '(\[(warning|error|portability|performance)\])|(^|: )(warning|error):' "$cpp_log" || true)"
+  printf 'cppcheck: exit=%s findings=%s log=%s\n' "$cpp_rc" "$cpp_findings" "$cpp_log" | tee -a "$log"
+  if [[ "$cpp_rc" -ne 0 || "$cpp_findings" -ne 0 ]]; then
+    status=1
+  fi
 fi
 
-stack_rc=0
-bash "$repo_root/.github/checks/stack-use.sh" 2>&1 | tee "$out/stack-use.log" || stack_rc=$?
-if [[ "$stack_rc" -ne 0 ]]; then status=1; fi
+stack_rc=null
+if [[ "$part" -eq "$parts_total" ]]; then
+  stack_rc=0
+  bash "$repo_root/.github/checks/stack-use.sh" 2>&1 | tee "$out/stack-use.log" || stack_rc=$?
+  if [[ "$stack_rc" -ne 0 ]]; then status=1; fi
+fi
 
 ok="false"
 if [[ "$status" -eq 0 ]]; then ok="true"; fi
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","tree":"${tree}","worktree":"clean","clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"stack_exit":${stack_rc},"logs":"${out}","files":[${entries}]}
+{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","tree":"${tree}","worktree":"clean","part":"${part}/${parts_total}","sources_total":${all_count},"clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"stack_exit":${stack_rc},"logs":"${out}","files":[${entries}]}
 EOF
 if [[ "$status" -ne 0 ]]; then
   echo "static analysis failed; see ${out}" >&2

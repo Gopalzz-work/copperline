@@ -1,0 +1,80 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/variation/README.md",
+  "requirements": [
+    {
+      "id": "SIM-01",
+      "sources": [
+        {
+          "reference": "brief#dc",
+          "excerpt": "The output A shall be half of the supply."
+        }
+      ],
+      "subject": "OUT_A",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {
+          "value": 2.4,
+          "unit": "V"
+        },
+        "max": {
+          "value": 2.6,
+          "unit": "V"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "supply",
+              "min": 5,
+              "max": 5,
+              "unit": "V"
+            },
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "supply",
+              "min": 4.9,
+              "max": 5.1,
+              "unit": "V"
+            },
+            {
+              "name": "ambient",
+              "min": -10,
+              "max": 70,
+              "unit": "degC"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:dc",
+          "kind": "simulation",
+          "required_at": [
+            "schematic"
+          ]
+        },
+        {
+          "name": "bench:output-voltage",
+          "kind": "bench",
+          "required_at": [
+            "production"
+          ]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}

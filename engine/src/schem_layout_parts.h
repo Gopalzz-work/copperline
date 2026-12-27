@@ -114,7 +114,7 @@ bool cp_layout_clear(const CpSchematic *design, const CpLayout *layout,
 /* The areas and the pins that this check compares with the wires, for a router.
  * bodies is true for the body of a symbol or a sheet. labels is the index of the
  * first label: the areas of all labels come one after the other. */
-enum { CP_LAYOUT_MAX_AREAS = 16384, CP_LAYOUT_MAX_PINS = 65536 };
+enum { CP_LAYOUT_MAX_AREAS = 24576, CP_LAYOUT_MAX_PINS = 65536 };
 
 typedef struct {
     CpSchemBox areas[CP_LAYOUT_MAX_AREAS];

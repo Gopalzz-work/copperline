@@ -44,8 +44,8 @@
     (net n1 (pins c0-1 c1-5))
     (net n2 (pins c0-2 c1-4))
     (net n3 (pins c0-3 c1-7))
-    (class k0 n0 n1 n2 (circuit (use_layer l0 l2) (use_via v0)) (rule (width 250) (clearance 200)))
-    (class k1 n3 (circuit (use_layer l0 l2) (use_via v0)) (rule (width 400.3) (clearance 300)))
+    (class k0 n0 n1 n2 (circuit (use_layer l0 l1 l2) (use_via v0)) (rule (width 250) (clearance 200)))
+    (class k1 n3 (circuit (use_layer l0 l1 l2) (use_via v0)) (rule (width 400.3) (clearance 300)))
   )
   (wiring
     (wire (path l0 400.3 7000.5 -12000 10000 -12000) (net n3) (type protect))

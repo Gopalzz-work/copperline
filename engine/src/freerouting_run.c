@@ -6,7 +6,7 @@
 enum {
     MS_PER_SECOND = 1000,
     SECONDS_PER_MINUTE = 60,
-    ROUTER_ARGS = 8,
+    ROUTER_ARGS = 14,
     NM_PER_UM = 1000,
     CRASH_CODE = 128
 };
@@ -16,6 +16,7 @@ static const char design_name[] = "copperline.dsn";
 static const char session_name[] = "copperline.ses";
 static const char result_name[] = "result.json";
 static const char settings_name[] = "freerouting.json";
+static const char temporary_name[] = "temporary";
 
 typedef struct {
     CpDirRef parent;
@@ -56,10 +57,28 @@ static bool fail_tool(const Route *route, const char *reason, const char *messag
         " installation, or route this board without the external router.");
 }
 
+static const char io_recovery[] = "The board is unchanged. Check the permissions and free space of the temporary directory.";
+
 static bool fail_io(const Route *route, const char *reason, const char *message)
 {
-    return fail(route, CP_STATUS_INTERNAL, reason, message,
-        "The board is unchanged. Check the permissions and free space of the temporary directory.");
+    return fail(route, CP_STATUS_INTERNAL, reason, message, io_recovery);
+}
+
+/* A step that the stop request ended has an error of its file or of the router, or none. */
+static bool fail_stopped(const Route *route)
+{
+    cp_error_replace(route->error, CP_STATUS_TIMEOUT, "timeout", "router_stopped",
+        "The routing was stopped before it was complete.",
+        "The board is unchanged. Route again.");
+    return false;
+}
+
+/* The private directory can stay after an earlier error. */
+static bool fail_close(const Route *route)
+{
+    cp_error_replace(route->error, CP_STATUS_INTERNAL, "io_error", "cleanup_failed",
+        "A directory of the router cannot be closed.", io_recovery);
+    return false;
 }
 
 static void add_json_string(CpText *out, const char *value)
@@ -111,7 +130,9 @@ static void add_time_limit(CpText *out, unsigned timeout_ms)
 
 /* Freerouting 2.6.0 always asks a server for a newer version. It has no setting
  * against that. The proxy address is this computer and a port without a
- * service, so no request leaves the computer.
+ * service, so no request leaves the computer. The router also gets these two
+ * settings and the result file as arguments, because a variable has priority
+ * over this file.
  * By default it can also use a via of a different net class, and tracks of 150
  * micrometres when a connection stays open. The check refuses both, so the
  * settings turn them off. */
@@ -252,27 +273,31 @@ static bool elapsed(uint64_t start, uint64_t *ms)
 }
 
 /* The variables for the router. Copperline limits the address space of a child
- * process (CP_CHILD_MAX_MEMORY_MIB), and with its usual settings Java reserves
- * more than that. MALLOC_ARENA_MAX is for the C library of Linux, which reserves
- * 64 MiB for each thread. */
-static const char *const router_variables[][2] = {
-    {"JAVA_TOOL_OPTIONS", "-Xmx2048m -XX:CompressedClassSpaceSize=128m"
-        " -XX:ReservedCodeCacheSize=128m -XX:+UseSerialGC"},
-    {"MALLOC_ARENA_MAX", "2"}
+ * process (CP_CHILD_MAX_MEMORY_MIB), and with its usual settings the router reserves
+ * more than that. JAVA_TOOL_OPTIONS is for a program that starts Java. The native
+ * programs do not read it, so they get their limits as arguments (memory_arguments), and
+ * the Java program does not use those. MALLOC_ARENA_MAX is for the C library of Linux,
+ * which reserves 64 MiB for each thread. */
+static const char *const router_variables[] = {"JAVA_TOOL_OPTIONS", "MALLOC_ARENA_MAX"};
+static const char java_options[] = "-Xmx2048m -XX:CompressedClassSpaceSize=128m"
+    " -XX:ReservedCodeCacheSize=128m -XX:+UseSerialGC -Djava.io.tmpdir=\"";
+static const char *const memory_arguments[2] = {
+    "-XX:ReservedAddressSpaceSize=3g", "-Xmx2048m"
 };
 
 enum { ROUTER_VARIABLES = 2 };
 
 /* Set the variables that this process does not have, and note them in added. */
-static bool add_variables(bool added[ROUTER_VARIABLES])
+static bool add_variables(const char *java, bool added[ROUTER_VARIABLES])
 {
+    const char *const values[ROUTER_VARIABLES] = {java, "2"};
     bool good = true;
     for (size_t i = 0U; i < (size_t)ROUTER_VARIABLES; ++i) {
         char value[2];
-        added[i] = (bool)(cp_platform_env_get(router_variables[i][0], value, sizeof value)
+        added[i] = (bool)(cp_platform_env_get(router_variables[i], value, sizeof value)
                           == CP_ENV_ABSENT);
-        good = (bool)(good && (!added[i] || cp_platform_env_set(router_variables[i][0],
-                                                               router_variables[i][1])));
+        good = (bool)(good && (!added[i] || cp_platform_env_set(router_variables[i],
+                                                               values[i])));
     }
     return good;
 }
@@ -281,39 +306,81 @@ static bool remove_variables(const bool added[ROUTER_VARIABLES])
 {
     bool good = true;
     for (size_t i = 0U; i < (size_t)ROUTER_VARIABLES; ++i) {
-        good = (bool)((!added[i] || cp_platform_env_set(router_variables[i][0], NULL)) && good);
+        good = (bool)((!added[i] || cp_platform_env_set(router_variables[i], NULL)) && good);
+    }
+    return good;
+}
+
+/* The paths for the router. temporary is a property of Java, as a program argument. */
+typedef struct {
+    char design[CP_PATH_CAP];
+    char session[CP_PATH_CAP];
+    char data[CP_PATH_CAP];
+    char temporary[CP_PATH_CAP];
+    char result[CP_PATH_CAP];
+    char java[CP_PATH_CAP + 256];
+} RouterPaths;
+
+static bool join_text(char *out, size_t cap, const char *const *parts, size_t count)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    for (size_t i = 0U; i < count; ++i) {
+        cp_text_add(&text, parts[i]);
+    }
+    return (bool)!text.failed;
+}
+
+/* A quotation mark in the path would end the option for Java. */
+static bool make_paths(const Stage *stage, RouterPaths *paths)
+{
+    char private_path[CP_PATH_CAP];
+    char result_path[CP_PATH_CAP];
+    const char *const data[] = {"--user_data_path=", stage->path};
+    const char *const temporary[] = {"-Djava.io.tmpdir=", private_path};
+    const char *const result[] = {"--router.result_json=", result_path};
+    const char *const java[] = {java_options, private_path, "\""};
+    bool good = (bool)(cp_path_join(private_path, stage->path, temporary_name)
+        && cp_path_join(result_path, stage->path, result_name)
+        && cp_path_join(paths->design, stage->path, design_name)
+        && cp_path_join(paths->session, stage->path, session_name)
+        && join_text(paths->data, sizeof paths->data, data, 2U)
+        && join_text(paths->temporary, sizeof paths->temporary, temporary, 2U)
+        && join_text(paths->result, sizeof paths->result, result, 2U)
+        && join_text(paths->java, sizeof paths->java, java, 3U));
+    for (size_t i = 0U; good && private_path[i] != '\0'; ++i) {
+        good = (bool)(private_path[i] != '"');
     }
     return good;
 }
 
 static bool run_router(const Route *route, const Stage *stage)
 {
-    char design[CP_PATH_CAP];
-    char session[CP_PATH_CAP];
-    char data[CP_PATH_CAP];
+    RouterPaths paths;
     const char *argv[ROUTER_ARGS + 1] = {
-        route->request->program, "-de", design, "-do", session, data,
+        route->request->program, "-de", paths.design, "-do", paths.session, paths.data,
         "--usage_and_diagnostic_data.disable_analytics=true",
-        "--logging.console.level=ERROR", NULL
+        "--logging.console.level=ERROR", paths.temporary, memory_arguments[0],
+        memory_arguments[1], "--network.proxy_url=http://127.0.0.1:9",
+        "--network.no_proxy=localhost", paths.result, NULL
     };
-    CpText text;
     uint64_t start = 0U;
     size_t length = 0U;
-    cp_text_init(&text, data, sizeof data);
-    cp_text_add(&text, "--user_data_path=");
-    cp_text_add(&text, stage->path);
-    if (text.failed || !cp_path_join(design, stage->path, design_name)
-        || !cp_path_join(session, stage->path, session_name)) {
+    if (!make_paths(stage, &paths)) {
         return fail(route, CP_STATUS_INPUT, "limit_exceeded",
-            "The path of the temporary directory for the router is too long.",
-            "Use a shorter directory name.");
+            "The path of the temporary directory for the router is not possible.",
+            "Use a shorter directory name without quotation marks.");
+    }
+    if (cp_platform_dir_make_at(&stage->root, temporary_name) != CP_DIR_OK) {
+        return fail_io(route, "write_failed",
+            "The private directory for temporary files of the router cannot be created.");
     }
     if (!cp_platform_clock_ms(&start)) {
         return fail_io(route, "clock_failed", "The clock of the computer cannot be read.");
     }
     CpSpawnResult spawned = CP_SPAWN_FAILED;
     bool added[ROUTER_VARIABLES];
-    bool ready = add_variables(added);
+    bool ready = add_variables(paths.java, added);
     if (ready) {
         spawned = cp_platform_spawn_capture(argv, route->request->timeout_ms,
             stage->path, NULL, route->storage->log, route->storage->log_capacity, &length,
@@ -364,6 +431,14 @@ static bool use_stage(const Route *route, const Stage *stage)
                                   &route->report->copper, route->error));
 }
 
+static bool fail_stage(const Route *route, const Stage *stage)
+{
+    cp_error_cleanup(route->error, "io_error",
+        "The directory copperline-route.stage cannot be removed.", stage->path,
+        " The board is unchanged.");
+    return false;
+}
+
 static bool open_stage(const Route *route, Stage *stage)
 {
     char parent[CP_PATH_CAP];
@@ -379,11 +454,27 @@ static bool open_stage(const Route *route, Stage *stage)
         return fail_io(route, "staging_exists",
             "The directory copperline-route.stage already exists. Remove it after checking ownership.");
     }
+    if (made == CP_DIR_UNCERTAIN) {
+        return fail_stage(route, stage);
+    }
     if (made != CP_DIR_OK) {
         return fail_io(route, "write_failed",
             "The directory copperline-route.stage cannot be created.");
     }
     return true;
+}
+
+static bool remove_stage(Stage *stage)
+{
+    return cp_platform_remove_owned_at(&stage->parent, stage_name, stage->path,
+                                       &stage->root, &stage->owned);
+}
+
+/* A signal ends this process while the router runs. The process ends after this, so an
+ * error has no reader. */
+static void remove_at_end(void *context)
+{
+    (void)remove_stage((Stage *)context);
 }
 
 static bool route_in_stage(const Route *route)
@@ -397,25 +488,28 @@ static bool route_in_stage(const Route *route)
     if (!open_stage(route, &stage)) {
         bool closed = cp_platform_dir_close(&stage.root);
         closed = (bool)(cp_platform_dir_close(&stage.parent) && closed);
-        return closed ? false : fail_io(route, "cleanup_failed",
-            "A directory of the router cannot be closed.");
+        return closed ? false : fail_close(route);
     }
+    cp_platform_set_cleanup(remove_at_end, &stage);
     bool routed = use_stage(route, &stage);
-    bool removed = cp_platform_remove_owned_at(&stage.parent, stage_name, stage.path,
-                                               &stage.root, &stage.owned);
+    cp_platform_set_cleanup(NULL, NULL);
+    /* This is also possible after a stop request. */
+    bool removed = remove_stage(&stage);
     bool root_closed = cp_platform_dir_close(&stage.root);
     bool parent_closed = cp_platform_dir_close(&stage.parent);
-    if (!removed || !root_closed || !parent_closed) {
-        return fail_io(route, "cleanup_failed",
-            "The directory copperline-route.stage cannot be removed. Inspect it and remove it.");
+    if (!removed) {
+        return fail_stage(route, &stage);
+    }
+    if (!root_closed || !parent_closed) {
+        return fail_close(route);
     }
     return routed;
 }
 
-/* These variables have priority over the settings file and send data or files to
- * a different place, or they change the network settings of Java. Freerouting
- * accepts more spellings of these names. Only an empty environment for the
- * process can stop all of them. */
+/* These variables have priority over the settings file, or they change the settings of
+ * Java. Freerouting accepts more spellings of its names than this list. The arguments
+ * have priority over all of them, so no spelling can change the network settings or the
+ * place of the result file (run_router). The list gives a clear error for the usual names. */
 static bool environment_ok(const Route *route)
 {
     static const char *const names[] = {
@@ -442,9 +536,9 @@ static bool request_ok(const Route *route)
 {
     const CpRouterRequest *request = route->request;
     if (request->timeout_ms < (unsigned)CP_MIN_TIMEOUT_MS
-        || request->timeout_ms > (unsigned)CP_MAX_TIMEOUT_MS) {
+        || request->timeout_ms > (unsigned)CP_CHILD_MAX_TIMEOUT_MS) {
         return fail(route, CP_STATUS_INPUT, "invalid_timeout",
-            "The time limit of the router must be from 100 to 60000 milliseconds.",
+            "The time limit of the router must be from 100 to 1800000 milliseconds (30 minutes).",
             "Use a time limit in this range.");
     }
     if (!cp_platform_is_absolute(request->program)
@@ -472,10 +566,15 @@ static bool route_job(const Route *route)
         report->outcome = CP_ROUTER_NOTHING;
         return true;
     }
-    if (!request_ok(route) || !route_in_stage(route)) {
+    if (!request_ok(route)
+        || !cp_ses_trial(route->job, &route->storage->session, &route->storage->work,
+                         route->error)
+        || !route_in_stage(route)) {
         return false;
     }
-    report->outcome = report->copper.unrouted == 0U && report->copper.outside == 0U
+    const CpSesResult *copper = &report->copper;
+    report->outcome = copper->unrouted == 0U && copper->outside == 0U
+            && copper->near_vias == 0U && copper->near_rings == 0U
         ? CP_ROUTER_COMPLETE : CP_ROUTER_PARTIAL;
     return true;
 }
@@ -485,7 +584,8 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpError *error)
 {
     Route route = {job, request, storage, report, error};
-    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}, 0U, 0U, 0, false};
+    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false},
+                            0U, 0U, 0, false};
     uint64_t start = 0U;
     uint64_t total = 0U;
     *report = empty;
@@ -497,11 +597,16 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
         return fail_io(&route, "clock_failed", "The clock of the computer cannot be read.");
     }
     bool routed = route_job(&route);
+    if (cp_platform_interrupted() && !cp_text_is(error->reason, "cleanup_failed")) {
+        /* The answer of a stopped operation has no meaning. */
+        routed = fail_stopped(&route);
+    }
     if (!routed) {
         /* Never leave a refused session for the caller. */
         storage->session.wire_count = 0U;
         storage->session.via_count = 0U;
         report->copper = empty.copper;
+        report->outcome = CP_ROUTER_FAILED;
     }
     if (elapsed(start, &total) && total >= report->router_ms) {
         report->engine_ms = total - report->router_ms;

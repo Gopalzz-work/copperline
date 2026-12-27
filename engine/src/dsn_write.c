@@ -166,6 +166,9 @@ static void write_keepout(const CpDsnJob *job, uint32_t index, CpText *out)
     const CpDsnKeepout *area = &job->keepouts[index];
     const char *name = area->tracks ? "    (wire_keepout a" : "    (via_keepout a";
     name = area->tracks && area->vias ? "    (keepout a" : name;
+    if (!area->tracks && !area->vias) {
+        return;
+    }
     for (uint32_t layer = 0U; layer < job->layer_count; ++layer) {
         if (cp_dsn_layer_has(&area->layers, layer)) {
             add_id(out, name, index);
@@ -182,6 +185,9 @@ static void write_areas(const CpDsnJob *job, CpText *out)
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
         const CpDsnPlane *plane = &job->planes[i];
         CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
+        if (plane->use != CP_DSN_PLANE_JOINS) {
+            continue;
+        }
         cp_text_add(out, "    (plane ");
         add_id(out, "n", plane->net);
         cp_text_char(out, ' ');
@@ -402,13 +408,27 @@ static void write_class_nets(const CpDsnJob *job, uint32_t net_class, CpText *ou
     }
 }
 
+static bool has_plane(const CpDsnJob *job, uint32_t layer)
+{
+    for (uint32_t i = 0U; i < job->plane_count; ++i) {
+        if (job->planes[i].layer == layer && job->planes[i].use == CP_DSN_PLANE_JOINS) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Freerouting makes a power layer without a zone a signal layer again. So each
- * class has the list of the layers for its tracks. */
+ * class has the list of the layers for its tracks. A power layer with a zone is
+ * also in the list, and it stays without routing. But the router can draw a track
+ * in the zone of its own net there. Without the list, that track has the width 0,
+ * and the router cannot write its result. The check of the session leaves these
+ * tracks out. */
 static void write_routed_layers(const CpDsnJob *job, CpText *out)
 {
     cp_text_add(out, " (use_layer");
     for (uint32_t i = 0U; i < job->layer_count; ++i) {
-        if (cp_dsn_layer_has(&job->routed_layers, i)) {
+        if (cp_dsn_layer_has(&job->routed_layers, i) || has_plane(job, i)) {
             add_id(out, " l", i);
         }
     }

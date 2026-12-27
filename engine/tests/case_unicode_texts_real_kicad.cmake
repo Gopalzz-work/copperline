@@ -22,7 +22,7 @@ function(cp_text_run label out_var)
   cp_run("${base}/cwd" out err res "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty" "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" ${ARGN})
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000" "${CLI}" ${ARGN})
   cp_assert_eq("${res}" "0" "${label} exit (${out}${err})")
   set(${out_var} "${out}" PARENT_SCOPE)
 endfunction()

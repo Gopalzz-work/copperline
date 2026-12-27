@@ -67,7 +67,8 @@ static const UnitName unit_names[] = {
 
 static const char *const reason_names[CP_CALC_REASON_COUNT] = {
     "unfinished", "none", "missing_input", "invalid_input",
-    "outside_model_range", "nothing_examined", "not_converged"
+    "outside_model_range", "nothing_examined", "not_converged",
+    "not_proven"
 };
 
 static const size_t unit_name_count = sizeof unit_names / sizeof unit_names[0];

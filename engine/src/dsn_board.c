@@ -91,7 +91,8 @@ static void first_uses(CpDsnBuild *build, const CpDsnBoardRequest *request)
     const CpBoardIndex *index = build->index;
     for (uint32_t i = 0U; i < index->net_count; ++i) {
         bool reserved = (bool)(request->reserved != NULL && request->reserved[i]);
-        build->uses[i] = reserved ? CP_DSN_NET_RESERVED : CP_DSN_NET_ROUTED;
+        build->uses[i] = build->rules[i].tuned ? CP_DSN_NET_TUNED : CP_DSN_NET_ROUTED;
+        build->uses[i] = reserved ? CP_DSN_NET_RESERVED : build->uses[i];
     }
     build->uses[index->net_count] = CP_DSN_NET_NONE;
     for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
@@ -108,6 +109,32 @@ static void first_uses(CpDsnBuild *build, const CpDsnBoardRequest *request)
     }
 }
 
+static void take_space(CpDsnBuild *build, uint32_t net, int32_t size, int32_t drill) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const double space = ((double)size - (double)drill) / 2.0
+        + (double)build->rules[net].clearance;
+    if (build->uses[net] == CP_DSN_NET_ROUTED && space < (double)build->via_space) {
+        build->via_space = cp_dsn_whole(space);
+    }
+}
+
+/* The router can put a via of the net class, or an old via of the board, at a new
+ * place. */
+static void measure_vias(CpDsnBuild *build)
+{
+    const CpBoardIndex *index = build->index;
+    build->via_space = INT32_MAX;
+    for (uint32_t i = 0U; i < index->net_count; ++i) {
+        take_space(build, i, build->rules[i].via_size, build->rules[i].via_drill);
+    }
+    for (uint32_t i = 0U; i < index->counts.vias; ++i) {
+        const CpBoardVia *via = &index->vias[i];
+        if (via->net < index->net_count) {
+            take_space(build, via->net, via->size, via->drill);
+        }
+    }
+}
+
 /* ---- Net classes ------------------------------------------------------- */
 
 /* The router has one class for all nets with the same values. */
@@ -115,8 +142,8 @@ static uint32_t find_class(CpDsnBuild *build, const CpDsnNetRule *rule, bool rou
 {
     CpDsnClass wanted = {rule->track_width, rule->clearance, CP_BOARD_NONE, routed};
     if (routed) {
-        CpDsnViaType type = {rule->via_size, cp_dsn_all_layers(build)};
-        wanted.via = cp_dsn_via_type(build, type, rule->via_drill);
+        CpDsnViaType type = {rule->via_size, cp_dsn_all_layers(build), rule->via_drill};
+        wanted.via = cp_dsn_via_type(build, type);
     }
     const bool compare = cp_dsn_spend(build, build->class_count);
     for (uint32_t i = 0U; compare && i < build->class_count; ++i) {
@@ -159,6 +186,7 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     build->via_type_count = 0U;
     build->left_out_zones = 0U;
     first_uses(build, request);
+    measure_vias(build);
     if (!cp_dsn_edges(build)) {
         return false;
     }
@@ -249,12 +277,16 @@ static bool within_limits(const CpDsnJob *job)
         job->wire_count, job->via_count, job->keepout_count, job->contour_count,
         job->plane_count, job->point_count
     };
-    bool small = true;
+    bool small = (bool)(job->contact_margin <= CP_DSN_MAX_NM);
     for (size_t i = 0U; i < sizeof counts / sizeof counts[0]; ++i) {
         small = (bool)(small && counts[i] <= (uint32_t)CP_DSN_MAX_RECORDS);
     }
     for (uint32_t i = 0U; small && i < job->pad_count; ++i) {
-        small = (bool)(job->pads[i].clearance <= CP_DSN_MAX_NM);
+        small = (bool)(job->pads[i].clearance <= CP_DSN_MAX_NM && is_small(&job->pads[i].hole));
+    }
+    for (uint32_t i = 0U; small && i < job->via_type_count; ++i) {
+        small = (bool)(job->via_types[i].size <= CP_DSN_MAX_NM
+                       && job->via_types[i].drill <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->copper_count; ++i) {
         small = is_small(&job->copper[i].shape);
@@ -264,10 +296,12 @@ static bool within_limits(const CpDsnJob *job)
                        && job->keepouts[i].clearance <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->wire_count; ++i) {
-        small = (bool)(job->wires[i].width <= CP_DSN_MAX_NM);
+        small = (bool)(job->wires[i].width <= CP_DSN_MAX_NM
+                       && job->wires[i].opening <= CP_DSN_MAX_NM);
     }
     for (uint32_t i = 0U; small && i < job->plane_count; ++i) {
-        small = (bool)(job->planes[i].point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS);
+        small = (bool)(job->planes[i].point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS
+                       && job->planes[i].clearance <= CP_DSN_MAX_NM);
     }
     return small;
 }
@@ -299,6 +333,8 @@ static void fill_job(const CpDsnBuild *build, CpDsnJob *job)
     job->edge_clearance = build->minimums.edge_clearance;
     job->hole_clearance = build->minimums.hole_clearance;
     job->hole_to_hole = build->minimums.hole_to_hole;
+    job->contact_margin = build->contact_margin;
+    job->bare_net = build->index->net_count;
     job->classes = build->classes;
     job->class_count = build->class_count;
     job->nets = build->nets;
@@ -393,6 +429,11 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
         return cp_dsn_refuse(&build, "limit_exceeded",
             "The board has a copper item that is too large, or too many of them.");
     }
-    return (bool)(cp_dsn_keep_fixed(&build, &board->job)
-                  && cp_dsn_job_check(&board->job, error));
+    if (!cp_dsn_keep_fixed(&build, &board->job)) {
+        return false;
+    }
+    if (!complete_lists(&build)) {
+        return cp_dsn_refuse(&build, "internal_error", "The router job is not complete.");
+    }
+    return cp_dsn_job_check(&board->job, error);
 }

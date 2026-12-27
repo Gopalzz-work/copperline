@@ -1,0 +1,90 @@
+{
+  "schema": "copperline.stock-request.v1",
+  "build_quantity": 10,
+  "items": [
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPJ103",
+      "package": "Header 1x3",
+      "quantity_per_board": 1,
+      "references": ["J1"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPD106",
+      "package": "SMA",
+      "quantity_per_board": 1,
+      "references": ["D1"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPQ203",
+      "package": "SOT-23",
+      "quantity_per_board": 1,
+      "references": ["Q1"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPR533",
+      "package": "SOT-23-5",
+      "quantity_per_board": 1,
+      "references": ["U1"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPR-0603",
+      "package": "0603",
+      "quantity_per_board": 10,
+      "references": ["R1", "R2", "R3", "R4", "R5", "R6", "R411", "R412", "R511", "R512"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPC-0603",
+      "package": "0603",
+      "quantity_per_board": 6,
+      "references": ["C1", "C2", "C3", "C4", "C411", "C511"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPT-TP1",
+      "package": "Pad",
+      "quantity_per_board": 5,
+      "references": ["TP1", "TP2", "TP3", "TP4", "TP5"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPC110D",
+      "package": "SOIC-14",
+      "quantity_per_board": 1,
+      "references": ["U2"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPD104",
+      "package": "SOD-323",
+      "quantity_per_board": 1,
+      "references": ["D2"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPS311",
+      "package": "Encoder with switch",
+      "quantity_per_board": 1,
+      "references": ["SW1"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPL601",
+      "package": "0603",
+      "quantity_per_board": 1,
+      "references": ["D3"]
+    },
+    {
+      "manufacturer": "Copperline Test Parts",
+      "orderable_id": "CPA358D",
+      "package": "SOIC-8",
+      "quantity_per_board": 1,
+      "references": ["U3"]
+    }
+  ]
+}

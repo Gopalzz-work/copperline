@@ -22,7 +22,7 @@ function(cp_real_copperline label out_var)
     "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty" "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000"
     "${CLI}" ${ARGN})
   cp_assert_eq("${res}" "0" "${label} exit (${out}${err})")
   cp_json_assert_on("${out}" "${label} ok" "ok")

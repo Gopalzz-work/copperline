@@ -322,6 +322,21 @@ static void write_components(CpJsonWriter *w, const CpSchematic *d)
     cp_json_write_end(w);
 }
 
+/* The budget of the manifest is checked before the layout, and the state is then
+ * the one with the longest name. */
+static const char *index_name(CpPinIndex state)
+{
+    switch (state) {
+    case CP_INDEX_ON_SHEET:
+        return "on_sheet";
+    case CP_INDEX_OMITTED:
+        return "omitted";
+    case CP_INDEX_NOT_APPLICABLE:
+    default:
+        return "not_applicable";
+    }
+}
+
 static void write_sheets(CpJsonWriter *w, const CpSchematic *d)
 {
     cp_json_write_array(w, "sheets");
@@ -331,6 +346,8 @@ static void write_sheets(CpJsonWriter *w, const CpSchematic *d)
         cp_json_write_text(w, "instance", instance->path);
         cp_json_write_text(w, "file", d->sheets[instance->sheet].file);
         cp_json_write_text(w, "uuid", instance->uuid);
+        cp_json_write_text(w, "pin_index",
+                           index_name(d->sheets[instance->sheet].pin_index));
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
@@ -563,6 +580,7 @@ static void write_project(CpJsonWriter *w, const CpSchemRun *run)
 {
     cp_json_write_text(w, "authority", "draft");
     cp_json_write_text(w, "project", run->design.project);
+    cp_json_write_optional(w, "revision", run->design.revision);
     cp_json_write_object(w, "input");
     cp_json_write_text(w, "plan_hash", run->plan_hash);
     cp_json_write_text(w, "circuit_hash", run->circuit_hash);

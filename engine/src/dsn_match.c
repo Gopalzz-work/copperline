@@ -646,6 +646,9 @@ static CpDsnMatch match_expression(const char *pattern, const char *name, uint64
 CpDsnMatch cp_dsn_match(const char *pattern, const char *name, uint64_t *steps)
 {
     char member[CP_DSN_PATTERN_CAP];
+    if (!spend(steps, 1U + strlen(pattern) + strlen(name))) {
+        return CP_DSN_MATCH_UNKNOWN;
+    }
     CpDsnMatch bus = cp_dsn_bus_member(pattern, member);
     if (strlen(pattern) >= (size_t)CP_DSN_PATTERN_CAP || bus == CP_DSN_MATCH_UNKNOWN) {
         return CP_DSN_MATCH_UNKNOWN;
@@ -656,9 +659,6 @@ CpDsnMatch cp_dsn_match(const char *pattern, const char *name, uint64_t *steps)
     }
     if (pattern[0] == '\0') {
         return CP_DSN_MATCH_NO;
-    }
-    if (!spend(steps, 1U + strlen(pattern) + strlen(name))) {
-        return CP_DSN_MATCH_UNKNOWN;
     }
     if (wildcard_match(pattern, name, steps)) {
         return CP_DSN_MATCH_YES;
