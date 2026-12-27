@@ -132,6 +132,7 @@ installed_roundtrip_real_kicad - - - - - 14 - - - -
 installed_roundtrip_shared_sheets 1 1 6 6 1 1 2 2 5 5
 installed_roundtrip_synthetic 2 2 7 11 3 3 4 3 8 10
 installed_roundtrip_upgrade_synthetic 5 4 17 24 5 6 10 8 17 16
+installed_router_trial 1 1 2 2 1 1 1 1 2 1
 installed_s6_missing_cli 1 1 1 1 1 1 1 1 1 1
 installed_s6_missing_footprints 1 1 1 1 1 1 1 1 1 1
 installed_s6_missing_symbols 1 1 1 1 1 1 1 1 1 1

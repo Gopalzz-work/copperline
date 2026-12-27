@@ -114,6 +114,16 @@ export function distanceToSegment(p, a, b) {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
+// Is the complete disc in the shape?
+export function coversDisc(shape, disc) {
+  const { center, size } = disc;
+  if (shape.kind === "circle") {
+    return Math.hypot(center.x - shape.center.x, center.y - shape.center.y) + size / 2 <= shape.size / 2;
+  }
+  return inside(center, shape.points) && shape.points.every((point, i) =>
+    distanceToSegment(center, point, shape.points[(i + 1) % shape.points.length]) >= size / 2);
+}
+
 export function shapeHas(shape, point, slack = 0) {
   return shape.kind === "circle"
     ? Math.hypot(point.x - shape.center.x, point.y - shape.center.y) <= shape.size / 2 + slack

@@ -6,7 +6,7 @@ import { parseTree, readDesign } from "../lib/dsn.mjs";
 import { toRouteJson } from "../lib/srj.mjs";
 import { sessionItems, writeSession } from "../lib/ses.mjs";
 import { readSession } from "../lib/board.mjs";
-import { newErrors, plainName, readReport, uncheckedRules } from "../lib/drc.mjs";
+import { drcOf, newErrors, plainName, readReport, uncheckedRules } from "../lib/drc.mjs";
 import { freeroutingState, tscircuitState } from "../lib/finish.mjs";
 import { removeTracks, reservedNets, withRoutes } from "../lib/kicad.mjs";
 import { ownErrors } from "../lib/own.mjs";
@@ -44,6 +44,13 @@ test("the second router gets no weaker limit", () => {
   const pad = problem.obstacles.find((item) => item.connectedTo.includes("n3"));
   assert.ok(near(pad.width, 1.4 * 1 + 0.2) || near(pad.height, 1.4 + 0.2));
   assert.ok(near(problem.obstacles.at(-5).height, 0.6003));
+  assert.deepEqual([problem.allowViaInPad, problem.allowBlindAndBuriedVias, problem.allowJumpers],
+    [false, false, false]);
+  // The plated pad and the locked via are round, and no other obstacle is.
+  assert.deepEqual(problem.obstacles.filter((item) => item.shape === "circle").map((item) => item.connectedTo),
+    [["n0"], ["n3"]]);
+  assert.throws(() => toRouteJson(readDesign(text, { router: { ...settings.router,
+    autorouter: { ignore_net_classes: ["k0", "k1", "k2"] } } })), { reason: "no_nets" });
   // The hole in the board has 0.5 mm: 0.3 mm more than all obstacles.
   assert.ok(problem.obstacles.some((item) => near(item.width, 2.6) && near(item.height, 1.6)));
 });
@@ -76,7 +83,7 @@ test("the router gets only the connections that are missing", () => {
   [["n0_link0", ["c0-0", "c1-5"]], ["n2", ["c0-2", "c1-4"]]]);
   const refused = (joined) => assert.throws(() => names(joined), { reason: "invalid_groups" });
   refused({ connections: 2, groups: [0, 1, 2, 3, 4, 5, 6, 7], copper: [] });
-  refused({ connections: 3, groups: [0, 1], copper: [] });
+  assert.throws(() => names({ connections: 3, groups: [0, 1], copper: [] }), /has no group/);
   refused({ connections: 3, groups: [0, 1, 2, 3, 4, 5, 6, 7] });
   refused({ connections: 3, copper: [] });
 });
@@ -105,8 +112,11 @@ test("locked copper that is connected to no pad is a connection for the router",
   // The router cannot come to a layer without routing: the connection stays missing.
   const hidden = toRouteJson(design, false, { connections: 4, groups, copper: [piece("n0", 20, "l1", 10000, -5000)] });
   assert.ok(hidden.notes.includes("pad_without_routing_layer"));
-  assert.ok(!hidden.problem.connections.some((item) =>
-    item.pointsToConnect.some((point) => point.pointId.startsWith("copper"))));
+  // The two pads of the net are still a connection for it.
+  assert.deepEqual(hidden.problem.connections.map((item) => [item.name, item.pointsToConnect.length]),
+    [["n0", 2], ["n1", 2], ["n2", 2]]);
+  const ends = [piece("n0", 20, "l1", 10000, -5000), piece("n0", 20, "l1", 12000, -5000)];
+  assert.deepEqual(made(4, ends).map((item) => item.name), ["n1", "n2"]);
 });
 
 test("locked copper is an obstacle of its net", () => {
@@ -172,7 +182,8 @@ test("a result is complete only without a missing connection and a new error", (
   assert.equal(judged({}, { ...clean, unchecked: ["clearance"] }).complete, false);
   assert.deepEqual(judged({ unrouted: 1 }).not_complete, ["no_missing_connection"]);
   assert.deepEqual(judged({ outside: 2 }).failed, { copper_outside: 2 });
-  assert.equal(judged({ outside: 2 }).complete, false);
+  assert.deepEqual([judged({ outside: 1 }).complete, judged({ outside: 1 }).failed_count], [false, 1]);
+  assert.ok(judged({ ok: false, reason: "router_unfinished" }).not_complete.includes("session_accepted"));
   const refused = judged({ ok: false, complete: false, reason: "session_width" });
   assert.deepEqual([refused.complete, refused.failed], [false, { session_width: 1 }]);
   const bridge = judged({}, { ...clean, counts: { solder_mask_bridge: 2 } });
@@ -220,7 +231,8 @@ test("a router has a result only with the exact version, a good exit and in its 
   const second = { version: "0.0.1190", state: "solved" };
   assert.deepEqual(freeroutingState(free, facts), { version: "2.6.0", state: "COMPLETED", finished: true });
   assert.equal(freeroutingState({ ...free, final_state: "TIMED_OUT" }, facts).finished, true);
-  assert.equal(tscircuitState(second, facts).finished, true);
+  assert.deepEqual(tscircuitState(second, facts), { ...second, finished: true });
+  assert.equal(tscircuitState(null, facts).state, "failed");
   for (const bad of [{ exit: 1 }, { exit: null }, { ms: 60001 }, { ms: undefined }, { ms: NaN }]) {
     assert.equal(freeroutingState(free, { ...facts, ...bad }).finished, false);
     assert.equal(tscircuitState(second, { ...facts, ...bad }).finished, false);
@@ -264,6 +276,8 @@ test("a report without one of its parts, or without a needed check, is no pass",
   }
   assert.throws(() => readReport({ ...whole, included_severities: ["warning"] }, known), /not complete/);
   assert.throws(() => readReport(null, known), /not complete/);
+  // Node.js is a program that does not know the arguments of KiCad.
+  assert.throws(() => drcOf(process.execPath, "missing.kicad_pcb", known), /KiCad cannot check/);
   const off = (key) => readReport({ ...whole, ignored_checks: [{ key }] }, known).unchecked;
   assert.deepEqual([off("clearance"), off("missing_courtyard")], [["clearance"], []]);
   // A new result keeps what is missing before and after the route.
@@ -336,6 +350,48 @@ test("a pad and an area can have a larger clearance of their own", () => {
   assert.ok(near(obstacles.find((item) => item.center.x === 15 && item.center.y === -5).width, 2.2));
   assert.throws(() => readDesign(text.replace("(clearance_class edge)", "(clearance_class other)"),
     settings), { reason: "invalid_design" });
+});
+
+test("the area around the hole of a pad does not stop or change the track to this pad", () => {
+  // As Copperline writes it: only for vias, at the place of the pad or the locked via.
+  // The nets of the obstacle that the area adds.
+  const obstacles = (source) => toRouteJson(readDesign(source, settings)).problem.obstacles
+    .map(({ obstacleId, ...item }) => JSON.stringify(item));
+  const areas = (place, size, kind = "via_keepout", source = text, layer = "l0") => {
+    const before = new Set(obstacles(source));
+    return obstacles(source.replace("(keepout a0", `(${kind} a7 (circle ${layer} ${size} ${place}))\n    (keepout a0`))
+      .filter((item) => !before.has(item)).map((item) => JSON.parse(item).connectedTo);
+  };
+  const [via] = design.vias.map((item) => `${item.x} ${item.y}`);
+  // Pad c1-6 is a disc of 1.5 mm, c0-0 a square of 1 mm and the locked via a disc of 0.8 mm.
+  // Pad c0-3 is 1.4 mm wide and 0.8 mm high.
+  for (const [place, size, net] of [["25000 -15000", 1500, "n0"], ["5000 -5000", 1000, "n0"], [via, 800, "n3"],
+    ["7000.5 -12000", 800, "n3"]]) {
+    assert.deepEqual(areas(place, 1), []);
+    assert.deepEqual(areas(place, size), [], `${place}: the copper covers the area`);
+    assert.deepEqual(areas(place, size - 1), [], `${place}: the copper covers the area`);
+    assert.deepEqual(areas(place, size + 1), [[net]], `${place}: the area is larger`);
+  }
+  // Copper on a different layer covers nothing.
+  assert.deepEqual(areas("5000 -5000", 300, "via_keepout", text, "l2"), [["n0"]]);
+  // Not at a pad, or closed for tracks too: no net can use it.
+  assert.deepEqual(areas("25000.1 -15000", 500), [[]]);
+  assert.deepEqual(areas("25000 -15000", 500, "keepout"), [[]]);
+  assert.deepEqual(areas("25000 -15000", 500, "wire_keepout"), [[]]);
+  // A larger area at a pad without a net is closed for all.
+  const free = text.replace("(net n0 (pins c0-0 c1-6))", "(net n0 (pins c0-0))");
+  assert.deepEqual(areas("25000 -15000", 1600, "via_keepout", free), [[]]);
+});
+
+test("copper and areas that the router cannot see close more, not less", () => {
+  // The only shape of pad c0-0 is now on the layer without routing. So no via can hit it.
+  const inner = readDesign(text.replace("(padstack p0 (shape (polygon l0", "(padstack p0 (shape (polygon l1"), settings);
+  const pad = (from) => toRouteJson(from).problem.obstacles.find((item) => item.center.x === 5 && item.center.y === -5);
+  assert.deepEqual([pad(design).layers, pad(inner).layers], [["top"], ["top", "bottom"]]);
+  for (const [kind, notes] of [["keepout", []], ["wire_keepout", ["area_closed_for_both"]],
+    ["via_keepout", ["area_closed_for_both"]]]) {
+    assert.deepEqual(toRouteJson(readDesign(text.replace("(keepout a0", `(${kind} a0`), settings)).notes, notes);
+  }
 });
 
 test("an area over a pad closes the layer of the area for the pad", () => {

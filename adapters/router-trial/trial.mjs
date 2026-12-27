@@ -54,7 +54,7 @@ function tool(...args) {
   const run = spawnSync(options.tool, args, { encoding: "utf8" });
   const answer = lastLine(run.stdout ?? "");
   // The exit code and the text must agree.
-  return typeof answer?.ok === "boolean" && answer.ok === (run.status === 0) ? answer
+  return answer?.ok === (run.status === 0) ? answer
     : { ok: false, complete: false, reason: "tool_failed" };
 }
 

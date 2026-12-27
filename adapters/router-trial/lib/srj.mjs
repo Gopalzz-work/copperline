@@ -2,7 +2,7 @@
 //
 // SimpleRouteJson has one clearance, one via size and rectangles. So the job is
 // converted to limits that are never weaker than those that Freerouting gets.
-import { boxOf, coverPolygon, shapeHas, smallestRectangle }
+import { boxOf, coverPolygon, coversDisc, shapeHas, smallestRectangle }
   from "./shapes.mjs";
 import { TrialError } from "./dsn.mjs";
 
@@ -83,6 +83,8 @@ function shortestLinks(groups) {
   return links;
 }
 
+const placeOf = ({ x, y }) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+
 class Builder {
   constructor(design, wide, joined) {
     this.design = design;
@@ -149,15 +151,35 @@ class Builder {
     }
   }
 
+  // Copperline closes the area around the hole of a pad or locked via for vias only. As an
+  // area without a net, it would also stop the track to this pad. When the copper of the pad
+  // covers the area, the router does not need it: it puts no via in a pad. With the area as
+  // more copper of the pad, it makes its tracks as narrow as the area, down to 1 micrometre.
+  // A larger area gets the net of the pad.
+  holes() {
+    const places = new Map();
+    for (const via of this.design.vias.filter((item) => item.locked)) {
+      places.set(placeOf(via), { net: via.net, shapes: this.design.stacks.get(via.stack)
+        .map((shape) => ({ ...shape, center: { x: via.x, y: via.y } })) });
+    }
+    for (const pad of this.design.pads.values()) places.set(placeOf(pad), pad);
+    return places;
+  }
+
   addAreas() {
+    const holes = this.holes();
     for (const area of this.design.areas) {
-      if (!area.hole && !(area.tracks && area.vias)) this.notes.add("area_closed_for_both");
+      const pad = !area.tracks && area.vias && area.shape.kind === "circle"
+        ? holes.get(placeOf(area.shape.center)) : undefined;
+      const net = pad?.net ?? null;
+      if (pad?.shapes.some((shape) => shape.layer === area.shape.layer && coversDisc(shape, area.shape))) continue;
+      if (!area.hole && net === null && !(area.tracks && area.vias)) this.notes.add("area_closed_for_both");
       const grow = this.extra(area.hole ? this.design.edgeClearance : area.clearance);
       const { shape } = area;
       const rectangles = shape.kind === "circle"
         ? [{ ...shape.center, width: shape.size, height: shape.size, degrees: 0 }]
         : coverPolygon(shape.points, 100);
-      for (const rectangle of rectangles) this.add(rectangle, this.namesOf(shape.layer), null, grow);
+      for (const rectangle of rectangles) this.add(rectangle, this.namesOf(shape.layer), net, grow);
     }
   }
 

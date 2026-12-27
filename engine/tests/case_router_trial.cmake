@@ -17,7 +17,7 @@ trial(job 0 "\"pads\":41,.*\"locked\":2,\"connections\":20" job ${board} "${WORK
 file(READ "${WORK}/copperline.dsn" design)
 string(REPLACE "\r\n" "\n" design "${design}")
 string(SHA256 hash "${design}")
-cp_assert_eq("${hash}" "7bf59ba5cb5c13f562934a4c30faeb0b4b6c787e5e41b93988fc7d3c50956221" "the generated board")
+cp_assert_eq("${hash}" "f32c6078d66c076cc7a87dd0b6d168b901ccafee181d0b22ae6d273db9d99283" "the generated board")
 
 trial(missing 1 "router_no_result" check ${board} "${WORK}")
 file(READ "${FIXTURES}/router-trial/generated-1-9-2.ses" session)
@@ -40,6 +40,10 @@ changed_session(missing_track "(wire (path l0 4000 96942 -266350 72250 -240000))
 set(hole "(via v0 154866 -215109)")
 changed_session(near_hole "${hole}" "${hole} (via v0 160265 -215109)" 0
   "\"ok\":true,\"complete\":false,.*\"unrouted\":0,.*\"near_vias\":[12],")
+# The same for the hole of a pad: 1.02 mm in a pad of 1.7 mm, as on the board for KiCad.
+changed_session(near_pad_hole "(net n0\n" "(net n0\n (via v0 248900 -67300)" 0
+  "\"ok\":true,\"complete\":false,.*\"unrouted\":0,.*\"near_vias\":1,")
+changed_session(far_pad_hole "(net n0\n" "(net n0\n (via v0 249200 -67300)" 0 "${complete}")
 changed_session(far_hole "${hole}" "${hole} (via v0 160467 -215109)" 0 "${complete}")
 changed_session(changed "(net n4\n" "(net n5\n" 1 "\"ok\":false,\"complete\":false,\"reason\":\"session_short\"")
 
@@ -60,10 +64,14 @@ endif()
 string(JSON pieces LENGTH "${groups}" copper)
 cp_assert_eq("${pieces}" "0" "the locked copper that is connected to no pad")
 
-# A KiCad board with locked copper that is connected to no pad: a track of net A on the back
-# and a via of net A. The track of net B is on a pad. cp_ses_count counts each of them.
+# A KiCad board with locked copper that is connected to no pad: two tracks of net A in line on
+# the back, and a via of net A. The track of net B is on a pad. cp_ses_count counts the two
+# tracks as one piece, and the via as one. A zone is between the pads and the tracks in its list.
 set(copper "
- (segment (start 10 5) (end 12 5) (width 0.25) (locked yes) (layer \"B.Cu\") (net \"A\"))
+ (zone (net \"G\") (layer \"B.Cu\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2)
+  (fill yes) (polygon (pts (xy 20 12) (xy 28 12) (xy 28 18) (xy 20 18))))
+ (segment (start 10 5) (end 11 5) (width 0.25) (locked yes) (layer \"B.Cu\") (net \"A\"))
+ (segment (start 11 5) (end 12 5) (width 0.25) (locked yes) (layer \"B.Cu\") (net \"A\"))
  (via (at 15 8) (size 0.6) (drill 0.3) (locked yes) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))
  (segment (start 5 15) (end 8 15) (width 0.25) (locked yes) (layer \"F.Cu\") (net \"B\"))
  (segment (start 20 5) (end 20 15) (width 0.25) (layer \"F.Cu\") (net \"A\"))")
@@ -80,12 +88,12 @@ function(kicad_board name lines)
 )\n")
 endfunction()
 kicad_board(separate "${copper}")
-trial(separate 0 "\"locked\":4,\"connections\":4" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
+trial(separate 0 "\"locked\":5,\"connections\":4" job "${WORK}/separate.kicad_pcb" "${WORK}" 60000)
 file(READ "${WORK}/groups.json" groups)
 string(JSON pads LENGTH "${groups}" groups)
 cp_assert_eq("${pads}" "4" "the number of the pads of the KiCad board")
 set(places "")
-foreach(index 0 1 2)
+foreach(index 0 1 2 3 4)
   foreach(member net layer x y)
     string(JSON value GET "${groups}" copper ${index} ${member})
     string(APPEND places "${value} ")
@@ -93,10 +101,11 @@ foreach(index 0 1 2)
   string(JSON group_${index} GET "${groups}" copper ${index} group)
 endforeach()
 string(JSON pieces LENGTH "${groups}" copper)
-cp_assert_eq("${pieces}" "3" "the two ends of the track and the via")
-cp_assert_eq("${places}" "n0 l1 -5000.0 5000.0 n0 l1 -3000.0 5000.0 n0  0.0 2000.0 " "the places of the copper")
-if(NOT "${group_0}" STREQUAL "${group_1}" OR "${group_0}" STREQUAL "${group_2}")
-  message(FATAL_ERROR "the track and the via are not two groups: ${groups}")
+cp_assert_eq("${pieces}" "5" "the two ends of each track and the via")
+cp_assert_eq("${places}" "n0 l1 -5000.0 5000.0 n0 l1 -4000.0 5000.0 n0 l1 -4000.0 5000.0 n0 l1 -3000.0 5000.0 n0  0.0 2000.0 " "the places of the copper")
+if(NOT "${group_0} ${group_1} ${group_2}" STREQUAL "${group_3} ${group_3} ${group_3}"
+   OR "${group_0}" STREQUAL "${group_4}")
+  message(FATAL_ERROR "the tracks and the via are not two groups: ${groups}")
 endif()
 
 # The trial refuses a board that the engine refuses before the route, for both routers.

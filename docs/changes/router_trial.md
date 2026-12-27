@@ -3,6 +3,7 @@
 ## Added
 
 - Added a developer tool that compares the tscircuit autorouter with Freerouting on the same boards. The result: Copperline keeps Freerouting. The engine does not contain the tool. [Issue #69](https://github.com/Gopalzz-work/copperline/issues/69).
+- Added `cp_ses_complete`. It is the one rule for a complete route, for the engine and the comparison. A count, a refusal or a check that was cut short is never complete. The outcomes of the engine do not change.
 
 ## Manual C review
 

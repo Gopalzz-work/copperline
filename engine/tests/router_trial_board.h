@@ -30,6 +30,7 @@ typedef struct {
     CpDsnNet nets[TRIAL_NETS];
     CpDsnComponent components[TRIAL_PARTS + 2 * TRIAL_LOCKED];
     CpDsnPad pads[TRIAL_PADS];
+    CpDsnKeepout holes[TRIAL_PADS];
     CpDsnCopper copper[TRIAL_PADS];
     CpDsnWire wires[TRIAL_LOCKED];
     CpDsnViaType via;

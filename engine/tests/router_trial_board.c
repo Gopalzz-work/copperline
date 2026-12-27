@@ -14,7 +14,9 @@ enum {
     POWER_SHARE = 26,
     POWER_NETS = 3,
     /* The drill of a pad, in percent of its width. */
-    HOLE_SHARE = 60
+    HOLE_SHARE = 60,
+    /* The clearance of a net and the copper ring of a via, less the tolerance of the grid. */
+    VIA_SPACE = 349600
 };
 
 static const CpDsnClass classes[] = {
@@ -84,8 +86,13 @@ static bool add_pad(TrialJob *out, uint32_t net, CpBoardPoint at, const PadPlan 
     out->pads[index] = (CpDsnPad){.net = net, .position = at, .first_copper = index,
                                   .copper_count = 1U, .span = layers, .plated = hole};
     if (hole) {
-        out->pads[index].hole = (CpDsnShape){job->point_count + 4U, 1U,
-            plan->width / 100 * HOLE_SHARE, false};
+        const int32_t drill = plan->width / 100 * HOLE_SHARE;
+        out->pads[index].hole = (CpDsnShape){job->point_count + 4U, 1U, drill, false};
+        /* As cp_dsn_via_area does for a KiCad board. */
+        out->holes[job->keepout_count] = (CpDsnKeepout){.layers = layers,
+            .shape = {job->point_count + 4U, 1U, drill + 2 * (job->hole_to_hole - VIA_SPACE), false},
+            .vias = true, .drill = drill, .net = CP_BOARD_NONE};
+        job->keepout_count++;
     }
     out->copper[index] = (CpDsnCopper){.layers = layers, .shape = {job->point_count, 4U, 0, true}};
     job->point_count += 5U;
@@ -135,6 +142,7 @@ static void start_job(const TrialBoard *board, TrialJob *out)
     job->components = out->components;
     job->pads = out->pads;
     job->copper = out->copper;
+    job->keepouts = out->holes;
     job->wires = out->wires;
     job->contours = &out->outline;
     job->contour_count = 1U;

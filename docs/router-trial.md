@@ -10,18 +10,21 @@ The engine does not contain, start or need the second router. [`adapters/router-
 
 - **Board and rules.** Copperline writes one design file and one settings file for each board, with the code in [Routing with Freerouting](freerouting.md). Freerouting reads the design file. The tool converts the same file to the input of the tscircuit router.
 - **Locked objects.** Before a run, the tool removes the tracks and vias of the nets that it gives to the routers. Some nets are not for the routers and keep all their tracks: each net of a differential pair (from its name), and each eighth other net with 2 to 6 pads. A track that is locked in the file also stays. No router can move this copper.
-- **Time limit.** Each router has the same limit for a board. Freerouting stops itself after three quarters of it, so that it has time to save its result.
-- **Session check.** `cp_ses_check` reads both sessions. It refuses, for example, a short, a narrow track, a track in a closed area and a changed locked track. It does not check clearances: KiCad does that.
+- **Time limit.** Each router has the same limit for a board, for its complete process. A result after the limit does not count. Freerouting stops itself after three quarters of it, so that it has time to save its result.
+- **Finished router.** A session is used only when the router has the exact version, a good exit code and a written result. Freerouting gets the arguments of the engine, also those that send its network requests to a closed port.
+- **Session check.** `cp_ses_check` reads both sessions. It refuses, for example, a short, a narrow track, a track in a closed area and a changed locked track. It knows only two distances: the holes of new vias (`near_vias`) and copper that KiCad brings back (`near_rings`). KiCad checks all others.
+- **Boards that no router gets.** Before the route, the tool asks the same questions as the engine. A board with a short circuit (`board_short`), without a missing connection or with too much work is refused for both routers. No board of this comparison is refused.
 - **KiCad check.** KiCad 10.0.9 fills the zones and checks both boards with the rules of the project. Each error counts that the board did not have before routing. The type and the objects of an error are compared, not the number of errors.
 
-A board is **complete** only if all of these are true:
+A board is **complete** only if all of these are true. A value that is missing or unknown counts as "not true", and `not_complete` in the report names each condition that is not true:
 
-- Copperline accepts the session, and no connection is missing.
-- No copper goes over the board edge, and no locked copper changed.
+- The router finished in its time.
+- Copperline accepts the session, and `cp_ses_complete` says that it is complete. This is the rule of the engine for `CP_ROUTER_COMPLETE`: no connection is missing, no copper goes over the board edge, and `near_vias` and `near_rings` are 0.
+- KiCad filled the zones again and checked the board with each rule for copper turned on.
 - KiCad finds each net of the router connected, and no new error.
 - KiCad did not cut a list of errors. It stops at 199 or 499 errors of one type without a message.
 
-A **failed obligation** is one reason why the session check refused a session, one copper item over the edge, or one new KiCad error. The session check stops at its first reason, so it adds at most one. Missing connections are counted separately. A router that returns no result has no failed obligations, so this number is useful only together with the completed boards.
+A **failed obligation** is one reason why the session check refused a session, one copper item over the edge, or one new KiCad error. The session check stops at its first reason, so it adds at most one. Missing connections, `near_vias` and `near_rings` are counted separately. A router that returns no result has no failed obligations, so this number is useful only together with the completed boards.
 
 ## How the tscircuit router gets the job
 
@@ -31,8 +34,9 @@ Its input format has less than a KiCad board needs. The converter never gives it
 | --- | --- |
 | Clearance for each net class | It uses the largest clearance of the routed classes, and makes other items larger if they need more. |
 | Minimum track width | A net has only a wanted width, and the router makes narrower tracks. So there is a second run, **wide**, with the largest width for all nets. |
-| Layer without routing | It leaves such layers out. A closed area or a locked track on such a layer closes all other layers too, because each via goes through the board. |
-| Area that is closed only for tracks or only for vias | It closes the area for both. |
+| Layer without routing | It leaves such layers out, also when a class names the layer because it has a zone. A closed area or a locked track on such a layer closes all other layers too, because each via goes through the board. |
+| Area that is closed only for tracks or only for vias | It closes the area for both. There is one exception, the area for vias around the hole of a pad or locked via. The converter leaves it out where the copper of the pad covers it, because the router puts no via in a pad. A larger area belongs to the net of the pad. |
+| Locked copper that is connected to no pad | Copperline and KiCad count it as a missing connection. The router gets the ends of the track, or the place of the via, as a place to connect. |
 | Zone | It gives the router only the connections that `cp_ses_count` counts as missing, and takes the shortest ones. KiCad fills the zone later. |
 | Shape other than a circle or rectangle | It uses rectangles that contain the shape. |
 | Locked track of the same net that is safe to connect to | It gives locked copper as an obstacle that belongs to the net. As a fixed track, it stopped the router on boards that it can route. |
@@ -41,6 +45,8 @@ Its input format has less than a KiCad board needs. The converter never gives it
 The tests in [`adapters/router-trial/test`](../adapters/router-trial/test) cover these conversions.
 
 ## Results
+
+**These numbers are from before the last changes of the router job and of this tool. A new run is necessary.**
 
 The run is from 2026-12-23, with commit `4b35fd2f` of this tool, which contains commit `4f43ec48` of the router job ([issue #68](https://github.com/Gopalzz-work/copperline/issues/68)). The limit was 300 s, on 4 processors (Intel Xeon, 2.1 GHz) with Node.js 22.24.0.
 
@@ -136,9 +142,9 @@ The router gives the same result for the same input. The harness also found erro
 The rule needs *more* completed boards from the tscircuit router. It had fewer in each full run, so the decision is safe. The distance of two boards is small, and these points can change it:
 
 - **Freerouting can vary.** It completed sonde xilinx in this run. In the run before, with a slightly older version of the tool, one net stayed open.
-- **tinytapeout-demo has no tscircuit result.** The converter counts 268 connections and Copperline counts 270, so the tool refuses the job (`invalid_groups`). This is an open fault of the converter. In the run before, both counted 268. The router then stopped without a result after 23 s (normal) and 162 s (wide). The count of Copperline changed with commit `4f43ec48`, so start there.
+- **tinytapeout-demo had no tscircuit result in this run.** The converter counted 268 connections and Copperline 270. Two pieces of locked copper on this board are connected to no pad, and the converter did not give them to the router. This is corrected. The board stays in the comparison: with its own tracks KiCad reports three short circuits on it, and the engine refuses it (`board_short`). But the tool removes the tracks of the nets for the routers from each board before the run, and then KiCad reports no short circuit.
 - **Two boards were nearly complete.** On CM5_MINIMA_3 (wide) and multichannel_mixer, only the ground net was open in KiCad after the zones were filled. multichannel_mixer also had one new thermal error. If both counted as complete, the router would have 12 boards, the same as Freerouting and not more.
-- **The router job is newer now.** Commit `620ddaa4` of the ticket for the router job changes the design file and the session check. The comparison did not run with it.
+- **The router job is newer now.** The design file, the session check and the rule for a complete board changed after this run. The run must be repeated with them.
 
 ## Limits of this comparison
 
