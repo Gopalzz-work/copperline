@@ -115,9 +115,10 @@ typedef struct {
 
 /* A straight track. The router must keep a locked track. It can keep, change or
  * remove any other track. All tracks and vias of a class with routed = false must be
- * locked. An arc is a number of straight tracks with arc = true. opening is the distance between
- * the ends of an arc that is larger than half of a circle, or 0. KiCad can see such an arc as a
- * complete circle. */
+ * locked. An arc is a number of straight tracks with arc = true, next to each other in the list.
+ * Each one except the first has follows = true, and it starts where the one before it ends.
+ * opening is the distance between the ends of an arc that is larger than half of a circle, or
+ * 0. KiCad can see such an arc as a complete circle. */
 typedef struct {
     CpBoardPoint ends[2];
     uint32_t net;
@@ -126,6 +127,7 @@ typedef struct {
     bool locked;
     bool arc;
     int32_t opening;
+    bool follows;
 } CpDsnWire;
 
 typedef struct {

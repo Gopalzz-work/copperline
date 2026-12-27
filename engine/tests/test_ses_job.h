@@ -65,11 +65,11 @@ static const CpDsnCopper job_copper[] = {
 };
 /* The last track is not locked: the router can replace it. */
 static const CpDsnWire job_wires[JOB_WIRES] = {
-    {{{7000500, MM(12)}, {MM(10), MM(12)}}, 3U, 400300, 0U, true, false, 0},
-    {{{MM(10), MM(12)}, {MM(12), MM(12)}}, 3U, 400300, 0U, true, false, 0},
-    {{{MM(12), MM(12)}, {13000060, 13000060}}, 3U, 400300, 0U, true, false, 0},
-    {{{MM(5.2), MM(10.1)}, {MM(7), MM(10.1)}}, 1U, MM(0.25), 0U, true, false, 0},
-    {{{MM(5), MM(15)}, {MM(9), MM(15)}}, 2U, MM(0.25), 0U, false, false, 0}
+    {{{7000500, MM(12)}, {MM(10), MM(12)}}, 3U, 400300, 0U, true, false, 0, false},
+    {{{MM(10), MM(12)}, {MM(12), MM(12)}}, 3U, 400300, 0U, true, false, 0, false},
+    {{{MM(12), MM(12)}, {13000060, 13000060}}, 3U, 400300, 0U, true, false, 0, false},
+    {{{MM(5.2), MM(10.1)}, {MM(7), MM(10.1)}}, 1U, MM(0.25), 0U, true, false, 0, false},
+    {{{MM(5), MM(15)}, {MM(9), MM(15)}}, 2U, MM(0.25), 0U, false, false, 0, false}
 };
 static const CpDsnVia job_vias[] = {{{13000060, 13000060}, 3U, 1U, true}};
 static const CpDsnKeepout job_keepouts[] = {

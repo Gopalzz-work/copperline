@@ -732,6 +732,7 @@ static void add_arc(CpDsnBuild *build, const CpBoardPoint arc[3], CpDsnWire wire
             wire.ends[0] = points[first + i];
             wire.ends[1] = points[first + i + 1U];
         }
+        wire.follows = (bool)(i > 0U);
         put_wire(build, &wire);
     }
 }
@@ -746,7 +747,7 @@ static void add_track(CpDsnBuild *build, uint32_t index)
     CpDsnWire wire = {{track->start, track->end}, net, width, track->layer,
                       (bool)(stays(build, track->locked, track->source.uuid)
                              || !is_routed(build, net)), false,
-                      track->arc ? opening_of(track, ALMOST_HALF) : 0};
+                      track->arc ? opening_of(track, ALMOST_HALF) : 0, false};
     CpDsnField margin = {"solder_mask_margin", {0U, 0U}};
     build->kept_tracks[index] = (bool)(track->arc || wire.locked
                                        || track->layer >= build->index->copper_count);

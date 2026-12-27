@@ -974,7 +974,7 @@ static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers)
     const CpSesShape none = {NULL, 0U, 0.0, false, false};
     CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, layers, 0U, 0U, 0U, 0U, kind, net, 0,
                       CP_BOARD_NONE, CP_BOARD_NONE, 0U, 0U, false, false,
-                      CP_DSN_PLANE_JOINS, false, false, false, false, false, false, false};
+                      CP_DSN_PLANE_JOINS, false, 0U, false, false, false, false, false, false};
     return item;
 }
 
@@ -1102,6 +1102,7 @@ static void add_board(Check *check)
         CpSesShape line = {wire->ends, 2U, (double)wire->width / 2.0, false, false};
         item.shape = line;
         item.arc = wire->arc;
+        item.wire = i;
         if (wire->locked) {
             add_item(check, &item);
             CpBoardBox *box = &check->work->items[check->count - 1U].box;
@@ -1267,33 +1268,187 @@ static bool looks_for_short(const Check *check, const CpSesItem *left, const CpS
                       || job->classes[job->nets[right->net].net_class].routed));
 }
 
-/* The copper that connects: only the hole, when KiCad can remove the other copper. */
-static const CpSesShape *contact_of(const CpSesItem *item)
+/* The copper that connects: only the hole, when KiCad can remove the other copper. The form of
+ * a vague pad is not known, but its position is in its copper. */
+static CpSesShape contact_of(const CpDsnJob *job, const CpSesItem *item)
 {
-    return item->hole.count > 0U ? &item->hole : &item->shape;
+    if (item->hole.count > 0U) {
+        return item->hole;
+    }
+    if (item->vague && item->pad != CP_BOARD_NONE) {
+        const CpSesShape position = {&job->pads[item->pad].position, 1U, 0.0, false, false};
+        return position;
+    }
+    return item->shape;
 }
 
-/* KiCad compares an arc with the edge of a round pad or via. So it does not see a contact when
- * the arc is completely in it. A longer arc has a part at the edge. */
-static bool is_hidden(const CpSesItem *arc, const CpSesItem *round)
+/* Is the point in the shape, and farther from its edge than depth? */
+static bool is_deep(const CpSesShape *shape, const CpBoardPoint *at, double depth)
 {
-    return (bool)(arc->arc && contact_of(round)->count == 1U
-                  && cp_ses_contains(contact_of(round), &arc->shape));
+    const CpSesShape point = {at, 1U, 0.0, false, false};
+    const CpSesShape edge = {shape->points, shape->count, 0.0, true, false};
+    if (!shape->solid) {
+        return cp_ses_closer(shape, &point, -depth);
+    }
+    return (bool)(cp_ses_inside(shape->points, shape->count, *at)
+                  && !cp_ses_closer(&edge, &point, depth));
 }
 
-/* The outlines of a polygon and of an arc have an error. So they must overlap by more than it,
- * because a connection that KiCad does not see would make a result complete. */
-static bool are_joined(const CpSesItem *left, const CpSesItem *right)
+static CpBoardPoint middle_of(CpBoardPoint from, CpBoardPoint to)
 {
-    const CpSesShape *one = contact_of(left);
-    const CpSesShape *two = contact_of(right);
-    double least = left->arc || right->arc ? 2.0 * (double)CP_DSN_ARC_ERROR_NM : 0.0;
+    const CpBoardPoint middle = {(int32_t)(((int64_t)from.x + to.x) / 2),
+                                 (int32_t)(((int64_t)from.y + to.y) / 2)};
+    return middle;
+}
+
+/* Is a corner of the first polygon, or the middle of a side, deep in the second one? */
+static bool has_deep_point(const CpSesShape *from, const CpSesShape *into, double depth)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < from->count; ++i) {
+        const CpBoardPoint middle = middle_of(from->points[i],
+                                              from->points[(i + 1U) % from->count]);
+        found = (bool)(is_deep(into, &from->points[i], depth) || is_deep(into, &middle, depth));
+    }
+    return found;
+}
+
+/* The outlines of two polygons have an error. So one point must be deep in both of them. */
+static bool overlap_deep(const CpSesShape *left, const CpSesShape *right, double depth)
+{
+    const CpBoardBox box = box_of(left);
+    const CpBoardPoint centre = middle_of(box.min, box.max);
+    return (bool)((is_deep(left, &centre, depth) && is_deep(right, &centre, depth))
+                  || has_deep_point(left, right, depth)
+                  || has_deep_point(right, left, depth));
+}
+
+/* Is this part of an arc the next part of the one before it? */
+static bool goes_on(const CpDsnJob *job, uint32_t index)
+{
+    const CpDsnWire *part = &job->wires[index];
+    return (bool)(index > 0U && part->arc && part->follows
+                  && part->ends[0].x == job->wires[index - 1U].ends[1].x
+                  && part->ends[0].y == job->wires[index - 1U].ends[1].y);
+}
+
+/* The first and the last part of an arc. */
+typedef struct {
+    uint32_t first;
+    uint32_t last;
+} Parts;
+
+/* Return false when the work limit is not sufficient. */
+static bool parts_of(const Check *check, uint32_t index, Parts *parts)
+{
+    const CpDsnJob *job = check->job;
+    parts->first = index;
+    parts->last = index;
+    while (goes_on(job, parts->first)) {
+        parts->first--;
+    }
+    while (parts->last + 1U < job->wire_count && goes_on(job, parts->last + 1U)) {
+        parts->last++;
+    }
+    return spend(check, (uint64_t)parts->last - parts->first + 1U);
+}
+
+static bool is_same(CpBoardPoint left, CpBoardPoint right)
+{
+    return (bool)(left.x == right.x && left.y == right.y);
+}
+
+/* KiCad sees each contact of two arcs only where they have the same end. */
+static bool share_end(const Check *check, const CpSesItem *left, const CpSesItem *right)
+{
+    const CpDsnJob *job = check->job;
+    Parts one;
+    Parts two;
+    if (!parts_of(check, left->wire, &one) || !parts_of(check, right->wire, &two)) {
+        return false;
+    }
+    const CpBoardPoint a[2] = {job->wires[one.first].ends[0], job->wires[one.last].ends[1]};
+    const CpBoardPoint b[2] = {job->wires[two.first].ends[0], job->wires[two.last].ends[1]};
+    return (bool)(is_same(a[0], b[0]) || is_same(a[0], b[1])
+                  || is_same(a[1], b[0]) || is_same(a[1], b[1]));
+}
+
+/* Is it a polygon with only vertical and horizontal sides, or almost? */
+static bool is_upright(const CpSesShape *shape)
+{
+    bool upright = shape->solid;
+    for (uint32_t i = 0U; upright && i < shape->count; ++i) {
+        const CpBoardPoint to = shape->points[(i + 1U) % shape->count];
+        const int64_t x = (int64_t)to.x - shape->points[i].x;
+        const int64_t y = (int64_t)to.y - shape->points[i].y;
+        upright = (bool)((x < CP_DSN_OUTLINE_ERROR_NM && x > -CP_DSN_OUTLINE_ERROR_NM)
+                         || (y < CP_DSN_OUTLINE_ERROR_NM && y > -CP_DSN_OUTLINE_ERROR_NM));
+    }
+    return upright;
+}
+
+/* KiCad 10.0.9 does not see each contact of an arc with a pad or via. It sees each one where the
+ * centre line of the arc goes through the edge, but not at an upright rectangle. */
+static bool goes_through(const Check *check, const CpSesItem *arc, const CpSesShape *shape,
+                         double depth)
+{
+    const CpDsnJob *job = check->job;
+    Parts parts;
+    bool inside = false;
+    bool outside = false;
+    if (is_upright(shape) || !parts_of(check, arc->wire, &parts)
+        || !spend(check, 4U * (uint64_t)STEPS_PER_EDGE * shape->count
+                             * ((uint64_t)parts.last - parts.first + 1U))) {
+        return false;
+    }
+    for (uint32_t i = parts.first; !(inside && outside) && i <= parts.last; ++i) {
+        for (size_t k = 0U; k < 2U; ++k) {
+            const CpSesShape end = {&job->wires[i].ends[k], 1U, 0.0, false, false};
+            inside = (bool)(inside || is_deep(shape, &job->wires[i].ends[k], depth));
+            outside = (bool)(outside || !cp_ses_closer(shape, &end, depth));
+        }
+    }
+    return (bool)(inside && outside);
+}
+
+/* Does KiCad see the contact of this piece with the other one? This is only a question for an
+ * arc. A track and a zone have no such problem. */
+static bool is_seen(const Check *check, const CpSesItem *item, const CpSesItem *other,
+                    double depth)
+{
+    const CpSesShape shape = contact_of(check->job, other);
+    const bool track = (bool)(other->pad == CP_BOARD_NONE && shape.count == 2U);
+    return (bool)(!item->arc || track || other->kind == CP_SES_PLANE
+                  || goes_through(check, item, &shape, depth));
+}
+
+/* Are the two pieces connected with certainty? The outlines of a polygon and of an arc have an
+ * error, so they must overlap by more than it. A connection that KiCad does not see would make
+ * a result complete. */
+static bool are_joined(const Check *check, const CpSesItem *left, const CpSesItem *right)
+{
+    const CpSesShape one = contact_of(check->job, left);
+    const CpSesShape two = contact_of(check->job, right);
+    double depth = left->arc || right->arc
+        ? 2.0 * (double)CP_DSN_ARC_ERROR_NM : (double)CP_DSN_TOLERANCE_NM;
     /* The error of one polygon is half of the sum. */
-    least = one->solid || two->solid ? (double)CP_DSN_OUTLINE_ERROR_NM / 2.0 : least;
-    /* Two polygons have no width, so only their contact is known. */
-    least = one->radius + two->radius < least ? one->radius + two->radius : least;
-    return (bool)(cp_ses_closer(one, two, -least) && !is_hidden(left, right)
-                  && !is_hidden(right, left));
+    depth = one.solid || two.solid ? (double)CP_DSN_OUTLINE_ERROR_NM / 2.0 : depth;
+    if (left->arc && right->arc) {
+        return share_end(check, left, right);
+    }
+    if (one.solid && two.solid) {
+        /* The user must confirm each connection of a zone in KiCad (by_zones). */
+        const bool zone = (bool)(left->kind == CP_SES_PLANE || right->kind == CP_SES_PLANE);
+        return zone ? cp_ses_closer(&one, &two, 0.0)
+                    : (bool)(spend(check, 4U * touch_steps(left, right))
+                             && overlap_deep(&one, &two, depth));
+    }
+    if (one.radius + two.radius <= depth) {
+        /* A position, or a very thin line. */
+        return (bool)(is_deep(&one, two.points, depth) || is_deep(&two, one.points, depth));
+    }
+    return (bool)(cp_ses_closer(&one, &two, -depth) && is_seen(check, left, right, depth)
+                  && is_seen(check, right, left, depth));
 }
 
 /* Look at two pieces of copper that can touch. */
@@ -1307,7 +1462,7 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
         uint32_t right_root = root_of(check->work->items, right_index);
         /* As in KiCad, copper that touches is connected. */
         if (left_root != right_root && spend(check, touch_steps(left, right))
-            && are_joined(left, right)) {
+            && are_joined(check, left, right)) {
             check->work->items[right_root].parent = left_root;
         }
         return true;

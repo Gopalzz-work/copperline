@@ -50,8 +50,9 @@ typedef struct {
     /* Zones do not connect this pad, or this zone connects no pad. */
     bool no_zone;
     CpDsnPlaneUse use;
-    /* A part of an arc of the board. */
+    /* A part of an arc of the board, and its track in the job. */
     bool arc;
+    uint32_t wire;
     /* KiCad possibly sees a different form of this piece. So it is no proof of copper. */
     bool vague;
     /* A rule area without vias or without pads. */

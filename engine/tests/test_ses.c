@@ -313,9 +313,9 @@ static void test_missing_locked(void)
         {4900000, 9900000}, {5050000, 9900000}, {5050000, 10300000}, {5150000, 10300000},
         {5150000, 9900000}, {5300000, 9900000}, {5300000, 10400000}, {4900000, 10400000}
     };
-    CpDsnWire in_pad = {{{MM(5), MM(5)}, {MM(5.3), MM(5)}}, 0U, MM(0.25), 0U, true, false, 0};
-    CpDsnWire dot = {{{MM(12), MM(8)}, {MM(12), MM(8)}}, 0U, MM(0.5), 2U, true, false, 0};
-    CpDsnWire step = {{{MM(12), MM(8)}, {12000100, MM(8)}}, 0U, MM(0.5), 2U, true, false, 0};
+    CpDsnWire in_pad = {{{MM(5), MM(5)}, {MM(5.3), MM(5)}}, 0U, MM(0.25), 0U, true, false, 0, false};
+    CpDsnWire dot = {{{MM(12), MM(8)}, {MM(12), MM(8)}}, 0U, MM(0.5), 2U, true, false, 0, false};
+    CpDsnWire step = {{{MM(12), MM(8)}, {12000100, MM(8)}}, 0U, MM(0.5), 2U, true, false, 0, false};
     CpDsnJob job = job_with_wire(in_pad);
     expect_job(&job, original, "session_locked", "a missing locked track in a pad");
     job = job_with_wire(dot);
@@ -344,7 +344,7 @@ static void test_unlocked(void)
     static const char via[] = "(net n2 (via v1 90000 -150000)";
     static const char power[] = "(net n2 (wire (path l1 2500 90000 -150000 90000 -160000))";
     static const char moved[] = "(net n2 (wire (path l1 2500 95000 -150000 95000 -160000))";
-    CpDsnWire old = {{{MM(9), MM(15)}, {MM(9), MM(16)}}, 2U, MM(0.25), 1U, false, false, 0};
+    CpDsnWire old = {{{MM(9), MM(15)}, {MM(9), MM(16)}}, 2U, MM(0.25), 1U, false, false, 0, false};
     CpDsnJob job = job_with_wire(old);
     memcpy(more_vias, job_vias, sizeof job_vias);
     more_vias[1] = job_vias[0];
@@ -498,19 +498,19 @@ static void test_two_stubs(void)
         CpDsnWire second;
         const char *tracks;
     } cases[] = {
-        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0},
-         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false, 0},
+        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0, false},
+         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false, 0, false},
          "(net n2 (wire (path l0 2500 54000 -150000 80000 -150000) (type protect))"
          " (wire (path l0 2500 54000 -150000 50000 -150000) (type protect))"
          " (wire (path l0 2500 52000 -150000 52000 -175000) (type protect))"
          " (wire (path l0 2500 52000 -150000 50000 -150000) (type protect))"},
-        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0},
-         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true, false, 0},
+        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0, false},
+         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true, false, 0, false},
          "(net n2 (wire (path l0 2500 30000 -150000 46000 -150000) (type protect))"
          " (wire (path l0 2500 50000 -150000 46000 -150000) (type protect))"
          " (wire (path l0 2500 48000 -150000 48000 -170000) (type protect))"},
-        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true, false, 0},
-         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false, 0},
+        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true, false, 0, false},
+         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true, false, 0, false},
          "(net n2 (wire (path l0 2500 70000 -170000 50000 -150000) (type protect))"
          " (wire (path l0 2500 52000 -152000 52000 -175000) (type protect))"}
     };
@@ -536,7 +536,7 @@ static void test_split_stub(void)
         " (wire (path l0 2500 54000 -150000 52500 -150000) (type protect))"
         " (wire (path l0 2500 50000 -150000 52500 -150000) (type protect))"
         " (wire (path l0 2500 52500 -150000 52500 -152000))";
-    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0};
+    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true, false, 0, false};
     CpDsnJob job = job_with_wire(wire);
     change(original, "(net n2", "(net n2", split);
     expect_job(&job, changed, NULL, "a split track to a pad centre");
@@ -637,7 +637,7 @@ static void test_oval_stub(void)
     };
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const CpDsnWire wire = {{{7000500, cases[i].from}, {7000500, MM(14)}},
-                                3U, 400300, 0U, true, false, 0};
+                                3U, 400300, 0U, true, false, 0, false};
         CpDsnJob job = job_with_wire(wire);
         change(original, "(net n3", "(net n3", cases[i].tracks);
         expect_job(&job, changed, cases[i].reason, "a track beside an oval pad");
@@ -662,7 +662,7 @@ static void test_row(void)
     }
     for (uint32_t i = 0U; i + 1U < (uint32_t)JOB_PADS; ++i) {
         /* The last track comes first. */
-        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true, false, 0};
+        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true, false, 0, false};
         track.ends[0].x += MM(0.3);
         track.ends[1].x -= MM(0.3);
         tracks[(uint32_t)JOB_PADS - 2U - i] = track;
@@ -688,7 +688,7 @@ static void test_row(void)
 /* A track in the session at the other side of the tolerance: 0.14 micrometres. */
 static void test_tolerance(void)
 {
-    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true, false, 0};
+    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true, false, 0, false};
     CpDsnJob job = job_with_wire(wire);
     change(original, "(net n2", "(net n2", "(net n2 (wire (path l0 2500 80000 -180002"
            " 50000 -180002) (type protect))");
@@ -784,6 +784,16 @@ static void test_pad_over_zone(void)
     job.wire_count = 3U;
     check((bool)(cp_ses_count(&job, &work, &result, &error) && open_nets[1] == 0U
                  && result.by_zones == 1U), "a pad at the edge of a zone");
+    /* A small contact is sufficient, because KiCad must confirm the connections of zones. */
+    static const double sides[2][2] = {{5.495, 29}, {4.9, 24.505}};
+    for (size_t i = 0U; i < COUNT_OF(sides); ++i) {
+        more_points[COUNT_OF(job_points)].x = MM(sides[i][0]);
+        more_points[COUNT_OF(job_points) + 3U].x = MM(sides[i][0]);
+        more_points[COUNT_OF(job_points) + 1U].x = MM(sides[i][1]);
+        more_points[COUNT_OF(job_points) + 2U].x = MM(sides[i][1]);
+        check((bool)(cp_ses_count(&job, &work, &result, &error) && open_nets[1] == 0U
+                     && result.by_zones == 1U), "a small contact with a zone");
+    }
     more_points[COUNT_OF(job_points)].x = MM(5.6);
     more_points[COUNT_OF(job_points) + 3U].x = MM(5.6);
     check((bool)(cp_ses_count(&job, &work, &result, &error) && open_nets[1] == 1U
@@ -869,7 +879,7 @@ static void test_joined_centre(void)
 /* Unlocked copper is not a connection, because the router can remove it. */
 static void test_count(void)
 {
-    CpDsnWire old = {{{MM(5), MM(5)}, {MM(25), MM(15)}}, 0U, MM(0.25), 0U, false, false, 0};
+    CpDsnWire old = {{{MM(5), MM(5)}, {MM(25), MM(15)}}, 0U, MM(0.25), 0U, false, false, 0, false};
     CpDsnJob job = job_with_wire(old);
     memcpy(more_vias, job_vias, sizeof job_vias);
     more_vias[1] = job_vias[0];
@@ -1061,7 +1071,7 @@ static void test_far_tracks(void)
         {MM(3), MM(20) + 100}
     };
     for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
-        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true, false, 0};
+        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true, false, 0, false};
         CpDsnJob job = job_with_wire(wire);
         check(cp_dsn_job_check(&job, &error) == (i == 0U), "the end of a locked track");
         more_wires[JOB_WIRES].ends[0] = places[i];
@@ -1394,7 +1404,7 @@ static void test_unused_copper(void)
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpDsnJob job = test_job();
         const int32_t x = MM(cases[i].x);
-        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false, false, 0};
+        const CpDsnWire old = {{{x, MM(14)}, {x, MM(16)}}, 2U, MM(cases[i].width), 2U, false, false, 0, false};
         copper[COUNT_OF(job_copper) + 1U].hole_only = cases[i].unused;
         old_wires[JOB_WIRES] = old;
         job.copper = copper;
@@ -1434,6 +1444,10 @@ static CpDsnCopper ring_copper[COUNT_OF(job_copper) + 4U];
 static CpDsnPad ring_pads[JOB_PADS];
 /* The line of the extra track that is an arc, and the opening of the first one. */
 static uint32_t arc_line;
+/* The line of the track that is the next part of this arc. */
+static uint32_t arc_next;
+/* Each extra track is an arc. */
+static bool both_arcs;
 static int32_t arc_opening;
 
 static void add_extra(CpDsnJob *job, const Extra *extra, uint32_t line)
@@ -1454,8 +1468,9 @@ static void add_extra(CpDsnJob *job, const Extra *extra, uint32_t line)
     } else {
         extra_wires[job->wire_count] = (CpDsnWire){{from, to}, extra->net, MM(extra->width),
                                                    extra->layer, extra->source == LOCKED,
-                                                   (bool)(line == arc_line),
-                                                   line == (uint32_t)EXTRA_LINE ? arc_opening : 0};
+                                                   (bool)(line == arc_line || line == arc_next || both_arcs),
+                                                   line == (uint32_t)EXTRA_LINE ? arc_opening : 0,
+                                                   (bool)(line == arc_next)};
         job->wire_count += extra->source == NEW ? 0U : 1U;
         session.wires[session.wire_count] = (CpSesWire){{from, to}, extra->net, MM(extra->width),
             line, extra->layer, extra->source == LOCKED, false, false};
@@ -1823,7 +1838,7 @@ static void load_track(Load *l, const double at[4], uint32_t net, bool board, bo
 {
     const CpBoardPoint ends[2] = {{MM(at[0]), MM(at[1])}, {MM(at[2]), MM(at[3])}};
     if (board) {
-        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true, false, 0};
+        const CpDsnWire wire = {{ends[0], ends[1]}, net, MM(0.2), 0U, true, false, 0, false};
         l->wires[l->job.wire_count] = wire;
         l->job.wire_count++;
     } else {
@@ -2270,8 +2285,9 @@ static void test_ring_doubts(void)
 }
 
 /* A contact in the tolerance is not a connection, because KiCad possibly does not see it. KiCad
- * also does not see an arc that is completely in a round pad. The result is 1 more open
- * connection. */
+ * also does not see each contact of an arc with a pad, only the ones where its centre line goes
+ * through the edge, and none of these with certainty at an upright rectangle. The result is 1
+ * more open connection. */
 static void test_sure_joins(void)
 {
     static const struct {
@@ -2282,17 +2298,21 @@ static void test_sure_joins(void)
         uint32_t open;
         const char *label;
     } cases[] = {
-        /* Pad 0 is a polygon and ends at 5.5 mm. */
+        /* Pad 0 is an upright rectangle and ends at 5.5 mm. */
         {5.614, 9, 5, false, 0U, "0.011 mm in a polygon"},
         {5.616, 9, 5, false, 1U, "0.009 mm in a polygon"},
+        {5.2, 9, 5, true, 1U, "an arc in an upright rectangle"},
         /* Pad 6 is round and ends at 25.75 mm. */
-        {25.8749, 28, 15, false, 0U, "a contact with a disc"},
+        {25.8747, 28, 15, false, 0U, "a contact with a disc"},
+        {25.8749, 28, 15, false, 1U, "a contact with a disc in the tolerance"},
         {25.8751, 28, 15, false, 1U, "no contact with a disc"},
-        {25.8735, 28, 15, true, 0U, "an arc 1.5 um in a disc"},
-        {25.8745, 28, 15, true, 1U, "an arc 0.5 um in a disc"},
         {24.8, 25.2, 15, false, 0U, "a track in a disc"},
+        {25.8, 28, 15, true, 1U, "an arc beside the edge of a disc"},
+        {25.7485, 28, 15, true, 0U, "an arc from 1.5 um in a disc"},
+        {25.7495, 28, 15, true, 1U, "an arc from 0.5 um in a disc"},
         {24.8, 25.2, 15, true, 1U, "an arc in a disc"},
-        {24.8, 25.65, 15, true, 0U, "an arc over the edge of a disc"}
+        {24.8, 25.7515, 15, true, 0U, "an arc to 1.5 um beside a disc"},
+        {24.8, 25.7505, 15, true, 1U, "an arc to 0.5 um beside a disc"}
     };
     static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
     CpDsnJob bare = pair_job(0.0);
@@ -2310,7 +2330,234 @@ static void test_sure_joins(void)
         check((bool)(only_extras(&job, extras) && result.unrouted == before + cases[i].open), cases[i].label);
         arc_opening = 0;
     }
+    /* The rectangle is not upright now. */
+    static const struct {
+        double from;
+        CpBoardPoint low;
+        CpBoardPoint high;
+        uint32_t open;
+    } tilted[] = {
+        {5.2, {MM(5.53), MM(4.5)}, {MM(5.5), MM(5.5)}, 0U}, {5.2, {MM(5.5), MM(4.5)}, {MM(5.53), MM(5.5)}, 0U},
+        {5.2, {MM(5.5), MM(4.47)}, {MM(5.5), MM(5.5)}, 0U}, {5.2, {MM(5.5), MM(4.53)}, {MM(5.5), MM(5.5)}, 0U},
+        {5.2, {MM(5.515), MM(4.515)}, {MM(5.5), MM(5.5)}, 1U}, {5.503, {MM(5.53), MM(4.5)}, {MM(5.5), MM(5.5)}, 0U},
+        {5.507, {MM(5.53), MM(4.5)}, {MM(5.5), MM(5.5)}, 1U}
+    };
+    arc_line = (uint32_t)EXTRA_LINE;
+    for (size_t i = 0U; i < sizeof tilted / sizeof tilted[0]; ++i) {
+        const Extra extras[EXTRAS] = {{LOCKED, 0U, {tilted[i].from, 5, 9, 5}, 0.25, 0U}, NOTHING, NOTHING};
+        CpDsnJob job = pair_job(0.0);
+        extra_points[6] = tilted[i].low;
+        extra_points[7] = tilted[i].high;
+        check((bool)(only_extras(&job, extras) && result.unrouted == before + tilted[i].open),
+              "an arc in a rectangle that is not upright");
+    }
     arc_line = 0U;
+}
+
+/* The parts of one arc, and two arcs. KiCad sees each contact of two arcs only where they have
+ * the same end. */
+static void test_arc_parts(void)
+{
+    static const struct {
+        double first[2];
+        /* The last number is the distance of the start of the second one from the line. */
+        double second[3];
+        /* The second one is a part of the same arc. */
+        bool follows;
+        uint32_t open;
+        const char *label;
+    } cases[] = {
+        {{24.8, 25.75}, {25.75, 26, 0}, true, 0U, "one arc through the edge"},
+        {{24.8, 25.75}, {25.75, 26, 0}, false, 1U, "two arcs that end at the edge"},
+        {{24.8, 25.74}, {25.76, 26, 0}, true, 2U, "two parts with different ends"},
+        {{27, 28}, {28, 29, 0}, true, 1U, "two parts of an arc"},
+        {{27, 28}, {28, 29, 0}, false, 1U, "the end and the start"},
+        {{27, 28}, {29, 28, 0}, false, 1U, "the end and the end"},
+        {{28, 27}, {28, 29, 0}, false, 1U, "the start and the start"},
+        {{28, 27}, {29, 28, 0}, false, 1U, "the start and the end"},
+        {{27, 28}, {27.9, 29, 0}, false, 2U, "two arcs with different ends"},
+        {{27, 28}, {28, 29, 0.01}, false, 2U, "two arcs with a different end above"},
+        {{24.8, 25.75}, {25.75, 26, 0.01}, true, 2U, "two parts with a different end above"}
+    };
+    static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
+    CpDsnJob bare = pair_job(0.0);
+    check(only_extras(&bare, empty), "a board without arcs");
+    const uint32_t before = result.unrouted;
+    arc_line = (uint32_t)EXTRA_LINE;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const double *first = cases[i].first;
+        const double *second = cases[i].second;
+        const Extra extras[EXTRAS] = {{LOCKED, 0U, {first[0], 15, first[1], 15}, 0.25, 0U},
+            {LOCKED, 0U, {second[0], 15 + second[2], second[1], 15}, 0.25, 0U}, NOTHING};
+        CpDsnJob job = pair_job(0.0);
+        both_arcs = true;
+        arc_next = cases[i].follows ? (uint32_t)EXTRA_LINE + 1U : 0U;
+        check((bool)(only_extras(&job, extras) && result.unrouted == before + cases[i].open),
+              cases[i].label);
+    }
+    /* The third arc starts in the middle of the first one, which has two parts. */
+    static const Extra middle[EXTRAS] = {{LOCKED, 0U, {27, 15, 27.5, 15}, 0.25, 0U},
+        {LOCKED, 0U, {27.5, 15, 28, 15}, 0.25, 0U}, {LOCKED, 0U, {27.5, 15, 27.5, 17}, 0.25, 0U}};
+    CpDsnJob three = pair_job(0.0);
+    arc_next = (uint32_t)EXTRA_LINE + 1U;
+    check((bool)(only_extras(&three, middle) && result.unrouted == before + 2U), "an arc from the middle");
+    /* A part after the last track of the job is not used. */
+    static const Extra last[EXTRAS] = {{LOCKED, 0U, {24.8, 15, 25.75, 15}, 0.25, 0U}, NOTHING, NOTHING};
+    extra_wires[1] = (CpDsnWire){{{MM(25.75), MM(15)}, {MM(26), MM(15)}}, 0U, MM(0.25), 0U, true, true, 0, true};
+    three = pair_job(0.0);
+    check((bool)(only_extras(&three, last) && result.unrouted == before + 1U), "the last part of the job");
+    both_arcs = false;
+    /* KiCad sees each contact of an arc with a track, also beside its line. */
+    static const Extra beside[EXTRAS] = {{LOCKED, 0U, {27, 15, 28, 15}, 0.25, 0U},
+        {LOCKED, 0U, {27, 15.2, 28, 15.2}, 0.25, 0U}, NOTHING};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        CpDsnJob two = pair_job(0.0);
+        arc_line = (uint32_t)EXTRA_LINE + i;
+        arc_next = 0U;
+        check((bool)(only_extras(&two, beside) && result.unrouted == before + 1U), "an arc beside a track");
+    }
+    arc_line = (uint32_t)EXTRA_LINE;
+    /* The first track of a job has no part before it. */
+    static const Extra one[EXTRAS] = {{LOCKED, 0U, {24.8, 15, 28, 15}, 0.25, 0U}, NOTHING, NOTHING};
+    CpDsnJob job = pair_job(0.0);
+    arc_next = (uint32_t)EXTRA_LINE;
+    check((bool)(only_extras(&job, one) && result.unrouted == before), "the first track of the job");
+    arc_next = 0U;
+    /* An arc in an oval pad, in a via and in a zone. */
+    static const Extra inside[EXTRAS] = {{LOCKED, 0U, {24.8, 15, 25.2, 15}, 0.25, 0U}, NOTHING, NOTHING};
+    const uint32_t spare = COUNT_OF(job_points);
+    job = pair_job(0.0);
+    extra_points[spare + 9U] = (CpBoardPoint){MM(24.9), MM(15)};
+    extra_points[spare + 10U] = (CpBoardPoint){MM(25.1), MM(15)};
+    ring_copper[COUNT_OF(job_copper)].shape = (CpDsnShape){spare + 9U, 2U, MM(1.5), false};
+    check((bool)(only_extras(&job, inside) && result.unrouted == before + 1U), "an arc in an oval");
+    static const Extra in_via[EXTRAS] = {{LOCKED, 0U, {27.95, 15, 28.05, 15}, 0.25, 0U}, OWN_VIA(LOCKED, 28), NOTHING};
+    job = pair_job(0.0);
+    check((bool)(only_extras(&job, in_via) && result.unrouted == before + 2U), "an arc in a via");
+    static const Extra in_zone[EXTRAS] = {{LOCKED, 0U, {26.5, 15, 27.5, 15}, 0.25, 0U}, NOTHING, NOTHING};
+    const CpDsnPlane zone = {0U, 0U, spare + 2U, 4U, 0, CP_DSN_PLANE_JOINS};
+    job = pair_job(0.0);
+    job.planes = &zone;
+    job.plane_count = 1U;
+    check((bool)(only_extras(&job, in_zone) && result.unrouted == before && result.by_zones == 1U),
+          "an arc in a zone");
+    arc_line = 0U;
+}
+
+/* The form of a pad with a circle or an arc is not known. Only its position is in its copper. */
+static void test_vague_joins(void)
+{
+    static const struct {
+        uint32_t pad;
+        Extra track;
+        bool arc;
+        uint32_t open;
+        const char *label;
+    } cases[] = {
+        {6U, {LOCKED, 0U, {25.124, 15, 28, 15}, 0.25, 0U}, false, 0U, "a track on the position"},
+        {6U, {LOCKED, 0U, {25.126, 15, 28, 15}, 0.25, 0U}, false, 1U, "a track beside the position"},
+        {6U, {LOCKED, 0U, {25, 15, 28, 15}, 0.25, 0U}, true, 1U, "an arc from the position"},
+        {6U, {LOCKED, 0U, {25.3, 15, 28, 15}, 0.25, 2U}, false, 0U, "a track at the hole"},
+        {0U, {LOCKED, 0U, {5.124, 5, 9, 5}, 0.25, 0U}, false, 0U, "a track in a polygon"},
+        {0U, {LOCKED, 0U, {5.126, 5, 9, 5}, 0.25, 0U}, false, 1U, "a track beside the position in a polygon"}
+    };
+    static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
+    CpDsnJob bare = pair_job(0.0);
+    check(only_extras(&bare, empty), "a board without tracks");
+    const uint32_t before = result.unrouted;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const Extra extras[EXTRAS] = {cases[i].track, NOTHING, NOTHING};
+        CpDsnJob job = pair_job(0.0);
+        ring_pads[cases[i].pad].vague = true;
+        arc_line = cases[i].arc ? (uint32_t)EXTRA_LINE : 0U;
+        check((bool)(only_extras(&job, extras) && result.unrouted == before + cases[i].open), cases[i].label);
+    }
+    arc_line = 0U;
+}
+
+/* The position of a vague pad and a pad that is a polygon. */
+static void test_vague_polygons(void)
+{
+    static const struct {
+        double at;
+        bool both;
+        /* The polygon starts at 3 mm. */
+        bool large;
+        bool joined;
+        const char *label;
+    } cases[] = {
+        {5.3, false, false, true, "a position in a polygon"},
+        {5.3, false, true, true, "a position in a large polygon"},
+        {5.285, false, false, true, "a position 0.015 mm in a polygon"},
+        {5.275, false, false, false, "a position 0.005 mm in a polygon"},
+        {5.2, false, false, false, "a position beside a polygon"},
+        {5.3, true, false, false, "two vague pads"}
+    };
+    static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
+    static const CpBoardPoint corners[2][4] = {{SQUARE(5, 5)}, {SQUARE(5.77, 5)}};
+    for (size_t i = 0U; i < 2U * COUNT_OF(cases); ++i) {
+        const uint32_t vague = (uint32_t)(i % 2U);
+        const size_t at = i / 2U;
+        CpDsnJob job = pair_job(0.0);
+        ring_pads[1].net = 0U;
+        const uint32_t apart = only_extras(&job, empty) ? result.unrouted : 0U;
+        memcpy(&extra_points[5U + 4U * vague], corners[0], sizeof corners[0]);
+        memcpy(&extra_points[9U - 4U * vague], corners[1], sizeof corners[1]);
+        if (cases[at].large) {
+            extra_points[9U - 4U * vague].x = MM(3);
+            extra_points[12U - 4U * vague].x = MM(3);
+        }
+        ring_pads[vague].position = (CpBoardPoint){MM(cases[at].at), MM(5)};
+        ring_pads[vague].vague = true;
+        ring_pads[1U - vague].position = (CpBoardPoint){MM(6), MM(5)};
+        ring_pads[1U - vague].vague = cases[at].both;
+        check((bool)(only_extras(&job, empty) && apart > 1U
+                     && result.unrouted == apart - (cases[at].joined ? 1U : 0U)), cases[at].label);
+    }
+}
+
+/* Two pads that are polygons have no width. So one point must be deep in both. */
+static void test_polygon_joins(void)
+{
+    static const struct {
+        CpBoardPoint first[4];
+        CpBoardPoint second[4];
+        bool joined;
+        const char *label;
+    } cases[] = {
+        {{SQUARE(5, 5)}, {SQUARE(5, 5)}, true, "two equal pads"},
+        {{SQUARE(5, 5)}, {SQUARE(5.5, 5)}, true, "the middle of a side"},
+        {{SQUARE(5, 5)}, {SQUARE(5.5, 5.5)}, true, "a corner"},
+        {{SQUARE(5, 5)}, {SQUARE(5.985, 5)}, true, "0.015 mm"},
+        {{SQUARE(5, 5)}, {SQUARE(5.995, 5)}, false, "0.005 mm"},
+        {{SQUARE(5, 5)}, {SQUARE(6.1, 5)}, false, "two pads that are apart"},
+        {{SQUARE(5, 5)}, {{MM(4), MM(4.9)}, {MM(6), MM(4.9)}, {MM(6), MM(5.1)}, {MM(4), MM(5.1)}}, true,
+         "a cross"},
+        {{{MM(4.5), MM(4.5)}, {MM(5.5), MM(4.5)}, {MM(4.6), MM(4.6)}, {MM(4.5), MM(5.5)}},
+         {{MM(4.9), MM(4.9)}, {MM(5.1), MM(4.9)}, {MM(5.1), MM(5.1)}, {MM(4.9), MM(5.1)}}, false,
+         "a pad in the opening of a different one"},
+        {{SQUARE(5, 5)}, {{MM(5.2), MM(5.2)}, {MM(5.4), MM(5.2)}, {MM(5.4), MM(5.4)}, {MM(5.2), MM(5.4)}}, true,
+         "a small pad in a large one"},
+        {{{MM(4.5), MM(4.5)}, {MM(5.5), MM(4.5)}, {MM(4.6), MM(4.6)}, {MM(4.5), MM(5.5)}},
+         {{MM(4.8), MM(4)}, {MM(6), MM(4)}, {MM(6), MM(4.9)}, {MM(4.8), MM(4.9)}}, true,
+         "a pad on the point of a different one"}
+    };
+    static const Extra empty[EXTRAS] = {NOTHING, NOTHING, NOTHING};
+    for (size_t i = 0U; i < 2U * COUNT_OF(cases); ++i) {
+        const bool swap = (bool)(i % 2U == 1U);
+        CpDsnJob job = pair_job(0.0);
+        ring_pads[1].net = 0U;
+        const uint32_t apart = only_extras(&job, empty) ? result.unrouted : 0U;
+        memcpy(&extra_points[swap ? 9U : 5U], cases[i / 2U].first, sizeof cases[0].first);
+        memcpy(&extra_points[swap ? 5U : 9U], cases[i / 2U].second, sizeof cases[0].second);
+        for (uint32_t k = 0U; k < 2U; ++k) {
+            const CpBoardPoint *points = &extra_points[5U + 4U * k];
+            ring_pads[k].position.x = points[0].x + (points[2].x - points[0].x) / 4;
+            ring_pads[k].position.y = points[0].y + (points[2].y - points[0].y) / 4;
+        }
+        check((bool)(only_extras(&job, empty) && apart > 1U
+                     && result.unrouted == apart - (cases[i / 2U].joined ? 1U : 0U)), cases[i / 2U].label);
+    }
 }
 
 /* B1 and B2 of the seventh review, and the margin of the proof that a ring is not there. */
@@ -2932,6 +3179,27 @@ static void test_counted_work(void)
     load_clear(l);
     load_separate(l);
     check((bool)(steps_for(l, false) >= 2000000U), "the work for the tracks of a net");
+    /* Each part of an arc in a pad is a search over all parts. */
+    load_clear(l);
+    load_pad(l, 10.0, 10.0);
+    l->points[8] = l->pads[0].position;
+    l->copper[0].shape = (CpDsnShape){8U, 1U, MM(1), false};
+    for (uint32_t i = 0U; i < (uint32_t)COUNT_TRACKS; ++i) {
+        const double at[4] = {10.0 + 0.0001 * (double)i, 10.0, 10.0001 + 0.0001 * (double)i, 10.0};
+        load_track(l, at, 0U, true, false);
+        l->wires[i].arc = true;
+        l->wires[i].follows = (bool)(i > 0U);
+    }
+    check((bool)(steps_for(l, true) >= 32U * (uint64_t)COUNT_TRACKS * COUNT_TRACKS),
+          "the work for the parts of an arc");
+    /* The search for a point that is deep in two polygons. */
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        load_clear(l);
+        load_pad(l, 10.0, 10.0);
+        load_pad(l, i == 0U ? 20.0 : 10.5, 10.0);
+        needed[i] = steps_for(l, true);
+    }
+    check((bool)(needed[1] >= needed[0] + 4U * 8U * 16U), "the work for two polygons");
     /* The trial counts the areas and the outline for each unlocked track and via. */
     static CpDsnVia free_vias[COUNT_VIAS];
     static const struct {
@@ -3307,6 +3575,10 @@ int main(int argc, char **argv)
     test_ring_pairs();
     test_ring_doubts();
     test_sure_joins();
+    test_arc_parts();
+    test_vague_joins();
+    test_vague_polygons();
+    test_polygon_joins();
     test_ring_margin();
     test_ring_areas();
     test_ring_changes();

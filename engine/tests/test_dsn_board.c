@@ -2200,6 +2200,8 @@ static void test_contact_values(void)
     check((bool)(make(OUTLINE PAIR "(arc (start 9 9) (mid 11 14) (end 13 9) (width 0.2) (layer \"F.Cu\")"
                       " (net \"A\"))") && board.job.wires[0].arc && board.job.wires[0].opening >= MM(4)
                  && board.job.wires[0].opening <= MM(4) + 2), "a large arc");
+    check((bool)(board.job.wire_count > 2U && !board.job.wires[0].follows && board.job.wires[1].follows
+                 && board.job.wires[board.job.wire_count - 1U].follows), "the parts of an arc");
     check((bool)(make(OUTLINE PAIR "(arc (start 9 9) (mid 11 9.5) (end 13 9) (width 0.2) (layer \"F.Cu\")"
                       " (net \"A\"))") && board.job.wires[0].arc && board.job.wires[0].opening == 0),
           "a small arc");
