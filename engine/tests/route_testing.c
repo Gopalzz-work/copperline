@@ -124,6 +124,67 @@ uint32_t add_wall(CpBoardPoint low, CpBoardPoint high, uint32_t layers)
     return add_item(CP_ROUTE_AREA, CP_BOARD_NONE, layers, shape_of(corners, 4U, 0, true));
 }
 
+/* ---- The same board in another direction ------------------------------------------- */
+
+TestTurn board_turn = TURN_NONE;
+
+static CpBoardPoint turned(CpBoardPoint point)
+{
+    switch (board_turn) {
+    case TURN_AROUND:
+        return at(-point.x, -point.y);
+    case TURN_MIRROR:
+        return at(point.y, point.x);
+    case TURN_NONE:
+    default:
+        return point;
+    }
+}
+
+/* The first layer becomes the last one. The bits of layers that the board does not have stay. */
+static uint32_t turned_layers(uint32_t layers)
+{
+    const uint32_t count = board.scene.layer_count;
+    uint32_t result = count < 32U ? layers & ~((1U << count) - 1U) : 0U;
+    if (board_turn != TURN_AROUND || count > 32U) {
+        return layers;
+    }
+    for (uint32_t i = 0U; i < count; ++i) {
+        result |= (layers >> i & 1U) << (count - 1U - i);
+    }
+    return result;
+}
+
+/* Turn the board and the result. The second call restores them. */
+static void turn_board(void)
+{
+    const CpBoardBox region = board.scene.region;
+    const CpBoardPoint first = turned(region.min);
+    const CpBoardPoint last = turned(region.max);
+    board.scene.region.min = at(first.x < last.x ? first.x : last.x, first.y < last.y ? first.y : last.y);
+    board.scene.region.max = at(first.x < last.x ? last.x : first.x, first.y < last.y ? last.y : first.y);
+    for (uint32_t i = 0U; i < board.point_count; ++i) {
+        board.points[i] = turned(board.points[i]);
+    }
+    for (uint32_t i = 0U; i < board.scene.item_count; ++i) {
+        board.items[i].layers = turned_layers(board.items[i].layers);
+    }
+    for (uint32_t i = 0U; i < board.scene.end_count; ++i) {
+        board.ends[i].layers = turned_layers(board.ends[i].layers);
+    }
+    board.rule.layers = turned_layers(board.rule.layers);
+    for (uint32_t i = 0U; i < board.result.track_count; ++i) {
+        CpRouteTrack *track = &board.tracks[i];
+        track->from = turned(track->from);
+        track->to = turned(track->to);
+        track->layer = board_turn == TURN_AROUND ? board.scene.layer_count - 1U - track->layer
+                                                 : track->layer;
+    }
+    for (uint32_t i = 0U; i < board.result.via_count; ++i) {
+        board.vias[i].at = turned(board.vias[i].at);
+    }
+}
+
 void route_board_with(uint32_t tracks, uint32_t vias)
 {
     const CpRouteMemory work = {memory, memory_size};
@@ -137,7 +198,13 @@ void route_board_with(uint32_t tracks, uint32_t vias)
     const CpRouteVia via = {{-7, -7}};
     board.tracks[tracks] = track;
     board.vias[vias] = via;
+    if (board_turn != TURN_NONE) {
+        turn_board();
+    }
     board.outcome = cp_route_connect(&board.scene, &board.rule, &work, &board.result);
+    if (board_turn != TURN_NONE) {
+        turn_board();
+    }
     CHECK(board.tracks[tracks].layer == 7U && board.vias[vias].at.x == -7,
           "the end of the arrays");
 }
@@ -220,6 +287,11 @@ static double space(CpBoardPoint a, CpBoardPoint b, double radius, const CpGeomS
     return least - radius - shape->radius;
 }
 
+double test_space(CpBoardPoint from, CpBoardPoint to, const CpGeomShape *shape)
+{
+    return space(from, to, 0.0, shape);
+}
+
 static bool track_keeps(const CpRouteTrack *track, const CpRouteItem *item)
 {
     const double found = space(track->from, track->to, track->width / 2.0, &item->shape);
@@ -258,6 +330,24 @@ static bool via_keeps(CpBoardPoint via, const CpRouteItem *item)
     }
 }
 
+bool test_track_keeps(const CpRouteTrack *track)
+{
+    bool keeps = true;
+    for (uint32_t i = 0U; i < board.scene.item_count && keeps; ++i) {
+        keeps = track_keeps(track, &board.items[i]);
+    }
+    return keeps;
+}
+
+bool test_via_keeps(CpBoardPoint via)
+{
+    bool keeps = true;
+    for (uint32_t i = 0U; i < board.scene.item_count && keeps; ++i) {
+        keeps = via_keeps(via, &board.items[i]);
+    }
+    return keeps;
+}
+
 static bool copper_is_correct(void)
 {
     const CpRouteResult *result = &board.result;
@@ -270,17 +360,13 @@ static bool copper_is_correct(void)
             || (track->width != board.rule.width && track->width != board.rule.min_width)) {
             return false;
         }
-        for (uint32_t k = 0U; k < board.scene.item_count; ++k) {
-            if (!track_keeps(track, &board.items[k])) {
-                return false;
-            }
+        if (!test_track_keeps(track)) {
+            return false;
         }
     }
     for (uint32_t i = 0U; i < result->via_count; ++i) {
-        for (uint32_t k = 0U; k < board.scene.item_count; ++k) {
-            if (!via_keeps(board.vias[i].at, &board.items[k])) {
-                return false;
-            }
+        if (!test_via_keeps(board.vias[i].at)) {
+            return false;
         }
         for (uint32_t k = 0U; k < i; ++k) {
             const double holes = from_line(board.vias[i].at, board.vias[k].at, board.vias[k].at);
@@ -549,10 +635,13 @@ bool result_is_correct(void)
 {
     const CpRouteResult *result = &board.result;
     const CpRouteCopper all = {board.tracks, result->track_count, board.vias, result->via_count};
+    const bool is_empty = result->track_count + result->via_count == 0U;
     CpRouteCheck check = {0};
     if (board.outcome == CP_ROUTE_REFUSED || result->outcome != board.outcome
         || !copper_is_correct() || !corners_are_wide()
-        || !cp_route_check(&board.scene, &board.rule, &all, &check)) {
+        /* A route without copper is not measured. */
+        || cp_route_check(&board.scene, &board.rule, &all, &check) == is_empty
+        || check.fault != (is_empty ? CP_ROUTE_FAULT_NOT_CHECKED : CP_ROUTE_FAULT_NONE)) {
         return false;
     }
     const uint32_t connected = connected_ends(result->partial_track, result->partial_via);
@@ -560,6 +649,8 @@ bool result_is_correct(void)
         return result->missing == 0U && result->reason == CP_ROUTE_REASON_NONE
             && connected == board.scene.end_count && result->partial_track == result->track_count;
     }
-    return result->missing > 0U && result->reason != CP_ROUTE_REASON_NONE
+    return result->missing > 0U && result->missing <= result->connections
+        && result->reason != CP_ROUTE_REASON_NONE
+        && (result->blockers_known || (result->blocker_count == 0U && !result->more_blockers))
         && result->reason != CP_ROUTE_CHECK_FAILED && connected < board.scene.end_count;
 }

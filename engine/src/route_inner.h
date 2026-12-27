@@ -253,6 +253,9 @@ typedef struct {
     CpBoardPoint *end_points;
     uint32_t end_count;
     uint32_t end_capacity;
+    /* New copper is not in the list of the ends, because the list was full. So a search does
+     * not show any more that there is no way. */
+    bool left_out;
     uint32_t groups[CP_ROUTE_MAX_GROUPS];
     CpBoardBox *end_boxes;
     /* The distance between each two groups, with a row for each group. */
@@ -511,8 +514,16 @@ CpRouteReason cp_route_find(CpRouteRun *run, const CpRoutePair *pair);
  * the path. */
 CpRouteFault cp_route_put(CpRouteRun *run, CpRouteCheck *check);
 
+/* ---- route.c ------------------------------------------------------------ */
+
+/* Does the path start on copper of its start group, and end on copper of another group? */
+bool cp_route_is_joined(const CpRouteRun *run);
+
 /* ---- route_why.c ------------------------------------------------------- */
 
+/* Why the group has no way. A reason that says that there is none is only valid while the
+ * group is closed. In each other case, the answer is CP_ROUTE_WORK_LIMIT. */
+CpRouteReason cp_route_reason(const CpRouteRun *run, uint32_t group);
 /* Complete the result when a connection is missing. */
 void cp_route_explain(CpRouteRun *run);
 

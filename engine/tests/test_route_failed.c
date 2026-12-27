@@ -205,8 +205,19 @@ static void test_layers(void)
     (void)add_pad(OWN, 0U, at(4 * MM, 10 * MM), at(MM, MM), 1U);
     (void)add_pad(OWN, 1U, at(16 * MM, 10 * MM), at(MM, MM), 2U);
     route_board();
-    CHECK(is_open(CP_ROUTE_NO_LAYER) && board.result.blocker_count == 0U,
+    CHECK(is_open(CP_ROUTE_NO_LAYER) && board.result.blocker_count == 0U
+              && board.result.blockers_known && board.result.step == 0,
           "two layers without a via");
+
+    /* Each of the three pads is on another layer. */
+    board_start(20 * MM, 20 * MM, 3U);
+    board.rule.via_size = 0;
+    (void)add_pad(OWN, 0U, at(4 * MM, 10 * MM), at(MM, MM), 1U);
+    (void)add_pad(OWN, 1U, at(8 * MM, 10 * MM), at(MM, MM), 2U);
+    (void)add_pad(OWN, 2U, at(16 * MM, 10 * MM), at(MM, MM), 4U);
+    route_board();
+    CHECK(is_open(CP_ROUTE_NO_LAYER) && board.result.missing == 2U
+              && board.result.blocker_count == 0U, "three layers without a via");
 
     /* The nearest two pads have no layer in common, but two others have. */
     board_start(20 * MM, 20 * MM, 2U);
@@ -226,6 +237,63 @@ static void test_layers(void)
     route_board();
     CHECK(result_is_correct() && board.outcome == CP_ROUTE_COMPLETE
               && board.result.via_count == 1U, "a pad on a layer without tracks");
+}
+
+/* A very small object is exactly at one of the two ends, so only the last part of the way is too
+ * near to it. */
+static void test_object_at_end(void)
+{
+    for (int32_t i = 0; i < 4; ++i) {
+        const CpBoardPoint ends[2] = {{5 * MM, 5 * MM}, {5 * MM + (i < 2 ? 8 : 3) * MM + 20 * UM,
+                                                         5 * MM}};
+        board_start(20 * MM, 20 * MM, 1U);
+        board.rule.width = 10 * UM;
+        board.rule.min_width = 10 * UM;
+        board.rule.clearance = 0;
+        add_end(0U, 1U, shape_of(&ends[0], 1U, 100 * UM, false));
+        add_end(1U, 1U, shape_of(&ends[1], 1U, 100 * UM, false));
+        const uint32_t dot = add_item(CP_ROUTE_COPPER, OTHER, 1U,
+                                      shape_of(&ends[i % 2], 1U, 2 * UM, false));
+        board.items[dot].clearance = 0;
+        route_board();
+        CHECK(is_open(CP_ROUTE_END_CLOSED) && board.result.blocker_count == 1U && names(dot),
+              "an object at the end of the way");
+    }
+}
+
+/* A new track goes over a pad on another layer. That is no connection to the pad. */
+static void test_track_over_pad(void)
+{
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        board_start(20 * MM, 20 * MM, 2U);
+        (void)add_pad(OWN, 0U, at(4 * MM, 10 * MM), at(MM, MM), 1U);
+        (void)add_pad(OWN, 1U, at(16 * MM, 10 * MM), at(MM, MM), 1U);
+        (void)add_pad(OWN, 2U, at(10 * MM, 10 * MM), at(MM, MM), 2U);
+        if (i == 0U) {
+            board.rule.via_size = 0;
+        } else {
+            const uint32_t area = add_wall(at(0, 0), at(20 * MM, 20 * MM), 3U);
+            board.items[area].no_tracks = false;
+        }
+        route_board();
+        CHECK(is_open(i == 0U ? CP_ROUTE_NO_LAYER : CP_ROUTE_NO_WAY)
+                  && board.result.missing == 1U && board.result.partial_track == 1U,
+              "a track over a pad on another layer");
+    }
+}
+
+/* The only way is along the side of the region, with the middle of the track exactly on it. */
+static void test_side_of_region(void)
+{
+    for (int32_t i = 0; i < 2; ++i) {
+        board_start(20 * MM, 20 * MM, 1U);
+        (void)own_pad(0U, 5 * MM, 5 * MM);
+        (void)own_pad(1U, 15 * MM, 5 * MM);
+        (void)add_block(at(10 * MM, 300 * UM - i), at(11 * MM, 20 * MM), 1U);
+        route_board();
+        CHECK(i == 0 ? result_is_correct() && board.outcome == CP_ROUTE_COMPLETE
+                     : is_open(CP_ROUTE_NO_WAY), "a way on the side of the region");
+    }
 }
 
 /* The largest coordinates: the length of a way is not a sign for a layer that is missing. */
@@ -301,7 +369,7 @@ static void test_many_objects(void)
         (void)add_track(OTHER, 0U, at((10 + i) * MM, 0), at((10 + i) * MM, 6 * MM), 0U);
     }
     route_board();
-    CHECK(is_open(CP_ROUTE_NO_WAY) && board.result.more_blockers
+    CHECK(is_open(CP_ROUTE_NO_WAY) && board.result.more_blockers && board.result.blockers_known
               && board.result.blocker_count == (uint32_t)CP_ROUTE_MAX_BLOCKERS,
           "more objects than the list can have");
 }
@@ -351,6 +419,23 @@ static void test_near_vias(void)
           "the wall, because the way under it has no place for its vias");
 }
 
+/* The last pad is on a layer without tracks, so it needs a via in its middle. The hole of the
+ * first via is too near to it, on the complete board. There is no way through any object, so
+ * the list of the objects is not an answer. */
+static void test_unknown_objects(void)
+{
+    board_start(12 * MM, 12 * MM, 3U);
+    board.rule.layers = 3U;
+    board.rule.hole_to_hole = 20 * MM;
+    (void)add_pad(OWN, 0U, at(4 * MM, 4 * MM), at(MM, MM), 1U);
+    (void)add_pad(OWN, 1U, at(6 * MM, 4 * MM), at(MM, MM), 2U);
+    (void)add_pad(OWN, 2U, at(6 * MM, 10 * MM), at(MM, MM), 4U);
+    route_board();
+    CHECK(result_is_correct() && board.outcome == CP_ROUTE_PARTIAL && board.result.missing == 1U
+              && board.result.via_count == 1U && board.result.blocker_count == 0U
+              && !board.result.blockers_known, "no way through the objects");
+}
+
 /* Vias are permitted only in two small places. Their distance is 0.22 nm less than the holes
  * need, and half of the drill is not a whole number of nanometres. */
 static void test_odd_drill(void)
@@ -393,15 +478,22 @@ void test_failed_nets(void)
     test_movable_under_vias();
     test_closed_pad();
     test_closed_pad_of_long_net();
-    test_many_pads(1U);
-    test_many_pads(4U);
     test_part_around_trap();
     test_layers();
-    test_long_board();
-    test_long_cover();
+    if (board_turn == TURN_NONE) {
+        /* These boards need the most time, and another direction shows nothing new. */
+        test_many_pads(1U);
+        test_many_pads(4U);
+        test_long_board();
+        test_long_cover();
+    }
     test_far_way();
     test_many_objects();
     test_full_arrays();
     test_near_vias();
+    test_unknown_objects();
+    test_object_at_end();
+    test_track_over_pad();
+    test_side_of_region();
     test_odd_drill();
 }

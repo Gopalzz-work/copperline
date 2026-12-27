@@ -30,7 +30,13 @@
  * not "no way".
  *
  * When the search has a route, a second calculation measures it against all items of
- * the scene. A route that fails there is never in the result.
+ * the scene, and looks if it starts and ends on copper of two different groups. A route
+ * that fails there is never in the result.
+ *
+ * In case of doubt, nothing here is a success. A structure of zeros is a refused call, and a
+ * check of copper that was not made. The outcome is CP_ROUTE_COMPLETE only after each
+ * connection was measured. A reason says that there is no way only when a complete search on
+ * the finest grid showed it.
  *
  * The same input gives the same result, on each computer. There is no random
  * number and thus no seed, and no decision depends on time.
@@ -198,7 +204,7 @@ typedef enum {
 /* The caller sets the arrays and their capacities.
  *
  * connections is the number that the net needs: its groups minus 1. missing is
- * the number that it still needs.
+ * the number that it still needs. It is CP_BOARD_NONE when the router did not start.
  *
  * The tracks before partial_track and the vias before partial_via are complete
  * connections. When a connection is missing, those after them are the best part of
@@ -208,10 +214,11 @@ typedef enum {
  * connection has a way. It is one possible set, and it is chosen so that the track goes
  * through as little of the objects as possible. The objects are in the order of the
  * way from one of the two groups to the other. more_blockers is true when there are
- * more objects than the array can have. The list is empty when no object is the cause: for
- * CP_ROUTE_NO_LAYER, for an area that is narrower than min_width, and when each way needs a
- * via that is too near to another new via. It can also be empty when the search for the
- * objects did not have sufficient memory.
+ * more objects than the array can have. The list is only an answer when blockers_known is
+ * true. It is then empty when no object is the cause: for CP_ROUTE_NO_LAYER, and for an area
+ * that is narrower than min_width. When blockers_known is false, the search for the objects
+ * found no way through them: it did not have sufficient memory, or each way needs a via that
+ * is too near to another new via. The list is then empty, and there can be objects in the way.
  *
  * step is the grid of the last new path. When a connection is missing, it is the grid of
  * the search that gave the reason, or 0 when no search did. checked is the number of
@@ -238,14 +245,19 @@ typedef struct {
     uint32_t blockers[CP_ROUTE_MAX_BLOCKERS];
     uint32_t blocker_count;
     bool more_blockers;
+    bool blockers_known;
     int32_t step;
     int64_t length;
     uint64_t checked;
     uint64_t searched;
 } CpRouteResult;
 
-/* Check the input and its sizes. The router does this first too. Return the
- * reason, and in detail a constant text that names the value. */
+/* Check the scene without its ends, and the rule. Return the reason, and in detail a constant
+ * text that names the value. */
+CpRouteReason cp_route_scene(const CpRouteScene *scene, const CpRouteRule *rule,
+                             const char **detail);
+
+/* The same, and also the ends and the memory. The router does this first. */
 CpRouteReason cp_route_input(const CpRouteScene *scene, const CpRouteRule *rule,
                              const CpRouteMemory *memory, const char **detail);
 
@@ -255,20 +267,24 @@ CpRouteOutcome cp_route_connect(const CpRouteScene *scene, const CpRouteRule *ru
 
 /* What a new track or via can violate. */
 typedef enum {
-    CP_ROUTE_FAULT_NONE = 0,
+    /* There is no result: a pointer is NULL, cp_route_scene does not accept the scene or the
+     * rule, there is no copper to measure, or no check was made. */
+    CP_ROUTE_FAULT_NOT_CHECKED = 0,
+    /* All copper was measured, and it has no violation. */
+    CP_ROUTE_FAULT_NONE = 1,
     /* A track is not at a multiple of 45 degrees, or it has no length. */
-    CP_ROUTE_FAULT_ANGLE = 1,
+    CP_ROUTE_FAULT_ANGLE = 2,
     /* A track is narrower than min_width. */
-    CP_ROUTE_FAULT_WIDTH = 2,
-    CP_ROUTE_FAULT_LAYER = 3,
+    CP_ROUTE_FAULT_WIDTH = 3,
+    CP_ROUTE_FAULT_LAYER = 4,
     /* Nearer to an item than permitted. */
-    CP_ROUTE_FAULT_CLEARANCE = 4,
+    CP_ROUTE_FAULT_CLEARANCE = 5,
     /* The holes of two new vias are too near to each other. */
-    CP_ROUTE_FAULT_HOLES = 5,
+    CP_ROUTE_FAULT_HOLES = 6,
     /* Outside of the region of the scene. */
-    CP_ROUTE_FAULT_REGION = 6,
-    /* A distance cannot be measured, or a pointer is NULL. */
-    CP_ROUTE_FAULT_MEASURE = 7
+    CP_ROUTE_FAULT_REGION = 7,
+    /* A distance cannot be measured. */
+    CP_ROUTE_FAULT_MEASURE = 8
 } CpRouteFault;
 
 /* New copper of one net. */
@@ -294,9 +310,10 @@ typedef struct {
 } CpRouteCheck;
 
 /* Measure new copper against a scene, without a grid and without data of the
- * search. Return true when it has no violation. The scene and the rule must be
- * accepted by cp_route_input. A track below the preferred width, but not below
- * min_width, is no violation. */
+ * search. Return true only when all of it was measured and has no violation: the fault is
+ * then CP_ROUTE_FAULT_NONE. It checks the scene and the rule first. Without any copper, the
+ * answer is false. A track below the preferred width, but not below min_width, is no
+ * violation. It does not look at the connections. */
 bool cp_route_check(const CpRouteScene *scene, const CpRouteRule *rule,
                     const CpRouteCopper *copper, CpRouteCheck *check);
 

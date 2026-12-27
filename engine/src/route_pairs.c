@@ -268,6 +268,7 @@ void cp_route_add_end(CpRouteRun *run, const CpRouteEnd *end)
 {
     if (run->end_count >= run->end_capacity) {
         /* The copper is there, but the next tracks do not use it as an end. */
+        run->left_out = true;
         return;
     }
     const uint32_t place = (run->end_count - run->scene->end_count) * 2U;
@@ -327,15 +328,23 @@ static bool is_via(const CpRouteRun *run, uint32_t index)
     return (bool)(run->path[index].layer != run->path[index - 1U].layer);
 }
 
-uint32_t cp_route_near_via(const CpRouteRun *run)
+/* Is a later via of the path too near to this one? */
+static bool has_near_via(const CpRouteRun *run, uint32_t index)
 {
     const double needed = (double)run->rule->via_drill + (double)run->rule->hole_to_hole;
+    bool near = false;
+    for (uint32_t i = index + 1U; i < run->path_count && !near; ++i) {
+        const CpGeomSide line = {run->path[index].at, run->path[i].at};
+        near = (bool)(is_via(run, i) && cp_geom_span(line) < needed);
+    }
+    return near;
+}
+
+uint32_t cp_route_near_via(const CpRouteRun *run)
+{
     for (uint32_t i = 1U; i < run->path_count; ++i) {
-        for (uint32_t k = i + 1U; k < run->path_count && is_via(run, i); ++k) {
-            const CpGeomSide line = {run->path[i].at, run->path[k].at};
-            if (is_via(run, k) && cp_geom_span(line) < needed) {
-                return i;
-            }
+        if (is_via(run, i) && has_near_via(run, i)) {
+            return i;
         }
     }
     return 0U;

@@ -16,7 +16,7 @@ static bool is_refused(CpRouteReason reason, const char *detail)
     route_board();
     const bool refused = board.outcome == CP_ROUTE_REFUSED && board.result.reason == reason
         && strcmp(board.result.detail, detail) == 0 && board.result.track_count == 0U
-        && board.result.via_count == 0U && memory_is_filled();
+        && board.result.missing == CP_BOARD_NONE && board.result.via_count == 0U && memory_is_filled();
     if (!refused) {
         fprintf(stderr, "%s: outcome %d, reason %d, detail %s\n", detail, (int)board.outcome,
                 (int)board.result.reason, board.result.detail);
@@ -46,8 +46,38 @@ static void test_counts(void)
     CHECK(is_refused(CP_ROUTE_BAD_INPUT, "scene"), "a net without an end");
     board.scene.region.max.x = -1;
     CHECK(is_refused(CP_ROUTE_BAD_INPUT, "scene"), "a region without an area");
+    board.scene.region.max.y = -1;
+    CHECK(is_refused(CP_ROUTE_BAD_INPUT, "scene"), "a region without a height");
+    board.scene.region = (CpBoardBox){{4 * MM, 0}, {3 * MM, 20 * MM}};
+    CHECK(is_refused(CP_ROUTE_BAD_INPUT, "scene"), "the left side is beside the right one");
     board.scene.region.max.x = CP_GEOM_MAX_NM + 1;
     CHECK(is_refused(CP_ROUTE_BAD_INPUT, "scene"), "a region outside of the range");
+}
+
+/* A board without an item. */
+static void test_no_items(void)
+{
+    add_two_pads();
+    board.scene.items = NULL;
+    board.scene.item_count = 0U;
+    route_board();
+    CHECK(result_is_correct() && board.outcome == CP_ROUTE_COMPLETE && board.result.checked == 0U,
+          "a scene without items");
+}
+
+/* The numbers of x and y have no relation: a narrow board can be far down or far to the right. */
+static void test_far_boards(void)
+{
+    for (int32_t i = 0; i < 2; ++i) {
+        const int32_t x = i == 0 ? 0 : 600 * MM;
+        const int32_t y = i == 0 ? 600 * MM : 0;
+        board_start(20 * MM, 20 * MM, 1U);
+        board.scene.region = (CpBoardBox){{x, y}, {x + 20 * MM, y + 20 * MM}};
+        (void)add_pad(OWN, 0U, at(x + 4 * MM, y + 5 * MM), at(MM, MM), 1U);
+        (void)add_pad(OWN, 1U, at(x + 15 * MM, y + 7 * MM), at(MM, MM), 1U);
+        route_board();
+        CHECK(result_is_correct() && board.outcome == CP_ROUTE_COMPLETE, "a board that is far away");
+    }
 }
 
 /* New copper is up to half of a via beside its middle, and it must be in the range too. */
@@ -66,6 +96,12 @@ static void test_range(void)
         CHECK(cp_route_input(&board.scene, &board.rule, &least, &detail)
                   == (i < 4 ? CP_ROUTE_REASON_NONE : CP_ROUTE_BAD_INPUT),
               "space for the copper of a via at the limit");
+    }
+    /* A region can be a line. */
+    for (int32_t i = 0; i < 2; ++i) {
+        board.scene.region = (CpBoardBox){{0, 0}, {i * 20 * MM, (1 - i) * 20 * MM}};
+        CHECK(cp_route_input(&board.scene, &board.rule, &least, &detail) == CP_ROUTE_REASON_NONE,
+              "a region without a width");
     }
 }
 
@@ -86,7 +122,8 @@ static void test_rule(void)
         {200000, 200000, CP_ROUTE_MAX_SIZE_NM + 1, 600000, 300000, "clearance"},
         {200000, 200000, 200000, 300000, 300000, "via"},
         {200000, 200000, 200000, 300000, 0, "via"},
-        {200000, 200000, 200000, -1, 0, "via"}};
+        {200000, 200000, 200000, -1, 0, "via"},
+        {200000, 200000, 200000, CP_ROUTE_MAX_SIZE_NM + 1, 300000, "via"}};
     add_two_pads();
     for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
         board.rule.width = rules[i].width;
@@ -201,6 +238,15 @@ static void test_missing_input(void)
     CHECK(is_refused_pointer(reason, detail), "no memory");
     CHECK(cp_route_input(&board.scene, &board.rule, &least, NULL) == CP_ROUTE_BAD_INPUT,
           "no place for the detail");
+    CHECK(cp_route_scene(&board.scene, &board.rule, NULL) == CP_ROUTE_BAD_INPUT,
+          "no place for the detail of the scene");
+    const CpRouteMemory none = {NULL, sizeof work};
+    const CpRouteMemory odd = {(unsigned char *)work + 1, sizeof work - 1U + CP_ROUTE_MIN_MEMORY};
+    CHECK(cp_route_input(&board.scene, &board.rule, &none, &detail) == CP_ROUTE_BAD_INPUT
+              && strcmp(detail, "memory") == 0, "no bytes");
+    /* Only the address is read. */
+    CHECK(cp_route_input(&board.scene, &board.rule, &odd, &detail) == CP_ROUTE_BAD_INPUT
+              && strcmp(detail, "memory") == 0, "an address that is not aligned");
     CHECK(cp_route_connect(&board.scene, &board.rule, &least, NULL) == CP_ROUTE_REFUSED,
           "no place for the result");
     CHECK(cp_route_connect(NULL, NULL, NULL, &board.result) == CP_ROUTE_REFUSED
@@ -253,6 +299,8 @@ static void test_exact_limits(void)
     }
     CHECK(cp_route_input(&scene, &rule, &least, &detail) == CP_ROUTE_TOO_LARGE
               && strcmp(detail, "points") == 0, "too many points in all shapes together");
+    CHECK(cp_route_scene(&scene, &rule, &detail) == CP_ROUTE_REASON_NONE,
+          "without the ends, there are as many points as permitted");
     scene.item_count = CP_ROUTE_MAX_ITEMS - CP_ROUTE_MAX_ENDS / 8U;
     CHECK(cp_route_input(&scene, &rule, &least, &detail) == CP_ROUTE_REASON_NONE,
           "as many points as permitted");
@@ -265,6 +313,8 @@ void test_sizes(void)
     test_missing_input();
     test_exact_limits();
     test_counts();
+    test_no_items();
+    test_far_boards();
     test_range();
     test_rule();
     test_shapes();

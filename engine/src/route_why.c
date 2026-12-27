@@ -100,23 +100,32 @@ static void follow_path(CpRouteRun *run)
     }
 }
 
-/* Find the way through as little of the items as possible. When two of its vias are too near
- * to each other, look for another one, as for a path. */
+/* Look for one way through the items, and name them. When two of its vias are too near to each
+ * other, return true: the next search does not use this place. */
+static bool find_through(CpRouteRun *run, const CpRoutePair *pair)
+{
+    if (search_once(run, pair) != CP_ROUTE_FOUND || !cp_route_path(run, &run->search.best)) {
+        return false;
+    }
+    const uint32_t near = cp_route_near_via(run);
+    if (near > 0U) {
+        return cp_route_add_hole(run, run->path[near].at);
+    }
+    follow_path(run);
+    run->result->blockers_known = true;
+    return false;
+}
+
+/* Find the way through as little of the items as possible. */
 static void find_blockers(CpRouteRun *run, const CpRoutePair *pair)
 {
     const uint32_t holes = run->hole_count;
     bool more = true;
+    run->result->blockers_known = false;
     run->through = true;
     run->first_anchor = holes;
     for (uint32_t i = 0U; i < (uint32_t)CP_ROUTE_HOLE_TRIES && more; ++i) {
-        more = false;
-        if (search_once(run, pair) == CP_ROUTE_FOUND && cp_route_path(run, &run->search.best)) {
-            const uint32_t near = cp_route_near_via(run);
-            more = (bool)(near > 0U && cp_route_add_hole(run, run->path[near].at));
-            if (near == 0U) {
-                follow_path(run);
-            }
-        }
+        more = find_through(run, pair);
     }
     run->hole_count = holes;
     run->first_anchor = (uint32_t)CP_ROUTE_MAX_NEW_HOLES;
@@ -144,17 +153,37 @@ static bool has_layer(const CpRouteRun *run, const CpRoutePair *pair)
                   || (layers_of(run, pair->from) & layers_of(run, pair->to)) != 0U);
 }
 
+CpRouteReason cp_route_reason(const CpRouteRun *run, uint32_t group)
+{
+    const CpRouteReason why = run->why[group];
+    const bool closed = (bool)((run->dead & bit_of(group)) != 0U && !run->left_out);
+    if (why == CP_ROUTE_REASON_NONE
+        || (!closed && (why == CP_ROUTE_END_CLOSED || why == CP_ROUTE_NO_WAY))) {
+        return CP_ROUTE_WORK_LIMIT;
+    }
+    return why;
+}
+
 /* The reason that says the most. */
 static CpRouteReason stronger(CpRouteReason first, CpRouteReason second)
 {
     static const CpRouteReason order[] = {CP_ROUTE_CHECK_FAILED, CP_ROUTE_END_CLOSED,
-                                          CP_ROUTE_NO_WAY, CP_ROUTE_REGION, CP_ROUTE_WORK_LIMIT};
+                                          CP_ROUTE_NO_WAY, CP_ROUTE_REGION};
     for (uint32_t i = 0U; i < (uint32_t)(sizeof order / sizeof order[0]); ++i) {
         if (first == order[i] || second == order[i]) {
             return order[i];
         }
     }
-    return first;
+    return CP_ROUTE_WORK_LIMIT;
+}
+
+/* The grid of the search that gave this reason, or 0 when no search did. */
+static int32_t step_of(const CpRouteRun *run, const CpRoutePair *pair, CpRouteReason reason)
+{
+    if (run->why[pair->from] == reason) {
+        return run->why_step[pair->from];
+    }
+    return run->why[pair->to] == reason ? run->why_step[pair->to] : 0;
 }
 
 void cp_route_explain(CpRouteRun *run)
@@ -164,13 +193,14 @@ void cp_route_explain(CpRouteRun *run)
     result->partial_track = result->track_count;
     result->partial_via = result->via_count;
     if (!cp_route_pair(run, false, &pair)) {
+        result->reason = CP_ROUTE_WORK_LIMIT;
         return;
     }
     int32_t step = result->step;
     const char *detail = result->detail;
     if (result->reason == CP_ROUTE_REASON_NONE) {
-        result->reason = stronger(run->why[pair.from], run->why[pair.to]);
-        step = run->why_step[result->reason == run->why[pair.from] ? pair.from : pair.to];
+        result->reason = stronger(cp_route_reason(run, pair.from), cp_route_reason(run, pair.to));
+        step = step_of(run, &pair, result->reason);
     }
     name_ends(run, &pair);
     put_part(run, &pair);
@@ -178,6 +208,7 @@ void cp_route_explain(CpRouteRun *run)
         find_blockers(run, &pair);
     } else {
         result->reason = CP_ROUTE_NO_LAYER;
+        result->blockers_known = true;
         step = 0;
     }
     result->step = step;

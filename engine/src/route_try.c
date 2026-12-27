@@ -511,6 +511,10 @@ CpRouteFault cp_route_put(CpRouteRun *run, CpRouteCheck *check)
     const uint32_t vias = result->via_count;
     bool room = true;
     *check = (CpRouteCheck){0};
+    if (run->path_count <= 1U) {
+        /* Two ends with one place in common need no copper. No place is no path. */
+        return run->path_count == 1U ? CP_ROUTE_FAULT_NONE : CP_ROUTE_FAULT_NOT_CHECKED;
+    }
     for (uint32_t i = 1U; i < run->path_count && room; ++i) {
         room = put_part(result, &run->path[i - 1U], &run->path[i]);
     }

@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added the search and the clearance check of the local router. It connects the copper of one net with tracks at multiples of 45 degrees and vias, keeps the clearance to all copper, holes, edges and areas, and never uses a smaller width than the rule. When a net cannot be routed, the result has the best part, the objects in the way and the reason. No command uses it yet. [Issue #66](https://github.com/Gopalzz-work/copperline/issues/66).
+- Added the search and the clearance check of the local router. It connects the copper of one net with tracks at multiples of 45 degrees and vias, keeps the clearance to all copper, holes, edges and areas, and never uses a smaller width than the rule. When a net cannot be routed, the result has the best part, the objects in the way and the reason. In case of doubt, no answer is a success: a check that measured nothing is `CP_ROUTE_FAULT_NOT_CHECKED`, and a reason says that there is no way only after a complete search. No command uses it yet. [Issue #66](https://github.com/Gopalzz-work/copperline/issues/66).
 
 ## Documents
 
@@ -23,7 +23,7 @@ This review is for `route.c`, `route_*.c` and their headers. No human review is 
 | Recursion and loops | No function calls itself, and there are no function pointers. The number of steps of a search is limited to four times the number of states. The proof that a place is closed visits each point of its grid one time. The attempts of one connection, the changes for vias that are too near and the connections of one net have constant limits. |
 | Stack | The deepest path is far below the limits (GCC 13.3.0, `-O3`, `stack-use.sh`). |
 | Integer safety | Coordinates are at most 1 m, and each point is checked before use. Differences and products use 64 bits. The costs of a search use 24 bits, and a cost above this limit stops the search with a reason. |
-| Floating point | `double` gives distances and the marks on the grid. A distance that is within the error of the calculation counts as too near in the search. The last decision about each clearance is in `cp_geom_distance`. The tracks of 40 random boards are equal with GCC and Clang, on x64 and on emulated ARM64, with and without joined multiply and add instructions, and in a Windows program under Wine. |
+| Floating point | `double` gives distances and the marks on the grid. A distance that is within the error of the calculation counts as too near in the search. The last decision about each clearance is in `cp_geom_distance`. The tracks of 40 random boards are equal with GCC and Clang, on x64 and on emulated ARM64, with and without joined multiply and add instructions (version of 2026-12-23), and with GCC, Clang and MSVC on x64 (this version). |
 | Indices | The numbers of points, states, layers, ends and items come from counts that the input check limits. CP_BOARD_NONE marks a missing one, and each use checks it. |
 | Output | The arrays of the caller have a capacity, and the router checks it before each write. A route that the second calculation refuses is removed from the result. |
 | Suppressions | Only `bugprone-easily-swappable-parameters`, for small functions with two numbers of one type. The tests find an exchange. |

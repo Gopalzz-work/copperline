@@ -273,6 +273,20 @@ static uint32_t layer_under(const CpRouteRun *run, const CpRouteEnd *pad, const 
     return CP_BOARD_NONE;
 }
 
+/* The path is one via in the middle of the pad, from its first layer to this one. */
+static void set_via(CpRouteRun *run, const CpRouteEnd *pad, uint32_t layer)
+{
+    CpRouteVertex upper = {pad->shape.points[0], 0U, run->rule->width};
+    while (upper.layer + 1U < (uint32_t)CP_ROUTE_MAX_LAYERS
+           && (pad->layers >> upper.layer & 1U) == 0U) {
+        upper.layer++;
+    }
+    const CpRouteVertex lower = {upper.at, layer, run->rule->width};
+    run->path[0] = upper;
+    run->path[1] = lower;
+    run->path_count = 2U;
+}
+
 /* Make a path from the pad to an end of another group under it. */
 static bool via_in_pad(CpRouteRun *run, const CpRouteEnd *pad)
 {
@@ -281,14 +295,7 @@ static bool via_in_pad(CpRouteRun *run, const CpRouteEnd *pad)
         const bool other = (bool)(run->groups[run->ends[i].group] != group);
         const uint32_t layer = other ? layer_under(run, pad, &run->ends[i]) : CP_BOARD_NONE;
         if (layer != CP_BOARD_NONE) {
-            CpRouteVertex upper = {pad->shape.points[0], 0U, run->rule->width};
-            while ((pad->layers >> upper.layer & 1U) == 0U) {
-                upper.layer++;
-            }
-            const CpRouteVertex lower = {upper.at, layer, run->rule->width};
-            run->path[0] = upper;
-            run->path[1] = lower;
-            run->path_count = 2U;
+            set_via(run, pad, layer);
             run->reached = i;
             return true;
         }

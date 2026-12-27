@@ -37,7 +37,7 @@ enum {
     ROW = 6,
     PADS = CELLS * CELLS * CELL_PADS,
     FIRST_NET = 1000,
-    MAX_KEPT = 4096
+    MAX_KEPT = 6000
 };
 
 typedef struct {
@@ -120,6 +120,8 @@ static void make_scene(uint32_t net)
 static void keep_item(CpRouteKind kind, uint32_t layers, CpBoardPoint from, CpBoardPoint to,
                       int32_t radius)
 {
+    /* Without this copper, the next nets are too easy. */
+    CHECK(kept_count < MAX_KEPT, "space for the copper of all nets");
     if (kept_count < MAX_KEPT) {
         CpRouteItem item = {0};
         item.kind = kind;

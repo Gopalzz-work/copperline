@@ -638,6 +638,19 @@ static void test_basic(void)
     test_second_check();
 }
 
+/* The scenes of other groups in another direction. The result must be the same. All groups in
+ * both directions need too much time with a sanitizer. */
+static void test_turned(TestTurn turn)
+{
+    board_turn = turn;
+    test_ends_of_net();
+    if (turn == TURN_AROUND) {
+        test_other_connections();
+    } else {
+        test_failed_nets();
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *group = argc >= 2 ? argv[1] : "";
@@ -651,19 +664,27 @@ int main(int argc, char **argv)
         test_failed_nets();
     } else if (strcmp(group, "check") == 0) {
         test_measured_copper();
+    } else if (strcmp(group, "inner") == 0) {
+        test_inner_parts();
     } else if (strcmp(group, "narrow") == 0) {
         test_narrow_ways();
     } else if (strcmp(group, "sizes") == 0) {
         test_sizes();
+    } else if (strcmp(group, "around") == 0) {
+        test_turned(TURN_AROUND);
+    } else if (strcmp(group, "mirror") == 0) {
+        test_turned(TURN_MIRROR);
     } else if (strcmp(group, "speed") == 0) {
         test_speed();
-    } else if (strcmp(group, "random") == 0 && argc == 4) {
+    } else if (strcmp(group, "random") == 0 && argc == 4 && atoi(argv[2]) > 0
+               && atoi(argv[2]) <= atoi(argv[3])) {
         test_random_boards((uint64_t)atoi(argv[2]), (uint64_t)atoi(argv[3]));
     } else if (strcmp(group, "same") == 0) {
         test_same_everywhere();
     } else {
         fputs("usage: copperline-route-tests "
-              "cases|check|ends|failed|narrow|same|sizes|speed|random FIRST LAST\n", stderr);
+              "again|around|cases|check|ends|failed|inner|mirror|narrow|same|sizes|speed|"
+              "random FIRST LAST\n", stderr);
         return 2;
     }
     if (failures == 0) {

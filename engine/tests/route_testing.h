@@ -61,6 +61,16 @@ uint32_t add_block(CpBoardPoint low, CpBoardPoint high, uint32_t layers);
 /* A box without copper, tracks and vias. */
 uint32_t add_wall(CpBoardPoint low, CpBoardPoint high, uint32_t layers);
 
+/* Route each board in another direction: with the last corner and the last layer first, or with
+ * x and y exchanged. The test sees the board and the result in the usual direction. */
+typedef enum {
+    TURN_NONE = 0,
+    TURN_AROUND = 1,
+    TURN_MIRROR = 2
+} TestTurn;
+
+extern TestTurn board_turn;
+
 /* Route the board with memory_size bytes of memory. */
 extern size_t memory_size;
 void route_board(void);
@@ -80,6 +90,16 @@ bool are_connected(uint32_t first, uint32_t second);
  * true when it finds no way between ends that are not connected. */
 bool no_way_is_real(void);
 
+/* The distance between a line without a width and a shape with its radius, by the test. */
+double test_space(CpBoardPoint from, CpBoardPoint to, const CpGeomShape *shape);
+
+/* The clearances of one new track or via to all items, by the test. */
+bool test_track_keeps(const CpRouteTrack *track);
+bool test_via_keeps(CpBoardPoint via);
+
+/* A board of 12 x 12 mm with random items and ends. */
+void random_board(uint64_t seed);
+
 /* A repeatable random number below a limit. */
 void random_start(uint64_t seed);
 int32_t random_below(int32_t limit);
@@ -87,6 +107,7 @@ int32_t random_below(int32_t limit);
 void test_ends_of_net(void);
 void test_failed_nets(void);
 void test_measured_copper(void);
+void test_inner_parts(void);
 void test_narrow_ways(void);
 void test_sizes(void);
 void test_speed(void);

@@ -215,7 +215,7 @@ static void add_others(int32_t count)
     }
 }
 
-static void make_board(uint64_t seed)
+void random_board(uint64_t seed)
 {
     static const CpBoardPoint edges[5] = {{0, 0}, {SIDE, 0}, {SIDE, SIDE}, {0, SIDE}, {0, 0}};
     random_start(seed);
@@ -274,10 +274,10 @@ static bool blockers_are_real(void)
     const CpRouteResult first = board.result;
     uint32_t count = 0U;
     if (first.reason == CP_ROUTE_NO_LAYER) {
-        return first.blocker_count == 0U && board.rule.via_size == 0
+        return first.blockers_known && first.blocker_count == 0U && board.rule.via_size == 0
             && (board.ends[first.open_from].layers & board.ends[first.open_to].layers) == 0U;
     }
-    if (first.blocker_count == 0U || first.more_blockers) {
+    if (!first.blockers_known || first.blocker_count == 0U || first.more_blockers) {
         return false;
     }
     for (uint32_t i = 0U; i < board.scene.item_count; ++i) {
@@ -324,7 +324,7 @@ void test_same_everywhere(void)
     const uint64_t expected = UINT64_C(0xaa94c71a2e5be642);
     uint64_t digest = 0U;
     for (uint64_t seed = 1U; seed <= 40U; ++seed) {
-        make_board(seed);
+        random_board(seed);
         route_board();
         digest = digest_of(digest);
     }
@@ -341,7 +341,7 @@ void test_random_boards(uint64_t first, uint64_t last)
     uint32_t reasons[9] = {0U};
     uint32_t blockers = 0U;
     for (uint64_t seed = first; seed <= last; ++seed) {
-        make_board(seed);
+        random_board(seed);
         route_board();
         const bool correct = result_is_correct();
         if (!correct) {

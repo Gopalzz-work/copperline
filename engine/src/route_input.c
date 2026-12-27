@@ -57,7 +57,7 @@ static CpRouteReason check_rule(const CpRouteScene *scene, const CpRouteRule *ru
 static CpRouteReason check_counts(const CpRouteScene *scene, const char **detail)
 {
     if (scene->layer_count == 0U || (scene->items == NULL && scene->item_count > 0U)
-        || scene->ends == NULL || scene->end_count == 0U || !in_range(&scene->region)) {
+        || !in_range(&scene->region)) {
         return fail(detail, "scene", CP_ROUTE_BAD_INPUT);
     }
     if (scene->layer_count > (uint32_t)CP_ROUTE_MAX_LAYERS) {
@@ -65,9 +65,6 @@ static CpRouteReason check_counts(const CpRouteScene *scene, const char **detail
     }
     if (scene->item_count > (uint32_t)CP_ROUTE_MAX_ITEMS) {
         return fail(detail, "items", CP_ROUTE_TOO_LARGE);
-    }
-    if (scene->end_count > (uint32_t)CP_ROUTE_MAX_ENDS) {
-        return fail(detail, "ends", CP_ROUTE_TOO_LARGE);
     }
     return CP_ROUTE_REASON_NONE;
 }
@@ -88,22 +85,43 @@ static bool is_end(const CpRouteScene *scene, const CpRouteEnd *end)
                   && (end->shape.filled || end->shape.count <= 2U));
 }
 
-static CpRouteReason check_shapes(const CpRouteScene *scene, const char **detail)
+/* The number of the points of all items. The number of items must be checked before. */
+static uint64_t item_points(const CpRouteScene *scene)
 {
     uint64_t points = 0U;
     for (uint32_t i = 0U; i < scene->item_count; ++i) {
         points += scene->items[i].shape.count;
     }
-    for (uint32_t i = 0U; i < scene->end_count; ++i) {
-        points += scene->ends[i].shape.count;
-    }
-    if (points > (uint64_t)CP_ROUTE_MAX_POINTS) {
+    return points;
+}
+
+static CpRouteReason check_items(const CpRouteScene *scene, const char **detail)
+{
+    if (item_points(scene) > (uint64_t)CP_ROUTE_MAX_POINTS) {
         return fail(detail, "points", CP_ROUTE_TOO_LARGE);
     }
     for (uint32_t i = 0U; i < scene->item_count; ++i) {
         if (!is_item(scene, &scene->items[i])) {
             return fail(detail, "item", CP_ROUTE_BAD_INPUT);
         }
+    }
+    return CP_ROUTE_REASON_NONE;
+}
+
+static CpRouteReason check_ends(const CpRouteScene *scene, const char **detail)
+{
+    if (scene->ends == NULL || scene->end_count == 0U) {
+        return fail(detail, "scene", CP_ROUTE_BAD_INPUT);
+    }
+    if (scene->end_count > (uint32_t)CP_ROUTE_MAX_ENDS) {
+        return fail(detail, "ends", CP_ROUTE_TOO_LARGE);
+    }
+    uint64_t points = item_points(scene);
+    for (uint32_t i = 0U; i < scene->end_count; ++i) {
+        points += scene->ends[i].shape.count;
+    }
+    if (points > (uint64_t)CP_ROUTE_MAX_POINTS) {
+        return fail(detail, "points", CP_ROUTE_TOO_LARGE);
     }
     for (uint32_t i = 0U; i < scene->end_count; ++i) {
         if (!is_end(scene, &scene->ends[i])) {
@@ -113,24 +131,37 @@ static CpRouteReason check_shapes(const CpRouteScene *scene, const char **detail
     return CP_ROUTE_REASON_NONE;
 }
 
-CpRouteReason cp_route_input(const CpRouteScene *scene, const CpRouteRule *rule,
-                             const CpRouteMemory *memory, const char **detail)
+CpRouteReason cp_route_scene(const CpRouteScene *scene, const CpRouteRule *rule,
+                             const char **detail)
 {
     static const char none[] = "";
     if (detail == NULL) {
         return CP_ROUTE_BAD_INPUT;
     }
     *detail = none;
-    if (scene == NULL || rule == NULL || memory == NULL) {
+    if (scene == NULL || rule == NULL) {
+        return fail(detail, "pointer", CP_ROUTE_BAD_INPUT);
+    }
+    CpRouteReason reason = check_counts(scene, detail);
+    if (reason == CP_ROUTE_REASON_NONE) {
+        reason = check_rule(scene, rule, detail);
+    }
+    return reason == CP_ROUTE_REASON_NONE ? check_items(scene, detail) : reason;
+}
+
+CpRouteReason cp_route_input(const CpRouteScene *scene, const CpRouteRule *rule,
+                             const CpRouteMemory *memory, const char **detail)
+{
+    if (detail == NULL) {
+        return CP_ROUTE_BAD_INPUT;
+    }
+    if (memory == NULL) {
         return fail(detail, "pointer", CP_ROUTE_BAD_INPUT);
     }
     if (memory->bytes == NULL || memory->size < (size_t)CP_ROUTE_MIN_MEMORY
         || (uintptr_t)memory->bytes % sizeof(uint64_t) != 0U) {
         return fail(detail, "memory", CP_ROUTE_BAD_INPUT);
     }
-    CpRouteReason reason = check_counts(scene, detail);
-    if (reason == CP_ROUTE_REASON_NONE) {
-        reason = check_rule(scene, rule, detail);
-    }
-    return reason == CP_ROUTE_REASON_NONE ? check_shapes(scene, detail) : reason;
+    const CpRouteReason reason = cp_route_scene(scene, rule, detail);
+    return reason == CP_ROUTE_REASON_NONE ? check_ends(scene, detail) : reason;
 }

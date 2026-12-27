@@ -22,6 +22,7 @@ copperline_part(route
       engine/tests/test_route_check.c
       engine/tests/test_route_ends.c
       engine/tests/test_route_failed.c
+      engine/tests/test_route_inner.c
       engine/tests/test_route_narrow.c
       engine/tests/test_route_random.c
       engine/tests/test_route_sizes.c
@@ -36,6 +37,10 @@ copperline_part(route
     RUN copperline-route-tests
     ARGS "again"
     TIMEOUT 60
+  CASE unit_route_around
+    RUN copperline-route-tests
+    ARGS "around"
+    TIMEOUT 120
   CASE unit_route_check
     RUN copperline-route-tests
     ARGS "check"
@@ -48,6 +53,14 @@ copperline_part(route
     RUN copperline-route-tests
     ARGS "failed"
     TIMEOUT 60
+  CASE unit_route_inner
+    RUN copperline-route-tests
+    ARGS "inner"
+    TIMEOUT 60
+  CASE unit_route_mirror
+    RUN copperline-route-tests
+    ARGS "mirror"
+    TIMEOUT 120
   CASE unit_route_narrow
     RUN copperline-route-tests
     ARGS "narrow"

@@ -10,6 +10,8 @@ static void clear_result(CpRouteResult *result)
     empty.track_capacity = result->tracks == NULL ? 0U : result->track_capacity;
     empty.vias = result->vias;
     empty.via_capacity = result->vias == NULL ? 0U : result->via_capacity;
+    empty.outcome = CP_ROUTE_REFUSED;
+    empty.missing = CP_BOARD_NONE;
     empty.detail = none;
     empty.open_from = CP_BOARD_NONE;
     empty.open_to = CP_BOARD_NONE;
@@ -83,6 +85,31 @@ static bool has_copper(const CpRouteRun *run)
                   || cp_route_point_gap(run->path[0].at, &end->shape) < (double)end->shape.radius);
 }
 
+/* Is this end of the path on the copper of the end? An error of the rounding is 1 nm. */
+static bool is_on_copper(const CpRouteEnd *end, const CpRouteVertex *vertex)
+{
+    const CpGeomShape place = {&vertex->at, 1U, 0, false};
+    CpGeomGap gap = {0};
+    return (bool)((end->layers >> vertex->layer & 1U) != 0U
+                  && cp_geom_distance(&place, &end->shape, &gap) == CP_GEOM_OK
+                  && gap.distance <= 1);
+}
+
+bool cp_route_is_joined(const CpRouteRun *run)
+{
+    if (run->path_count == 0U || run->reached >= run->end_count) {
+        return false;
+    }
+    const CpRouteEnd *goal = &run->ends[run->reached];
+    bool start = false;
+    for (uint32_t i = 0U; i < run->end_count && !start; ++i) {
+        start = (bool)(run->groups[run->ends[i].group] == run->start_group
+                       && is_on_copper(&run->ends[i], &run->path[0]));
+    }
+    return (bool)(start && run->groups[goal->group] != run->start_group
+                  && is_on_copper(goal, &run->path[run->path_count - 1U]));
+}
+
 /* Find a path and put it into the result. When two of its vias are too near to each
  * other, look for another path. */
 static CpRouteReason find_path(CpRouteRun *run, const CpRoutePair *pair)
@@ -94,8 +121,8 @@ static CpRouteReason find_path(CpRouteRun *run, const CpRoutePair *pair)
             /* With an anchor, another pair of vias can have a way. */
             return i == 0U ? reason : CP_ROUTE_WORK_LIMIT;
         }
-        const CpRouteFault fault = has_copper(run) ? cp_route_put(run, &check)
-            : CP_ROUTE_FAULT_MEASURE;
+        const CpRouteFault fault = has_copper(run) && cp_route_is_joined(run)
+            ? cp_route_put(run, &check) : CP_ROUTE_FAULT_NOT_CHECKED;
         if (*run->result->detail != '\0') {
             return CP_ROUTE_WORK_LIMIT;
         }
@@ -189,12 +216,13 @@ CpRouteOutcome cp_route_connect(const CpRouteScene *scene, const CpRouteRule *ru
         return CP_ROUTE_REFUSED;
     }
     cp_route_groups(&run);
+    result->outcome = CP_ROUTE_PARTIAL;
     connect_all(&run);
-    result->outcome = CP_ROUTE_COMPLETE;
     result->partial_track = result->track_count;
     result->partial_via = result->via_count;
-    if (result->missing > 0U) {
-        result->outcome = CP_ROUTE_PARTIAL;
+    if (result->missing == 0U) {
+        result->outcome = CP_ROUTE_COMPLETE;
+    } else {
         result->reason = *result->detail != '\0' ? CP_ROUTE_WORK_LIMIT : CP_ROUTE_REASON_NONE;
         cp_route_explain(&run);
     }

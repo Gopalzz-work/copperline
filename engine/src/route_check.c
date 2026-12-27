@@ -168,6 +168,16 @@ static bool check_via(const Work *work, const CpRouteCopper *copper, uint32_t in
     return true;
 }
 
+/* Is there something to measure, and can it be measured? */
+static bool is_measurable(const Work *work, const CpRouteCopper *copper)
+{
+    const char *detail = NULL;
+    return (bool)(copper != NULL && (copper->track_count > 0U || copper->via_count > 0U)
+                  && (copper->track_count == 0U || copper->tracks != NULL)
+                  && (copper->via_count == 0U || copper->vias != NULL)
+                  && cp_route_scene(work->scene, work->rule, &detail) == CP_ROUTE_REASON_NONE);
+}
+
 bool cp_route_check(const CpRouteScene *scene, const CpRouteRule *rule,
                     const CpRouteCopper *copper, CpRouteCheck *check)
 {
@@ -176,11 +186,10 @@ bool cp_route_check(const CpRouteScene *scene, const CpRouteRule *rule,
         return false;
     }
     *check = (CpRouteCheck){0};
+    check->fault = CP_ROUTE_FAULT_NOT_CHECKED;
     check->item = CP_BOARD_NONE;
-    if (scene == NULL || rule == NULL || copper == NULL
-        || (copper->track_count > 0U && copper->tracks == NULL)
-        || (copper->via_count > 0U && copper->vias == NULL)) {
-        return report(&work, CP_ROUTE_FAULT_MEASURE, CP_BOARD_NONE);
+    if (!is_measurable(&work, copper)) {
+        return false;
     }
     for (uint32_t i = 0U; i < copper->track_count; ++i) {
         check->index = i;
@@ -197,5 +206,6 @@ bool cp_route_check(const CpRouteScene *scene, const CpRouteRule *rule,
     }
     check->via = false;
     check->index = 0U;
+    check->fault = CP_ROUTE_FAULT_NONE;
     return true;
 }

@@ -170,32 +170,162 @@ static void test_thin_track(void)
     CHECK(measure_track(beside), "beside other copper");
 }
 
+/* The middle of new copper can be on each side of the region, and never 1 nm beyond it. */
+static void test_region_and_layers(void)
+{
+    static const int32_t sides[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    start();
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        const int32_t *side = sides[i % 4U];
+        const int32_t more = i < 4U ? 0 : 1;
+        const CpBoardPoint middle = {10 * MM, 10 * MM};
+        const CpBoardPoint end = {middle.x + side[0] * (10 * MM + more),
+                                  middle.y + side[1] * (10 * MM + more)};
+        const CpRouteTrack out = {middle, end, 300 * UM, 0U};
+        const CpRouteTrack in = {end, middle, 300 * UM, 0U};
+        const CpRouteVia via = {end};
+        const CpRouteFault fault = more == 0 ? CP_ROUTE_FAULT_NONE : CP_ROUTE_FAULT_REGION;
+        CHECK(measure_track(out) == (more == 0) && check.fault == fault, "the end of a track");
+        CHECK(measure_track(in) == (more == 0) && check.fault == fault, "the start of a track");
+        CHECK(measure_vias(&via, 1U) == (more == 0) && check.fault == fault, "a via");
+    }
+    /* A layer that the board does not have, also with a number that has the same bit. */
+    for (uint32_t layer = 3U; layer < 40U; ++layer) {
+        const CpRouteTrack track = {{2 * MM, 2 * MM}, {8 * MM, 2 * MM}, 300 * UM, layer};
+        CHECK(!measure_track(track) && check.fault == CP_ROUTE_FAULT_LAYER, "no such layer");
+    }
+    board.rule.layers = 2U;
+    const CpRouteTrack first = {{2 * MM, 2 * MM}, {8 * MM, 2 * MM}, 300 * UM, 0U};
+    CHECK(!measure_track(first) && check.fault == CP_ROUTE_FAULT_LAYER,
+          "a layer that the rule does not have");
+}
+
+/* Half of an odd width is not a whole number. The distance can then be 0.5 nm less than the limit,
+ * which is the error of the rounding, but not 1.5 nm less. */
+static void test_odd_width(void)
+{
+    start();
+    const uint32_t item = add_block(at(10 * MM, 0), at(11 * MM, 20 * MM), 2U);
+    board.items[item].clearance = 0;
+    CpRouteTrack track = {{10 * MM - 300 * UM, 2 * MM}, {10 * MM - 300 * UM, 8 * MM}, 200001, 1U};
+    CHECK(measure_track(track), "half of a nanometre less");
+    track.from.x += 1;
+    track.to.x += 1;
+    CHECK(!measure_track(track) && check.fault == CP_ROUTE_FAULT_CLEARANCE,
+          "one nanometre and a half less");
+}
+
+static bool is_not_checked(const CpRouteScene *scene, const CpRouteRule *rule,
+                           const CpRouteCopper *copper)
+{
+    /* The values of an earlier check must not stay. */
+    check = (CpRouteCheck){.fault = CP_ROUTE_FAULT_NONE, .checked = 7U};
+    return !cp_route_check(scene, rule, copper, &check)
+        && check.fault == CP_ROUTE_FAULT_NOT_CHECKED && check.checked == 0U;
+}
+
+/* A check that examined nothing is no success: without copper, and with a scene or rule that
+ * the router does not accept. The copper itself has no violation. */
+static void test_not_checked(void)
+{
+    static const CpRouteCheck zero = {0};
+    const CpRouteTrack track = {{2 * MM, 2 * MM}, {8 * MM, 2 * MM}, 300 * UM, 0U};
+    const CpRouteVia via = {{2 * MM, 6 * MM}};
+    const CpRouteCopper copper = {&track, 1U, NULL, 0U};
+    const CpRouteCopper vias = {NULL, 0U, &via, 1U};
+    const CpRouteCopper none = {&track, 0U, &via, 0U};
+    start();
+    const uint32_t item = add_block(at(10 * MM, 0), at(11 * MM, 20 * MM), 2U);
+    CHECK(zero.fault == CP_ROUTE_FAULT_NOT_CHECKED, "a check that nobody made");
+    CHECK(cp_route_check(&board.scene, &board.rule, &copper, &check)
+              && check.fault == CP_ROUTE_FAULT_NONE, "one track");
+    CHECK(cp_route_check(&board.scene, &board.rule, &vias, &check)
+              && check.fault == CP_ROUTE_FAULT_NONE, "one via");
+    CHECK(is_not_checked(&board.scene, &board.rule, &none), "arrays without copper");
+    const CpRouteItem good = board.items[item];
+    board.items[item].layers = 0U;
+    CHECK(is_not_checked(&board.scene, &board.rule, &copper), "an item on no layer");
+    board.items[item] = good;
+    board.items[item].kind = (CpRouteKind)9;
+    CHECK(is_not_checked(&board.scene, &board.rule, &copper), "an unknown item");
+    board.items[item] = good;
+    board.items[item].shape.count = 0U;
+    CHECK(is_not_checked(&board.scene, &board.rule, &copper), "an item without points");
+    board.items[item] = good;
+    CpRouteScene scene = board.scene;
+    scene.items = NULL;
+    CHECK(is_not_checked(&scene, &board.rule, &copper), "no items");
+    scene = board.scene;
+    scene.item_count = CP_ROUTE_MAX_ITEMS + 1U;
+    CHECK(is_not_checked(&scene, &board.rule, &copper), "too many items");
+    CpRouteRule rule = board.rule;
+    rule.clearance = -1;
+    CHECK(is_not_checked(&board.scene, &rule, &copper), "a negative distance");
+    rule = board.rule;
+    rule.min_width = 0;
+    CHECK(is_not_checked(&board.scene, &rule, &copper), "no smallest width");
+}
+
 static void test_missing_pointers(void)
 {
+    const CpRouteTrack track = {{2 * MM, 2 * MM}, {8 * MM, 2 * MM}, 300 * UM, 0U};
+    const CpRouteCopper copper = {&track, 1U, NULL, 0U};
     const CpRouteCopper none = {NULL, 0U, NULL, 0U};
     const CpRouteCopper tracks = {NULL, 1U, NULL, 0U};
     const CpRouteCopper vias = {NULL, 0U, NULL, 1U};
     start();
-    CHECK(cp_route_check(&board.scene, &board.rule, &none, &check), "no copper");
-    CHECK(!cp_route_check(&board.scene, &board.rule, &none, NULL), "no place for the result");
-    CHECK(!cp_route_check(NULL, &board.rule, &none, &check)
-              && check.fault == CP_ROUTE_FAULT_MEASURE, "no scene");
-    CHECK(!cp_route_check(&board.scene, NULL, &none, &check)
-              && check.fault == CP_ROUTE_FAULT_MEASURE, "no rule");
-    CHECK(!cp_route_check(&board.scene, &board.rule, NULL, &check)
-              && check.fault == CP_ROUTE_FAULT_MEASURE, "no copper to look at");
-    CHECK(!cp_route_check(&board.scene, &board.rule, &tracks, &check)
-              && check.fault == CP_ROUTE_FAULT_MEASURE, "no tracks");
-    CHECK(!cp_route_check(&board.scene, &board.rule, &vias, &check)
-              && check.fault == CP_ROUTE_FAULT_MEASURE, "no vias");
+    CHECK(is_not_checked(&board.scene, &board.rule, &none), "no copper");
+    CHECK(!cp_route_check(&board.scene, &board.rule, &copper, NULL), "no place for the result");
+    CHECK(is_not_checked(NULL, &board.rule, &copper), "no scene");
+    CHECK(is_not_checked(&board.scene, NULL, &copper), "no rule");
+    CHECK(is_not_checked(&board.scene, &board.rule, NULL), "no copper to look at");
+    CHECK(is_not_checked(&board.scene, &board.rule, &tracks), "no tracks");
+    CHECK(is_not_checked(&board.scene, &board.rule, &vias), "no vias");
+}
+
+/* Random tracks and vias on random boards, against the measurement of the test. The items are on
+ * each side of the copper, so a distance that is not measured shows here. */
+static void test_random_copper(void)
+{
+    enum { BOARDS = 40, PARTS = 250, MOST = 3 * MM };
+    static const int32_t steps[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1},
+                                        {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+    uint32_t good = 0U;
+    uint32_t bad = 0U;
+    for (uint64_t seed = 1U; seed <= BOARDS; ++seed) {
+        random_board(seed);
+        for (uint32_t i = 0U; i < PARTS; ++i) {
+            const int32_t length = 1 + random_below(MOST);
+            const int32_t *step = steps[random_below(8)];
+            const int32_t x = MOST + random_below(6 * MM);
+            const CpBoardPoint from = at(x, MOST + random_below(6 * MM));
+            const uint32_t layer = (uint32_t)random_below((int32_t)board.scene.layer_count);
+            const CpRouteTrack track = {
+                from, {from.x + step[0] * length, from.y + step[1] * length},
+                board.rule.min_width + random_below(200 * UM), layer};
+            const CpRouteVia via = {from};
+            const bool keeps = test_track_keeps(&track);
+            CHECK((board.rule.layers >> layer & 1U) == 0U || measure_track(track) == keeps,
+                  "a random track");
+            CHECK(board.rule.via_size == 0 || measure_vias(&via, 1U) == test_via_keeps(from),
+                  "a random via");
+            good += keeps ? 1U : 0U;
+            bad += keeps ? 0U : 1U;
+        }
+    }
+    CHECK(good > 1000U && bad > 1000U, "random copper with and without a violation");
 }
 
 void test_measured_copper(void)
 {
+    test_random_copper();
+    test_region_and_layers();
+    test_odd_width();
     test_limits_of_items();
     test_permitted_items();
     test_widths();
     test_new_holes();
     test_thin_track();
+    test_not_checked();
     test_missing_pointers();
 }
