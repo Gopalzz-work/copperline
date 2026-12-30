@@ -91,6 +91,36 @@ static void hole_with_drawing(const char *fill)
     }
 }
 
+/* A store that is full of the copper of other nets has no effect: the engine starts it again. */
+static void test_full_stores(void)
+{
+    enum { ITEMS = 4 };
+    uint32_t items[ITEMS];
+    int64_t low[ITEMS] = {0};
+    mt_board();
+    items[0] = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);
+    items[1] = mt_obligation(CP_OBL_RETURN_UNCONNECTED_COPPER, "S:=GND", -1, 0);
+    items[2] = mt_obligation(CP_OBL_RETURN_UNCONNECTED_COPPER, "S:=VDD", -1, 0);
+    items[3] = mt_obligation(CP_OBL_CRITICAL_SPACING, "S:=SIG", MM / 10, -1);
+    for (int store = 0; store < 5; ++store) {
+        for (int k = 0; k < (int)ITEMS; ++k) {
+            mt_new_memory();
+            mt_again();
+            trace_with_holes(150, 3);
+            CHECK(mt_open(), "open the board");
+            CpMeasure *m = mt_work(UINT32_MAX);
+            m->copper_count = store == 1 ? (uint32_t)CP_MEASURE_COPPERS : m->copper_count;
+            m->mesh_count = store == 2 ? (uint32_t)CP_MEASURE_MESHES : m->mesh_count;
+            m->link_count = store == 3 ? (uint32_t)CP_MEASURE_LINKS : m->link_count;
+            m->state_count = store == 4 ? (uint32_t)CP_MEASURE_STATES : m->state_count;
+            const CpOblResult *result = mt_judge_only(items[k]);
+            low[k] = store == 0 ? result->measured.low : low[k];
+            CHECK(result->has_value && result->state != CP_OBL_NOT_CHECKED && result->measured.low == low[k],
+                  "the result with an empty store");
+        }
+    }
+}
+
 /* The copper of a hatched drawing is not known. Each answer that needs the hole says so, not only
  * the first one that looks into it. */
 static void test_hatched_pad_in_hole(void)
@@ -280,5 +310,6 @@ void test_measure_edits_stores(void)
     test_objects_behind_nearest();
     test_unknown_copper_near_vias();
     test_copper_beside_holes();
+    test_full_stores();
     test_hatched_pad_in_hole();
 }

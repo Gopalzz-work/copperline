@@ -147,6 +147,16 @@ static CpMeasureCopper *copper_of(CpMeasure *m, uint32_t net)
     return copper;
 }
 
+/* The same, and say it if the store is full. */
+static CpMeasureCopper *need_copper(CpMeasure *m, uint32_t net)
+{
+    CpMeasureCopper *copper = net < m->index->net_count ? copper_of(m, net) : NULL;
+    if (net < m->index->net_count && copper == NULL) {
+        cp_measure_geom_failed(m, CP_GEOM_FULL);
+    }
+    return copper;
+}
+
 /* ---- Meshes -------------------------------------------------------------------- */
 
 static bool has_machined(const CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer layer)
@@ -232,13 +242,9 @@ const CpGeomMesh *cp_measure_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer
     if (net >= m->index->net_count || layer >= (CpBoardLayer)m->index->copper_count) {
         return NULL;
     }
-    CpMeasureCopper *copper = copper_of(m, net);
+    CpMeasureCopper *copper = need_copper(m, net);
     cp_measure_reads_layer(m, net, layer);
-    if (copper == NULL) {
-        cp_measure_geom_failed(m, CP_GEOM_FULL);
-        return NULL;
-    }
-    return read_layer(m, copper, layer) ? &m->meshes[copper->first_mesh + layer] : NULL;
+    return copper != NULL && read_layer(m, copper, layer) ? &m->meshes[copper->first_mesh + layer] : NULL;
 }
 
 /* ---- Nets ----------------------------------------------------------------------- */
@@ -301,10 +307,7 @@ static bool add_links(CpMeasure *m, CpMeasureCopper *copper)
 
 CpGeomNet *cp_measure_net(CpMeasure *m, uint32_t net)
 {
-    CpMeasureCopper *copper = net < m->index->net_count ? copper_of(m, net) : NULL;
-    if (net < m->index->net_count && copper == NULL) {
-        cp_measure_geom_failed(m, CP_GEOM_FULL);
-    }
+    CpMeasureCopper *copper = need_copper(m, net);
     if (copper == NULL) {
         return NULL;
     }
@@ -341,10 +344,7 @@ CpGeomNet *cp_measure_net(CpMeasure *m, uint32_t net)
 /* The meshes of the other layers can be there from before, but do not use them. */
 const CpGeomNet *cp_measure_plane_net(CpMeasure *m, uint32_t net, CpBoardLayerSet layers)
 {
-    CpMeasureCopper *copper = net < m->index->net_count ? copper_of(m, net) : NULL;
-    if (net < m->index->net_count && copper == NULL) {
-        cp_measure_geom_failed(m, CP_GEOM_FULL);
-    }
+    CpMeasureCopper *copper = need_copper(m, net);
     if (copper == NULL) {
         return NULL;
     }
@@ -412,9 +412,8 @@ bool cp_measure_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomS
         cp_measure_geom_failed(m, status);
         return false;
     }
-    if (!m->quiet && (list->hatched > hatched)) {
-        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN,
-                           "A shape on copper is hatched.");
+    if (!m->quiet && list->hatched > hatched) {
+        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A shape on copper is hatched.");
     }
     return true;
 }
