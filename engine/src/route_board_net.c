@@ -203,6 +203,7 @@ static void join_all(CpRouteBoard *work)
         for (uint32_t k = 0U; k < i; ++k) {
             join_pieces(work->pieces, i, k);
         }
+        work->steps += i;
     }
 }
 
@@ -468,8 +469,7 @@ static bool make_rule(CpRouteBoard *work, const CpRouteBoardNet *net, CpError *e
 static void set_areas(CpRouteBoard *work)
 {
     for (uint32_t i = 0U; i < work->area_count; ++i) {
-        const CpDsnKeepout *area = &work->job.keepouts[i];
-        const int32_t own = area->drill > 0 ? 0 : work->rule.clearance;
+        const int32_t own = work->job.keepouts[i].drill > 0 ? 0 : work->rule.clearance;
         const int32_t least = work->area_clearances[i];
         work->items[i].clearance = least > own ? least : own;
     }
@@ -512,6 +512,7 @@ bool cp_route_board_net(CpRouteBoard *work, const CpRouteBoardNet *net, CpError 
     work->item_count = work->board_items;
     work->scene.item_count = work->item_count;
     work->piece_count = 0U;
+    work->steps = 0U;
     work->point_count = work->board_points;
     if (!make_rule(work, net, error)) {
         return false;

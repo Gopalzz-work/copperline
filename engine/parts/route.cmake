@@ -42,6 +42,7 @@ copperline_part(route
     FILES
       engine/tests/test_route_board.c
       engine/tests/test_route_answer.c
+      engine/tests/test_route_pairs.c
       engine/tests/test_route_panel.c
       engine/tests/route_board_file.c
       engine/tests/route_board_testing.c
@@ -65,6 +66,10 @@ copperline_part(route
   CASE unit_route_board
     RUN copperline-route-board-tests
     TIMEOUT 120
+  CASE unit_route_pairs
+    RUN copperline-route-board-tests
+    ARGS "pairs"
+    TIMEOUT 60
   CASE unit_route_panel
     RUN copperline-route-board-tests
     ARGS "panel"

@@ -2,6 +2,9 @@
 # The boards are from a generator that shares no code with Copperline. They have removed copper,
 # zones, areas and more than one net class. After the route, KiCad fills the zones again. A net that
 # the router calls complete has no missing connection then, and the board has no new error.
+# The four small boards are from an independent reviewer. On each of them, one rule decides: the hole of
+# a new via beside a drawing, the clearance of a pad when vias are narrow, holes of blind vias that end
+# above the track, and lines on the layer Margin.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake" NO_POLICY_SCOPE)
@@ -66,10 +69,10 @@ function(compare label board before complete)
   set(problems "${problems}" PARENT_SCOPE)
 endfunction()
 
-function(check_board name nets)
+# Route the board, and compare it with KiCad.
+function(route_board name nets)
   set(before "${base}/${name}-before.kicad_pcb")
   set(after "${base}/${name}-after.kicad_pcb")
-  set(fault "${base}/${name}-fault.kicad_pcb")
   configure_file("${boards}/${name}.kicad_pcb" "${before}" COPYONLY)
   foreach(stage before after fault)
     configure_file("${boards}/${name}.kicad_pro" "${base}/${name}-${stage}.kicad_pro" COPYONLY)
@@ -89,6 +92,14 @@ function(check_board name nets)
   set(old "${result}")
   compare("${name}" "${after}" "${old}" "${complete}")
   cp_assert_eq("${problems}" "" "${name}: KiCad agrees")
+  set(old "${old}" PARENT_SCOPE)
+  set(complete "${complete}" PARENT_SCOPE)
+endfunction()
+
+function(check_board name nets)
+  set(after "${base}/${name}-after.kicad_pcb")
+  set(fault "${base}/${name}-fault.kicad_pcb")
+  route_board(${name} ${nets})
 
   # The comparison finds a missing track, and a new track that is much too wide.
   file(READ "${after}" text)
@@ -111,4 +122,9 @@ endfunction()
 check_board(six-layers 7)
 check_board(removed-copper 5)
 check_board(two-layers 7)
+# Its passage is 0.9 mm wide, and a new via needs 1.1 mm. So the net stays open.
+route_board(via-hole 0)
+route_board(pad-clearance 1)
+route_board(blind-vias 1)
+route_board(margin 1)
 message(STATUS "PASS installed_route_real_kicad")

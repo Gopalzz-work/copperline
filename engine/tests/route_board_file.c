@@ -204,9 +204,12 @@ static double size_of(uint32_t net)
             high[k] = place[k] > high[k] ? place[k] : high[k];
         }
     }
+    if (low[0] == INT64_MAX) {
+        return 0.0;
+    }
     const int64_t wide = high[0] - low[0];
     const int64_t tall = high[1] - low[1];
-    return low[0] == INT64_MAX ? 0.0 : (double)(wide > tall ? wide : tall) / 1e6;
+    return (double)(wide > tall ? wide : tall) / 1e6;
 }
 
 static void route_one(const char *name, const CpRouteBoardNet *net, uint64_t limit)

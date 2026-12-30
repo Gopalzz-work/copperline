@@ -206,7 +206,11 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     if (build->steps == 0U) {
         return cp_dsn_too_complex(build);
     }
-    return cp_dsn_tracks(build);
+    if (!cp_dsn_tracks(build)) {
+        return false;
+    }
+    cp_dsn_touching_drawings(build);
+    return true;
 }
 
 static bool reserve_fixed(CpDsnBuild *build, Arena *arena)
@@ -222,6 +226,7 @@ static bool reserve_fixed(CpDsnBuild *build, Arena *arena)
     build->drills = reserve(arena, vias, sizeof *build->drills);
     build->kept_tracks = reserve(arena, index->counts.tracks, sizeof *build->kept_tracks);
     build->kept_vias = reserve(arena, index->counts.vias, sizeof *build->kept_vias);
+    build->pad_clearances = reserve(arena, index->counts.pads, sizeof *build->pad_clearances);
     build->edges = reserve(arena, index->counts.shapes + 1U, sizeof *build->edges);
     return (bool)!arena->full;
 }
@@ -423,6 +428,7 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     board->drills = build.drills;
     board->kept_tracks = build.kept_tracks;
     board->kept_vias = build.kept_vias;
+    board->pad_clearances = build.pad_clearances;
     board->pad_sources = build.sources[CP_DSN_LIST_PADS];
     board->wire_sources = build.sources[CP_DSN_LIST_WIRES];
     board->via_sources = build.sources[CP_DSN_LIST_VIAS];

@@ -289,6 +289,7 @@ unit_route_inner 3 2 8 8 3 2 2 2 10 3
 unit_route_lists 14 7 50 47 14 7 9 7 26 8
 unit_route_mirror 22 9 80 74 22 9 14 9 34 11
 unit_route_narrow 7 2 26 25 7 2 5 2 11 5
+unit_route_pairs 1 1 2 2 1 1 1 1 1 1
 unit_route_panel 2 1 4 4 2 1 1 1 3 1
 unit_route_random 8 3 25 18 8 3 5 3 15 6
 unit_route_same 1 1 3 2 1 1 1 1 2 1

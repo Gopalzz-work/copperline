@@ -94,6 +94,12 @@ typedef struct {
     /* Only for an area. */
     bool no_tracks;
     bool no_vias;
+    /* Only for an area without vias: it is around copper, so the hole of a new via needs
+     * hole_clearance of the rule. */
+    bool copper;
+    /* Only for a hole: a new hole must not overlap it, but it needs no distance. KiCad does not
+     * compare a slot with other holes. */
+    bool slot;
     /* The caller can move this item. It is in the way as each other one, but the search for
      * the objects in the way goes through such items first. */
     bool movable;

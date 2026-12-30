@@ -517,6 +517,7 @@ static bool add_pad(CpDsnBuild *build, uint32_t index)
     CpBoardLayerSet bare = cp_dsn_all_layers(build);
     PadText text = read_pad_text(build, pad);
     build->source = ref;
+    build->pad_clearances[index] = text.clearance;
     bare.bits[0] &= ~layers.present.bits[0];
     return add_body(build, pad, &layers, bare, &text);
 }

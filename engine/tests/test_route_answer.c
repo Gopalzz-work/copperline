@@ -268,6 +268,31 @@ static void test_zone_connection(void)
           "zone: another net does not need the zone");
 }
 
+/* A track joins the two pads of the request. Only a zone connects the third pad, so nothing is open,
+ * but the net is not complete. */
+static void test_joined_by_zone(void)
+{
+    static const char body[] = PART("20 15", HOLE("1", "-10 0", "A") HOLE("2", "0 0", "A")
+                                             HOLE("3", "10 4", "A")) ZONE_FROM("A", "B.Cu", "5", "33")
+        TRACK("10 15", "20 15", "0.25", "F.Cu", "A", UUID("01"));
+    static const uint32_t two[2] = {0U, 1U};
+    static const uint32_t other[2] = {0U, 2U};
+    if (!open_board(body)) {
+        return;
+    }
+    CpRouteBoardNet net = net_named("A");
+    net.pads = two;
+    net.pad_count = 2U;
+    check(check_all() && is_answer(cp_route_board_answer(&work, &net), CP_ROUTE_NET_JOINED, CP_ROUTE_DOUBT_NONE, 0U),
+          "zone: the pads of the request are joined");
+    check(cp_route_board_answer(&work, &net).by_zones == 1U
+          && is_answer(answer_of("A"), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_ZONES, 0U),
+          "zone: the third pad has only the zone");
+    net.pads = other;
+    check(is_answer(cp_route_board_answer(&work, &net), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_ZONES, 0U),
+          "zone: a request with the third pad");
+}
+
 /* ---- Unused copper that comes back ------------------------------------------------- */
 
 #define UNUSED_AT(x, y, ends, net) PART(x " " y, \
@@ -368,10 +393,10 @@ static void test_ring_places(void)
         {RING_BOARD("(gr_circle (center 11.7 15) (end 12.2 15) (stroke (width 0.2) (type solid))"
                     " (fill yes) (layer \"In1.Cu\") (uuid \"" UUID("05") "\"))"), 2U, 2U,
          "ring: a drawn circle"},
-        /* The drawing touches a track of HV, so it has that net. The check does not know it. */
+        /* The drawing touches a track of HV, so it has that net. The job knows it too. */
         {RING_BOARD("(gr_line (start 11.7 10) (end 11.7 20) (stroke (width 0.2) (type solid))"
                     " (layer \"In1.Cu\") (uuid \"" UUID("05") "\"))"
-                    TRACK("11.7 20", "11.7 25", "0.2", "In1.Cu", "HV", UUID("01"))), 2U, 0U,
+                    TRACK("11.7 20", "11.7 25", "0.2", "In1.Cu", "HV", UUID("01"))), 2U, 2U,
          "ring: a drawing with the clearance of a net"},
         {RING_BOARD("(zone (net 0) (layers \"In1.Cu\") (uuid \"" UUID("f2") "\") (hatch edge 0.5)"
                     " (keepout (tracks allowed) (vias allowed) (pads not_allowed)"
@@ -503,6 +528,85 @@ static void test_ring_route(void)
         const double y = (double)result.vias[i].at.y - (double)MM(15.0);
         check(x * x + y * y > (double)MM(1.4) * (double)MM(1.4), "ring: no via at the pad");
     }
+}
+
+/* The work for the unused copper is a part of the work of the call. At the limit, nothing more is
+ * examined, and no answer says that there is no way. */
+static void test_ring_work(void)
+{
+    static const char body[] = PART("10 15",
+        "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")"
+        " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))" SMD("2", "20 0", "1 1", "A"))
+        TRACK("11.1 10", "11.1 20", "0.2", "In1.Cu", "B", UUID("01"));
+    if (!open_board(body)) {
+        return;
+    }
+    const CpRouteBoardNet net = net_named("A");
+    check(run(&net) == CP_ROUTE_COMPLETE && work.steps > (uint64_t)work.old_items
+          && result.work > work.steps && result.work_limit == (uint64_t)CP_ROUTE_WORK,
+          "ring: the work is counted");
+    const uint64_t steps = work.steps;
+    const uint64_t all = result.work;
+    cp_route_board_remove(&work, net.net);
+    check(route(&net) == CP_ROUTE_COMPLETE && all == steps + result.work,
+          "ring: the work of the search and of the unused copper");
+    /* The search gets only the steps that are left. The work grows in parts, so look for a limit
+     * where these steps make a difference. */
+    CpRouteResult part = {.tracks = tracks, .track_capacity = TRACKS, .vias = vias, .via_capacity = VIAS};
+    uint64_t rest = result.work / 2U;
+    uint64_t above = result.work;
+    part.work_limit = rest;
+    (void)cp_route_connect(&work.scene, &work.rule, &scratch, &part);
+    const uint64_t searched = part.work;
+    while (above - rest > 1U) {
+        const uint64_t middle = rest + (above - rest) / 2U;
+        part.work_limit = middle;
+        (void)cp_route_connect(&work.scene, &work.rule, &scratch, &part);
+        rest = part.work == searched ? middle : rest;
+        above = part.work == searched ? above : middle;
+    }
+    part.work_limit = steps + rest;
+    check(searched < result.work && cp_route_board_run(&work, &net, &scratch, &part, &error) == CP_ROUTE_PARTIAL
+          && part.work == steps + searched, "ring: the rest of the limit");
+    cp_route_board_remove(&work, net.net);
+    /* The limit closes all layers without copper, not only the one without space. */
+    work.step_limit = steps / 2U;
+    check(closed_layers("A", CP_BOARD_KIND_PAD) == 6U && work.steps >= steps / 2U && work.steps < steps,
+          "ring: the places after the limit");
+    work.step_limit = 1U;
+    /* Each pair of pieces of the net is a step. */
+    const uint64_t pairs = (uint64_t)work.piece_count * (work.piece_count - 1U) / 2U;
+    check(closed_layers("A", CP_BOARD_KIND_PAD) == 6U && work.steps == pairs && pairs > 0U,
+          "ring: nothing is measured after the limit");
+    work.step_limit = (uint64_t)CP_ROUTE_WORK;
+    check(closed_layers("A", CP_BOARD_KIND_PAD) == 2U && work.steps == steps, "ring: the usual limit");
+    for (uint64_t limit = 1U; limit <= steps + 1U; limit += steps / 4U) {
+        cp_route_board_remove(&work, net.net);
+        CpRouteResult one = {.tracks = tracks, .track_capacity = TRACKS, .vias = vias,
+                             .via_capacity = VIAS, .work_limit = limit};
+        check(cp_route_board_run(&work, &net, &scratch, &one, &error) == CP_ROUTE_PARTIAL
+              && one.reason == CP_ROUTE_WORK_LIMIT && one.work >= limit && one.work_limit == limit
+              && one.track_count == 0U && work.steps <= steps && !one.blockers_known
+              && (limit > pairs || work.steps == pairs),
+              "ring: the limit of the work");
+    }
+    /* No layer of 20 more tracks has unused copper, so only their layers are compared. */
+    static char more[8192];
+    size_t length = (size_t)snprintf(more, sizeof more, "%s", body);
+    for (uint32_t i = 0U; i < 20U; ++i) {
+        length += (size_t)snprintf(&more[length], sizeof more - length, "(segment (start 35 %u)"
+            " (end 38 %u) (width 0.2) (layer \"B.Cu\") (net \"C\") (uuid \"" UUID("%02u") "\"))",
+            i + 5U, i + 5U, i + 10U);
+    }
+    check(length < sizeof more && open_board(more) && closed_layers("A", CP_BOARD_KIND_PAD) == 2U
+          && work.steps == steps + 20U, "ring: each item is a step");
+    if (!open_board(body)) {
+        return;
+    }
+    CpRouteResult last = {.tracks = tracks, .track_capacity = TRACKS, .vias = vias,
+                          .via_capacity = VIAS, .work_limit = all + 1U};
+    check(cp_route_board_run(&work, &net, &scratch, &last, &error) == CP_ROUTE_COMPLETE
+          && last.work == all, "ring: a limit that is sufficient");
 }
 
 /* ---- Copper that the check refuses ---------------------------------------------------- */
@@ -643,6 +747,14 @@ static void test_contacts(void)
                                " (net \"C\"))")
                  TRACK("20.8 20", "25 20", "0.2", "In1.Cu", "A", UUID("01"))), "", "",
          "contact: copper that KiCad removed"},
+        {CONTACT("(via blind (at 20 20) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"In1.Cu\") (net \"B\")"
+                 " (uuid \"" UUID("03") "\"))"
+                 TRACK("15 20", "25 20", "0.2", "B.Cu", "A", UUID("01"))), "", "",
+         "contact: a blind via that ends above the track"},
+        {CONTACT("(via buried (at 20 20) (size 0.8) (drill 0.4) (layers \"In1.Cu\" \"In2.Cu\")"
+                 " (net \"B\") (uuid \"" UUID("03") "\"))"
+                 TRACK("20.41 20", "25 20", "0.02", "In1.Cu", "A", UUID("01"))), "A", "B",
+         "contact: a buried via"},
         {CONTACT(FILLED("B", "In1.Cu", "") TRACK("15 15", "25 15", "0.2", "In1.Cu", "A", UUID("01"))),
          "", "", "contact: KiCad fills a zone again"},
         {CONTACT(FILLED("B", "In1.Cu", "(attr (teardrop (type padvia))) ")
@@ -1035,12 +1147,14 @@ void test_answers(void)
     test_small_contact();
     test_joined_pads();
     test_zone_connection();
+    test_joined_by_zone();
     test_ring_doubt();
     test_ring_places();
     test_ring_of_via();
     test_ring_of_vague_pad();
     test_ring_memory();
     test_ring_route();
+    test_ring_work();
     test_refused_copper();
     test_track_in_plane();
     test_complete_with_doubt();

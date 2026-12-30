@@ -10,6 +10,8 @@ enum {
     ITEMS_FOR_NEW = 2,
     /* A pad of the net can have an area against vias in it, and one for its unused copper. */
     AREAS_FOR_PAD = 2,
+    /* A pad or via can have a hole and a back drill. */
+    DRILLS = 2,
     /* The two ends of the line of a hole. */
     POINTS_FOR_HOLE = 2
 };
@@ -92,12 +94,13 @@ static bool reserve_all(CpRouteBoard *work, const CpRouteMemory *memory, CpGeomS
     const uint32_t openings = cp_route_mask_shapes(index);
     const uint32_t added = work->options.new_capacity;
     const uint32_t most = (uint32_t)CP_ROUTE_MAX_PIECES;
-    work->item_capacity = job->keepout_count + edge_count(job) + copper + holes
+    work->item_capacity = job->keepout_count + edge_count(job) + copper + (uint32_t)DRILLS * holes
         + (uint32_t)ITEMS_FOR_NEW * added + (uint32_t)AREAS_FOR_PAD * job->copper_count + openings;
     work->piece_capacity = copper + added < most ? copper + added : most;
     work->point_capacity = (uint32_t)POINTS_FOR_HOLE * (holes + job->contour_count)
         + (uint32_t)CP_ROUTE_RING_POINTS * job->pad_count;
     work->items = cp_route_reserve(&arena, work->item_capacity, sizeof *work->items);
+    work->boxes = cp_route_reserve(&arena, work->item_capacity, sizeof *work->boxes);
     work->area_clearances = cp_route_reserve(&arena, job->keepout_count,
                                              sizeof *work->area_clearances);
     work->points = cp_route_reserve(&arena, work->point_capacity, sizeof *work->points);
@@ -155,8 +158,39 @@ void cp_route_put_item(CpRouteBoard *work, const CpRouteItem *item)
         work->full = true;
         return;
     }
+    CpBoardBox *box = &work->boxes[work->item_count];
+    if (cp_geom_box(&item->shape, box) != CP_GEOM_OK) {
+        const CpBoardBox all = {{INT32_MIN, INT32_MIN}, {INT32_MAX, INT32_MAX}};
+        *box = all;
+    }
     work->items[work->item_count] = *item;
     work->item_count++;
+}
+
+/* The clearance of an area. In the job, a drawing can have more: see CpDsnBoard.pad_clearances. */
+static int32_t area_clearance(const CpRouteBoard *work, uint32_t index)
+{
+    const CpDsnKeepout *area = &work->job.keepouts[index];
+    return work->source.board->area_sources[index].kind == CP_BOARD_KIND_SHAPE
+        ? cp_route_net_clearance(work, area->net) : area->clearance;
+}
+
+/* Is the area only for a hole that is an item too? Its item has the exact distances. The area of an
+ * NPTH has the clearance of the class Default, but KiCad does not use that for a hole. */
+static bool is_hole_item(const CpRouteBoard *work, uint32_t index)
+{
+    const CpDsnKeepout *area = &work->job.keepouts[index];
+    const CpBoardRef source = work->source.board->area_sources[index];
+    CpBoardLayer layer = 0U;
+    if (area->drill > 0 || source.kind != CP_BOARD_KIND_PAD) {
+        return (bool)(area->drill > 0);
+    }
+    while (layer < work->job.layer_count && !cp_dsn_layer_has(&area->layers, layer)) {
+        layer++;
+    }
+    return (bool)(work->source.index->pads[source.index].type == CP_BOARD_PAD_NP_THRU_HOLE
+                  && cp_board_copper_state(work->source.index, source, layer)
+                      == CP_BOARD_COPPER_NONE);
 }
 
 /* The areas are the first items. */
@@ -171,10 +205,12 @@ static void add_areas(CpRouteBoard *work)
         item.net = CP_BOARD_NONE;
         item.object = number_of(work->source.board->area_sources[i]);
         item.shape = cp_route_shape(job, &area->shape);
-        item.clearance = area->clearance;
-        work->area_clearances[i] = area->clearance;
-        item.no_tracks = area->tracks;
-        item.no_vias = area->vias;
+        item.clearance = area_clearance(work, i);
+        work->area_clearances[i] = item.clearance;
+        item.no_tracks = (bool)(area->tracks && !is_hole_item(work, i));
+        item.no_vias = (bool)(area->vias && !is_hole_item(work, i));
+        /* An area with a clearance is copper, or a hole where the same distance is no error. */
+        item.copper = (bool)(area->clearance > 0);
         cp_route_put_item(work, &item);
     }
     work->area_count = work->item_count;
@@ -229,11 +265,16 @@ static void add_pads(CpRouteBoard *work)
     work->pad_first = work->item_count;
     for (uint32_t i = 0U; i < job->pad_count; ++i) {
         const CpDsnPad *pad = &job->pads[i];
+        const CpBoardRef source = work->source.board->pad_sources[i];
         CpRouteItem item = {0};
         item.kind = CP_ROUTE_COPPER;
         item.net = pad->net;
-        item.clearance = larger(pad->clearance, cp_route_net_clearance(work, pad->net));
-        item.object = number_of(work->source.board->pad_sources[i]);
+        item.object = number_of(source);
+        item.clearance = cp_route_net_clearance(work, pad->net);
+        if (source.kind == CP_BOARD_KIND_PAD) {
+            item.clearance = larger(item.clearance,
+                                    work->source.board->pad_clearances[source.index]);
+        }
         for (uint32_t k = 0U; k < pad->copper_count; ++k) {
             const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
             item.layers = cp_route_layers(&copper->layers);
@@ -280,7 +321,24 @@ static void add_vias(CpRouteBoard *work)
     }
 }
 
-/* The hole of a pad: a point, or a line for an oval hole. */
+/* A back drill is a larger hole on its layers. KiCad 10.0.9 does not look at it. */
+static void add_back_drill(CpRouteBoard *work, const CpRouteItem *hole, const CpBoardPoint *position,
+                           const CpBoardDrills *drills)
+{
+    CpRouteItem item = *hole;
+    if (drills->size <= 0) {
+        return;
+    }
+    item.layers = cp_route_layers(&drills->layers) & cp_route_all_layers(work);
+    item.shape.points = position;
+    item.shape.count = 1U;
+    item.shape.radius = drills->size / 2 + drills->size % 2;
+    item.slot = false;
+    cp_route_put_item(work, &item);
+}
+
+/* The hole of a pad: a point, or a line for an oval hole. The clearance of the pad is also for its
+ * hole. A slot without plating is an edge of the board. */
 static void add_pad_hole(CpRouteBoard *work, uint32_t record)
 {
     const CpBoardPad *pad = &work->source.index->pads[record];
@@ -301,8 +359,14 @@ static void add_pad_hole(CpRouteBoard *work, uint32_t record)
     item.shape.points = put_line(work, from, to);
     item.shape.count = half.x == 0 && half.y == 0 ? 1U : 2U;
     item.shape.radius = narrow / 2 + narrow % 2;
-    item.clearance = work->job.hole_clearance;
+    item.slot = (bool)(item.shape.count == 2U);
+    item.clearance = larger(work->job.hole_clearance,
+                            work->source.board->pad_clearances[record]);
+    if (item.slot && pad->type == CP_BOARD_PAD_NP_THRU_HOLE) {
+        item.clearance = larger(item.clearance, work->job.edge_clearance);
+    }
     cp_route_put_item(work, &item);
+    add_back_drill(work, &item, &pad->position, &pad->drills);
 }
 
 /* The job has the clearance of a hole to the copper of other nets, but not the exact distance to
@@ -320,7 +384,8 @@ static void add_holes(CpRouteBoard *work)
             continue;
         }
         item.kind = CP_ROUTE_HOLE;
-        item.layers = cp_route_all_layers(work);
+        /* The hole of a blind, buried or micro via ends at its last layer. */
+        item.layers = cp_route_layers(&via->layers) & cp_route_all_layers(work);
         item.net = via->net;
         item.object = cp_route_object_number((uint32_t)CP_BOARD_KIND_VIA, i);
         item.shape.points = &via->position;
@@ -328,6 +393,7 @@ static void add_holes(CpRouteBoard *work)
         item.shape.radius = via->drill / 2 + via->drill % 2;
         item.clearance = work->job.hole_clearance;
         cp_route_put_item(work, &item);
+        add_back_drill(work, &item, &via->position, &via->drills);
     }
 }
 
@@ -419,6 +485,7 @@ bool cp_route_board_open(CpRouteBoard *work, const CpRouteBoardSource *source,
     work->job = source->board->job;
     /* All new copper must be on the board. */
     work->job.drop_outside = false;
+    work->step_limit = (uint64_t)CP_ROUTE_WORK;
     if (!can_open(work, error) || !cp_route_board_trial(work, scratch, error)
         || !reserve_all(work, memory, &list, error) || !read_nets(work, error)) {
         return false;

@@ -221,10 +221,17 @@ CpRouteOutcome cp_route_board_run(CpRouteBoard *work, const CpRouteBoardNet *net
                                   CpError *error)
 {
     cp_route_clear(result);
+    const uint64_t limit = result->work_limit;
+    work->step_limit = limit;
     if (!cp_route_board_net(work, net, error)) {
         return result->outcome;
     }
-    if (cp_route_connect(&work->scene, &work->rule, scratch, result) == CP_ROUTE_REFUSED) {
+    /* The search gets the work that is left. With one step, it stops with CP_ROUTE_WORK_LIMIT. */
+    result->work_limit = work->steps < limit ? limit - work->steps : 1U;
+    const CpRouteOutcome outcome = cp_route_connect(&work->scene, &work->rule, scratch, result);
+    result->work += work->steps;
+    result->work_limit = limit;
+    if (outcome == CP_ROUTE_REFUSED) {
         (void)cp_route_refuse(error, "limit_exceeded",
             "The board or the net has a size that the local router does not accept.");
         return result->outcome;

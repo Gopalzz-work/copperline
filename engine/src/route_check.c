@@ -96,10 +96,19 @@ static bool copper_keeps(const Work *work, const Body *body, uint32_t index)
 static bool hole_keeps(const Work *work, const Body *hole, uint32_t index)
 {
     const CpRouteItem *item = &work->scene->items[index];
-    if (item->kind == CP_ROUTE_COPPER) {
+    switch (item->kind) {
+    case CP_ROUTE_COPPER:
         return is_same_net(work, item) || keeps(work, hole, index, work->rule->hole_clearance);
+    case CP_ROUTE_HOLE:
+        return keeps(work, hole, index, item->slot ? 0 : work->rule->hole_to_hole);
+    case CP_ROUTE_AREA:
+        return !item->copper || !item->no_vias
+            || keeps(work, hole, index, work->rule->hole_clearance);
+    case CP_ROUTE_EDGE:
+    default:
+        /* The copper of the via is around its hole. */
+        return true;
     }
-    return item->kind != CP_ROUTE_HOLE || keeps(work, hole, index, work->rule->hole_to_hole);
 }
 
 static bool in_region(const Work *work, CpBoardPoint at)

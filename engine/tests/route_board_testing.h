@@ -88,6 +88,8 @@ CpBoardPoint at(double x, double y);
 
 /* The tests of the check and of the answer. */
 void test_answers(void);
+/* The distance for each pair of new copper and an object. */
+void test_pairs(void);
 /* The tests with a board of 500 parts. */
 void test_panel(void);
 

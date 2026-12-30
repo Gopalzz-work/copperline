@@ -24,9 +24,9 @@
  * The copper, the holes, the areas and the rules come from the job for the external
  * router, so both routers obey the same rules of KiCad. That job has limits: see
  * dsn_board.h. It does not use the custom rules (.kicad_dru). The local router also
- * keeps new copper away from openings of the solder mask that are drawn as shapes, zones
- * or pads without copper. It does not know texts in the mask, and the openings around the
- * pads of other nets.
+ * keeps new copper away from the shapes on the layer "Margin", as from the board edge, and
+ * from openings of the solder mask that are drawn as shapes, zones or pads without copper. It
+ * does not know texts in the mask, and the openings around the pads of other nets.
  *
  * The router never changes copper that is on the board. New copper is only in the
  * edits. The new copper of a net is an obstacle for the next nets, and a net can start
@@ -38,7 +38,8 @@
  * CP_ROUTE_NOT_CHECKED, and there are no edits.
  *
  * A complete net is still no proof for the board. Fill the zones, and then check the
- * routed board with the DRC of KiCad.
+ * routed board with the DRC of KiCad. It can report solder_mask_bridge or starved_thermal for a
+ * complete net, and with through_zones, a new track can cut a plane of another net.
  *
  * Nothing here allocates memory. All arrays are in the memory of the caller. The
  * index, the job and this memory must stay the same until the edits are made. The scratch memory
@@ -170,6 +171,12 @@ typedef struct {
     uint32_t point_capacity;
     /* The points without those of the areas for one net. */
     uint32_t board_points;
+    /* The box of each item. An item that cannot be measured has a box around everything. */
+    CpBoardBox *boxes;
+    /* The work of the last cp_route_board_net, and its largest value. It is a part of the work of
+     * cp_route_board_run. */
+    uint64_t steps;
+    uint64_t step_limit;
     /* One for each net of the index, and one more for copper without a net. */
     CpRouteNetFacts *nets;
     /* The connected part of each pad of the job, without the zones, from the last check. */

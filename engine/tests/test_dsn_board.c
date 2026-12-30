@@ -915,6 +915,91 @@ static void test_drawings(void)
           "the nets of a net tie");
 }
 
+/* The clearance of the area at this place on this layer, or -1. */
+static int32_t area_clearance_at(uint32_t layer, double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpDsnJob *job = &board.job;
+    CpBoardPoint point = {MM(x), MM(y)};
+    CpSesShape dot = {&point, 1U, 0.0, false, false};
+    int32_t found = -1;
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        CpSesShape shape = {&job->points[area->shape.first_point], area->shape.point_count,
+                            (double)area->shape.width / 2.0, area->shape.filled,
+                            area->shape.filled};
+        if (area->tracks && cp_dsn_layer_has(&area->layers, layer) && cp_ses_closer(&dot, &shape, 0.0)) {
+            found = area->clearance > found ? area->clearance : found;
+        }
+    }
+    return found;
+}
+
+/* KiCad gives a drawing without a net the net of the copper that it touches. A router must then keep
+ * the clearance of that net to it. MV needs 0.5 mm, HV 1 mm, and copper without a net 0.2 mm. */
+static void test_touching_drawings(void)
+{
+#define DRAW(from, to, layer) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
+        " (type solid)) (layer \"" layer "\"))"
+#define ON_PAD(net) PART("20 10", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"" net \
+        "\"))")
+    static const char project[] = "{\"net_settings\":{\"meta\":{\"version\":5},\"classes\":["
+        "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.2,\"via_diameter\":0.8,"
+        "\"via_drill\":0.3,\"priority\":2147483647},"
+        "{\"name\":\"HV\",\"clearance\":1.0,\"priority\":0},"
+        "{\"name\":\"MV\",\"clearance\":0.5,\"priority\":1}],\"netclass_patterns\":["
+        "{\"netclass\":\"HV\",\"pattern\":\"HV\"},{\"netclass\":\"MV\",\"pattern\":\"MV\"}]}}";
+    static const struct {
+        const char *body;
+        uint32_t layer;
+        double x;
+        int32_t expected;
+        const char *label;
+    } cases[] = {
+        {DRAW("22 10", "24 10", "F.Cu") ON_PAD("HV"), 0U, 23, MM(0.2), "touch: nothing"},
+        {DRAW("20 10", "24 10", "F.Cu") ON_PAD("HV"), 0U, 23, MM(1.0), "touch: a pad"},
+        {DRAW("20.6 10", "24 10", "F.Cu") ON_PAD("HV"), 0U, 23, MM(1.0), "touch: the side of a pad"},
+        {DRAW("20.602 10", "24 10", "F.Cu") ON_PAD("HV"), 0U, 23, MM(0.2), "touch: 2 um away"},
+        {DRAW("20 10", "24 10", "B.Cu") ON_PAD("HV"), 3U, 23, MM(0.2), "touch: another layer"},
+        {DRAW("20 10", "24 10", "F.Cu") ON_PAD("A"), 0U, 23, MM(0.2), "touch: the usual class"},
+        {DRAW("23 10", "25 10", "F.Cu") DRAW("22 10", "23 10", "F.Cu") DRAW("20 10", "22 10", "F.Cu")
+         ON_PAD("MV") PART("5 20", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"HV\"))"),
+         0U, 24.5, MM(0.5), "touch: the last drawing of three"},
+        {DRAW("20 10", "22 10", "F.Cu") DRAW("22 10", "23 10", "F.Cu") DRAW("23 10", "25 10", "F.Cu")
+         ON_PAD("MV"), 0U, 24.5, MM(0.5), "touch: the first drawing of three"},
+        {DRAW("20 10", "24 10", "F.Cu") ON_PAD("MV") DRAW("23 10", "23 14", "F.Cu")
+         PART("23 14", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"HV\"))"), 0U,
+         21.5, MM(1.0), "touch: two nets"},
+        {DRAW("20 10", "24 10", "F.Cu") "(segment (start 20 9) (end 20 11) (width 0.2) (layer \"F.Cu\")"
+         " (net \"HV\"))", 0U, 23, MM(1.0), "touch: a track"},
+        {DRAW("20 10", "24 10", "In1.Cu") "(via (at 20 10) (size 0.8) (drill 0.4)"
+         " (layers \"F.Cu\" \"B.Cu\") (net \"HV\"))", 1U, 23, MM(1.0), "touch: a via"},
+        {DRAW("20 10", "24 10", "F.Cu") "(gr_line (start 20 9) (end 20 11) (stroke (width 0.2)"
+         " (type solid)) (layer \"F.Cu\") (net \"HV\"))", 0U, 23, MM(1.0), "touch: a drawing of a net"},
+        {ON_PAD("HV") "(gr_text \"ABC\" (at 20 10) (layer \"F.Cu\") (effects (font (size 1 1)"
+         " (thickness 0.2))))", 0U, 20, MM(0.2), "touch: a text has no net"},
+        /* Ten contacts in the wrong order are too many. Each drawing gets the largest clearance. */
+        {DRAW("30 10", "31 10", "F.Cu") DRAW("29 10", "30 10", "F.Cu") DRAW("28 10", "29 10", "F.Cu")
+         DRAW("27 10", "28 10", "F.Cu") DRAW("26 10", "27 10", "F.Cu") DRAW("25 10", "26 10", "F.Cu")
+         DRAW("24 10", "25 10", "F.Cu") DRAW("23 10", "24 10", "F.Cu") DRAW("22 10", "23 10", "F.Cu")
+         DRAW("21 10", "22 10", "F.Cu") DRAW("20 10", "21 10", "F.Cu") ON_PAD("MV") PART("5 20",
+         "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"HV\"))"), 0U, 30.5, MM(1.0),
+         "touch: a long chain"}};
+    check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "touch: the project");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char body[4096];
+        (void)snprintf(body, sizeof body, "%s%s", OUTLINE, cases[i].body);
+        const bool made = make(body);
+        const int32_t found = made ? area_clearance_at(cases[i].layer, cases[i].x, 10.0) : -2;
+        check(found == cases[i].expected, cases[i].label);
+        if (found != cases[i].expected) {
+            (void)printf("clearance %d\n", (int)found);
+        }
+    }
+    check(cp_dsn_rules_read(&rules, "", 0U, &error), "the values of a new project");
+#undef ON_PAD
+#undef DRAW
+}
+
 #define COPPER_TEXT(words, at, effects) "(gr_text \"" words "\" (at " at ") (layer \"F.Cu\")" \
     " (effects (font (size 1 1) (thickness 0.2))" effects "))"
 
@@ -2418,6 +2503,7 @@ int main(void)
     test_contact_values();
     test_pad_areas();
     test_drawings();
+    test_touching_drawings();
     test_texts();
     test_copper_on_pads();
     test_no_connection();

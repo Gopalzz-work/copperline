@@ -86,7 +86,7 @@ bool open_text(const char *body)
                  " (generator_version \"10.0\") (general (thickness 1.6)) (paper \"A4\")"
                  " (layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (6 \"In2.Cu\" power)"
                  " (2 \"B.Cu\" signal) (1 \"F.Mask\" user) (3 \"B.Mask\" user)"
-                 " (5 \"F.SilkS\" user) (25 \"Edge.Cuts\" user))\n(setup (pad_to_mask_clearance 0))"
+                 " (5 \"F.SilkS\" user) (25 \"Edge.Cuts\" user) (27 \"Margin\" user))\n(setup (pad_to_mask_clearance 0))"
                  "(gr_rect (start 0 0) (end ");
     append(&len, outline_corner == NULL ? "40 30" : outline_corner);
     append(&len, ") (stroke (width 0.1) (type solid)) (fill no) (layer \"Edge.Cuts\"))");

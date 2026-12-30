@@ -77,10 +77,12 @@ static double via_reach(const CpRouteRule *rule, const CpRouteItem *item)
             : larger(copper + larger(item->clearance, rule->clearance),
                      hole + (double)rule->hole_clearance);
     case CP_ROUTE_HOLE:
-        return larger(hole + (double)rule->hole_to_hole,
+        return larger(hole + (item->slot ? 0.0 : (double)rule->hole_to_hole),
                       same ? 0.0 : copper + (double)item->clearance);
     case CP_ROUTE_AREA:
-        return item->no_vias ? copper + (double)item->clearance : -1.0;
+        return !item->no_vias ? -1.0
+            : larger(copper + (double)item->clearance,
+                     item->copper ? hole + (double)rule->hole_clearance : -1.0);
     case CP_ROUTE_EDGE:
     default:
         return copper + (double)item->clearance;

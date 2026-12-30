@@ -1061,6 +1061,10 @@ int main(int argc, char **argv)
         test_answers();
         return finish();
     }
+    if (argc == 2 && strcmp(argv[1], "pairs") == 0) {
+        test_pairs();
+        return finish();
+    }
     if (argc == 2 && strcmp(argv[1], "panel") == 0) {
         test_panel();
         return finish();

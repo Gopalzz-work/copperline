@@ -14,12 +14,14 @@
  * either: the index has no outline of the letters. */
 
 enum {
-    SIDES = 2,
+    /* The two masks. The layer Margin is the last one of all sides. */
+    MASKS = 2,
+    SIDES = 3,
     /* KiCad makes an arc of straight lines, with a deviation of up to 5 um. */
     ARC_ERROR_NM = 5000
 };
 
-/* One mask layer and the copper below it. */
+/* One mask layer and the copper below it, or the layer Margin. */
 typedef struct {
     CpBoardLayer mask;
     uint32_t copper;
@@ -27,8 +29,9 @@ typedef struct {
 
 static Side side_of(const CpBoardIndex *index, uint32_t number)
 {
+    static const char *const names[SIDES] = {"F.Mask", "B.Mask", "Margin"};
     const Side side = {
-        cp_board_layer_find(index, number == 0U ? "F.Mask" : "B.Mask"),
+        cp_board_layer_find(index, names[number]),
         number == 0U || index->copper_count == 0U ? 0U : index->copper_count - 1U
     };
     return side;
@@ -75,9 +78,12 @@ static uint32_t shapes_of(const CpBoardIndex *index, CpBoardRef ref)
     return count;
 }
 
-/* Find the next object with an opening on this side. */
-static bool next_opening(const CpBoardIndex *index, CpBoardLayer mask, CpBoardRef *ref)
+/* Find the next object with an opening on this side. The lines on the layer Margin are an edge for
+ * KiCad: copper on each layer keeps the clearance of the board edge to them. KiCad does not look at
+ * texts, zones, pads and dimensions there. */
+static bool next_opening(const CpBoardIndex *index, uint32_t number, CpBoardRef *ref)
 {
+    const CpBoardLayer mask = side_of(index, number).mask;
     const CpBoardBox all = {{INT32_MIN, INT32_MIN}, {INT32_MAX, INT32_MAX}};
     CpBoardSearch search = {{{0U, 0U}}, all};
     if (mask == (CpBoardLayer)CP_BOARD_NO_LAYER) {
@@ -85,7 +91,8 @@ static bool next_opening(const CpBoardIndex *index, CpBoardLayer mask, CpBoardRe
     }
     search.layers.bits[mask / 64U] = (uint64_t)1U << (mask % 64U);
     while (cp_board_search_next(index, &search, ref)) {
-        if (is_on_mask(index, *ref, mask)) {
+        if (is_on_mask(index, *ref, mask)
+            && (number < (uint32_t)MASKS || ref->kind == CP_BOARD_KIND_SHAPE)) {
             return true;
         }
     }
@@ -96,18 +103,19 @@ uint32_t cp_route_mask_shapes(const CpBoardIndex *index)
 {
     uint32_t count = 0U;
     for (uint32_t i = 0U; i < (uint32_t)SIDES; ++i) {
-        const Side side = side_of(index, i);
         CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
-        while (next_opening(index, side.mask, &ref)) {
+        while (next_opening(index, i, &ref)) {
             count += shapes_of(index, ref);
         }
     }
     return count;
 }
 
-/* Add the shapes of one object as areas. */
-static bool add_opening(CpRouteBoard *work, CpGeomShapes *list, CpBoardRef ref, Side side)
+/* Add the shapes of one object as areas or edges. */
+static bool add_opening(CpRouteBoard *work, CpGeomShapes *list, CpBoardRef ref, uint32_t number)
 {
+    const Side side = side_of(work->source.index, number);
+    const bool edge = number >= (uint32_t)MASKS;
     /* The shapes of the geometry are only for copper layers. An opening has the same shape
      * as copper that is drawn in the same way, so here each layer is a copper layer. */
     CpBoardIndex view = *work->source.index;
@@ -117,11 +125,12 @@ static bool add_opening(CpRouteBoard *work, CpGeomShapes *list, CpBoardRef ref, 
     if (cp_geom_board_shapes(&view, ref, side.mask, list) != CP_GEOM_OK) {
         return false;
     }
-    item.kind = CP_ROUTE_AREA;
-    item.layers = 1U << side.copper;
+    item.kind = edge ? CP_ROUTE_EDGE : CP_ROUTE_AREA;
+    item.layers = edge ? cp_route_all_layers(work) : 1U << side.copper;
     item.net = CP_BOARD_NONE;
     item.object = cp_route_object_number((uint32_t)ref.kind, ref.index);
-    item.clearance = work->options.mask_clearance + (int32_t)ARC_ERROR_NM;
+    item.clearance = (edge ? work->job.edge_clearance : work->options.mask_clearance)
+        + (int32_t)ARC_ERROR_NM;
     for (uint32_t i = first; i < list->shape_count; ++i) {
         item.shape = list->shapes[i];
         cp_route_put_item(work, &item);
@@ -134,16 +143,17 @@ bool cp_route_add_openings(CpRouteBoard *work, CpGeomShapes *list, CpError *erro
     bool good = true;
     work->mask_first = work->item_count;
     for (uint32_t i = 0U; good && i < (uint32_t)SIDES; ++i) {
-        const Side side = side_of(work->source.index, i);
         CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
-        while (good && next_opening(work->source.index, side.mask, &ref)) {
+        while (good && next_opening(work->source.index, i, &ref)) {
             CpBoardFacts facts;
             good = (bool)(cp_board_facts(work->source.index, ref, &facts)
                           && (!cp_route_boxes_touch(&facts.box, &work->scene.region)
-                              || add_opening(work, list, ref, side)));
+                              || add_opening(work, list, ref, i)));
+        }
+        if (i < (uint32_t)MASKS) {
+            work->mask_count = work->item_count - work->mask_first;
         }
     }
-    work->mask_count = work->item_count - work->mask_first;
     return good || cp_route_refuse(error, "limit_exceeded",
         "An opening of the solder mask is too large, or there is no memory for it.");
 }

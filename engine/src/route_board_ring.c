@@ -13,6 +13,11 @@
  * connection. The unused copper of the pads of other nets is in the scene as copper that is
  * there. */
 
+enum {
+    /* The work to compare one side of a pad with one side of an item. */
+    STEPS_PER_PAIR = 4
+};
+
 static int32_t larger(int32_t first, int32_t second)
 {
     return first > second ? first : second;
@@ -49,39 +54,53 @@ static int32_t space_to(const CpRouteBoard *work, const CpDsnPad *pad, uint32_t 
         : larger(own, larger(item->clearance, cp_route_class_clearance(job, item->net)));
 }
 
-/* Is other copper, a hole or the edge too near to this copper of the pad on the layer? */
-static bool is_crowded(const CpRouteBoard *work, const CpDsnPad *pad, const CpGeomShape *copper,
-                       uint32_t layer)
+static bool is_far(const CpBoardBox *first, const CpBoardBox *second, int32_t space)
 {
-    const int32_t own = larger(cp_route_class_clearance(&work->job, pad->net), pad->clearance);
-    bool crowded = false;
-    for (uint32_t i = 0U; !crowded && i < work->board_items; ++i) {
-        const int32_t space = (work->items[i].layers >> layer & 1U) != 0U
-            ? space_to(work, pad, i, own) : -1;
-        CpGeomGap gap = {0};
-        crowded = (bool)(space >= 0
-                         && (cp_geom_distance(copper, &work->items[i].shape, &gap) != CP_GEOM_OK
-                             || gap.distance < space));
-    }
-    return crowded;
+    return (bool)((int64_t)first->min.x - second->max.x > space
+                  || (int64_t)second->min.x - first->max.x > space
+                  || (int64_t)first->min.y - second->max.y > space
+                  || (int64_t)second->min.y - first->max.y > space);
 }
 
-/* The layers on which this unused copper of the pad has no space. */
-static uint32_t crowded_part(const CpRouteBoard *work, const CpDsnPad *pad,
-                             const CpDsnCopper *copper)
+/* The unused copper of a pad. */
+typedef struct {
+    CpGeomShape shape;
+    CpBoardBox box;
+    int32_t clearance;
+} Ring;
+
+/* Is this item too near to the copper? */
+static bool is_too_near(CpRouteBoard *work, const CpDsnPad *pad, const Ring *ring, uint32_t index)
 {
-    const CpGeomShape shape = cp_route_shape(&work->job, &copper->shape);
-    const uint32_t used = cp_route_layers(&copper->layers);
-    uint32_t layers = 0U;
-    for (uint32_t layer = 0U; layer < work->job.layer_count; ++layer) {
-        const uint32_t bit = 1U << layer;
-        layers |= (used & bit) != 0U && is_crowded(work, pad, &shape, layer) ? bit : 0U;
+    const int32_t space = space_to(work, pad, index, ring->clearance);
+    CpGeomGap gap = {0};
+    if (space < 0 || is_far(&ring->box, &work->boxes[index], space)) {
+        return false;
     }
-    return layers;
+    work->steps += (uint64_t)STEPS_PER_PAIR * ring->shape.count * work->items[index].shape.count;
+    return (bool)(cp_geom_distance(&ring->shape, &work->items[index].shape, &gap) != CP_GEOM_OK
+                  || gap.distance < space);
+}
+
+/* The layers on which this unused copper of the pad has no space. At the limit of the work, that
+ * is each layer: then no way goes to the pad there. */
+static uint32_t crowded_part(CpRouteBoard *work, const CpDsnPad *pad, const CpDsnCopper *copper)
+{
+    Ring ring = {cp_route_shape(&work->job, &copper->shape), {{0, 0}, {0, 0}},
+                 larger(cp_route_class_clearance(&work->job, pad->net), pad->clearance)};
+    const uint32_t used = cp_route_layers(&copper->layers);
+    uint32_t layers = cp_geom_box(&ring.shape, &ring.box) == CP_GEOM_OK ? 0U : used;
+    for (uint32_t i = 0U; i < work->board_items && layers != used
+         && work->steps < work->step_limit; ++i) {
+        const uint32_t open = used & ~layers & work->items[i].layers;
+        work->steps++;
+        layers |= open != 0U && is_too_near(work, pad, &ring, i) ? open : 0U;
+    }
+    return work->steps < work->step_limit ? layers : used;
 }
 
 /* The same for all unused copper of the pad. */
-static uint32_t crowded_layers(const CpRouteBoard *work, const CpDsnPad *pad)
+static uint32_t crowded_layers(CpRouteBoard *work, const CpDsnPad *pad)
 {
     uint32_t layers = 0U;
     for (uint32_t i = 0U; i < pad->copper_count; ++i) {
