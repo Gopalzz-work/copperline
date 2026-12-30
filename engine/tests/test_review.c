@@ -8,6 +8,7 @@
 #include "../src/review_internal.h"
 #include "../src/text.h"
 #include "../src/tx_cli.h"
+#include "unit_root.h"
 
 /* The matrix, the staleness and the authority of a review. The test has its own
  * model of the review file, and it states what each change must do. */
@@ -99,14 +100,37 @@ static void path_of(const char *name, char out[CP_PATH_CAP])
     check(cp_path_join(out, root, name), "path", name);
 }
 
+/* Has the file exactly this text? */
+static bool has_text(const char *path, const char *text, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char part[4096];
+    size_t at = 0U;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    size_t count = fread(part, 1U, sizeof part, file);
+    while (count > 0U && count <= length - at && memcmp(part, &text[at], count) == 0) {
+        at += count;
+        count = fread(part, 1U, sizeof part, file);
+    }
+    const bool same = (bool)(count == 0U && at == length && ferror(file) == 0);
+    return (bool)(fclose(file) == 0 && same);
+}
+
+/* A file that has the text is not written again: Windows examines each new file, and that needs
+ * most of the time of this test. */
 static void write_file(const char *name, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
 {
     char path[CP_PATH_CAP];
+    const size_t length = strlen(text);
     path_of(name, path);
+    if (has_text(path, text, length)) {
+        return;
+    }
     FILE *file = fopen(path, "wb");
     check((bool)(file != NULL), "write", name);
     if (file != NULL) {
-        const size_t length = strlen(text);
         const bool wrote = (bool)(fwrite(text, 1U, length, file) == length);
         check((bool)(fclose(file) == 0 && wrote), "write", name);
     }
@@ -1897,6 +1921,7 @@ static void test_dates_of_causes(void)
         {"\"requirement_sha256\":\"", NULL}, {"\"path\":\"", NULL},
         {"\"evidence\"", "\"sha256\":\""}, {"\"inputs\"", "\"sha256\":\""},
         {"\"value\":\"", NULL}};
+    static char original[MAX_TEXT];
     for (size_t i = 0U; i < sizeof causes / sizeof causes[0]; ++i) {
         const char *label = causes[i].reason;
         const char *key = numbered("R", causes[i].row, "/nominal/sim:a/b");
@@ -1907,16 +1932,19 @@ static void test_dates_of_causes(void)
         (void)cp_copy(requirement, sizeof requirement,
                       numbered("{\"requirement\":\"R", causes[i].row, "\""));
         const CpReviewRow *row = &review.rows[causes[i].row];
+        const char *expires = causes[i].dated ? "2999-12-31" : "revision";
+        make_cause(causes[i].cause);
+        memcpy(original, text_buffer, sizeof original);
+        read_good(label);
+        check(cp_text_is(row->reason, label), "cause", row->reason);
+        decide(CP_DECISION_WAIVE, row_key, "2999-12-31");
+        read_good(label);
+        check((bool)((row->waiver != NULL) == causes[i].dated), "date", label);
+        decide(CP_DECISION_WAIVE, row_key, expires);
         for (size_t k = 0U; k < sizeof changes / sizeof changes[0]; ++k) {
-            const char *expires = causes[i].dated ? "2999-12-31" : "revision";
-            make_cause(causes[i].cause);
-            read_good(label);
-            check(cp_text_is(row->reason, label), "cause", row->reason);
-            decide(CP_DECISION_WAIVE, row_key, "2999-12-31");
-            read_good(label);
-            check((bool)((row->waiver != NULL) == causes[i].dated), "date",
-                  label);
-            decide(CP_DECISION_WAIVE, row_key, expires);
+            /* The review file without the change. The waiver of the case applies again. */
+            memcpy(text_buffer, original, sizeof original);
+            write_file("amp.review.json", text_buffer);
             read_good(label);
             check((bool)(row->state == CP_EVIDENCE_WAIVED), "waived", label);
             if (!change_result(requirement, changes[k][0], changes[k][1])) {
@@ -2659,8 +2687,22 @@ typedef enum {
     BLOCK_NO_START
 } Block;
 
+/* Move the history to another name, or back. False if there is none. */
+static bool move_history(const char *old_name, const char *new_name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char from[CP_PATH_CAP];
+    char to[CP_PATH_CAP];
+    path_of(old_name, from);
+    path_of(new_name, to);
+    if (cp_platform_entry_kind(from) == CP_ENTRY_NONE) {
+        return false;
+    }
+    check(cp_platform_rename(from, to), "move", old_name);
+    return true;
+}
+
 /* Fill the history: records with a rejection, and the last one with the action
- * for each item. */
+ * for each item. The records of the last full history are used again. */
 static void fill_history(CpDecisionAction action)
 {
     static CpDecision d;
@@ -2668,7 +2710,9 @@ static void fill_history(CpDecisionAction action)
     char hash[CP_SHA256_CAP] = {0};
     CpError error;
     cp_zero_bytes(&d, sizeof d);
-    make_directory("amp.decisions");
+    if (!move_history("full", "amp.decisions")) {
+        make_directory("amp.decisions");
+    }
     (void)cp_copy(d.review, sizeof d.review, "amp.review.json");
     (void)cp_copy(d.manifest, sizeof d.manifest, review.manifest);
     (void)cp_copy(d.reviewer, sizeof d.reviewer, "test.person");
@@ -2783,10 +2827,12 @@ static void block_history(Block block, bool on)
     } else if (block == BLOCK_CHANGED_RECORD) {
         set_text("amp.decisions/0001.json", "amp.review", "bmp.review", on);
     } else if (block == BLOCK_FULL || block == BLOCK_FULL_BUT_OPEN) {
-        clear_history();
         if (on) {
+            clear_history();
             fill_history(block == BLOCK_FULL ? CP_DECISION_APPROVE
                                              : CP_DECISION_REOPEN);
+        } else {
+            check(move_history("amp.decisions", "full"), "block", "history");
         }
     }
 }
@@ -2927,6 +2973,9 @@ static void expect_blocked(char *project, char *name, char *digest,
     path_of("away/amp.decisions", to);
     check(cp_platform_rename(from, to), label, "move the history");
     undo_command(project, name, digest, 0);
+    if (item->block == BLOCK_FULL) {
+        check(move_history("away/amp.decisions", "full"), "away", "history");
+    }
     remove_tree("away");
 }
 
@@ -3200,20 +3249,12 @@ static void test_affected_random(void)
 
 static bool make_root(void)
 {
-    char temporary[CP_PATH_CAP];
     char path[CP_PATH_CAP];
-    CpDirIdentity identity;
-    if (!cp_platform_temp_directory(temporary)
-        || !cp_path_join(root, temporary, "copperline-review-unit")) {
-        return false;
-    }
-    if (cp_platform_dir_identity(root, &identity)
-        && !cp_platform_remove_owned_tree(root, &identity)) {
+    if (!cp_unit_root(root, "copperline-review")) {
         return false;
     }
     path_of("amp", path);
-    if (cp_platform_mkdir(root) != CP_DIR_OK
-        || cp_platform_mkdir(path) != CP_DIR_OK) {
+    if (cp_platform_mkdir(path) != CP_DIR_OK) {
         return false;
     }
     path_of("next", path);

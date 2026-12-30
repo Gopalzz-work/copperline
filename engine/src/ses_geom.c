@@ -188,10 +188,16 @@ static bool boxes_apart(const CpSesShape *left, const CpSesShape *right, double 
                   || (double)b.min.y - (double)a.max.y > limit);
 }
 
+bool cp_ses_apart(const CpSesShape *left, const CpSesShape *right, double gap)
+{
+    return (bool)(left->count == 0U || right->count == 0U
+                  || boxes_apart(left, right, left->radius + right->radius + gap));
+}
+
 bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap)
 {
     double reach = left->radius + right->radius + gap;
-    if (left->count == 0U || right->count == 0U || boxes_apart(left, right, reach)) {
+    if (cp_ses_apart(left, right, gap)) {
         return false;
     }
     if (contains(left, right) || contains(right, left)) {

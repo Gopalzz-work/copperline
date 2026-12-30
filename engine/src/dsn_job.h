@@ -40,6 +40,17 @@ enum {
     CP_DSN_MAX_SHAPE_POINTS = 65536
 };
 
+/* The custom rules of the project (.kicad_dru). Copperline does not use them for the router, so a
+ * route can break one of them. */
+typedef enum {
+    /* The caller did not look for custom rules. */
+    CP_DSN_CUSTOM_UNKNOWN = 0,
+    /* The project has no custom rules. */
+    CP_DSN_CUSTOM_NONE = 1,
+    /* The project has custom rules, and Copperline did not use them. */
+    CP_DSN_CUSTOM_NOT_USED = 2
+} CpDsnCustomRules;
+
 /* One point is a disc of this width. More points are a line of this width.
  * A filled shape is a polygon of at least 3 points without a width. */
 typedef struct {
@@ -233,6 +244,8 @@ typedef struct {
     /* The net of the tracks and vias without a net, or CP_BOARD_NONE. The router must not
      * change it. */
     uint32_t bare_net;
+    /* No function uses the custom rules. The result of the route repeats this value. */
+    CpDsnCustomRules custom_rules;
 } CpDsnJob;
 
 /* Check every index, count and length of a job. The other functions need a job

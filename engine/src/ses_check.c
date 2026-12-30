@@ -973,8 +973,7 @@ static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers)
 {
     const CpSesShape none = {NULL, 0U, 0.0, false, false};
     CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, layers, 0U, 0U, 0U, 0U, kind, net, 0,
-                      CP_BOARD_NONE, CP_BOARD_NONE, 0U, 0U, false, false,
-                      CP_DSN_PLANE_JOINS, false, 0U, false, false, false, false, false, false};
+                      CP_BOARD_NONE, CP_BOARD_NONE, 0U, 0U, false, false, false, 0U, false, false, false, false, false, false};
     return item;
 }
 
@@ -1089,7 +1088,6 @@ static void add_board(Check *check)
                                    cp_dsn_layer_only(plane->layer));
         item.shape = shape_of(job, &shape);
         item.clearance = plane->clearance;
-        item.use = plane->use;
         item.no_zone = (bool)(plane->use != CP_DSN_PLANE_JOINS);
         /* KiCad fills the zone again, so its copper is not known. */
         item.vague = true;
@@ -1640,7 +1638,8 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false,
+                         check->job->custom_rules};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
