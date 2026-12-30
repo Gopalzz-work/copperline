@@ -2,19 +2,19 @@
  "schema": "copperline.coverage-baseline.v1",
  "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
  "baseline": {
-  "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
-  "measured_utc": "2026-12-25",
+  "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 in WSL as a normal user (not a hosted runner)",
+  "measured_utc": "2026-12-30",
   "provenance": {
-   "measured_revision": "cd08844b7e32e2fea332f0604ffa7f8d721debfe",
-   "measured_tree": "7c1ce69e5d2f4f3f577f68e1a4cf8aa38254bd51",
+   "measured_revision": "1d046d60f803d8fc5bb518b5ff443f31d9678429",
+   "measured_tree": "64e35d4db846ed0d4f935456a771886c836d1f66",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "8e39ef92b9968f5755ecaa8457bd49ab137284c7195457591ac9fd6c45c2fcef",
-   "profile_files": 17665,
+   "export_sha256": "9ada896fe3f39918d8a79bc33cbd4a48f913ddab1a7ea849b3fc9425a2f26529",
+   "profile_files": 17837,
    "test_count": 131,
    "source_sha256": {
     "engine/src/main.c": "454ac9d54d6a71661d4c0c45dcd07fa3ba92ad832a76e8c33587c96fe30d5473",
@@ -356,12 +356,12 @@
    }
   },
   "total": {
-   "lines_count": 123493,
-   "lines_covered": 115675,
+   "lines_count": 123516,
+   "lines_covered": 115694,
    "lines_percent": 93.67,
-   "branches_count": 74804,
-   "branches_covered": 62576,
-   "branches_percent": 83.65
+   "branches_count": 74814,
+   "branches_covered": 62587,
+   "branches_percent": 83.66
   },
   "files": {
    "engine/src/main.c": {
@@ -389,12 +389,12 @@
     "branches_percent": 72.95
    },
    "engine/src/toolchain.c": {
-    "lines_count": 912,
-    "lines_covered": 771,
-    "lines_percent": 84.54,
-    "branches_count": 438,
-    "branches_covered": 339,
-    "branches_percent": 77.4
+    "lines_count": 935,
+    "lines_covered": 788,
+    "lines_percent": 84.28,
+    "branches_count": 446,
+    "branches_covered": 346,
+    "branches_percent": 77.58
    },
    "engine/src/kicad_adapter.c": {
     "lines_count": 753,
@@ -897,8 +897,8 @@
     "lines_covered": 112,
     "lines_percent": 87.5,
     "branches_count": 106,
-    "branches_covered": 80,
-    "branches_percent": 75.47
+    "branches_covered": 79,
+    "branches_percent": 74.53
    },
    "engine/src/library_convert.c": {
     "lines_count": 299,
@@ -2622,19 +2622,19 @@
    },
    "engine/src/upgrade_tools.c": {
     "lines_count": 212,
-    "lines_covered": 200,
-    "lines_percent": 94.34,
+    "lines_covered": 202,
+    "lines_percent": 95.28,
     "branches_count": 154,
-    "branches_covered": 129,
-    "branches_percent": 83.77
+    "branches_covered": 130,
+    "branches_percent": 84.42
    },
    "engine/src/upgrade.c": {
     "lines_count": 513,
     "lines_covered": 471,
     "lines_percent": 91.81,
     "branches_count": 340,
-    "branches_covered": 250,
-    "branches_percent": 73.53
+    "branches_covered": 251,
+    "branches_percent": 73.82
    },
    "engine/src/upgrade_record.c": {
     "lines_count": 291,
@@ -3024,9 +3024,9 @@
     "lines_count": 2013,
     "lines_covered": 1747,
     "lines_percent": 86.79,
-    "branches_count": 1440,
-    "branches_covered": 1077,
-    "branches_percent": 74.79
+    "branches_count": 1442,
+    "branches_covered": 1080,
+    "branches_percent": 74.9
    },
    "engine/src/platform/stop_posix.c": {
     "lines_count": 28,
