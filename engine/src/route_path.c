@@ -502,7 +502,8 @@ static uint32_t same_layer(const CpRouteRun *run, uint32_t first)
 static bool shorten_from(CpRouteRun *run, uint32_t first)
 {
     bool changed = false;
-    for (uint32_t last = same_layer(run, first); last > first && !changed; --last) {
+    for (uint32_t last = same_layer(run, first); last > first && !changed && cp_route_has_work(run);
+         --last) {
         const Section section = {first, last};
         changed = shorten(run, section);
     }

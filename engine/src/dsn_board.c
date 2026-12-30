@@ -240,16 +240,18 @@ static bool find_locked(CpDsnBuild *build, Arena *arena)
 
 static bool reserve_lists(CpDsnBuild *build, Arena *arena)
 {
+    static const CpDsnListKind named[] = {CP_DSN_LIST_PADS, CP_DSN_LIST_WIRES, CP_DSN_LIST_VIAS,
+                                          CP_DSN_LIST_KEEPOUTS};
     for (size_t i = 0U; i < (size_t)CP_DSN_LIST_COUNT; ++i) {
         CpDsnList *list = &build->lists[i];
         /* One more record, so that an empty list is not NULL in the second pass. */
         list->bytes = reserve(arena, list->count + 1U, cp_dsn_record_size((CpDsnListKind)i));
         list->capacity = list->count;
     }
-    build->wire_tracks = reserve(arena, build->lists[CP_DSN_LIST_WIRES].count,
-                                 sizeof *build->wire_tracks);
-    build->job_vias = reserve(arena, build->lists[CP_DSN_LIST_VIAS].count,
-                              sizeof *build->job_vias);
+    for (size_t i = 0U; i < sizeof named / sizeof named[0]; ++i) {
+        build->sources[named[i]] = reserve(arena, build->lists[named[i]].capacity,
+                                           sizeof *build->sources[named[i]]);
+    }
     return (bool)!arena->full;
 }
 
@@ -421,6 +423,10 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     board->drills = build.drills;
     board->kept_tracks = build.kept_tracks;
     board->kept_vias = build.kept_vias;
+    board->pad_sources = build.sources[CP_DSN_LIST_PADS];
+    board->wire_sources = build.sources[CP_DSN_LIST_WIRES];
+    board->via_sources = build.sources[CP_DSN_LIST_VIAS];
+    board->area_sources = build.sources[CP_DSN_LIST_KEEPOUTS];
     board->left_out_zones = build.left_out_zones;
     board->memory_used = arena.used;
     for (uint32_t i = 0U; i < index->net_count; ++i) {

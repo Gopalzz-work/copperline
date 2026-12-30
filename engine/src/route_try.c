@@ -134,7 +134,8 @@ static bool prepare(CpRouteRun *run, const CpRoutePair *pair, const CpBoardBox *
                     int32_t step)
 {
     clear_arena(run);
-    return set_grid(run, pair, window, step) && cp_route_search_memory(run)
+    return cp_route_has_work(run) && set_grid(run, pair, window, step)
+        && cp_route_search_memory(run)
         && cp_route_bins(run, *window) && cp_route_grid_fill(run);
 }
 
@@ -361,7 +362,8 @@ static void look_at_pocket(CpRouteRun *run, Known *known, uint32_t side)
     start_at(run, pair->from);
     clear_arena(run);
     run->flood = true;
-    const bool ready = (bool)(set_grid(run, pair, &window, step_of((uint8_t)FINEST))
+    const bool ready = (bool)(cp_route_has_work(run)
+                              && set_grid(run, pair, &window, step_of((uint8_t)FINEST))
                               && cp_route_bins(run, window) && cp_route_grid_fill(run));
     run->find = ready ? cp_route_flood(run) : CP_ROUTE_SEARCH_FULL;
     run->flood = false;
@@ -399,7 +401,8 @@ static bool search_direct(CpRouteRun *run, const Known *known)
     const uint32_t other = known->pairs[1].from;
     clear_arena(run);
     run->grid.step = CP_ROUTE_FINEST_NM;
-    if (run->rule->via_size == 0 || !cp_route_bins(run, run->scene->region)) {
+    if (run->rule->via_size == 0 || !cp_route_has_work(run)
+        || !cp_route_bins(run, run->scene->region)) {
         return false;
     }
     const bool first = cp_route_direct(run, group);
@@ -521,6 +524,7 @@ CpRouteFault cp_route_put(CpRouteRun *run, CpRouteCheck *check)
     const uint32_t count = result->track_count - tracks;
     const CpRouteCopper copper = {count > 0U ? &result->tracks[tracks] : NULL, count,
                                   result->vias, result->via_count};
+    cp_route_spend(run, (uint64_t)run->path_count * run->scene->item_count);
     if (room && cp_route_check(run->scene, run->rule, &copper, check)) {
         result->checked += check->checked;
         return CP_ROUTE_FAULT_NONE;

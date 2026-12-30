@@ -166,6 +166,22 @@ typedef struct {
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error);
 
+/* What the caller permits in addition. widths has one value for each net of the job: the smallest
+ * width of a new track of the net, when that is below the width of its class. 0 means that the
+ * width of the class is the smallest one. Use this only for a width that a person asked for, and
+ * that is not below the minimum of the board. */
+typedef struct {
+    const int32_t *widths;
+} CpSesPermit;
+
+/* The same as cp_ses_check, with a permission. cp_ses_check has none. */
+bool cp_ses_check_permitted(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
+                            const CpSesPermit *permit, CpSesResult *result, CpError *error);
+
+/* After a successful check: the connected part of each pad of the job. Two pads with the same
+ * number are connected, also by a zone of the job. parts has one entry for each pad. */
+void cp_ses_parts(const CpDsnJob *job, const CpSesWork *work, uint32_t *parts);
+
 /* Check the board without a change as a session, before the router starts. Return false
  * when the work limit is not sufficient for it (limit_exceeded). The router usually
  * returns most tracks of a board, so its session needs about the same work. This uses the

@@ -13,7 +13,9 @@
 enum {
     /* A power of two. The queue has only the places at the border of the part that was
      * reached. */
-    QUEUE = 1048576
+    QUEUE = 1048576,
+    /* The work for one place. */
+    STEPS_PER_PLACE = 16
 };
 
 typedef struct {
@@ -107,6 +109,8 @@ CpRouteFind cp_route_flood(CpRouteRun *run)
     for (uint32_t i = 0U; i < cells && more; ++i) {
         go_on(run, &queue);
         run->result->searched++;
+        cp_route_spend(run, (uint64_t)STEPS_PER_PLACE);
+        search->full = (bool)(search->full || !cp_route_has_work(run));
         more = (bool)(queue.count > 0U && !queue.at_goal && !search->edge_reached
                       && !search->full);
     }

@@ -304,12 +304,18 @@ bool cp_dsn_areas(CpDsnBuild *build)
         }
     }
     for (uint32_t i = 0U; i < index->counts.zones; ++i) {
+        build->source.kind = CP_BOARD_KIND_ZONE;
+        build->source.index = i;
         add_zone(build, &index->zones[i]);
     }
     for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
+        build->source.kind = CP_BOARD_KIND_SHAPE;
+        build->source.index = i;
         add_drawing(build, &index->shapes[i]);
     }
     for (uint32_t i = 0U; i < index->counts.labels; ++i) {
+        build->source.kind = CP_BOARD_KIND_LABEL;
+        build->source.index = i;
         if (!add_text(build, &index->labels[i])) {
             return false;
         }

@@ -1,0 +1,869 @@
+#include "route_board_testing.h"
+
+/* The check of the new copper together with the board, and the answer for each net. In case of doubt,
+ * no answer is a pass. */
+
+static CpRouteBoardAnswer answer_of(const char *name)
+{
+    const CpRouteBoardNet net = net_named(name);
+    return cp_route_board_answer(&work, &net);
+}
+
+static bool is_answer(CpRouteBoardAnswer answer, CpRouteNetState state, CpRouteDoubt doubt, // NOLINT(bugprone-easily-swappable-parameters)
+                      uint32_t missing)
+{
+    return (bool)(answer.state == state && answer.doubt == doubt && answer.missing == missing);
+}
+
+static bool is_unknown(CpRouteBoardAnswer answer, CpRouteDoubt doubt)
+{
+    return is_answer(answer, CP_ROUTE_NOT_CHECKED, doubt, CP_BOARD_NONE);
+}
+
+static bool is_complete(const char *name)
+{
+    return is_answer(answer_of(name), CP_ROUTE_NET_COMPLETE, CP_ROUTE_DOUBT_NONE, 0U);
+}
+
+/* Without a successful check, there are no edits. */
+static bool has_no_edits(void)
+{
+    CpRouteBoardEdits edits = {0};
+    cp_error_clear(&error);
+    return (bool)(!cp_route_board_edits(&work, &edits, &error)
+                  && cp_text_is(error.reason, "not_checked"));
+}
+
+/* Put this copper on the board, as if the router had made it for the net. */
+static void put_copper(const char *name, const CpRouteTrack *new_tracks, uint32_t track_count, // NOLINT(bugprone-easily-swappable-parameters)
+                       const CpRouteVia *new_vias, uint32_t via_count)
+{
+    const CpRouteBoardNet net = net_named(name);
+    CpRouteResult made = {0};
+    for (uint32_t i = 0U; i < track_count; ++i) {
+        tracks[i] = new_tracks[i];
+    }
+    for (uint32_t i = 0U; i < via_count; ++i) {
+        vias[i] = new_vias[i];
+    }
+    made.tracks = tracks;
+    made.vias = vias;
+    made.partial_track = track_count;
+    made.partial_via = via_count;
+    check(cp_route_board_net(&work, &net, &error) && cp_route_board_keep(&work, &made, &error),
+          "put: the copper is on the board");
+}
+
+/* ---- Without a check -------------------------------------------------------- */
+
+static void test_not_checked(void)
+{
+    static const CpRouteBoardAnswer nothing = {0};
+    static const char body[] = PAIR
+        PART("20 25", SMD("1", "-10 0", "1 1", "B") SMD("2", "10 0", "1 1", "B"));
+    check(nothing.state == CP_ROUTE_NOT_CHECKED && nothing.doubt == CP_ROUTE_DOUBT_NO_CHECK,
+          "not checked: a structure of zeros");
+    if (!open_board(body)) {
+        return;
+    }
+    check(run_net("A") == CP_ROUTE_COMPLETE && is_unknown(answer_of("A"), CP_ROUTE_DOUBT_NO_CHECK)
+          && has_no_edits(), "not checked: the router is ready");
+    check(check_all() && is_complete("A") && is_answer(answer_of("B"), CP_ROUTE_NET_OPEN,
+                                                       CP_ROUTE_DOUBT_NONE, 1U),
+          "not checked: after the check");
+    check(run_net("B") == CP_ROUTE_COMPLETE && is_unknown(answer_of("A"), CP_ROUTE_DOUBT_NO_CHECK)
+          && has_no_edits(), "not checked: after a new net");
+    check(check_all() && is_complete("A") && is_complete("B"), "not checked: both nets");
+    cp_route_board_remove(&work, cp_board_net_find(&board_index, "A"));
+    check(is_unknown(answer_of("B"), CP_ROUTE_DOUBT_NO_CHECK) && has_no_edits(),
+          "not checked: after a change");
+    check(check_all() && is_complete("B") && answer_of("A").state == CP_ROUTE_NET_OPEN,
+          "not checked: the other net");
+}
+
+/* A check that cannot examine everything gives no answer. */
+static void test_no_space_for_check(void)
+{
+    const CpRouteMemory little = {scratch.bytes, 256U};
+    if (!open_board(PAIR)) {
+        return;
+    }
+    check(run_net("A") == CP_ROUTE_COMPLETE && check_all() && is_complete("A"), "space: complete");
+    cp_error_clear(&error);
+    check(!cp_route_board_check(&work, &little, &error)
+          && cp_text_is(error.reason, "limit_exceeded")
+          && is_unknown(answer_of("A"), CP_ROUTE_DOUBT_NO_CHECK) && has_no_edits(),
+          "space: no memory for the check");
+}
+
+/* ---- Nets that nobody examined ------------------------------------------------ */
+
+/* A net that the router does not get has an unknown number of missing connections, and not 0. */
+static void test_refused_nets(void)
+{
+    static const char body[] = PAIR
+        "(gr_line (start 5 5) (end 8 5) (stroke (width 0.2) (type solid)) (layer \"F.Cu\")"
+        " (net \"D\"))" PART("5 5", SMD("1", "0 0", "1 1", "D") SMD("2", "0 9", "1 1", "D"))
+        PART("35 5", SMD("1", "0 0", "1 1", "E"))
+        PART("35 10", SMD("1", "0 0", "1 1", "F"))
+        "(via (at 35 20) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"F\")"
+        " (remove_unused_layers yes) (uuid \"" UUID("03") "\"))"
+        TRACK("34 25", "36 25", "0.25", "F.Cu", "T", UUID("01"));
+    CpRouteBoardNet no_net = {0};
+    if (!open_board(body)) {
+        return;
+    }
+    no_net.net = board_index.net_count;
+    check(run_net("D") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "invalid_route_net")
+          && result.missing == CP_BOARD_NONE && result.track_count == 0U, "refused: a drawn line");
+    check(run_net("T") == CP_ROUTE_REFUSED && run(&no_net) == CP_ROUTE_REFUSED
+          && result.missing == CP_BOARD_NONE, "refused: a net without a pad, and no net");
+    check(run_net("E") == CP_ROUTE_COMPLETE && run_net("A") == CP_ROUTE_COMPLETE && check_all(),
+          "refused: the other nets");
+    check(is_unknown(answer_of("D"), CP_ROUTE_DOUBT_NET), "refused: a drawn line has no answer");
+    check(is_unknown(answer_of("T"), CP_ROUTE_DOUBT_NET), "refused: no pad");
+    check(is_unknown(answer_of("E"), CP_ROUTE_DOUBT_NET), "refused: one pad has no connection");
+    check(is_unknown(answer_of("F"), CP_ROUTE_DOUBT_NET), "refused: one pad and a via");
+    check(is_unknown(cp_route_board_answer(&work, &no_net), CP_ROUTE_DOUBT_NET),
+          "refused: no net");
+    check(is_complete("A"), "refused: the net of the router");
+}
+
+/* A net class with a tuning profile has a width for each layer. */
+static void test_tuned_net(void)
+{
+    static const char project[] = "{\"net_settings\":{\"meta\":{\"version\":5},\"classes\":["
+        "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.25,\"via_diameter\":0.8,"
+        "\"via_drill\":0.4,\"priority\":2147483647},{\"name\":\"T\",\"clearance\":0.2,"
+        "\"track_width\":0.25,\"via_diameter\":0.8,\"via_drill\":0.4,\"priority\":0,"
+        "\"tuning_profile\":\"P\"}],\"netclass_patterns\":[{\"netclass\":\"T\","
+        "\"pattern\":\"A\"}]}}";
+    check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "tuned: the project");
+    cp_dsn_rules_custom(&rules, NULL, 0U);
+    if (open_board(PAIR)) {
+        check(run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "invalid_route_net")
+              && check_all() && is_unknown(answer_of("A"), CP_ROUTE_DOUBT_NET),
+              "tuned: the net is not for the router");
+    }
+    read_project();
+}
+
+/* ---- Missing connections -------------------------------------------------------- */
+
+static void test_open_net(void)
+{
+    static const char body[] =
+        PART("20 15", SMD("1", "-10 0", "1 1", "A") SMD("2", "-5 0", "1 1", "A")
+                      SMD("3", "10 0", "1 1", "A"))
+        TRACK("20 0.1", "20 29.9", "0.3", "F.Cu", "B", UUID("01"));
+    CpRouteBoardNet net;
+    if (!open_board(body)) {
+        return;
+    }
+    net = net_named("A");
+    net.no_vias = true;
+    check(run(&net) == CP_ROUTE_PARTIAL && check_all()
+          && is_answer(cp_route_board_answer(&work, &net), CP_ROUTE_NET_OPEN, CP_ROUTE_DOUBT_NONE,
+                       1U), "open: one connection is missing");
+}
+
+/* The router looks only for ends that touch. The check needs a certain contact, as KiCad. */
+static void test_small_contact(void)
+{
+    static const char body[] = PAIR
+        TRACK("10 15", "20 15", "0.25", "F.Cu", "A", UUID("01"))
+        TRACK("20 15.2499", "30 15", "0.25", "F.Cu", "A", UUID("02"));
+    if (!open_board(body)) {
+        return;
+    }
+    check(run_net("A") == CP_ROUTE_COMPLETE && result.connections == 0U && check_all()
+          && is_answer(answer_of("A"), CP_ROUTE_NET_OPEN, CP_ROUTE_DOUBT_NONE, 1U),
+          "contact: 100 nm is not a certain connection");
+}
+
+/* The pads of the request are connected, but another pad of the net is not. That is not a complete
+ * net. */
+static void test_joined_pads(void)
+{
+    static const char body[] =
+        PART("20 15", SMD("1", "-10 0", "1 1", "A") SMD("2", "10 0", "1 1", "A")
+                      SMD("3", "0 10", "1 1", "A") SMD("4", "0 -10", "1 1", "B"));
+    static const uint32_t two[2] = {0U, 1U};
+    static const uint32_t other[2] = {0U, 2U};
+    static const uint32_t foreign[2] = {0U, 3U};
+    CpRouteBoardNet net;
+    if (!open_board(body)) {
+        return;
+    }
+    net = net_named("A");
+    net.pads = two;
+    net.pad_count = 2U;
+    check(run(&net) == CP_ROUTE_COMPLETE && check_all()
+          && is_answer(cp_route_board_answer(&work, &net), CP_ROUTE_NET_JOINED,
+                       CP_ROUTE_DOUBT_NONE, 1U), "joined: the two pads of the request");
+    check(is_answer(answer_of("A"), CP_ROUTE_NET_OPEN, CP_ROUTE_DOUBT_NONE, 1U),
+          "joined: the complete net is open");
+    net.pads = other;
+    check(cp_route_board_answer(&work, &net).state == CP_ROUTE_NET_OPEN, "joined: another pad");
+    net.pads = foreign;
+    check(cp_route_board_answer(&work, &net).state == CP_ROUTE_NET_OPEN, "joined: a foreign pad");
+    net.pads = two;
+    net.pad_count = 1U;
+    check(cp_route_board_answer(&work, &net).state == CP_ROUTE_NET_OPEN, "joined: only one pad");
+    check(run_net("A") == CP_ROUTE_COMPLETE && check_all() && is_complete("A"),
+          "joined: all pads");
+    net.pad_count = 2U;
+    check(cp_route_board_answer(&work, &net).state == CP_ROUTE_NET_COMPLETE,
+          "joined: the request is a part of a complete net");
+    /* The first pad has copper on two layers and a hole for the others. */
+    if (open_board(PART("20 15", "(pad \"1\" thru_hole circle (at -10 0) (size 2 2) (drill 0.8)"
+                        " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes)"
+                        " (net \"A\"))" SMD("2", "0 0", "1 1", "A") SMD("3", "10 0", "1 1", "A")))) {
+        static const uint32_t last[2] = {1U, 2U};
+        net = net_named("A");
+        net.pads = last;
+        net.pad_count = 2U;
+        check(run(&net) == CP_ROUTE_COMPLETE && check_all()
+              && is_answer(cp_route_board_answer(&work, &net), CP_ROUTE_NET_JOINED,
+                           CP_ROUTE_DOUBT_NONE, 1U), "joined: beside a pad with a hole");
+        net.pads = two;
+        check(cp_route_board_answer(&work, &net).state == CP_ROUTE_NET_OPEN,
+              "joined: the pad with a hole is open");
+    }
+}
+
+/* ---- Zones ----------------------------------------------------------------------- */
+
+#define ZONE_FROM(net, layer, from, to) "(zone (net \"" net "\") (layer \"" layer "\") (uuid \"" \
+    UUID("f1") "\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)" \
+    " (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy " from \
+    " 10) (xy " to " 10) (xy " to " 20) (xy " from " 20))) (filled_polygon (layer \"" layer "\")" \
+    " (pts (xy " from " 10) (xy " to " 10) (xy " to " 20) (xy " from " 20))))"
+
+/* The filling in the file can be old, and a track can cut it. So a zone is no certain connection. */
+static void test_zone_connection(void)
+{
+    static const char body[] = PART("20 15", SMD("1", "-10 0", "1 1", "A") SMD("2", "10 0", "1 1", "A")
+                                             SMD("3", "18 0", "1 1", "A"))
+        ZONE_FROM("A", "F.Cu", "5", "33")
+        PART("20 25", SMD("1", "-10 0", "1 1", "B") SMD("2", "10 0", "1 1", "B"));
+    static const uint32_t in_zone[2] = {0U, 1U};
+    if (!open_board(body)) {
+        return;
+    }
+    check(check_all() && answer_of("A").missing == 1U && answer_of("A").by_zones == 1U
+          && answer_of("A").state == CP_ROUTE_NET_OPEN, "zone: one connection is missing");
+    CpRouteBoardNet net = net_named("A");
+    net.pads = in_zone;
+    net.pad_count = 2U;
+    check(cp_route_board_answer(&work, &net).state == CP_ROUTE_NET_OPEN,
+          "zone: two pads that only the zone connects");
+    check(run_net("A") == CP_ROUTE_COMPLETE && result.connections == 1U && check_all(),
+          "zone: the third pad");
+    const CpRouteBoardAnswer answer = answer_of("A");
+    check(is_answer(answer, CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_ZONES, 0U)
+          && answer.by_zones >= 1U, "zone: only KiCad can confirm the connection");
+    check(run_net("B") == CP_ROUTE_COMPLETE && check_all() && is_complete("B")
+          && answer_of("B").by_zones == 0U && answer_of("A").by_zones == answer.by_zones,
+          "zone: another net does not need the zone");
+}
+
+/* ---- Unused copper that comes back ------------------------------------------------- */
+
+#define UNUSED_AT(x, y, ends, net) PART(x " " y, \
+    "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")" \
+    " (remove_unused_layers yes) (keep_end_layers " ends ") (net \"" net "\"))")
+
+/* A zone possibly connects a pad on a layer where its unused copper has no space. This is not the
+ * work of the router, but the result is never complete then. */
+static void test_ring_doubt(void)
+{
+    static const char body[] = PAIR
+        UNUSED_AT("10", "25", "yes", "C") ZONE_FROM("C", "In1.Cu", "5", "9.7")
+        TRACK("11.1 24", "11.1 26", "0.2", "In1.Cu", "B", UUID("01"));
+    if (!open_board(PAIR)) {
+        return;
+    }
+    check(run_net("A") == CP_ROUTE_COMPLETE && check_all() && is_complete("A"), "ring: complete");
+    if (open_board(body)) {
+        check(run_net("A") == CP_ROUTE_COMPLETE && check_all(), "ring: the check");
+        check(work.facts.near_rings == 0U && is_complete("A"), "ring: the zone is far away");
+    }
+    if (open_board(PAIR UNUSED_AT("10", "19", "yes", "C") ZONE_FROM("C", "In1.Cu", "5", "12")
+                   TRACK("11.1 18", "11.1 20", "0.2", "In1.Cu", "B", UUID("01")))) {
+        check(run_net("A") == CP_ROUTE_COMPLETE && check_all() && work.facts.near_rings == 1U
+              && is_answer(answer_of("A"), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_RINGS, 0U),
+              "ring: a zone at the pad");
+    }
+}
+
+/* The layers on which the search keeps new tracks away from the pad 0 or the via 0. */
+static uint32_t closed_layers(const char *name, CpBoardKind kind)
+{
+    const CpRouteBoardNet net = net_named(name);
+    uint32_t layers = 0U;
+    check(cp_route_board_net(&work, &net, &error), "ring: the scene");
+    for (uint32_t i = work.board_items; i < work.scene.item_count; ++i) {
+        const CpRouteItem *item = &work.items[i];
+        const CpRouteObject object = cp_route_board_object(item->object);
+        if (item->no_tracks) {
+            layers |= item->layers;
+            check(item->no_vias && object.kind == CP_ROUTE_ON_BOARD
+                  && object.ref.kind == kind && object.ref.index == 0U
+                  && item->shape.count == 4U && item->clearance > MM(0.1),
+                  "ring: the area around the pad");
+        }
+    }
+    return layers;
+}
+
+/* The layers on which the check refuses a short track in this hole, or has a doubt. The
+ * layer In2.Cu is a plane, so the check refuses each track there. */
+static uint32_t doubtful_layers(const char *name, CpBoardPoint middle)
+{
+    uint32_t layers = 0U;
+    for (uint32_t layer = 0U; layer < 4U; layer += layer == 1U ? 2U : 1U) {
+        const CpRouteTrack track = {middle, {middle.x + MM(0.1), middle.y}, MM(0.25), layer};
+        cp_route_board_remove(&work, cp_board_net_find(&board_index, name));
+        put_copper(name, &track, 1U, NULL, 0U);
+        layers |= !check_all() || work.facts.near_rings > 0U ? 1U << layer : 0U;
+    }
+    return layers;
+}
+
+/* The search closes each layer where the check has a doubt. It closes more only for the unused copper
+ * of two nets: the check knows that the other copper does not come back. Each board has other copper in
+ * the place of the unused copper, at the limit of 0.2 mm and beyond it. The ring has a radius of
+ * 1 mm at (10, 15). */
+static void test_ring_places(void)
+{
+#define RING_BOARD(more) PART("10 15", \
+        "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")" \
+        " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))" SMD("2", "20 0", "1 1", "A")) more
+    static const struct {
+        const char *body;
+        uint32_t closed;
+        uint32_t doubtful;
+        const char *label;
+    } cases[] = {
+        {RING_BOARD(""), 0U, 0U, "ring: nothing is near"},
+        {RING_BOARD(TRACK("11.299 10", "11.299 20", "0.2", "In1.Cu", "B", UUID("01"))), 2U, 2U,
+         "ring: a track"},
+        {RING_BOARD(TRACK("11.301 10", "11.301 20", "0.2", "In1.Cu", "B", UUID("01"))), 0U, 0U,
+         "ring: a track with its distance"},
+        {RING_BOARD(TRACK("12.099 10", "12.099 20", "0.2", "In1.Cu", "HV", UUID("01"))), 2U, 2U,
+         "ring: the clearance of the other net"},
+        {RING_BOARD(TRACK("12.101 10", "12.101 20", "0.2", "In1.Cu", "HV", UUID("01"))), 0U, 0U,
+         "ring: beyond the clearance of the other net"},
+        {RING_BOARD("(via (at 11.5 15) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+                    " (net \"A\") (uuid \"" UUID("03") "\"))"), 0U, 0U, "ring: a via of the net"},
+        {RING_BOARD("(gr_text \"T\" (at 12 15) (layer \"In1.Cu\") (uuid \"" UUID("04") "\")"
+                    " (effects (font (size 1 1) (thickness 0.2))))"), 2U, 2U, "ring: a text"},
+        {PART("10 15", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")"
+              " (clearance 0.6) (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))"
+              SMD("2", "20 0", "1 1", "A"))
+         "(gr_circle (center 12 15) (end 12.5 15) (stroke (width 0.2) (type solid))"
+         " (fill yes) (layer \"In1.Cu\") (uuid \"" UUID("05") "\"))", 2U, 2U,
+         "ring: a pad with its own clearance"},
+        {RING_BOARD("(gr_circle (center 11.7 15) (end 12.2 15) (stroke (width 0.2) (type solid))"
+                    " (fill yes) (layer \"In1.Cu\") (uuid \"" UUID("05") "\"))"), 2U, 2U,
+         "ring: a drawn circle"},
+        {RING_BOARD("(zone (net 0) (layers \"In1.Cu\") (uuid \"" UUID("f2") "\") (hatch edge 0.5)"
+                    " (keepout (tracks allowed) (vias allowed) (pads not_allowed)"
+                    " (copperpour allowed) (footprints allowed)) (polygon (pts (xy 10.5 10)"
+                    " (xy 13 10) (xy 13 20) (xy 10.5 20))))"), 2U, 2U, "ring: an area without pads"},
+        {RING_BOARD("(zone (net 0) (layers \"In1.Cu\") (uuid \"" UUID("f2") "\") (hatch edge 0.5)"
+                    " (keepout (tracks allowed) (vias not_allowed) (pads allowed)"
+                    " (copperpour allowed) (footprints allowed)) (polygon (pts (xy 10.5 10)"
+                    " (xy 13 10) (xy 13 20) (xy 10.5 20))))"), 0U, 0U, "ring: an area without vias"},
+        {RING_BOARD(ZONE_FROM("B", "In1.Cu", "10.6", "14")), 0U, 0U, "ring: KiCad fills a zone again"},
+        {RING_BOARD("(gr_rect (start 11.2 14) (end 13 16) (stroke (width 0.1) (type solid))"
+                    " (fill no) (layer \"Edge.Cuts\"))"), 6U, 2U, "ring: a hole in the board"},
+        {RING_BOARD(UNUSED_AT("12.1", "15", "no", "B")), 6U, 0U, "ring: two pads without space"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        if (!open_board(cases[i].body)) {
+            continue;
+        }
+        const uint32_t closed = closed_layers("A", CP_BOARD_KIND_PAD);
+        const uint32_t doubtful = doubtful_layers("A", at(10.0, 15.0));
+        const bool same = (bool)(closed == cases[i].closed && doubtful == cases[i].doubtful);
+        check(same, cases[i].label);
+        if (!same) {
+            (void)printf("closed %u, doubtful %u\n", closed, doubtful);
+        }
+    }
+#undef RING_BOARD
+}
+
+/* The same for a via. Areas without vias count, and areas without pads do not. */
+static void test_ring_of_via(void)
+{
+#define VIA_BOARD(more) PAIR \
+        "(via (at 10 20) (size 2) (drill 0.8) (layers \"F.Cu\" \"B.Cu\") (net \"A\")" \
+        " (remove_unused_layers yes) (keep_end_layers yes) (uuid \"" UUID("03") "\"))" more
+#define VIA_AREA(vias, pads) "(zone (net 0) (layers \"In1.Cu\") (uuid \"" UUID("f2") "\")" \
+        " (hatch edge 0.5) (keepout (tracks allowed) (vias " vias ") (pads " pads ")" \
+        " (copperpour allowed) (footprints allowed)) (polygon (pts (xy 10.5 18)" \
+        " (xy 13 18) (xy 13 22) (xy 10.5 22))))"
+    static const struct {
+        const char *body;
+        uint32_t layers;
+        const char *label;
+    } cases[] = {
+        {VIA_BOARD(""), 0U, "ring of a via: nothing is near"},
+        {VIA_BOARD(TRACK("11.299 18", "11.299 22", "0.2", "In1.Cu", "B", UUID("01"))), 2U,
+         "ring of a via: a track"},
+        {VIA_BOARD(VIA_AREA("not_allowed", "allowed")), 2U, "ring of a via: an area without vias"},
+        {VIA_BOARD(VIA_AREA("allowed", "not_allowed")), 0U, "ring of a via: an area without pads"},
+        /* The area for the hole of the pad 3 touches the ring, but its copper and its hole do not. */
+        {VIA_BOARD(PART("12 20", "(pad \"3\" thru_hole circle (at 0 0) (size 0.9 0.9) (drill 0.5)"
+                                 " (layers \"*.Cu\") (net \"B\"))")), 0U,
+         "ring of a via: the hole of a pad"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        if (!open_board(cases[i].body)) {
+            continue;
+        }
+        const uint32_t closed = closed_layers("A", CP_BOARD_KIND_VIA);
+        const uint32_t doubtful = doubtful_layers("A", at(10.0, 20.0));
+        check((bool)(closed == cases[i].layers && doubtful == cases[i].layers), cases[i].label);
+        if (closed != cases[i].layers || doubtful != cases[i].layers) {
+            (void)printf("closed %u, doubtful %u\n", closed, doubtful);
+        }
+    }
+#undef VIA_BOARD
+#undef VIA_AREA
+}
+
+/* KiCad possibly sees the copper of this pad in a different way, so the closed place is larger. */
+static void test_ring_of_vague_pad(void)
+{
+    static const char body[] = PART("10 15",
+        "(pad \"1\" thru_hole custom (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")"
+        " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\") (options"
+        " (clearance outline) (anchor circle)) (primitives (gr_circle (center 0.5 0) (end 1 0)"
+        " (width 0.1) (fill no))))" SMD("2", "20 0", "1 1", "A"))
+        TRACK("8.9 10", "8.9 20", "0.2", "In1.Cu", "B", UUID("01"));
+    if (!open_board(body)) {
+        return;
+    }
+    check(work.job.pads[0].vague && closed_layers("A", CP_BOARD_KIND_PAD) == 2U, "ring: vague");
+    for (uint32_t i = work.board_items; i < work.scene.item_count; ++i) {
+        const CpRouteItem *item = &work.items[i];
+        check(!item->no_tracks || (item->shape.points[0].x < MM(7.2)
+                                   && item->shape.points[2].x > MM(12.8)
+                                   && item->shape.points[0].y < MM(12.2)
+                                   && item->shape.points[2].y > MM(17.8)),
+              "ring: the place of a vague pad");
+    }
+}
+
+/* The corners of the closed places use the same memory for each net. */
+static void test_ring_memory(void)
+{
+    const char *body = PART("10 15",
+        "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")"
+        " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))" SMD("2", "20 0", "1 1", "A"))
+        TRACK("11.1 10", "11.1 20", "0.2", "In1.Cu", "B", UUID("01"));
+    if (!open_board(body)) {
+        return;
+    }
+    const CpRouteBoardNet net = net_named("A");
+    const uint32_t before = work.point_count;
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        check(cp_route_board_net(&work, &net, &error) && work.point_count == before + 4U,
+              "ring: the memory of the corners");
+    }
+}
+
+/* The route goes around the place of the unused copper, and each net is complete. */
+static void test_ring_route(void)
+{
+    static const char body[] = PART("10 15",
+        "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")"
+        " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))"
+        "(pad \"2\" smd rect (at 20 0) (size 1 1) (layers \"B.Cu\") (net \"A\"))")
+        TRACK("11.1 10", "11.1 20", "0.2", "In1.Cu", "B", UUID("01"))
+        TRACK("20 0.5", "20 29.5", "0.3", "F.Cu", "C", UUID("02"))
+        TRACK("22 0.5", "22 29.5", "0.3", "B.Cu", "D", UUID("03"));
+    CpRouteBoardNet net;
+    if (!open_board(body)) {
+        return;
+    }
+    net = net_named("A");
+    net.layers = 9U;
+    check(run(&net) == CP_ROUTE_COMPLETE && result.via_count >= 1U && check_all()
+          && work.facts.near_rings == 0U && is_complete("A"), "ring: a route with a via");
+    for (uint32_t i = 0U; i < result.via_count; ++i) {
+        const double x = (double)result.vias[i].at.x - (double)MM(10.0);
+        const double y = (double)result.vias[i].at.y - (double)MM(15.0);
+        check(x * x + y * y > (double)MM(1.4) * (double)MM(1.4), "ring: no via at the pad");
+    }
+}
+
+/* ---- Copper that the check refuses ---------------------------------------------------- */
+
+static void test_refused_copper(void)
+{
+    static const char body[] = PAIR
+        TRACK("20 0.5", "20 29.5", "0.3", "F.Cu", "B", UUID("01"));
+    const CpRouteTrack good = {at(9.0, 15.0), at(10.0, 15.0), MM(0.25), 0U};
+    const CpRouteTrack across = {at(10.0, 15.0), at(30.0, 15.0), MM(0.25), 0U};
+    const CpRouteTrack both[2] = {good, across};
+    const CpRouteVia near[2] = {{at(12.0, 20.0)}, {at(12.6, 20.0)}};
+    const CpRouteVia far[2] = {{at(12.0, 20.0)}, {at(12.7, 20.0)}};
+    uint32_t net;
+    if (!open_board(body)) {
+        return;
+    }
+    net = cp_board_net_find(&board_index, "A");
+    put_copper("A", both, 2U, NULL, 0U);
+    check(!check_all() && work.refused_copper == 1U
+          && work.refused_net == cp_board_net_find(&board_index, "A")
+          && is_unknown(answer_of("A"), CP_ROUTE_DOUBT_NO_CHECK) && has_no_edits(),
+          "refused: a short circuit");
+    cp_route_board_remove(&work, net);
+    put_copper("A", &good, 1U, NULL, 0U);
+    check(check_all() && work.refused_copper == CP_BOARD_NONE
+          && work.refused_net == CP_BOARD_NONE, "refused: without the short circuit");
+    cp_route_board_remove(&work, net);
+    put_copper("A", NULL, 0U, near, 2U);
+    check(check_all() && work.facts.near_vias > 0U && answer_of("A").doubt == CP_ROUTE_DOUBT_HOLES,
+          "refused: two vias that are too near");
+    cp_route_board_remove(&work, net);
+    put_copper("A", NULL, 0U, far, 2U);
+    check(check_all() && work.facts.near_vias == 0U && answer_of("A").doubt == CP_ROUTE_DOUBT_NONE,
+          "refused: two vias with their distance");
+}
+
+/* A track on a plane is not used by the check, although the plane makes the same connection. */
+static void test_track_in_plane(void)
+{
+    static const char body[] = PART("20 15", HOLE("1", "-10 0", "A") HOLE("2", "10 0", "A"))
+        ZONE_FROM("A", "In2.Cu", "5", "35");
+    const CpRouteTrack line = {at(10.0, 15.0), at(30.0, 15.0), MM(0.25), 2U};
+    if (!open_board(body)) {
+        return;
+    }
+    put_copper("A", &line, 1U, NULL, 0U);
+    check(!check_all() && cp_text_is(error.reason, "not_checked")
+          && is_unknown(answer_of("A"), CP_ROUTE_DOUBT_NO_CHECK), "plane: a track that is not used");
+}
+
+/* A net that has all its connections can still have a doubt. */
+static void test_complete_with_doubt(void)
+{
+    static const char body[] = PAIR;
+    const CpRouteTrack line = {at(10.0, 15.0), at(30.0, 15.0), MM(0.25), 0U};
+    const CpRouteVia near[2] = {{at(12.0, 15.0)}, {at(12.6, 15.0)}};
+    if (!open_board(body)) {
+        return;
+    }
+    put_copper("A", &line, 1U, near, 2U);
+    check(check_all() && is_answer(answer_of("A"), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_HOLES, 0U),
+          "doubt: a connected net with two near vias");
+}
+
+/* ---- The board before the route ---------------------------------------------------------- */
+
+static void test_board_short(void)
+{
+    static const char over[] = PAIR
+        TRACK("8 15", "9.6 15", "0.2", "F.Cu", "B", UUID("01"));
+    static const char beside[] = PAIR
+        TRACK("8 15", "9.39 15", "0.2", "F.Cu", "B", UUID("01"));
+    const CpRouteBoardOptions options = usual_options();
+    const CpRouteBoardSource source = board_source();
+    cp_error_clear(&error);
+    check(open_text(over) && !open_index(&options) && cp_text_is(error.reason, "board_short"),
+          "short: a track on a pad of another net");
+    cp_error_clear(&error);
+    check(open_text(beside) && open_index(&options), "short: a track beside the pad");
+    /* The job for the other router can leave out new copper beyond the outline. */
+    board.job.drop_outside = true;
+    check(cp_route_board_open(&work, &source, &options, &work_space, &scratch, &error)
+          && !work.job.drop_outside && board.job.drop_outside, "short: all new copper counts");
+}
+
+/* The check looks at the board without its unlocked tracks, so the job must keep all. */
+static void test_unlocked_job(void)
+{
+    static const char track[] = PAIR TRACK("5 5", "8 5", "0.2", "F.Cu", "B", UUID("01"));
+    static const char via[] = PAIR
+        "(via (at 35 5) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"C\")"
+        " (uuid \"" UUID("03") "\"))";
+    const CpDsnBoardRequest request = {NULL, {{0U, 0U}}, false};
+    const CpDsnMemory space = {scratch.bytes, scratch.size / 2U};
+    const CpRouteMemory rest = {(unsigned char *)scratch.bytes + scratch.size / 2U,
+                                scratch.size / 2U};
+    const CpRouteBoardOptions options = usual_options();
+    const CpRouteBoardSource source = board_source();
+    for (int i = 0; i < 2; ++i) {
+        cp_error_clear(&error);
+        check(open_text(i == 0 ? track : via)
+              && cp_dsn_board_job(&board_index, &rules, &request, &space, &board, &error)
+              && !cp_route_board_open(&work, &source, &options, &work_space, &rest, &error)
+              && cp_text_is(error.reason, "invalid_route_options"),
+              "unlocked: the job does not keep all copper");
+    }
+}
+
+/* ---- Custom rules --------------------------------------------------------------------------- */
+
+static void test_custom_rules(void)
+{
+    static const char custom[] = "(version 1)\n(rule a (constraint clearance (min 2mm)))\n";
+    check(cp_dsn_rules_read(&rules, "", 0U, &error), "rules: a new project");
+    if (open_board(PAIR)) {
+        check(run_net("A") == CP_ROUTE_COMPLETE && check_all()
+              && is_answer(answer_of("A"), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_RULES, 0U),
+              "rules: nobody looked for custom rules");
+    }
+    cp_dsn_rules_custom(&rules, custom, sizeof custom - 1U);
+    if (open_board(PAIR)) {
+        check(run_net("A") == CP_ROUTE_COMPLETE && check_all()
+              && is_answer(answer_of("A"), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_RULES, 0U),
+              "rules: a custom rule");
+    }
+    read_project();
+}
+
+/* ---- Widths ---------------------------------------------------------------------------------- */
+
+/* Two walls with an opening for a track of 0.2 mm, on the layer of the walls. The net class has
+ * 0.25 mm, and the minimum of the board is 0.15 mm. */
+#define GATE(layer) TRACK("20 0.5", "20 14.6", "0.2", layer, "B", UUID("01")) \
+    TRACK("20 15.4", "20 29.5", "0.2", layer, "B", UUID("02"))
+
+static void test_narrow_tracks(void)
+{
+    static const char *const bodies[3] = {PAIR GATE("F.Cu"), PAIR GATE("In1.Cu"), PAIR GATE("B.Cu")};
+    static const uint32_t layers[3] = {0U, 1U, 3U};
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        CpRouteBoardNet net;
+        if (!open_board(bodies[i])) {
+            continue;
+        }
+        net = net_named("A");
+        net.layers = 1U << layers[i];
+        net.via_in_pad = true;
+        check(run(&net) == CP_ROUTE_PARTIAL, "width: no way with the width of the net class");
+        net.min_width = MM(0.149);
+        check(run(&net) == CP_ROUTE_REFUSED && cp_text_is(error.reason, "invalid_route_width")
+              && work.copper_count == 0U, "width: below the minimum of the board");
+        net.min_width = MM(0.15);
+        check(run(&net) == CP_ROUTE_COMPLETE && check_all() && is_complete("A"),
+              "width: between the minimum and the net class");
+        int32_t least = INT32_MAX;
+        for (uint32_t k = 0U; k < work.copper_count; ++k) {
+            const CpRouteNew *copper = &work.copper[k];
+            least = copper->drill == 0 && copper->size < least ? copper->size : least;
+        }
+        check(least == MM(0.15), "width: the track is narrow at the opening");
+        /* The check has no such permission of its own. */
+        work.nets[net.net].minimum = MM(0.151);
+        check(!check_all() && cp_text_is(error.reason, "session_width"),
+              "width: narrower than the request");
+        work.nets[net.net].minimum = 0;
+        check(!check_all() && cp_text_is(error.reason, "session_width"), "width: no request");
+        cp_route_board_remove(&work, net.net);
+        check(work.nets[net.net].minimum == 0 && check_all(), "width: the net is removed");
+    }
+}
+
+/* The smallest width of all requests of a net is permitted. */
+static void test_two_widths(void)
+{
+    static const char body[] =
+        PART("20 15", SMD("1", "-10 0", "1 1", "A") SMD("2", "0 0", "1 1", "A")
+                      SMD("3", "10 0", "1 1", "A"));
+    static const uint32_t first[2] = {0U, 1U};
+    static const uint32_t second[2] = {1U, 2U};
+    CpRouteBoardNet net;
+    if (!open_board(body)) {
+        return;
+    }
+    net = net_named("A");
+    net.pads = first;
+    net.pad_count = 2U;
+    net.width = MM(0.16);
+    check(run(&net) == CP_ROUTE_COMPLETE && work.nets[net.net].minimum == MM(0.16),
+          "widths: a narrow request");
+    net.pads = second;
+    net.width = 0;
+    check(run(&net) == CP_ROUTE_COMPLETE && work.nets[net.net].minimum == MM(0.16) && check_all()
+          && is_complete("A"), "widths: and then a usual one");
+    /* Without the net, the permission is gone too. */
+    cp_route_board_remove(&work, net.net);
+    check(run_net("A") == CP_ROUTE_COMPLETE && work.nets[net.net].minimum == MM(0.25),
+          "widths: a new start");
+}
+
+/* ---- The complete function ---------------------------------------------------------------------- */
+
+/* When there is no space for the new copper, nothing is added, and this is not a success. */
+static void test_no_space_for_copper(void)
+{
+    CpRouteBoardOptions options = usual_options();
+    options.new_capacity = 1U;
+    if (!open_with(PAIR TRACK("20 0.5", "20 29.5", "0.3", "F.Cu", "B", UUID("01")), &options)) {
+        return;
+    }
+    check(run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "limit_exceeded")
+          && result.missing == CP_BOARD_NONE && result.track_count == 0U && work.copper_count == 0U
+          && work.nets[cp_board_net_find(&board_index, "A")].minimum == 0, "full: refused");
+    check(check_all() && answer_of("A").state == CP_ROUTE_NET_OPEN, "full: the net is open");
+}
+
+/* A clearance above the limit of the router. The scene is refused by the router, not by the
+ * board. */
+static void test_refused_scene(void)
+{
+    if (!open_board(PAIR)) {
+        return;
+    }
+    work.job.hole_to_hole = CP_ROUTE_MAX_SIZE_NM + 1;
+    check(run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "limit_exceeded")
+          && result.missing == CP_BOARD_NONE && work.copper_count == 0U, "scene: too large");
+}
+
+/* With more copper than ends, a missing way is no proof. The pad 1 is in a closed box, or in an
+ * area without tracks. */
+#define BOX(left, right, top, bottom) \
+    TRACK(left " " top, right " " top, "0.2", "F.Cu", "B", UUID("01")) \
+    TRACK(right " " top, right " " bottom, "0.2", "F.Cu", "B", UUID("02")) \
+    TRACK(right " " bottom, left " " bottom, "0.2", "F.Cu", "B", UUID("03")) \
+    TRACK(left " " bottom, left " " top, "0.2", "F.Cu", "B", UUID("04"))
+
+static void test_many_ends(void)
+{
+    static char body[TEXT_CAP - 4096];
+    static const char line[] = "(segment (start 32 5) (end 33 5) (width .2) (layer F.Cu) (net A))";
+    static const char *const boxes[2] = {BOX("8", "12", "13", "17"), "(zone (net 0) (layer \"F.Cu\")"
+        " (uuid \"" UUID("f2") "\") (hatch edge 0.5) (keepout (tracks not_allowed) (vias allowed)"
+        " (pads allowed) (copperpour allowed) (footprints allowed)) (polygon (pts (xy 9 14)"
+        " (xy 11 14) (xy 11 16) (xy 9 16))))"};
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        const bool more = (bool)(i >= 2U);
+        const uint32_t count = more ? (uint32_t)CP_ROUTE_MAX_ENDS + 8U : 8U;
+        const CpRouteReason reason = i % 2U == 0U ? CP_ROUTE_NO_WAY : CP_ROUTE_END_CLOSED;
+        CpText out;
+        CpRouteBoardNet net;
+        cp_text_init(&out, body, sizeof body);
+        cp_text_add(&out, PAIR PART("35 20", SMD("1", "0 0", "1 1", "C") SMD("2", "0 6", "1 1", "C")));
+        cp_text_add(&out, boxes[i % 2U]);
+        for (uint32_t k = 0U; k < count; ++k) {
+            cp_text_add(&out, line);
+        }
+        check(!out.failed, "ends: the text is complete");
+        if (!open_board(body)) {
+            continue;
+        }
+        net = net_named("A");
+        net.no_vias = true;
+        check(run(&net) == CP_ROUTE_PARTIAL && work.ends_left_out == more
+              && result.reason == (more ? CP_ROUTE_WORK_LIMIT : reason)
+              && (result.step == 0) == more && result.missing == 1U,
+              more ? "ends: more than the limit" : "ends: some tracks");
+        check(run_net("C") == CP_ROUTE_COMPLETE && !work.ends_left_out, "ends: another net");
+    }
+}
+
+/* A net with more pieces than the limit is refused. */
+static void test_many_pieces(void)
+{
+    if (!open_board(PAIR TRACK("5 5", "8 5", "0.2", "F.Cu", "A", UUID("01")))) {
+        return;
+    }
+    work.piece_capacity = 3U;
+    check(run_net("A") == CP_ROUTE_COMPLETE, "pieces: just sufficient");
+    cp_route_board_remove(&work, cp_board_net_find(&board_index, "A"));
+    work.piece_capacity = 2U;
+    check(run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "limit_exceeded"),
+          "pieces: too many");
+    /* The new copper of the net needs a place too. */
+    work.piece_capacity = 3U;
+    check(run_net("A") == CP_ROUTE_COMPLETE && work.copper_count > 0U
+          && run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "limit_exceeded"),
+          "pieces: too many with the new copper");
+}
+
+/* A net with more separate parts than the limit needs the names of its pads. */
+static void test_many_parts(void)
+{
+    enum { PADS = CP_ROUTE_MAX_GROUPS + 1 };
+    static char body[TEXT_CAP / 8];
+    static uint32_t pads[PADS];
+    CpText out;
+    cp_text_init(&out, body, sizeof body);
+    cp_text_add(&out, "(footprint \"T:P\" (layer \"F.Cu\") (at 0 0)");
+    for (uint32_t i = 0U; i < (uint32_t)PADS; ++i) {
+        cp_text_add(&out, "(pad \"");
+        cp_text_uint(&out, i + 1U);
+        cp_text_add(&out, "\" smd rect (at ");
+        cp_text_uint(&out, 3U + i % 12U * 3U);
+        cp_text_char(&out, ' ');
+        cp_text_uint(&out, 3U + i / 12U * 3U);
+        cp_text_add(&out, ") (size 1 1) (layers \"F.Cu\") (net \"A\"))");
+        pads[i] = i;
+    }
+    cp_text_char(&out, ')');
+    if (out.failed || !open_board(body)) {
+        check(false, "parts: the board");
+        return;
+    }
+    check(run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "limit_exceeded")
+          && work.copper_count == 0U, "parts: too many");
+    CpRouteBoardNet net = net_named("A");
+    net.pads = pads;
+    net.pad_count = (uint32_t)PADS;
+    check(run(&net) == CP_ROUTE_REFUSED && cp_text_is(error.reason, "invalid_route_pad"),
+          "parts: too many pads");
+    net.pad_count = 2U;
+    check(run(&net) == CP_ROUTE_COMPLETE && result.connections == 1U, "parts: two of them");
+}
+
+/* An item that has no place in the array is not lost silently. */
+static void test_full_items(void)
+{
+    if (!open_board(PAIR)) {
+        return;
+    }
+    /* The areas against vias in the two pads need two more items. */
+    work.item_capacity = work.board_items + 2U;
+    check(route_net("A") == CP_ROUTE_COMPLETE && !work.full, "items: just sufficient");
+    work.item_capacity = work.board_items + 1U;
+    check(run_net("A") == CP_ROUTE_REFUSED && cp_text_is(error.reason, "limit_exceeded")
+          && work.full, "items: one is missing");
+}
+
+void test_answers(void)
+{
+    test_not_checked();
+    test_no_space_for_check();
+    test_refused_nets();
+    test_tuned_net();
+    test_open_net();
+    test_small_contact();
+    test_joined_pads();
+    test_zone_connection();
+    test_ring_doubt();
+    test_ring_places();
+    test_ring_of_via();
+    test_ring_of_vague_pad();
+    test_ring_memory();
+    test_ring_route();
+    test_refused_copper();
+    test_track_in_plane();
+    test_complete_with_doubt();
+    test_board_short();
+    test_unlocked_job();
+    test_custom_rules();
+    test_narrow_tracks();
+    test_two_widths();
+    test_no_space_for_copper();
+    test_refused_scene();
+    test_many_ends();
+    test_many_pieces();
+    test_many_parts();
+    test_full_items();
+}

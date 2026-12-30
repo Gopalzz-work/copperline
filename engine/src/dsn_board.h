@@ -83,6 +83,12 @@ typedef struct {
      * not run (CP_ROUTER_NOTHING), remove nothing. */
     const bool *kept_tracks;
     const bool *kept_vias;
+    /* The object of the index for each pad, wire, via and area of the job. A via that is a pad
+     * in the job has its via. */
+    const CpBoardRef *pad_sources;
+    const CpBoardRef *wire_sources;
+    const CpBoardRef *via_sources;
+    const CpBoardRef *area_sources;
     uint32_t routed_nets;
     /* Copper zones that are not in the job, such as a zone that does not connect its
      * pads. The router then connects them with tracks. */

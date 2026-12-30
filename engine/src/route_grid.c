@@ -10,7 +10,13 @@
 
 enum {
     LINES = 4,
-    MAX_SPAN_POINTS = 64
+    MAX_SPAN_POINTS = 64,
+    /* The work for one row of a shape, and for one point of the grid that is measured. Each side
+     * of the shape needs so much for each of them. */
+    STEPS_PER_ROW = 8,
+    STEPS_PER_POINT = 8,
+    /* The work for one place of the grid. */
+    STEPS_PER_PLACE = 4
 };
 
 /* A distance that is larger than each error of a calculation here. */
@@ -23,6 +29,7 @@ static const int32_t step_y[CP_ROUTE_DIRECTIONS] = {0, 1, 1, 1, 0, -1, -1, -1};
  * reach from the middle line of the shape. A line between two open points can be closed only
  * when each of them is not farther than reach + margin. */
 typedef struct {
+    const CpRouteRun *run;
     CpRouteGrid *grid;
     uint8_t *plane;
     const CpGeomShape *shape;
@@ -147,23 +154,59 @@ static void mark_point(const Brush *brush, CpBoardPoint at, uint8_t *place)
     }
 }
 
+static bool is_closed(uint8_t place)
+{
+    return (bool)((place & (uint32_t)CP_ROUTE_POINT_CLOSED) != 0U);
+}
+
+/* The range without the closed places at its two ends. */
+static Range open_part(const uint8_t *places, Range range)
+{
+    Range part = range;
+    while (part.first <= part.last && is_closed(places[part.first])) {
+        part.first++;
+    }
+    while (part.first <= part.last && is_closed(places[part.last])) {
+        part.last--;
+    }
+    return part;
+}
+
+/* Mark the open places of a row. Return the number of places that were measured. */
+static uint64_t mark_places(const Brush *brush, uint8_t *places, Range open, int32_t y)
+{
+    const CpRouteGrid *grid = brush->grid;
+    const Range inner = brush->reach <= sure ? (Range){0, -1}
+        : columns_in(grid, row_span(brush->shape, brush->reach - sure, (double)y));
+    uint64_t measured = 0U;
+    for (int32_t x = open.first; x <= open.last; ++x) {
+        if (x >= inner.first && x <= inner.last) {
+            places[x] |= (uint8_t)CP_ROUTE_POINT_CLOSED;
+        } else if (!is_closed(places[x])) {
+            const CpBoardPoint at = {grid->origin.x + x * grid->step, y};
+            mark_point(brush, at, &places[x]);
+            measured++;
+        } else {
+            /* Another side closed it. */
+        }
+    }
+    return measured;
+}
+
+/* A closed place needs no more marks: nothing uses its lines. The outline of a zone has many short
+ * sides, and most places near one of them are already closed by the side before it. */
 static void mark_row(const Brush *brush, int32_t row)
 {
     const CpRouteGrid *grid = brush->grid;
     const int32_t y = grid->origin.y + row * grid->step;
+    uint8_t *places = &brush->plane[(size_t)row * (size_t)grid->columns];
     const Range outer = columns_in(grid, row_span(brush->shape,
                                                   brush->reach + brush->margin + sure, (double)y));
-    const Range inner = brush->reach <= sure ? (Range){0, -1}
-        : columns_in(grid, row_span(brush->shape, brush->reach - sure, (double)y));
-    uint8_t *places = &brush->plane[(size_t)row * (size_t)grid->columns];
-    for (int32_t x = outer.first; x <= outer.last; ++x) {
-        if (x >= inner.first && x <= inner.last) {
-            places[x] |= (uint8_t)CP_ROUTE_POINT_CLOSED;
-        } else {
-            const CpBoardPoint at = {grid->origin.x + x * grid->step, y};
-            mark_point(brush, at, &places[x]);
-        }
-    }
+    const Range open = open_part(places, outer);
+    const uint64_t measured = open.first <= open.last ? mark_places(brush, places, open, y) : 0U;
+    cp_route_spend(brush->run, ((uint64_t)STEPS_PER_ROW + (uint64_t)STEPS_PER_POINT * measured)
+                                   * brush->shape->count
+                               + (uint64_t)(outer.last - outer.first + 1));
 }
 
 /* The rows that a shape can touch. */
@@ -283,6 +326,9 @@ static void mark_inside(const Brush *brush, uint8_t mark)
     const CpRouteGrid *grid = brush->grid;
     const Range rows = rows_of(grid, brush->shape, 0.0);
     const Range columns = columns_of(grid, brush->shape, 0.0);
+    cp_route_spend(brush->run, (uint64_t)STEPS_PER_ROW * brush->shape->count
+                               + (uint64_t)(rows.last - rows.first + 1)
+                                     * (uint64_t)(columns.last - columns.first + 1) * 2U);
     for (int32_t row = rows.first; row <= rows.last; ++row) {
         const size_t start = (size_t)row * (size_t)grid->columns;
         for (int32_t x = columns.first; x <= columns.last; ++x) {
@@ -302,23 +348,54 @@ static void mark_inside(const Brush *brush, uint8_t mark)
     }
 }
 
+static int32_t whole(double value)
+{
+    const double limited = fmax(fmin(value, (double)INT32_MAX), (double)INT32_MIN);
+    return (int32_t)limited;
+}
+
+/* The grid with the places from which a shape can touch it. */
+static CpBoardBox near_region(const Brush *brush)
+{
+    const CpRouteGrid *grid = brush->grid;
+    const double step = (double)grid->step;
+    const double margin = brush->reach + brush->margin + sure + step;
+    const CpBoardBox region = {
+        {whole((double)grid->origin.x - margin), whole((double)grid->origin.y - margin)},
+        {whole((double)grid->origin.x + (double)grid->columns * step + margin),
+         whole((double)grid->origin.y + (double)grid->rows * step + margin)}};
+    return region;
+}
+
+/* Most sides of a large zone are far from the grid. This test is fast. */
+static bool is_side_in(const CpBoardBox *region, CpGeomSide side)
+{
+    return (bool)((side.from.x >= region->min.x || side.to.x >= region->min.x)
+                  && (side.from.x <= region->max.x || side.to.x <= region->max.x)
+                  && (side.from.y >= region->min.y || side.to.y >= region->min.y)
+                  && (side.from.y <= region->max.y || side.to.y <= region->max.y));
+}
+
 static void mark_shape(const Brush *brush)
 {
     if (is_convex(brush->shape)) {
         mark_convex(brush);
         return;
     }
+    if (brush->shape->filled) {
+        mark_inside(brush, (uint8_t)CP_ROUTE_POINT_CLOSED);
+    }
     const uint32_t sides = cp_geom_side_count(brush->shape);
-    for (uint32_t i = 0U; i < sides; ++i) {
+    const CpBoardBox region = near_region(brush);
+    for (uint32_t i = 0U; i < sides && cp_route_has_work(brush->run); ++i) {
         const CpGeomSide side = cp_geom_shape_side(brush->shape, i);
         const CpBoardPoint pair[2] = {side.from, side.to};
         const CpGeomShape line = {pair, 2U, 0, false};
         Brush part = *brush;
-        part.shape = &line;
-        mark_convex(&part);
-    }
-    if (brush->shape->filled) {
-        mark_inside(brush, (uint8_t)CP_ROUTE_POINT_CLOSED);
+        if (is_side_in(&region, side)) {
+            part.shape = &line;
+            mark_convex(&part);
+        }
     }
 }
 
@@ -350,7 +427,7 @@ static void mark_item(CpRouteRun *run, const CpRouteItem *item, Target target)
     }
     const bool lines = (bool)(use != CP_ROUTE_USE_VIA);
     const double middle = reach + (double)item->shape.radius;
-    Brush brush = {grid, target.vias, &item->shape, middle, lines ? line_margin(grid, middle) : 0.0,
+    Brush brush = {run, grid, target.vias, &item->shape, middle, lines ? line_margin(grid, middle) : 0.0,
                    lines};
     if (use == CP_ROUTE_USE_VIA) {
         mark_shape(&brush);
@@ -454,7 +531,8 @@ bool cp_route_grid_fill(CpRouteRun *run)
     grid->via = cp_route_reserve(&run->arena, grid->points, 1U);
     grid->fixed_via = two_kinds ? cp_route_reserve(&run->arena, grid->points, 1U) : grid->via;
     grid->turns = cp_route_reserve(&run->arena, grid->points, sizeof *grid->turns);
-    if (run->arena.full) {
+    cp_route_spend(run, (uint64_t)STEPS_PER_PLACE * (cells + run->scene->item_count));
+    if (run->arena.full || !cp_route_has_work(run)) {
         return false;
     }
     for (size_t i = 0U; i < cells; ++i) {
@@ -468,12 +546,12 @@ bool cp_route_grid_fill(CpRouteRun *run)
         grid->fixed_via[i] = no_via;
     }
     mark_holes(run);
-    for (uint32_t i = 0U; i < run->scene->item_count; ++i) {
+    for (uint32_t i = 0U; i < run->scene->item_count && cp_route_has_work(run); ++i) {
         if (item_in_grid(run, i)) {
             mark_all(run, cp_route_item(run, i));
         }
     }
-    return true;
+    return cp_route_has_work(run);
 }
 
 /* ---- Goals --------------------------------------------------------------- */
@@ -559,7 +637,7 @@ static void mark_area(CpRouteRun *run, const CpRouteEnd *end, const Goal *goal)
     const double reach = area_reach(run, end, goal->layer);
     const double beside = reach < 0.0 ? -reach - sure : reach;
     const uint32_t sides = beside < 0.0 ? 0U : cp_geom_side_count(&end->shape);
-    const Brush brush = {grid, goal->places, &end->shape, 0.0, 0.0, false};
+    const Brush brush = {run, grid, goal->places, &end->shape, 0.0, 0.0, false};
     const Goal area = {goal->places, goal->layer, (uint8_t)here, (bool)(reach < 0.0)};
     mark_inside(&brush, (uint8_t)here);
     for (uint32_t i = 0U; i < sides; ++i) {

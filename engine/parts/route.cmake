@@ -2,6 +2,12 @@
 copperline_part(route
   SOURCES
     engine/src/route.c
+    engine/src/route_board.c
+    engine/src/route_board_check.c
+    engine/src/route_board_mask.c
+    engine/src/route_board_net.c
+    engine/src/route_board_object.c
+    engine/src/route_board_ring.c
     engine/src/route_check.c
     engine/src/route_flood.c
     engine/src/route_grid.c
@@ -12,6 +18,7 @@ copperline_part(route
     engine/src/route_rest.c
     engine/src/route_search.c
     engine/src/route_space.c
+    engine/src/route_strips.c
     engine/src/route_try.c
     engine/src/route_why.c
 
@@ -30,6 +37,14 @@ copperline_part(route
       engine/tests/test_route_speed.c
       engine/tests/route_testing.c
 
+  PROGRAM copperline-route-board-tests
+    FILES
+      engine/tests/test_route_board.c
+      engine/tests/test_route_answer.c
+      engine/tests/test_route_panel.c
+      engine/tests/route_board_file.c
+      engine/tests/route_board_testing.c
+
   CASE unit_route
     RUN copperline-route-tests
     ARGS "cases"
@@ -41,6 +56,17 @@ copperline_part(route
   CASE unit_route_around
     RUN copperline-route-tests
     ARGS "around"
+    TIMEOUT 120
+  CASE unit_route_answers
+    RUN copperline-route-board-tests
+    ARGS "answers"
+    TIMEOUT 120
+  CASE unit_route_board
+    RUN copperline-route-board-tests
+    TIMEOUT 120
+  CASE unit_route_panel
+    RUN copperline-route-board-tests
+    ARGS "panel"
     TIMEOUT 120
   CASE unit_route_check
     RUN copperline-route-tests
@@ -86,4 +112,13 @@ copperline_part(route
     RUN copperline-route-tests
     ARGS "speed"
     TIMEOUT 60
+  CASE installed_route_real_kicad
+    SCRIPT engine/tests/case_route_real_kicad.cmake
+    DEFINES "ROUTER=$<TARGET_FILE:copperline-route-board-tests>"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE unit_route_work
+    RUN copperline-route-tests
+    ARGS "work"
+    TIMEOUT 120
 )

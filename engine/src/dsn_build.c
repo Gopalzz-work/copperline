@@ -33,6 +33,9 @@ void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record)
         for (size_t i = 0U; i < size; ++i) {
             to[i] = from[i];
         }
+        if (build->sources[kind] != NULL) {
+            build->sources[kind][list->count] = build->source;
+        }
     }
     list->count++;
 }

@@ -15,6 +15,8 @@ typedef struct {
     uint64_t areas;
     /* The session is the board without a change. Only the work is of interest. */
     bool trial;
+    /* NULL for no permission. */
+    const CpSesPermit *permit;
 } Check;
 
 /* A step is about 5 nanoseconds, so one count or check needs some seconds at most. */
@@ -717,6 +719,13 @@ static bool old_width(const Check *check, const CpSesWire *wire)
     return false;
 }
 
+/* The caller permits this narrow track. */
+static bool is_permitted(const Check *check, const CpSesWire *wire)
+{
+    const int32_t least = check->permit == NULL ? 0 : check->permit->widths[wire->net];
+    return (bool)(least > 0 && wire->width >= least);
+}
+
 static bool old_via(const Check *check, const CpSesVia *via, bool *same_place)
 {
     const CpDsnJob *job = check->job;
@@ -868,7 +877,8 @@ static bool check_wire(const Check *check, CpSesWire *wire)
     if (!cp_dsn_layer_has(&job->routed_layers, wire->layer)) {
         return check_layer(check, wire);
     }
-    if (wire->width < rule->width - CP_DSN_TOLERANCE_NM && !old_width(check, wire)) {
+    if (wire->width < rule->width - CP_DSN_TOLERANCE_NM && !old_width(check, wire)
+        && !is_permitted(check, wire)) {
         return refuse_at(check, wire->line, wire->net, "session_width",
             "The router session has a track that is narrower than its net class.");
     }
@@ -1680,7 +1690,7 @@ bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
     uint64_t steps = steps_of(work);
-    Check check = {job, NULL, work, result, error, 0U, false, &steps, 0U, false};
+    Check check = {job, NULL, work, result, error, 0U, false, &steps, 0U, false, NULL};
     if (!start(&check) || !pads_in_board(&check)) {
         return false;
     }
@@ -1737,10 +1747,10 @@ static bool check_space(Check *check)
 }
 
 static bool check_session(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
-                          CpSesResult *result, CpError *error, bool trial)
+                          const CpSesPermit *permit, CpSesResult *result, CpError *error, bool trial)
 {
     uint64_t steps = steps_of(work);
-    Check check = {job, session, work, result, error, 0U, false, &steps, 0U, trial};
+    Check check = {job, session, work, result, error, 0U, false, &steps, 0U, trial, permit};
     session->line = 0U;
     session->net = CP_BOARD_NONE;
     if (!start(&check) || !cp_ses_count(job, work, result, error)) {
@@ -1760,7 +1770,23 @@ static bool check_session(const CpDsnJob *job, CpRouterSession *session, const C
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    return check_session(job, session, work, result, error, false);
+    return check_session(job, session, work, NULL, result, error, false);
+}
+
+bool cp_ses_check_permitted(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
+                            const CpSesPermit *permit, CpSesResult *result, CpError *error)
+{
+    return check_session(job, session, work, permit, result, error, false);
+}
+
+/* The copper of the pads is first in the list of the pieces (add_pads). */
+void cp_ses_parts(const CpDsnJob *job, const CpSesWork *work, uint32_t *parts)
+{
+    uint32_t piece = 0U;
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        parts[i] = root_of(work->items, piece);
+        piece += job->pads[i].copper_count;
+    }
 }
 
 /* Fill the session with the tracks and vias of the board. */
@@ -1792,7 +1818,7 @@ bool cp_ses_trial(const CpDsnJob *job, CpRouterSession *session, const CpSesWork
     if (good) {
         copy_board(job, session);
         /* Only the limit and a short circuit are of interest. */
-        const bool checked = check_session(job, session, work, &result, &problem, true);
+        const bool checked = check_session(job, session, work, NULL, &result, &problem, true);
         good = (bool)(checked || (!cp_text_is(problem.reason, "session_limit")
                                   && !cp_text_is(problem.reason, "limit_exceeded")));
         /* A different reason is not a short circuit. */

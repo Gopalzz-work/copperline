@@ -96,10 +96,10 @@ typedef struct {
     /* One value for each track and via of the index: true when it stays. */
     bool *kept_tracks;
     bool *kept_vias;
-    /* The track or via of the index for each unlocked wire and via of the job, in
-     * the second pass. */
-    uint32_t *wire_tracks;
-    uint32_t *job_vias;
+    /* The object of the board that the open record comes from, and that of each pad, wire,
+     * via and area of the job, in the second pass. The other lists have none. */
+    CpBoardRef source;
+    CpBoardRef *sources[CP_DSN_LIST_COUNT];
     uint32_t via_type_count;
     /* The shapes on "Edge.Cuts" that are not used yet. */
     uint32_t *edges;
@@ -144,7 +144,7 @@ const CpBoardPoint *cp_dsn_points(const CpDsnBuild *build);
 int32_t cp_dsn_whole(double value);
 
 size_t cp_dsn_record_size(CpDsnListKind kind);
-/* Copy one record to the end of its list. */
+/* Copy one record to the end of its list, with its source. */
 void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record);
 
 void cp_dsn_path_start(CpDsnBuild *build, CpBoardPoint point);

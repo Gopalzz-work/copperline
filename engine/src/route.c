@@ -2,7 +2,7 @@
 
 /* Connect all groups of a net, one after the other. */
 
-static void clear_result(CpRouteResult *result)
+void cp_route_clear(CpRouteResult *result)
 {
     static const char none[] = "";
     CpRouteResult empty = {0};
@@ -10,6 +10,8 @@ static void clear_result(CpRouteResult *result)
     empty.track_capacity = result->tracks == NULL ? 0U : result->track_capacity;
     empty.vias = result->vias;
     empty.via_capacity = result->vias == NULL ? 0U : result->via_capacity;
+    empty.work_limit = result->work_limit > 0U && result->work_limit < (uint64_t)CP_ROUTE_WORK
+        ? result->work_limit : (uint64_t)CP_ROUTE_WORK;
     empty.outcome = CP_ROUTE_REFUSED;
     empty.missing = CP_BOARD_NONE;
     empty.detail = none;
@@ -40,11 +42,12 @@ bool cp_route_start(CpRouteRun *run)
     if (arena->full) {
         return false;
     }
-    run->mark = arena->used;
     for (uint32_t i = 0U; i < scene->item_count; ++i) {
         (void)cp_geom_box(&scene->items[i].shape, &run->boxes[i]);
         run->movable = (bool)(run->movable || scene->items[i].movable);
     }
+    cp_route_make_strips(run);
+    run->mark = arena->used;
     for (uint32_t i = 0U; i < scene->end_count; ++i) {
         run->ends[i] = scene->ends[i];
         (void)cp_geom_box(&scene->ends[i].shape, &run->end_boxes[i]);
@@ -191,7 +194,7 @@ void cp_route_connect_groups(CpRouteRun *run, uint32_t first, uint32_t second) /
     bool more = true;
     run->result->connections = cp_route_open_count(run) - 1U;
     for (uint32_t i = 0U; i < limit && more; ++i) {
-        more = (bool)(connect_next(run)
+        more = (bool)(cp_route_has_work(run) && connect_next(run)
                       && (first == second || run->groups[first] != run->groups[second]));
     }
     run->result->missing = cp_route_open_count(run) - 1U;
@@ -213,7 +216,7 @@ CpRouteOutcome cp_route_connect(const CpRouteScene *scene, const CpRouteRule *ru
     if (result == NULL) {
         return CP_ROUTE_REFUSED;
     }
-    clear_result(result);
+    cp_route_clear(result);
     result->reason = cp_route_input(scene, rule, memory, &result->detail);
     if (result->reason != CP_ROUTE_REASON_NONE) {
         return CP_ROUTE_REFUSED;
@@ -238,6 +241,11 @@ CpRouteOutcome cp_route_connect(const CpRouteScene *scene, const CpRouteRule *ru
     } else {
         result->reason = *result->detail != '\0' ? CP_ROUTE_WORK_LIMIT : CP_ROUTE_REASON_NONE;
         cp_route_explain(&run);
+        if (result->reason == CP_ROUTE_REGION && !cp_route_has_work(&run)) {
+            /* Other pairs were not tried. */
+            result->reason = CP_ROUTE_WORK_LIMIT;
+            result->step = 0;
+        }
     }
     result->length = length_of(result);
     return result->outcome;

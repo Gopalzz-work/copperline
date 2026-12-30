@@ -1389,7 +1389,7 @@ static bool lock_row(uint64_t steps, uint64_t *left)
     CpDsnVia vias[ROW];
     CpDsnKeepout areas[ROW];
     CpBoardPoint points[POINTS];
-    uint32_t numbers[ROW] = {0U, 1U, 2U, 3U};
+    CpBoardRef sources[ROW];
     bool kept[ROW] = {false};
     CpDsnJob job = board.job;
     CpDsnBuild build = {0};
@@ -1403,6 +1403,7 @@ static bool lock_row(uint64_t steps, uint64_t *left)
     memcpy(points, job.points, job.point_count * sizeof points[0]);
     for (uint32_t i = 0U; i < (uint32_t)ROW; ++i) {
         vias[i].locked = false;
+        sources[i] = (CpBoardRef){CP_BOARD_KIND_VIA, i};
     }
     /* The last three areas are those of the holes, with one point each. */
     job.vias = vias;
@@ -1413,7 +1414,7 @@ static bool lock_row(uint64_t steps, uint64_t *left)
     build.index = &board_index;
     build.error = &error;
     build.steps = steps;
-    build.job_vias = numbers;
+    build.sources[CP_DSN_LIST_VIAS] = sources;
     build.kept_vias = kept;
     build.lists[CP_DSN_LIST_VIAS] = (CpDsnList){vias, ROW, ROW};
     build.lists[CP_DSN_LIST_KEEPOUTS] = (CpDsnList){areas, ROW, 1U};
@@ -1595,6 +1596,74 @@ static void test_special_vias(void)
     check((bool)(make(OUTLINE PAIR "(via micro (at 9 31) (size 0.9) (drill 0.3)"
                       " (layers \"F.Cu\" \"In1.Cu\") (net \"A\"))")
                  && board.uses[0] == CP_DSN_NET_PAD && board.kept_vias[0]), "a far micro via");
+}
+
+/* The middle of an object of the board of test_sources, in mm. */
+static double middle_of(CpBoardRef source)
+{
+    static const struct {
+        CpBoardKind kind;
+        double x[3];
+    } objects[] = {{CP_BOARD_KIND_PAD, {32.0, 36.0, 0.0}}, {CP_BOARD_KIND_TRACK, {4.0, 16.0, 20.0}},
+                   {CP_BOARD_KIND_VIA, {8.0, 12.0, 0.0}}, {CP_BOARD_KIND_ZONE, {20.0, 0.0, 0.0}},
+                   {CP_BOARD_KIND_SHAPE, {0.0, 24.0, 0.0}}, {CP_BOARD_KIND_LABEL, {28.0, 0.0, 0.0}}};
+    for (size_t i = 0U; i < sizeof objects / sizeof objects[0]; ++i) {
+        if (objects[i].kind == source.kind && source.index < 3U) {
+            return objects[i].x[source.index];
+        }
+    }
+    return 0.0;
+}
+
+static bool is_from(CpBoardRef source, CpBoardPoint point)
+{
+    return (bool)(fabs((double)point.x / 1.0e6 - middle_of(source)) < 1.7);
+}
+
+/* Each pad, wire, via and area of the job names the object of the board that it comes from. All
+ * objects have a different place. */
+static void test_sources(void)
+{
+    static const char body[] = OUTLINE
+        "(segment (start 3 15) (end 5 15) (width 0.2) (layer \"F.Cu\") (net \"A\"))" VIA("8 15", "")
+        "(via (at 12 15) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"A\")"
+        " (remove_unused_layers yes))"
+        "(arc (start 15 15) (mid 16 14) (end 17 15) (width 0.2) (layer \"B.Cu\") (net \"A\"))"
+        "(segment (start 19 40) (end 21 40) (width 0.2) (locked yes) (layer \"F.Cu\") (net \"A\"))"
+        "(zone (layers \"F.Cu\") (hatch edge 0.5) (keepout (tracks not_allowed) (vias not_allowed)"
+        " (pads allowed) (copperpour allowed) (footprints allowed))"
+        " (polygon (pts (xy 19 14) (xy 21 14) (xy 21 16) (xy 19 16))))"
+        "(gr_line (start 23 15) (end 25 15) (stroke (width 0.4) (type solid)) (layer \"F.Cu\"))"
+        COPPER_TEXT("I", "28 15", "")
+        PART("32 15", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"A\"))"
+                      "(pad \"2\" thru_hole circle (at 4 0) (size 2 2) (drill 1) (layers \"*.Cu\")"
+                      " (net \"A\"))");
+    const CpDsnJob *job = &board.job;
+    uint32_t kinds = 0U;
+    bool good = make(body);
+    check((bool)(good && job->pad_count == 3U && job->via_count == 1U && job->wire_count > 3U),
+          "the objects");
+    for (uint32_t i = 0U; good && i < job->pad_count; ++i) {
+        good = is_from(board.pad_sources[i], job->pads[i].position)
+            && board.pad_sources[i].kind == (job->pads[i].via ? CP_BOARD_KIND_VIA
+                                                              : CP_BOARD_KIND_PAD);
+    }
+    check(good, "the source of each pad");
+    for (uint32_t i = 0U; good && i < job->wire_count; ++i) {
+        good = is_from(board.wire_sources[i], job->wires[i].ends[0])
+            && board.wire_sources[i].kind == CP_BOARD_KIND_TRACK;
+    }
+    check((bool)(good && board.via_sources[0].kind == CP_BOARD_KIND_VIA
+                 && board.via_sources[0].index == 0U), "the source of each track and via");
+    for (uint32_t i = 0U; good && i < job->keepout_count; ++i) {
+        good = is_from(board.area_sources[i], job->points[job->keepouts[i].shape.first_point]);
+        kinds |= 1U << (uint32_t)board.area_sources[i].kind;
+    }
+    check(good, "the source of each area");
+    check(kinds == (1U << (uint32_t)CP_BOARD_KIND_PAD | 1U << (uint32_t)CP_BOARD_KIND_TRACK
+                    | 1U << (uint32_t)CP_BOARD_KIND_VIA | 1U << (uint32_t)CP_BOARD_KIND_ZONE
+                    | 1U << (uint32_t)CP_BOARD_KIND_SHAPE | 1U << (uint32_t)CP_BOARD_KIND_LABEL),
+          "areas from each kind of object");
 }
 
 /* The number of missing connections is that of the rules check of KiCad 10.0.9. */
@@ -2361,6 +2430,7 @@ int main(void)
     test_tuned();
     test_far_points();
     test_special_vias();
+    test_sources();
     test_missing();
     test_much_area(1U, true);
     test_much_area(700U, false);

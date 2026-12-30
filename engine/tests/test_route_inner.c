@@ -33,7 +33,7 @@ static void start(void)
     (void)add_pad(OWN, 0U, at(5 * MM, 5 * MM), at(MM, MM), 1U);
     (void)add_pad(OWN, 1U, at(9 * MM, 5 * MM), at(MM, MM), 1U);
     result = (CpRouteResult){.tracks = board.tracks, .track_capacity = 1U, .vias = board.vias,
-                             .via_capacity = 1U, .detail = ""};
+                             .via_capacity = 1U, .detail = "", .work_limit = UINT64_MAX};
     run = (CpRouteRun){0};
     run.scene = &board.scene;
     run.rule = &board.rule;
@@ -98,6 +98,20 @@ static void test_joined(void)
     start();
     run.reached = CP_BOARD_NONE;
     CHECK(!cp_route_is_joined(&run), "no goal");
+    /* The place after the last end has a good end from an earlier connection. */
+    start();
+    ends[ENDS] = ends[2];
+    run.reached = ENDS;
+    CHECK(!cp_route_is_joined(&run), "a goal after the last end");
+    /* The two groups are one set already, but their ends keep the numbers of their groups. */
+    start();
+    cp_route_join(&run, 0U, 1U);
+    CHECK(!cp_route_is_joined(&run), "a path in one set of groups");
+    start();
+    ends[1].group = 2U;
+    cp_route_groups(&run);
+    cp_route_join(&run, 0U, 2U);
+    CHECK(cp_route_is_joined(&run), "a path from the second group of a set");
     start();
     ends[2].shape.count = 0U;
     CHECK(!cp_route_is_joined(&run), "a distance that cannot be measured");
@@ -262,6 +276,111 @@ static void test_distances(void)
     CHECK(inside > 1000U, "many points are in a shape");
 }
 
+/* Is a line clear of the large outline? The answer must be that of the test, and it must not depend
+ * on the strips. */
+static void check_lines(const CpGeomShape *shape, double reach)
+{
+    enum { LINES = 3000 };
+    uint32_t inside = 0U;
+    uint32_t clear = 0U;
+    uint32_t wrong = 0U;
+    for (uint32_t i = 0U; i < LINES; ++i) {
+        const CpBoardPoint from = at((3000 + random_below(34000)) * UM, (3000 + random_below(34000)) * UM);
+        const CpBoardPoint to = i % 3U == 0U ? from
+            : at(from.x + (random_below(4000) - 2000) * UM, from.y + (random_below(4000) - 2000) * UM);
+        const CpRouteProbe probe = {{from, to}, 0U, CP_ROUTE_USE_NARROW};
+        const double space = test_space(from, to, shape);
+        const bool is_clear = cp_route_is_clear(&run, &probe);
+        wrong += fabs(space - reach) > 0.1 && is_clear != (space > reach) ? 1U : 0U;
+        inside += cp_route_inside(from, shape) ? 1U : 0U;
+        clear += is_clear ? 1U : 0U;
+    }
+    CHECK(wrong == 0U, "a line beside a large outline");
+    CHECK(inside > 300U && clear > 300U, "lines in the outline and beside it");
+}
+
+/* The outline of a zone has many sides. The router measures only those near a line. */
+static void test_large_outlines(void)
+{
+    enum { LARGE = 900, SMALL = 40 };
+    static CpBoardPoint corners[2][LARGE];
+    static CpRouteItem items[4];
+    static const CpBoardPoint far[2] = {{MM, MM}, {39 * MM, MM}};
+    const CpRouteScene scene = {.items = items, .item_count = 4U, .layer_count = 2U,
+                                .region = {{0, 0}, {40 * MM, 40 * MM}}};
+    const CpRouteRule rule = {.net = 1U, .width = 200 * UM, .min_width = 200 * UM,
+                              .clearance = 300 * UM, .layers = 3U};
+    random_start(4U);
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        const uint32_t count = i == 0U ? LARGE : SMALL;
+        for (uint32_t k = 0U; k < count; ++k) {
+            const double turn = 6.283185307179586 * (double)k / (double)count;
+            /* Each eighth part is deep, so the outline goes up and down many times. */
+            const double radius = (double)((k * 8U / count % 2U == 0U ? 15000 : 7000)
+                                           + random_below(1500)) * UM;
+            corners[i][k] = at(20 * MM + (int32_t)(radius * cos(turn)),
+                               20 * MM + (int32_t)(radius * sin(turn)));
+        }
+        items[1U - i] = (CpRouteItem){.kind = CP_ROUTE_COPPER, .layers = i == 0U ? 1U : 2U, .net = 2U,
+                                      .shape = {corners[i], count, 0, true}};
+    }
+    items[2] = (CpRouteItem){.kind = CP_ROUTE_COPPER, .layers = 2U, .net = 2U,
+                             .shape = {far, 2U, 100 * UM, false}};
+    items[3] = (CpRouteItem){.kind = CP_ROUTE_COPPER, .layers = 2U, .net = 2U,
+                             .shape = {corners[0], LARGE, 100 * UM, false}};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        run = (CpRouteRun){0};
+        result = (CpRouteResult){.detail = "", .work_limit = UINT64_MAX};
+        run.scene = &scene;
+        run.rule = &rule;
+        run.result = &result;
+        run.arena.bytes = (unsigned char *)space_for_grid;
+        run.arena.size = sizeof space_for_grid;
+        CHECK(cp_route_start(&run) && run.strip_count == 1U && cp_route_strips_of(&run, 1U) != NULL
+                  && cp_route_strips_of(&run, 0U) == NULL && cp_route_strips_of(&run, 2U) == NULL
+                  && cp_route_strips_of(&run, 3U) == NULL,
+              "the strips of the large outline");
+        run.strip_count = i == 0U ? 1U : 0U;
+        CHECK(cp_route_bins(&run, scene.region), "memory for the squares");
+        check_lines(&items[1].shape, 400.0 * UM);
+        CHECK((result.work < 40000000U) == (i == 0U), "less work with strips");
+    }
+}
+
+/* A comb has long teeth, so each side is in many strips. The lists stay small. Without memory for
+ * the lists, the outline is measured with all sides. */
+static void test_strips_of_comb(void)
+{
+    enum { CORNERS = 60000, FEW = 1200 };
+    static CpBoardPoint corners[CORNERS];
+    static CpRouteItem item;
+    const CpRouteScene scene = {.items = &item, .item_count = 1U, .layer_count = 1U,
+                                .region = {{0, 0}, {40 * MM, 40 * MM}}};
+    const CpRouteRule rule = {.net = 1U, .width = 200 * UM, .min_width = 200 * UM, .layers = 1U};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        const uint32_t count = i == 0U ? FEW : CORNERS;
+        for (uint32_t k = 0U; k < count; ++k) {
+            corners[k] = at((int32_t)(k * 600U), k % 4U == 1U || k % 4U == 2U ? 20 * MM : (int32_t)k);
+        }
+        corners[count - 1U] = at((int32_t)(count * 600U), 0);
+        item = (CpRouteItem){.kind = CP_ROUTE_COPPER, .layers = 1U, .net = 2U,
+                             .shape = {corners, count, 0, true}};
+        run = (CpRouteRun){0};
+        result = (CpRouteResult){.detail = "", .work_limit = UINT64_MAX};
+        run.scene = &scene;
+        run.rule = &rule;
+        run.result = &result;
+        run.arena.bytes = (unsigned char *)space_for_grid;
+        run.arena.size = i == 0U ? sizeof space_for_grid : (size_t)CP_ROUTE_MIN_MEMORY / 2U;
+        CHECK(cp_route_start(&run) && !run.arena.full && run.strip_count == 1U - i
+                  && run.arena.used == run.mark, "a comb");
+        const CpRouteStrips *strips = cp_route_strips_of(&run, 0U);
+        CHECK((strips != NULL) == (i == 0U)
+                  && (strips == NULL || strips->first[strips->count] <= 6U * FEW),
+              "the lists of a comb");
+    }
+}
+
 /* A closed group gets a new try when new copper is near a place that it can reach. The distance
  * is the longest link and one more step. */
 static void test_look_again(void)
@@ -282,6 +401,11 @@ static void test_look_again(void)
     }
 }
 
+enum {
+    /* The random boards of test_grid without large outlines. */
+    SMALL_BOARDS = 12
+};
+
 /* New vias: the first one stays, and the others belong to a path that was refused. They are on a
  * point of the grid, beside it, and on each side of the grid. */
 static void add_holes(void)
@@ -300,13 +424,46 @@ static void add_holes(void)
     }
 }
 
+/* Outlines with many short sides, as the copper of a zone has them. Each one is only partly in the
+ * window. */
+static void add_outlines(uint32_t number)
+{
+    enum { CORNERS = 90 };
+    static const int32_t middles[4][2] = {{2, 3}, {9, 3}, {2, 8}, {9, 8}};
+    CpBoardPoint corners[CORNERS];
+    for (uint32_t i = 0U; i < CORNERS; ++i) {
+        const double turn = 6.283185307179586 * (double)i / (double)CORNERS;
+        const double radius = (double)(900 + 300 * (int32_t)(i % 9U) + random_below(40)) * UM;
+        corners[i] = at(middles[number][0] * MM + (int32_t)(radius * cos(turn)),
+                        middles[number][1] * MM + (int32_t)(radius * sin(turn)));
+    }
+    (void)add_item(CP_ROUTE_COPPER, OTHER, 1U << number % 2U, shape_of(corners, CORNERS, 0, true));
+}
+
 /* A grid over a part of a random board. The board goes on at each side. */
 static bool start_grid(uint64_t seed)
 {
     const CpBoardBox window = {{2 * MM, 3 * MM}, {9 * MM, 8 * MM}};
     random_board(seed);
+    for (uint32_t i = 0U; i < 4U && seed > SMALL_BOARDS; ++i) {
+        add_outlines(i);
+    }
+    if (seed > SMALL_BOARDS) {
+        /* The sides of this outline go through the window, and all corners are outside. In each
+         * second board, the outline goes the other way around. */
+        const int32_t low = (int32_t)(seed % 7U) * 100 * UM;
+        const CpBoardPoint corners[6] = {at(200 * UM, 5 * MM + low), at(11 * MM, 6 * MM + low),
+                                         at(11 * MM, 7 * MM + low), at(6500 * UM, 11 * MM),
+                                         at(5800 * UM, 9 * MM), at(5200 * UM, 11 * MM)};
+        CpBoardPoint turned[6];
+        for (uint32_t i = 0U; i < 6U; ++i) {
+            turned[i] = corners[seed % 2U == 0U ? i : 5U - i];
+        }
+        (void)add_item(CP_ROUTE_COPPER, OTHER, 1U << seed % 3U % 2U,
+                       shape_of(turned, 6U, 0, true));
+    }
     run = (CpRouteRun){0};
-    result = (CpRouteResult){.detail = ""};
+    result = (CpRouteResult){.detail = "", .work_limit = UINT64_MAX};
     run.scene = &board.scene;
     run.rule = &board.rule;
     run.result = &result;
@@ -383,7 +540,7 @@ static bool mark_is_correct(uint32_t slot, uint32_t point, uint32_t direction, C
  * distances. Both must close the same places: a mark too much gives a wrong "no way". */
 static void test_grid(void)
 {
-    enum { BOARDS = 12 };
+    enum { BOARDS = SMALL_BOARDS + 28 };
     uint32_t wrong = 0U;
     uint32_t open = 0U;
     for (uint64_t seed = 1U; seed <= BOARDS; ++seed) {
@@ -624,6 +781,8 @@ static void test_shorten(void)
 void test_inner_parts(void)
 {
     test_distances();
+    test_large_outlines();
+    test_strips_of_comb();
     test_look_again();
     test_grid();
     test_outside();

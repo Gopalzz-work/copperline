@@ -6,11 +6,26 @@
 enum {
     ALIGNMENT = 8,
     BIN_SIDE = 64,
-    MIN_BIN_NM = 200000
+    MIN_BIN_NM = 200000,
+    /* The work to compare a line with one item in a square, and with one side of its shape. */
+    STEPS_PER_ITEM = 4,
+    STEPS_PER_SIDE = 8
 };
 
 /* Two distances with a smaller difference are equal. KiCad accepts 500 nm. */
 static const double same_length = 0.01;
+
+/* ---- Work -------------------------------------------------------------- */
+
+void cp_route_spend(const CpRouteRun *run, uint64_t steps)
+{
+    run->result->work += steps;
+}
+
+bool cp_route_has_work(const CpRouteRun *run)
+{
+    return (bool)(run->result->work < run->result->work_limit);
+}
 
 /* ---- Memory ------------------------------------------------------------ */
 
@@ -141,18 +156,36 @@ static double line_gap(CpGeomSide first, CpGeomSide second)
                    smaller(side_gap(second, first.from), side_gap(second, first.to)));
 }
 
+/* The part of a turn that this side makes around the point. */
+static int32_t turn_of(CpGeomSide side, CpBoardPoint point)
+{
+    const bool down = (bool)(side.from.y <= point.y && side.to.y > point.y);
+    const bool up = (bool)(side.to.y <= point.y && side.from.y > point.y);
+    const int64_t turn = down || up ? cp_geom_side_of(side, point) : 0;
+    if (down) {
+        return turn > 0 ? 1 : 0;
+    }
+    return up && turn < 0 ? -1 : 0;
+}
+
 bool cp_route_inside(CpBoardPoint point, const CpGeomShape *shape)
 {
     int32_t turns = 0;
     for (uint32_t i = 0U; i < shape->count; ++i) {
-        const CpGeomSide side = cp_geom_shape_side(shape, i);
-        const bool down = (bool)(side.from.y <= point.y && side.to.y > point.y);
-        const bool up = (bool)(side.to.y <= point.y && side.from.y > point.y);
-        if (down || up) {
-            const int64_t turn = cp_geom_side_of(side, point);
-            turns += down && turn > 0 ? 1 : 0;
-            turns -= up && turn < 0 ? 1 : 0;
-        }
+        turns += turn_of(cp_geom_shape_side(shape, i), point);
+    }
+    return (bool)(turns != 0);
+}
+
+/* The same with the sides in the strip of the point. */
+static bool is_inside_strips(CpBoardPoint point, const CpGeomShape *shape,
+                             const CpRouteStrips *strips)
+{
+    const CpBoardBox here = {point, point};
+    const uint32_t strip = cp_route_strip_rows(strips, &here, 0).first;
+    int32_t turns = 0;
+    for (uint32_t i = strips->first[strip]; i < strips->first[strip + 1U]; ++i) {
+        turns += turn_of(cp_geom_shape_side(shape, strips->list[i]), point);
     }
     return (bool)(turns != 0);
 }
@@ -188,22 +221,41 @@ static bool is_near(const CpBoardBox *box, const CpBoardBox *region, int64_t mar
                   && (int64_t)box->max.y + margin >= region->min.y);
 }
 
+static bool is_side_near(CpGeomSide side, CpGeomSide line, const CpBoardBox *here, double reach)
+{
+    const CpBoardBox box = line_box(side);
+    /* Most sides of a large zone are far away. */
+    if (!is_near(&box, here, (int64_t)reach + 1)) {
+        return false;
+    }
+    return cp_route_too_near(cp_geom_is_point(line) ? side_gap(side, line.from)
+                                                    : line_gap(side, line), reach);
+}
+
 bool cp_route_is_beside(CpGeomSide line, const CpGeomShape *shape, double reach)
 {
-    const bool point = cp_geom_is_point(line);
     const CpBoardBox here = line_box(line);
     const uint32_t sides = cp_geom_side_count(shape);
     const double first = side_gap(line, shape->points[0]);
     bool near = (bool)(cp_route_too_near(first, reach)
                        || (shape->filled && cp_route_inside(line.from, shape)));
     for (uint32_t i = 0U; i < sides && !near; ++i) {
-        const CpGeomSide side = cp_geom_shape_side(shape, i);
-        const CpBoardBox box = line_box(side);
-        /* Most sides of a large zone are far away. */
-        if (is_near(&box, &here, (int64_t)reach + 1)) {
-            const double gap = point ? side_gap(side, line.from) : line_gap(side, line);
-            near = cp_route_too_near(gap, reach);
-        }
+        near = is_side_near(cp_geom_shape_side(shape, i), line, &here, reach);
+    }
+    return near;
+}
+
+/* The same for an outline with strips. */
+static bool is_beside_strips(const CpRouteRun *run, CpGeomSide line, const CpGeomShape *shape,
+                             const CpRouteStrips *strips, double reach)
+{
+    const CpBoardBox here = line_box(line);
+    const CpRouteRows rows = cp_route_strip_rows(strips, &here, (int64_t)reach + 1);
+    const uint32_t end = strips->first[rows.last + 1U];
+    bool near = is_inside_strips(line.from, shape, strips);
+    cp_route_spend(run, (uint64_t)STEPS_PER_SIDE * (1U + end - strips->first[rows.first]));
+    for (uint32_t i = strips->first[rows.first]; i < end && !near; ++i) {
+        near = is_side_near(cp_geom_shape_side(shape, strips->list[i]), line, &here, reach);
     }
     return near;
 }
@@ -335,8 +387,13 @@ static bool item_is_clear(const CpRouteRun *run, const CpRouteProbe *probe, uint
     if (needed < 0.0 || !is_near(&run->boxes[index], &box, (int64_t)needed + 1)) {
         return true;
     }
-    return (bool)!cp_route_is_beside(probe->line, &item->shape,
-                                     needed + (double)item->shape.radius);
+    const double reach = needed + (double)item->shape.radius;
+    const CpRouteStrips *strips = item->shape.count > 2U ? cp_route_strips_of(run, index) : NULL;
+    if (strips != NULL) {
+        return (bool)!is_beside_strips(run, probe->line, &item->shape, strips, reach);
+    }
+    cp_route_spend(run, (uint64_t)STEPS_PER_SIDE * item->shape.count);
+    return (bool)!cp_route_is_beside(probe->line, &item->shape, reach);
 }
 
 bool cp_route_near_hole(const CpRouteRun *run, CpBoardPoint at)
@@ -369,6 +426,8 @@ bool cp_route_is_clear(const CpRouteRun *run, const CpRouteProbe *probe)
     bool clear = true;
     for (uint32_t i = 0U; i < count && clear; ++i) {
         const uint32_t square = square_at(bins, &cells, i);
+        cp_route_spend(run, (uint64_t)STEPS_PER_ITEM
+                                * (1U + bins->first[square + 1U] - bins->first[square]));
         for (uint32_t k = bins->first[square]; k < bins->first[square + 1U] && clear; ++k) {
             clear = item_is_clear(run, probe, bins->list[k]);
         }

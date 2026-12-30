@@ -204,6 +204,8 @@ static bool start_proof(CpRouteRun *run, const CpRouteScene *scene, const CpRout
     proof->result.track_capacity = list->track_capacity - list->track_count;
     proof->result.vias = vias ? &list->vias[list->via_count] : NULL;
     proof->result.via_capacity = list->via_capacity - list->via_count;
+    proof->result.work_limit = list->work_limit;
+    proof->result.work = list->work;
     *run = (CpRouteRun){0};
     run->rule = rule;
     run->arena = arena;
@@ -234,6 +236,7 @@ static void find_blockers(CpRouteRun *run, const CpRoutePair *pair)
             cp_route_connect_groups(run, from, to);
             result->searched += proof.result.searched;
             result->checked += proof.result.checked;
+            result->work = proof.result.work;
             result->blockers_known = (bool)(run->groups[from] == run->groups[to]);
             /* More objects do not help when the arrays are full. */
             more = (bool)(!result->blockers_known && *proof.result.detail == '\0');

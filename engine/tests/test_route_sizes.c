@@ -313,11 +313,12 @@ static void test_exact_limits(void)
  * for the scene without the wall. */
 static void test_memory_of_proof(void)
 {
-    /* The least memory has no space to start the proof. With 2 MB more, there is none for its
+    /* The least memory has no space to start the proof. With MORE, there is none for its
      * search. But each search before it is the same as with much memory, so that the numbers can be
-     * compared. */
-    enum { SCENES = 4, MUCH = CP_ROUTE_MIN_MEMORY * 4 };
-    static const size_t sizes[SCENES] = {CP_ROUTE_MIN_MEMORY, CP_ROUTE_MIN_MEMORY + 2000000, MUCH,
+     * compared. On 2026-12-30, each value of MORE from 1,500,000 to 4,000,000 had this result. When
+     * the router needs another size for its data, use the middle of the new range. */
+    enum { SCENES = 4, MUCH = CP_ROUTE_MIN_MEMORY * 4, MORE = 2750000 };
+    static const size_t sizes[SCENES] = {CP_ROUTE_MIN_MEMORY, CP_ROUTE_MIN_MEMORY + MORE, MUCH,
                                          MUCH};
     static CpRouteItem items[CP_ROUTE_MAX_ITEMS];
     static uint64_t work[MUCH / sizeof(uint64_t)];
@@ -348,12 +349,169 @@ static void test_memory_of_proof(void)
                   && results[i].blocker_count == (i == 2U ? 1U : 0U) && !results[i].more_blockers,
               "a list of objects only with memory for the proof");
     }
-    CHECK(results[3].searched > 0U
+    CHECK(results[1].searched > 0U && results[3].searched > 0U
               && results[2].searched == results[1].searched + results[3].searched,
           "the searches of the proof count");
-    CHECK(results[3].checked > 0U
+    CHECK(results[1].checked > 0U && results[3].checked > 0U
               && results[2].checked == results[1].checked + results[3].checked,
           "the measurements of the proof count");
+}
+
+/* The boards for the limit of the work: a way through many items, a pad that is closed, two groups
+ * of which one is closed, and a polygon with many sides. */
+static void work_board(uint32_t kind)
+{
+    static CpBoardPoint corners[4096];
+    board_start(40 * MM, 40 * MM, 2U);
+    (void)add_pad(OWN, 0U, at(5 * MM, 20 * MM), at(MM, MM), 1U);
+    (void)add_pad(OWN, 1U, at(35 * MM, 20 * MM + 7 * UM), at(MM, MM), 1U);
+    for (int32_t i = 0; i < 24 && kind == 0U; ++i) {
+        const int32_t x = 8 * MM + i * MM;
+        (void)add_track(OTHER, 0U, at(x, i % 2 == 0 ? 0 : 3 * MM), at(x, i % 2 == 0 ? 37 * MM : 40 * MM),
+                        (uint32_t)i % 4U / 2U);
+    }
+    for (int32_t i = 0; i < 4 && (kind == 1U || kind == 2U); ++i) {
+        const int32_t x = i == 1 ? 7 * MM : 3 * MM;
+        const int32_t y = i == 2 ? 22 * MM : 18 * MM;
+        (void)add_item(CP_ROUTE_COPPER, OTHER, 3U,
+                       shape_of((const CpBoardPoint[2]){at(x, y), at(i % 2 == 0 ? 7 * MM : x,
+                                                                    i % 2 == 0 ? y : 22 * MM)},
+                                2U, 100 * UM, false));
+    }
+    if (kind == 2U) {
+        (void)add_pad(OWN, 2U, at(35 * MM, 5 * MM), at(MM, MM), 1U);
+    }
+    for (int32_t i = 0; i < 4096 && kind == 3U; ++i) {
+        const double angle = 6.283185307179586 * i / 4096.0;
+        const double radius = (i % 2 == 0 ? 9.0 : 9.2) * MM;
+        corners[i] = at(20 * MM + (int32_t)(radius * cos(angle)), 20 * MM + (int32_t)(radius * sin(angle)));
+    }
+    if (kind == 3U) {
+        (void)add_item(CP_ROUTE_COPPER, OTHER, 3U, shape_of(corners, 4096U, 0, true));
+    }
+}
+
+/* A search has a limit for its work, and not for its time. The work does not go far beyond it, and
+ * a search that stopped there proves nothing. */
+static void test_work_limit(void)
+{
+    enum { PARTS = 24 };
+    uint64_t most = 0U;
+    uint32_t stopped = 0U;
+    uint32_t complete = 0U;
+    for (uint32_t kind = 0U; kind < 4U; ++kind) {
+        work_board(kind);
+        work_limit = 0U;
+        route_board();
+        const CpRouteResult usual = board.result;
+        CHECK(result_is_correct() && usual.work_limit == CP_ROUTE_WORK && usual.work > 100000U
+                  && usual.outcome == (kind == 1U || kind == 2U ? CP_ROUTE_PARTIAL
+                                                                : CP_ROUTE_COMPLETE)
+                  && usual.reason == (kind == 1U || kind == 2U ? CP_ROUTE_NO_WAY
+                                                               : CP_ROUTE_REASON_NONE),
+              "a board without a small limit");
+        for (uint32_t part = 0U; part <= PARTS; ++part) {
+            /* The last limit is just sufficient. */
+            work_limit = usual.work * part / PARTS + 1U;
+            route_board();
+            const CpRouteResult *now = &board.result;
+            const uint64_t over = now->work > work_limit ? now->work - work_limit : 0U;
+            most = over > most ? over : most;
+            stopped += now->reason == CP_ROUTE_WORK_LIMIT ? 1U : 0U;
+            complete += now->outcome == CP_ROUTE_COMPLETE ? 1U : 0U;
+            CHECK(result_is_correct() && now->outcome != CP_ROUTE_REFUSED, "a limited search");
+            CHECK(now->missing >= usual.missing, "a limited search finds not more");
+            CHECK(now->reason == CP_ROUTE_REASON_NONE || now->reason == CP_ROUTE_WORK_LIMIT
+                      || (now->reason == CP_ROUTE_REGION && usual.missing > 0U
+                          && now->work < work_limit)
+                      || (now->reason == usual.reason && usual.missing > 0U),
+                  "a limited search shows nothing that is not true");
+            CHECK(part < PARTS || (now->work == usual.work && now->reason == usual.reason
+                                   && now->length == usual.length
+                                   && now->blockers_known == usual.blockers_known),
+                  "the limit is just sufficient");
+        }
+    }
+    work_limit = UINT64_MAX;
+    work_board(1U);
+    route_board();
+    CHECK(board.result.work_limit == CP_ROUTE_WORK, "a limit above the usual one");
+    work_limit = 0U;
+    printf("%u searches stopped, %u complete, at most %llu steps beyond the limit\n", stopped,
+           complete, (unsigned long long)most);
+    CHECK(stopped >= 40U && complete >= 4U && most < 64000000U, "the work ends near the limit");
+}
+
+/* The copper of a zone around a crooked way, with 1,000 short sides. The pads are beside the grid,
+ * so their links are close to the copper. */
+static void test_way_in_zone(void)
+{
+    enum { CORNERS = 500, BOARDS = 12 };
+    static CpBoardPoint corners[CORNERS + 2];
+    uint32_t complete = 0U;
+    for (int32_t i = 0; i < BOARDS; ++i) {
+        /* A track of 0.2 mm needs 0.6 mm between the two sides. The way is 0.84 mm or 0.56 mm high. */
+        const int32_t space = (i % 3 == 2 ? 280 : 420) * UM;
+        CpBoardPoint first = {0, 0};
+        CpBoardPoint last = {0, 0};
+        board_start(30 * MM, 20 * MM, 1U);
+        for (int32_t side = -1; side <= 1; side += 2) {
+            for (int32_t k = 0; k < CORNERS; ++k) {
+                const int32_t x = k * (30 * MM / (CORNERS - 1));
+                const double turn = (double)x / (2.5 * MM) + (double)i;
+                const int32_t middle = 10 * MM + (int32_t)(sin(turn) * (double)(900 + 40 * i) * UM);
+                corners[k] = at(x, middle + side * space);
+                first = k == 40 ? at(x, middle) : first;
+                last = k == CORNERS - 40 ? at(x, middle) : last;
+            }
+            corners[CORNERS] = at(30 * MM, side < 0 ? 0 : 20 * MM);
+            corners[CORNERS + 1] = at(0, side < 0 ? 0 : 20 * MM);
+            (void)add_item(CP_ROUTE_COPPER, OTHER, 1U, shape_of(corners, CORNERS + 2U, 0, true));
+        }
+        (void)add_pad(OWN, 0U, first, at(100 * UM, 100 * UM), 1U);
+        (void)add_pad(OWN, 1U, last, at(100 * UM, 100 * UM), 1U);
+        route_board();
+        complete += board.result.outcome == CP_ROUTE_COMPLETE ? 1U : 0U;
+        CHECK(result_is_correct() && (board.result.outcome == CP_ROUTE_COMPLETE) == (i % 3 != 2)
+                  && (i % 3 != 2 || board.result.reason == CP_ROUTE_NO_WAY
+                      || board.result.reason == CP_ROUTE_END_CLOSED), "a way in the copper of a zone");
+    }
+    CHECK(complete == 8U, "the ways in the copper of a zone");
+}
+
+/* The work can end at each place of the search. A net that has a way never gets a reason that says
+ * that there is none, and a closed pad never gets a wrong list of objects. */
+static void test_each_limit(void)
+{
+    enum { LIMITS = 300 };
+    uint32_t stopped = 0U;
+    for (uint32_t kind = 0U; kind < 2U; ++kind) {
+        board_start(5 * MM, 4 * MM, 1U);
+        (void)add_pad(OWN, 0U, at(MM, 2 * MM), at(400 * UM, 400 * UM), 1U);
+        (void)add_pad(OWN, 1U, at(4 * MM, 2 * MM + 7 * UM), at(400 * UM, 400 * UM), 1U);
+        (void)add_track(OTHER, 0U, at(2 * MM, 0), at(2 * MM, 3 * MM), 0U);
+        (void)add_track(OTHER, 0U, at(3 * MM, kind == 0U ? MM : 0), at(3 * MM, 4 * MM), 0U);
+        work_limit = 0U;
+        route_board();
+        const CpRouteResult usual = board.result;
+        CHECK((usual.outcome == CP_ROUTE_COMPLETE) == (kind == 0U) && usual.work > LIMITS,
+              "a small board without a small limit");
+        for (uint32_t part = 0U; part < LIMITS; ++part) {
+            work_limit = usual.work * part / LIMITS + 1U;
+            route_board();
+            const CpRouteResult *now = &board.result;
+            stopped += now->reason == CP_ROUTE_WORK_LIMIT ? 1U : 0U;
+            CHECK(result_is_correct() && (kind == 1U || now->reason == CP_ROUTE_REASON_NONE
+                                          || now->reason == CP_ROUTE_WORK_LIMIT),
+                  "no way is wrong after a small limit");
+            CHECK(!now->blockers_known || (now->blocker_count == usual.blocker_count
+                                           && now->blockers[0] == usual.blockers[0]),
+                  "the objects after a small limit");
+        }
+        printf("small board %u: work %.0f\n", kind, (double)usual.work);
+    }
+    work_limit = 0U;
+    CHECK(stopped > (uint32_t)LIMITS / 2U, "many limits stop the search");
 }
 
 void test_sizes(void)
@@ -369,4 +527,11 @@ void test_sizes(void)
     test_memory();
     test_memory_of_proof();
     test_largest_net();
+}
+
+void test_work(void)
+{
+    test_work_limit();
+    test_each_limit();
+    test_way_in_zone();
 }

@@ -108,6 +108,23 @@ typedef struct {
     uint32_t list_count;
 } CpRouteBins;
 
+/* The sides of the outline of an item in horizontal strips: see route_strips.c. first has the
+ * position of the first side of each strip in list, and one more. */
+typedef struct {
+    uint32_t item;
+    uint32_t count;
+    int64_t top;
+    int64_t height;
+    uint32_t *first;
+    uint32_t *list;
+} CpRouteStrips;
+
+/* Two numbers of strips. */
+typedef struct {
+    uint32_t first;
+    uint32_t last;
+} CpRouteRows;
+
 /* One search area. A plane has one byte for each point of the grid, and for each
  * slot. A slot is a layer that this net uses. */
 typedef struct {
@@ -241,6 +258,9 @@ typedef struct {
     CpRouteArena arena;
     /* The box of each item. */
     CpBoardBox *boxes;
+    /* The large outlines of the scene, with rising numbers of their items. */
+    CpRouteStrips *strips;
+    uint32_t strip_count;
     /* New vias of this call: their holes are items. */
     CpRouteItem *holes;
     CpBoardPoint *hole_points;
@@ -327,7 +347,21 @@ enum {
     CP_ROUTE_REACHES = 3
 };
 
+/* ---- route_strips.c ---------------------------------------------------- */
+
+/* Make the strips of all large outlines, as far as there is memory for them. */
+void cp_route_make_strips(CpRouteRun *run);
+/* The strips of an item, or NULL. */
+const CpRouteStrips *cp_route_strips_of(const CpRouteRun *run, uint32_t index);
+/* The strips that a box with this margin touches. */
+CpRouteRows cp_route_strip_rows(const CpRouteStrips *strips, const CpBoardBox *box, int64_t margin);
+
 /* ---- route_space.c ----------------------------------------------------- */
+
+/* Count work, and look if there is work left. Without it, each search stops, and it shows
+ * nothing. */
+void cp_route_spend(const CpRouteRun *run, uint64_t steps);
+bool cp_route_has_work(const CpRouteRun *run);
 
 void *cp_route_reserve(CpRouteArena *arena, size_t count, size_t size);
 
@@ -517,6 +551,9 @@ CpRouteReason cp_route_find(CpRouteRun *run, const CpRoutePair *pair);
 CpRouteFault cp_route_put(CpRouteRun *run, CpRouteCheck *check);
 
 /* ---- route.c ------------------------------------------------------------ */
+
+/* Set the result of a refused call. The arrays and the limit of the work stay. */
+void cp_route_clear(CpRouteResult *result);
 
 /* Reserve the memory that stays for all connections, copy the ends and prepare the groups. The
  * run has its scene, rule, result and arena. Return false when the memory is too small. */
