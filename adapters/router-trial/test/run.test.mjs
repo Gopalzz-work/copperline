@@ -147,6 +147,8 @@ test("each input of a router decides if its saved result is used", () => {
     const session = readFileSync(here("../../../fixtures/router/freerouting-2.6.0.ses"), "utf8");
     assert.equal(use(second, { "copperline.ses": session }).finished, true);
     assert.ok(existsSync(join(to, "copperline.ses")));
+    // The directory of the check has all inputs, so that a later run can use it again.
+    assert.equal(readFileSync(join(to, "problem.json"), "utf8"), problem);
     // No session is a result too, but not a finished one.
     assert.deepEqual([use({ ...second, state: "timeout" }, { "copperline.ses": null }).finished, existsSync(join(to, "copperline.ses"))], [false, false]);
     for (const run of [free, second]) {

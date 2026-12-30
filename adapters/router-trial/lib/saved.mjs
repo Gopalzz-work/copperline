@@ -44,6 +44,8 @@ export function savedRun(from, run, directory, seconds, oldSeconds) {
   if (read(from, "problem.json") !== problem.text) return null;
   const { text, same_vias: same } = session === null ? { same_vias: 0 } : rewriteSession(problem.design, session);
   if (session !== null) writeFileSync(join(directory, "copperline.ses"), text);
+  // The result of this check can be used again too.
+  writeFileSync(join(directory, "problem.json"), problem.text);
   const { version, state, error, notes, router_ms: solver, own_errors: own } = run;
   return { ...tscircuitState({ version, state, error, notes, router_ms: solver, own_errors: own }, facts),
     router: run.router, ms: run.ms, exit: run.exit, source: "saved", same_vias: same };
