@@ -141,6 +141,32 @@ static bool in_table(const char *share, bool symbols)
     return false;
 }
 
+/* A link to 3D models without a target adds nothing. */
+static bool in_models(void)
+{
+    CpDirIdentity id = {0U, 0U};
+    return (bool)((cp_platform_entry_kind(guard.part) != CP_ENTRY_LINK
+                   || cp_platform_path_identity(guard.part, &id))
+                  && has_ancestor(&guard.ancestors, guard.part));
+}
+
+/* Each KiCad installs one of these, also without its library packages. The data
+ * directory of a user, ~/.local/share/kicad, has them one level lower. A name
+ * without an answer counts as there. */
+static bool is_installed(const char *share)
+{
+    static const char *const names[] = {
+        "template", "symbols", "footprints", "3dmodels"
+    };
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (!cp_path_join(guard.part, share, names[i])
+            || cp_platform_entry_kind(guard.part) != CP_ENTRY_NONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool in_share(const char *share)
 {
     if (share[0] == '\0') {
@@ -150,7 +176,7 @@ static bool in_share(const char *share)
                   || !cp_path_join(guard.part, share, "template")
                   || has_ancestor(&guard.ancestors, guard.part)
                   || !cp_path_join(guard.part, share, "3dmodels")
-                  || has_ancestor(&guard.ancestors, guard.part)
+                  || in_models()
                   || in_table(share, true) || in_table(share, false));
 }
 
@@ -180,7 +206,7 @@ static bool cut_name(char *path)
 
 /* KICAD_SHARE replaces only the libraries that a command reads. A program has
  * its own ones beside its directory, and the name of the directory does not
- * matter. A program without such a directory protects nothing. */
+ * matter. A program without installed libraries there protects nothing. */
 static bool beside_program(const CpCandidate *item, bool link)
 {
     static const char *const places[] = {
@@ -196,7 +222,7 @@ static bool beside_program(const CpCandidate *item, bool link)
     for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
         if (!cp_path_join(guard.share, guard.root, places[i])
             || (!cp_text_is(guard.share, item->library_root)
-                && in_share(guard.share))) {
+                && is_installed(guard.share) && in_share(guard.share))) {
             return true;
         }
     }
@@ -233,6 +259,9 @@ bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory)
         for (size_t k = 0U; k < i && !seen; ++k) {
             seen = cp_text_is(toolchain->candidates[k].library_root, share);
         }
+        /* Only a person names a directory of another form, with KICAD_SHARE. */
+        seen = (bool)(seen || (!toolchain->has_explicit_share
+                               && !is_installed(share)));
         /* A link and the real program can be in different directories. */
         if ((!seen && in_share(share)) || beside_program(item, false)
             || (!cp_text_is(item->path, item->launch_path)

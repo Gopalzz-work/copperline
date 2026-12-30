@@ -83,7 +83,7 @@
     "engine/src/part_import_report.c": "342c8cb7bfd6a654abef06aa1f775ab2fcc13bef2306e94b2c5c02c119807f56",
     "engine/src/part_import_cli.c": "888050eb479f799cf0b75b6c3ebd02a716bc8172151f74e745f9822d72778084",
     "engine/src/uuid.c": "4064d7d8a140ea3710a0cda7ba2b9b9049d719294a36cb9bbdd4f3fc248e6cc1",
-    "engine/src/library_guard.c": "fc77e40b2175f25a9ba466d2dd1fccb50252277534ed3ecc1668368d10e535b8",
+    "engine/src/library_guard.c": "60ee88dc3aee9b529e629850af8ad7385c5c974f9106390610241311cefe47b1",
     "engine/src/library_convert.c": "dc26128fcde64af6a9854424c4c1c738ad359ce2d9b6e446908f70309ebfc10b",
     "engine/src/rail_math.c": "cc8127793aa07a95a76240714464a65c6110e83bcc871c87b1ed3bb8733d64e6",
     "engine/src/rail_model.c": "9f311f13a290bdc0721d67687fd29a5d7d0495612f07915f0ab557aa61b5edd5",

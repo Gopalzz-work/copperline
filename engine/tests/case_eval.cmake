@@ -449,6 +449,8 @@ cp_assert_unchanged("${unread_before}" "${unread_after}"
   "libraries of the other installation")
 cp_protect_installations("${base}" "${base}/stub" invalid_preview
   eval "${project}" ${edit} --preview OUTPUT)
+cp_in_user_directory("${base}" "${base}/stub" "${project}" invalid_preview
+  eval PROJECT ${edit} --preview OUTPUT)
 set(temporary "${base}/tmp")
 start()
 merged_value(22k)

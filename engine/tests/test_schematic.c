@@ -1547,6 +1547,14 @@ static void test_guard_share(TestState *state)
                && !cp_guard_in_libraries(&tools, here)
                && cp_copy(item->launch_path, CP_PATH_CAP, "kicad-cli")
                && !cp_guard_in_libraries(&tools, here), "share: top directory");
+    /* A directory without libraries beside a program is not an installation. A
+     * path without an answer can be one. */
+    tools.has_explicit_share = false;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine/src")
+               && !cp_guard_in_libraries(&tools, here)
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine/src\x01")
+               && cp_guard_in_libraries(&tools, here), "share: no libraries");
 }
 
 /* The report never states that a reviewer is a known person. */

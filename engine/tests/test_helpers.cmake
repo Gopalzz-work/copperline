@@ -378,6 +378,71 @@ function(cp_protect_installations directory first reason)
   endforeach()
 endfunction()
 
+# KiCad keeps the projects and the libraries of a user in ~/.local/share/kicad/10.0
+# on Linux. This is beside ~/.local/bin, the usual place for a link to KiCad or a
+# script. first is the real installation. The other arguments are the command,
+# with PROJECT for a copy of source in this directory and OUTPUT for the new
+# directory beside it. reason is the one for a directory that is protected.
+function(cp_in_user_directory directory first source reason)
+  set(home "${directory}/home/.local")
+  set(user "${home}/share/kicad/10.0")
+  cp_stub_cli(real "${first}")
+  cp_stub_cli(own "${home}")
+  set(kinds script)
+  if(NOT WIN32)
+    list(APPEND kinds link)
+  endif()
+  string(REPLACE "PROJECT" "${user}/projects/amp" command "${ARGN}")
+  foreach(kind IN LISTS kinds)
+    file(REMOVE_RECURSE "${home}")
+    foreach(name projects symbols footprints template 3dmodels)
+      file(MAKE_DIRECTORY "${user}/${name}")
+    endforeach()
+    file(COPY "${source}/" DESTINATION "${user}/projects/amp")
+    file(COPY "${first}/bin/" DESTINATION "${home}/bin")
+    if(kind STREQUAL link)
+      file(REMOVE "${own}")
+      file(CREATE_LINK "${real}" "${own}" SYMBOLIC)
+    endif()
+    # A host can have a KiCad too. Then only a project with a record works
+    # without KICAD_CLI.
+    set(clis "${real}" "${own}")
+    if(EXISTS "${source}/copperline-toolchain.json")
+      list(APPEND clis none)
+    endif()
+    foreach(cli IN LISTS clis)
+      foreach(search_share "" "${first}/share/kicad")
+        # A script has no libraries of its own.
+        if(kind STREQUAL script AND search_share STREQUAL ""
+            AND NOT cli STREQUAL real)
+          continue()
+        endif()
+        set(label "${kind}, KICAD_CLI ${cli}, KICAD_SHARE '${search_share}'")
+        string(REPLACE "OUTPUT" "${user}/projects/new" run "${command}")
+        string(REPLACE "none" "" setting "${cli}")
+        cp_run_search("${home}/bin" "${setting}" ${run})
+        cp_assert_eq("${result}" "0" "${label}: exit (${out})")
+        file(REMOVE_RECURSE "${user}/projects/new")
+      endforeach()
+    endforeach()
+    # A real installation in the same directory stays protected. The search keeps
+    # one path of a program, so the setting names the link.
+    if(kind STREQUAL link)
+      set(real "${own}")
+    endif()
+    file(COPY "${first}/share/kicad/" DESTINATION "${home}/share/kicad")
+    foreach(search_share "" "${first}/share/kicad")
+      foreach(output "${home}/share/kicad/new" "${user}/projects/new")
+        string(REPLACE "OUTPUT" "${output}" run "${command}")
+        cp_run_search("${home}/bin" "${real}" ${run})
+        cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+          "${kind}, installation in ${home}, ${output}")
+        cp_assert_absent("${output}" "${kind}, installation in ${home}")
+      endforeach()
+    endforeach()
+  endforeach()
+endfunction()
+
 function(cp_make_empty directory)
   file(REMOVE_RECURSE "${directory}")
   file(MAKE_DIRECTORY "${directory}")

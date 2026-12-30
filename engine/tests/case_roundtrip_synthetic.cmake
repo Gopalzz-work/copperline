@@ -366,7 +366,7 @@ endforeach()
 # The libraries beside a link to the directory of the program, with each form
 # that an entry of PATH can have.
 set(beside "${base}/beside")
-file(MAKE_DIRECTORY "${beside}/share/kicad")
+file(MAKE_DIRECTORY "${beside}/share/kicad/template")
 if(CMAKE_HOST_WIN32)
   file(TO_NATIVE_PATH "${beside}" native_link)
   file(TO_NATIVE_PATH "${spelled}/bin" native_target)
@@ -401,6 +401,15 @@ cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
 cp_expect_error("${result}" "${out}" "2" "invalid_input"
   "invalid_destination" "output in the linked models")
 cp_assert_absent("${base}/models/new" "output in the linked models")
+# Without a target, this link stops nothing.
+file(REMOVE_RECURSE "${base}/models")
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${base}/models-free")
+cp_assert_eq("${result}" "0" "models without a target: exit (${out})")
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${spelled}/share/kicad/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input"
+  "invalid_destination" "models without a target")
 file(REMOVE "${spelled}/share/kicad/3dmodels")
 # A parent that does not exist gives no new directory.
 cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
@@ -473,7 +482,8 @@ if(NOT CMAKE_HOST_WIN32)
   cp_setup("Debian with /bin" "${setups}/debian/bin${CP_PATH_SEP}${usr}/bin" ""
     "" "${usr}/share/kicad")
   # The libraries beside the link and beside the real program.
-  file(MAKE_DIRECTORY "${setups}/brew/bin" "${setups}/brew/share/kicad")
+  file(MAKE_DIRECTORY "${setups}/brew/bin"
+    "${setups}/brew/share/kicad/template")
   file(COPY "${shims}/" DESTINATION "${setups}/brew/bin")
   file(REMOVE "${setups}/brew/bin/kicad-cli")
   file(CREATE_LINK "${bundle}/MacOS/kicad-cli" "${setups}/brew/bin/kicad-cli"
@@ -481,6 +491,16 @@ if(NOT CMAKE_HOST_WIN32)
   cp_setup("Homebrew" "${setups}/brew/bin" "" "" "${bundle}/SharedSupport"
     "${setups}/brew/share/kicad")
 endif()
+cp_in_user_directory("${setups}" "${real}" "${base}/project-setup"
+  invalid_destination roundtrip PROJECT --copy OUTPUT)
+# One directory of the libraries is sufficient.
+foreach(name template symbols footprints 3dmodels)
+  file(REMOVE_RECURSE "${setups}/home/.local/share")
+  file(MAKE_DIRECTORY "${setups}/home/.local/share/kicad/${name}")
+  cp_setup("only ${name}" "${setups}/home/.local/bin"
+    "${setups}/home/.local/bin/kicad-cli${EXE_SUFFIX}"
+    "${real_share}" "${setups}/home/.local/share/kicad")
+endforeach()
 set(search_share "")
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")
