@@ -220,6 +220,9 @@ static bool make_preview(CpEval *e)
         || !cp_project_files_have_sheets(&current->files, x, &e->error)) {
         return false;
     }
+    if (!cp_toolchain_is_complete(&x->toolchain, &e->error)) {
+        return false;
+    }
     if (!cp_path_dirname(parent, e->preview)
         || cp_guard_in_libraries(&x->toolchain, parent)) {
         return cp_eval_refuse(e, CP_STATUS_INPUT, "invalid_preview",

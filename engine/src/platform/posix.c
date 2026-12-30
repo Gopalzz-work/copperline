@@ -26,7 +26,7 @@
 extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* POSIX subprocess and process-group settlement budgets. */
-enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
+enum { POSIX_MAX_ARGS = 8, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
        POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
@@ -672,7 +672,7 @@ static bool path_scan_step(CpDiscoveredCli *out, size_t max, size_t *count,
     if (end <= start) {
         return false;
     }
-    if (*scanned >= POSIX_SCAN_MAX) {
+    if (*scanned >= (size_t)CP_MAX_PATH_ENTRIES) {
         mark_limit(limit_exceeded);
         return true;
     }
@@ -681,11 +681,11 @@ static bool path_scan_step(CpDiscoveredCli *out, size_t max, size_t *count,
     return false;
 }
 
-static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
-                      bool *limit_exceeded)
+static void scan_path(char value[CP_PATH_LIST_CAP], CpDiscoveredCli *out,
+                      size_t max, size_t *count, bool *limit_exceeded)
 {
-    char value[CP_ENV_CAP];
-    CpEnvResult env = cp_platform_env_get("PATH", value, sizeof value);
+    CpEnvResult env = cp_platform_env_get("PATH", value,
+                                          (size_t)CP_PATH_LIST_CAP);
     if (env == CP_ENV_OVER_LIMIT) {
         mark_limit(limit_exceeded);
         return;
@@ -695,7 +695,7 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
     }
     size_t start = 0U;
     size_t scanned = 0U;
-    for (size_t i = 0U; i < CP_ENV_CAP; ++i) {
+    for (size_t i = 0U; i < (size_t)CP_PATH_LIST_CAP; ++i) {
         char c = value[i];
         if (c != ':' && c != '\0') {
             continue;
@@ -711,7 +711,8 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
-size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
+size_t cp_platform_discover_kicad(CpDiscoveryWork *work, CpDiscoveredCli *out,
+                                  size_t max,
                                   bool *limit_exceeded, bool *scan_error) // NOLINT(bugprone-easily-swappable-parameters)
 {
     size_t count = 0U;
@@ -721,11 +722,11 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
     if (scan_error != NULL) {
         *scan_error = false;
     }
-    if (out == NULL || max == 0U) {
+    if (work == NULL || out == NULL || max == 0U) {
         return 0U;
     }
     scan_standard(out, max, &count);
-    scan_path(out, max, &count, limit_exceeded);
+    scan_path(work->text, out, max, &count, limit_exceeded);
     return count;
 }
 

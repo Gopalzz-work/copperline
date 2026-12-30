@@ -2604,16 +2604,22 @@ static int run_path_boundary_tests(void)
                                "list without count failed");
     }
     if (failures == 0) {
+        static CpDiscoveryWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
         CpDiscoveredCli found[1] = {0};
         bool limit = true;
         bool scan_error = true;
-        failures += check_bool(cp_platform_discover_kicad(NULL, 1U, &limit,
-                                                          &scan_error) == 0U
+        failures += check_bool(cp_platform_discover_kicad(&work, NULL, 1U,
+                                                          &limit, &scan_error) == 0U
                                    && !limit && !scan_error, label,
                                "NULL discovery output accepted");
-        failures += check_bool(cp_platform_discover_kicad(found, 0U, NULL, NULL)
+        failures += check_bool(cp_platform_discover_kicad(NULL, found, 1U, NULL,
+                                                          NULL) == 0U, label,
+                               "NULL discovery storage accepted");
+        failures += check_bool(cp_platform_discover_kicad(&work, found, 0U,
+                                                          NULL, NULL)
                                    == 0U, label, "zero discovery capacity differed");
-        size_t found_count = cp_platform_discover_kicad(found, 1U, NULL, NULL);
+        size_t found_count = cp_platform_discover_kicad(&work, found, 1U,
+                                                        NULL, NULL);
         failures += check_bool(found_count <= 1U, label,
                                "discovery count exceeded capacity");
     }

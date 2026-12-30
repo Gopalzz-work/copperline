@@ -163,6 +163,286 @@ endfunction()
 
 cp_hide_host_kicad()
 
+# --- A search for KiCad that is not complete -------------------------------
+# Give some values of PATH with the programs of one installation. The search
+# reaches a limit in each of them. UNREAD_NAMES has their names, and
+# UNREAD_<name> has the text. A name says which limit it is and where the
+# installation is.
+function(cp_unread_searches directory program_directory)
+  set(root "/")
+  if(WIN32)
+    set(root "C:/")
+  endif()
+  set(names "")
+  # The position that the search does not reach is the first one.
+  foreach(place 1025 512 1)
+    set(path "")
+    foreach(i RANGE 1 1025)
+      if(i EQUAL place)
+        string(APPEND path "${program_directory}${CP_PATH_SEP}")
+      else()
+        string(APPEND path "${root}cp-none-${i}${CP_PATH_SEP}")
+      endif()
+    endforeach()
+    list(APPEND names "entry_${place}")
+    set(UNREAD_entry_${place} "${path}" PARENT_SCOPE)
+  endforeach()
+  # Windows has no variable of this length.
+  if(NOT WIN32)
+    string(REPEAT "p" 499 unit)
+    string(REPEAT "${unit}${CP_PATH_SEP}" 70 path)
+    list(APPEND names bytes_last bytes_first)
+    set(UNREAD_bytes_first "${program_directory}${CP_PATH_SEP}${path}" PARENT_SCOPE)
+    set(UNREAD_bytes_last "${path}${program_directory}" PARENT_SCOPE)
+  endif()
+  set(path "")
+  foreach(i RANGE 1 8)
+    cp_install_stub("${directory}/more-${i}" "11.0.0"
+      "0123456789abcdef0123456789abcdef01234567")
+    string(APPEND path "${directory}/more-${i}/bin${CP_PATH_SEP}")
+  endforeach()
+  list(APPEND names installation_last installation_first)
+  set(UNREAD_installation_first "${program_directory}${CP_PATH_SEP}${path}" PARENT_SCOPE)
+  set(UNREAD_installation_last "${path}${program_directory}" PARENT_SCOPE)
+  set(UNREAD_NAMES "${names}" PARENT_SCOPE)
+endfunction()
+
+# Run a command with this PATH and KICAD_CLI. The caller sets workdir and
+# temporary, the directories for the work and for temporary files. It can set
+# search_share, the value of KICAD_SHARE.
+function(cp_run_search path cli)
+  string(REPLACE ";" "\\;" path_env "PATH=${path}")
+  cp_run("${workdir}" out err result "${CMAKE_COMMAND}" -E env "${path_env}"
+    "ProgramFiles=${workdir}" "TMPDIR=${temporary}" "TMP=${temporary}"
+    "TEMP=${temporary}" "KICAD_CLI=${cli}" "KICAD_SHARE=${search_share}"
+    "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" ${ARGN})
+  set(out "${out}" PARENT_SCOPE)
+  set(err "${err}" PARENT_SCOPE)
+  set(result "${result}" PARENT_SCOPE)
+endfunction()
+
+# The command can write into libraries that the search did not find, so it must
+# write nothing. KICAD_CLI does not help, and the recovery text says it.
+function(cp_refuse_search label path cli)
+  cp_run_search("${path}" "${cli}" ${ARGN})
+  cp_assert_eq("${result}" "2" "${label}: exit (${err}) ${out}")
+  cp_json_assert_eq("${out}" "limit_exceeded" "${label}: reason" "error"
+    "reason")
+  cp_json_assert_match("${out}" "^Keep PATH within 1024 .* also with KICAD_CLI"
+    "${label}: recovery" "error" "recovery")
+endfunction()
+
+# KiCad 7, 8 and 9 beside the KiCad that a command uses. Their official tables
+# have no version, and the footprint tables have names and paths without quotes.
+# OLD_PATH is a PATH with all three, and OLD_SHARES has their libraries.
+function(cp_old_kicads directory)
+  set(path "")
+  set(shares "")
+  foreach(version 7 8 9)
+    set(old "${directory}/old-kicad-${version}")
+    cp_install_stub("${old}" "${version}.0.1"
+      "0123456789abcdef0123456789abcdef01234567")
+    file(WRITE "${old}/share/kicad/template/sym-lib-table" "(sym_lib_table
+  (lib (name \"Device\")(type \"KiCad\")(uri \"\${KICAD${version}_SYMBOL_DIR}/Device.kicad_sym\")(options \"\")(descr \"Some devices\"))
+)
+")
+    file(WRITE "${old}/share/kicad/template/fp-lib-table" "(fp_lib_table
+  (lib (name Resistor_SMD)(type KiCad)(uri \${KICAD${version}_FOOTPRINT_DIR}/Resistor_SMD.pretty)(options \"\")(descr \"Some resistors\"))
+)
+")
+    string(APPEND path "${old}/bin${CP_PATH_SEP}")
+    list(APPEND shares "${old}/share/kicad")
+  endforeach()
+  set(OLD_PATH "${path}" PARENT_SCOPE)
+  set(OLD_SHARES "${shares}" PARENT_SCOPE)
+endfunction()
+
+# A command that makes a private copy works beside them, and it refuses their
+# libraries as the place of the copy. The other arguments are the command, with
+# OUTPUT for a new file or directory. The caller sets base.
+function(cp_beside_old label status)
+  cp_old_kicads("${base}")
+  cp_stub_cli(cli "${base}/stub")
+  set(workdir "${base}/cwd")
+  string(REPLACE "OUTPUT" "${base}/beside-old" command "${ARGN}")
+  foreach(search_share "" "${base}/stub/share/kicad")
+    set(temporary "${base}/tmp")
+    cp_run_search("${OLD_PATH}" "${cli}" ${command})
+    cp_assert_eq("${result}" "${status}"
+      "${label} beside old versions, KICAD_SHARE '${search_share}' (${err}) ${out}")
+    file(REMOVE_RECURSE "${base}/beside-old")
+    foreach(temporary IN LISTS OLD_SHARES)
+      cp_run_search("${OLD_PATH}" "${cli}" ${command})
+      cp_json_assert_eq("${out}" "invalid_destination"
+        "${label}: a copy in ${temporary}" error reason)
+      file(GLOB left "${temporary}/copperline*")
+      cp_assert_eq("${left}" "" "${label}: a copy in ${temporary}")
+      cp_assert_absent("${base}/beside-old" "${label}")
+    endforeach()
+  endforeach()
+endfunction()
+
+# KICAD_SHARE names the libraries that the command reads. It must not remove the
+# protection of the libraries of an installation. first is the installation that
+# KICAD_CLI selects. The other arguments are the command, with OUTPUT for the
+# new directory. reason is the one for a directory that is protected.
+function(cp_protect_installations directory first reason)
+  set(other "${directory}/share-other")
+  set(third "${directory}/share-third")
+  foreach(copy "${other}" "${third}")
+    file(REMOVE_RECURSE "${copy}")
+    file(COPY "${first}/" DESTINATION "${copy}")
+  endforeach()
+  file(REMOVE_RECURSE "${third}/bin")
+  cp_stub_cli(cli "${first}")
+  cp_snapshot("${first}/share" first_before)
+  cp_snapshot("${other}" other_before)
+  cp_snapshot("${third}" third_before)
+  foreach(set "" "${first}" "${other}" "${third}")
+    set(search_share "")
+    set(outputs "${first}/share/kicad/new" "${other}/share/kicad/new")
+    if(NOT set STREQUAL "")
+      set(search_share "${set}/share/kicad")
+    endif()
+    if(set STREQUAL "${third}")
+      list(APPEND outputs "${third}/share/kicad/new"
+        "${other}/share/kicad/symbols/new")
+    endif()
+    foreach(output IN LISTS outputs)
+      set(label "KICAD_SHARE '${search_share}', output ${output}")
+      string(REPLACE "OUTPUT" "${output}" command "${ARGN}")
+      cp_run_search("${other}/bin" "${cli}" ${command})
+      cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+        "${label}")
+      cp_assert_absent("${output}" "${label}")
+      cp_assert_absent("${output}.copperline-stage" "${label}")
+    endforeach()
+  endforeach()
+  # A setting without libraries stops the command before the check.
+  foreach(set "${directory}/no-share" "${cli}")
+    set(search_share "${set}")
+    string(REPLACE "OUTPUT" "${other}/share/kicad/new" command "${ARGN}")
+    cp_run_search("${other}/bin" "${cli}" ${command})
+    if(result STREQUAL "0")
+      message(FATAL_ERROR "invalid KICAD_SHARE ${set}: ${out}")
+    endif()
+    cp_assert_absent("${other}/share/kicad/new" "invalid KICAD_SHARE ${set}")
+  endforeach()
+  # Another directory is permitted. An installation without a share directory
+  # has no libraries, so it does not stop the command.
+  set(search_share "${first}/share/kicad")
+  string(REPLACE "OUTPUT" "${directory}/share-free-1" command "${ARGN}")
+  cp_run_search("${other}/bin" "${cli}" ${command})
+  cp_assert_eq("${result}" "0" "free directory: exit (${out})")
+  cp_snapshot("${first}/share" first_after)
+  cp_snapshot("${other}" other_after)
+  cp_snapshot("${third}" third_after)
+  cp_assert_unchanged("${first_before}" "${first_after}" "first installation")
+  cp_assert_unchanged("${other_before}" "${other_after}" "other installation")
+  cp_assert_unchanged("${third_before}" "${third_after}" "third directory")
+  # The name of the directory of the program does not matter.
+  cp_stub_cli(tool "${other}")
+  string(REPLACE "/bin/" "/tools/" tool "${tool}")
+  file(RENAME "${other}/bin" "${other}/tools")
+  string(REPLACE "OUTPUT" "${other}/share/kicad/new" command "${ARGN}")
+  cp_run_search("${other}/tools" "${cli}" ${command})
+  cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+    "program outside bin")
+  cp_assert_absent("${other}/share/kicad/new" "program outside bin")
+  file(REMOVE_RECURSE "${other}/share")
+  string(REPLACE "OUTPUT" "${directory}/share-free-2" command "${ARGN}")
+  cp_run_search("${other}/tools" "${cli}" ${command})
+  cp_assert_eq("${result}" "0" "no share directory: exit (${out})")
+  string(REPLACE "OUTPUT" "${directory}/share-free-3" command "${ARGN}")
+  cp_run_search("${other}/tools" "${tool}" ${command})
+  cp_assert_eq("${result}" "0" "libraries of KICAD_SHARE: exit (${out})")
+  # An older KiCad beside it stops nothing, and its libraries are protected.
+  cp_old_kicads("${directory}")
+  set(free "${directory}/share-old")
+  foreach(search_share "" "${first}/share/kicad")
+    string(APPEND free "-1")
+    foreach(output "${free}" ${OLD_SHARES})
+      string(REPLACE "OUTPUT" "${output}/new" command "${ARGN}")
+      set(label "older versions, KICAD_SHARE '${search_share}', ${output}")
+      if(output STREQUAL free)
+        file(MAKE_DIRECTORY "${free}")
+        cp_run_search("${OLD_PATH}" "${cli}" ${command})
+        cp_assert_eq("${result}" "0" "${label}: exit (${out})")
+        continue()
+      endif()
+      cp_run_search("${OLD_PATH}" "${cli}" ${command})
+      cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+        "${label}")
+      cp_assert_absent("${output}/new" "${label}")
+    endforeach()
+  endforeach()
+endfunction()
+
+# KiCad keeps the projects and the libraries of a user in ~/.local/share/kicad/10.0
+# on Linux. This is beside ~/.local/bin, the usual place for a link to KiCad or a
+# script. first is the real installation. The other arguments are the command,
+# with PROJECT for a copy of source in this directory and OUTPUT for the new
+# directory beside it. reason is the one for a directory that is protected.
+function(cp_in_user_directory directory first source reason)
+  set(home "${directory}/home/.local")
+  set(user "${home}/share/kicad/10.0")
+  cp_stub_cli(real "${first}")
+  cp_stub_cli(own "${home}")
+  set(kinds script)
+  if(NOT WIN32)
+    list(APPEND kinds link)
+  endif()
+  string(REPLACE "PROJECT" "${user}/projects/amp" command "${ARGN}")
+  foreach(kind IN LISTS kinds)
+    file(REMOVE_RECURSE "${home}")
+    foreach(name projects symbols footprints template 3dmodels)
+      file(MAKE_DIRECTORY "${user}/${name}")
+    endforeach()
+    file(COPY "${source}/" DESTINATION "${user}/projects/amp")
+    file(COPY "${first}/bin/" DESTINATION "${home}/bin")
+    if(kind STREQUAL link)
+      file(REMOVE "${own}")
+      file(CREATE_LINK "${real}" "${own}" SYMBOLIC)
+    endif()
+    # A host can have a KiCad too. Then only a project with a record works
+    # without KICAD_CLI.
+    set(clis "${real}" "${own}")
+    if(EXISTS "${source}/copperline-toolchain.json")
+      list(APPEND clis none)
+    endif()
+    foreach(cli IN LISTS clis)
+      foreach(search_share "" "${first}/share/kicad")
+        # A script has no libraries of its own.
+        if(kind STREQUAL script AND search_share STREQUAL ""
+            AND NOT cli STREQUAL real)
+          continue()
+        endif()
+        set(label "${kind}, KICAD_CLI ${cli}, KICAD_SHARE '${search_share}'")
+        string(REPLACE "OUTPUT" "${user}/projects/new" run "${command}")
+        string(REPLACE "none" "" setting "${cli}")
+        cp_run_search("${home}/bin" "${setting}" ${run})
+        cp_assert_eq("${result}" "0" "${label}: exit (${out})")
+        file(REMOVE_RECURSE "${user}/projects/new")
+      endforeach()
+    endforeach()
+    # A real installation in the same directory stays protected. The search keeps
+    # one path of a program, so the setting names the link.
+    if(kind STREQUAL link)
+      set(real "${own}")
+    endif()
+    file(COPY "${first}/share/kicad/" DESTINATION "${home}/share/kicad")
+    foreach(search_share "" "${first}/share/kicad")
+      foreach(output "${home}/share/kicad/new" "${user}/projects/new")
+        string(REPLACE "OUTPUT" "${output}" run "${command}")
+        cp_run_search("${home}/bin" "${real}" ${run})
+        cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+          "${kind}, installation in ${home}, ${output}")
+        cp_assert_absent("${output}" "${kind}, installation in ${home}")
+      endforeach()
+    endforeach()
+  endforeach()
+endfunction()
+
 function(cp_make_empty directory)
   file(REMOVE_RECURSE "${directory}")
   file(MAKE_DIRECTORY "${directory}")

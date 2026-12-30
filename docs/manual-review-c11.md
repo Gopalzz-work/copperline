@@ -572,6 +572,41 @@ This section records the additions of ticket #162. It does not claim approval.
 - **Accepted risks:** a file that stays open for more than two seconds keeps the private directory, and the error names it. A private file that another program moves out during the cleanup stays at its new place without a report: a removed file that another program had open looks the same, and a virus scanner can move a file to its quarantine. A FAT drive can give a new file the identity of the first one.
 - Human review is pending.
 
+## The search for KiCad in a long PATH
+
+This section records a correction for version 1.0.0 (ticket #140). It does not claim approval.
+
+- **Bounds:** `CP_PATH_LIST_CAP` is 32,767 bytes with the null byte, and `CP_MAX_PATH_ENTRIES` is 1,024. One loop reads the text one time. Each entry that is not empty gives one request for the kind of a file, and at most 16 files are kept. Above a limit, the search stops and reports it.
+- **Selection:** `find_candidates` ignores a limit of the search only if `KICAD_CLI` is set and the caller does not compare installations. `select_explicit` then uses only the installation of `KICAD_CLI`, or gives an error. `cp_toolchain_list` and a pinned installation of an upgrade need the complete search.
+- **Users of the list:** `cp_guard_in_libraries` needs each installation. It gives the safe answer if the search reached a limit, could not read a standard directory or did not run, so a caller that forgets this case refuses too. Its callers ask `cp_toolchain_is_complete` first, for the correct error. The reports show the list, and all other users read only the selected installation. An independent review found that the guard first used an incomplete list: a copy could go into the libraries of an installation that the search did not find.
+- **Protected directories:** `KICAD_SHARE` replaces `library_root` of each candidate, so the guard also examines the directories beside each program and beside its link (`beside_program`). The name of the directory of the program does not matter, and a program without libraries protects nothing. An earlier revision refused a program outside a directory `bin`. That stopped KiCad from Scoop, and an independent review found it. The guard also examines `3dmodels`. Each separator of the platform divides the path of a program, and `/.` at the end is no name (`cut_name`).
+- **Data directory of a user:** a directory beside a program is an installation only if it has `template`, `symbols`, `footprints` or `3dmodels`, or if a check of these names has no answer (`is_installed`). An earlier revision protected `~/.local/share/kicad` beside `~/.local/bin`, which has the default project directory of KiCad on Linux, and an independent review found it. The sources of KiCad 7.0.11, 8.0.9, 9.0.7 and 10.0.9 install `template/kicad.kicad_pro` with the program on each system. The packages `kicad` of Debian 12 and 13 and of the KiCad archive for Ubuntu have it without the library packages. On Windows and macOS, KiCad keeps the data of a user in `Documents/KiCad`, in `%APPDATA%/kicad` and below `~/Library`. None of these is a protected place beside a program, and each has the version one level lower.
+- **Tables of the installations:** the path protects the complete share directory. A table only adds the libraries that are behind a link, so a table that cannot be read or parsed adds nothing. An earlier revision refused each destination then. The official tables of KiCad 7, 8 and 9 have another format, so one of these versions beside KiCad 10 stopped each command of the guard. The table step stays for each installation, also for one that is not selected, because its linked libraries were protected before, and `upgrade` has no selected installation.
+- **Limit of the links:** the search keeps one candidate for each real program, with the first link. The libraries beside a second link are not protected. This is not new. To correct it, the search must keep more paths for each candidate.
+- **Variables on Windows:** `GetEnvironmentVariableA` gives 0 for an absent variable and for a value of 32,767 or more characters. `cp_platform_env_get` now uses the error code, and each error other than an absent variable is `CP_ENV_OVER_LIMIT`. All other reads of variables in `engine/src` use this function, except `GetTempPathA`. `getenv` on POSIX does not have this fault.
+- **Accepted risk:** the commands that use `output_stage.c` or write one file do not ask the guard, so a person can name a directory in the installed libraries with `--output`. The search ignores a relative entry of `PATH` and a directory that cannot be opened.
+- **Stack and static storage:** the text of `PATH` and the names of the standard directory are in `CpDiscoveryWork`, a member of `CpToolchain`, which is always static in the program. The longest call path through the search in `win32.c`, from `main` through the MCP server, needed 46,344 bytes before this. It now needs 21,848 bytes, and 29,704 bytes with the version calls after the search. The path through the guard needs 30,624 bytes (before: 36,656), because its buffers are static. On Linux, the path through the version calls needs 20,752 bytes (before: 24,616) and the one through the guard 26,312 bytes (before: 30,832). Windows: GCC 16.2.0 of MSYS2 with `-O2`. Linux: GCC 13.3.0 with `-O3`. Both use `-fcallgraph-info=su`, without the C library and without calls through pointers. MSVC was not measured.
+- **Paths above the budget of 32,768 bytes that stay open:** they are older than this correction, and it makes none of them longer. The program did not overflow its stack in a test: a main thread has 1 MiB on Windows and usually 8 MiB on Linux. A later ticket must make them shorter.
+
+  | System | Path from `main` | Bytes | Before |
+  | --- | --- | --- | --- |
+  | Linux | `generate schematic`, the layout of the sheets | 33,720 | 33,720 |
+  | Windows | MCP server, `check_schematic` | 42,784 | 46,344 |
+  | Windows | `upgrade` | 41,216 | 44,776 |
+  | Windows | `generate bom` | 39,408 | 43,368 |
+  | Windows | `generate review` | 37,712 | 41,672 |
+  | Windows | `check schematic` | 37,296 | 41,608 |
+  | Windows | `eval` | 36,992 | 40,568 |
+  | Windows | the signature of a review, with the call through a pointer added by hand | 40,032 | 40,032 |
+  | Windows | `simulate variation` | 36,576 | 40,536 |
+  | Windows | `simulate circuit` | 36,096 | 40,056 |
+  | Windows | `generate schematic`, the layout of the sheets | 33,712 | 41,288 |
+
+  The table has the longest path of each command. On Windows, most of them end in the cleanup of a private copy. `cp_platform_remove_owned_at` has a frame of 23,776 bytes there, which is also above the budget of 16,384 bytes for one function.
+- **Accepted risk:** a request to a server that does not answer can need more than 20 seconds, and Copperline cannot stop it. This is not new. More entries can now name more such servers.
+- **Analyzer annotations:** no new one in `engine/src`. The numbers of the next section are the same.
+- Human review is pending.
+
 ## All analyzer annotations of version 1.0.0
 
 This section completes the entries above. It does not claim approval. A script compared each `NOLINT` in `engine/src` and `engine/include` at 1be43991 with this document. An entry counted if it named the rule and the file, or the rule and the new sources of its ticket. The tests, the fuzz harness and the benchmark are not in the numbers.

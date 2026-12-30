@@ -349,55 +349,214 @@ if(UNIX AND NOT WIN32)
   cp_assert_eq("${target_count}" "1" "canonical alias deduplicated")
 endif()
 
-# 64 PATH entries are scanned; 65 entries stop with limit_exceeded.
-cp_prepare_recorded_project("${base}/path-budget-project")
-foreach(i RANGE 1 64)
-  file(MAKE_DIRECTORY "${base}/path-pad-${i}")
-endforeach()
-set(path64 "")
-foreach(i RANGE 1 63)
-  if(NOT "${path64}" STREQUAL "")
-    string(APPEND path64 "${CP_PATH_SEP}")
-  endif()
-  string(APPEND path64 "${base}/path-pad-${i}")
-endforeach()
-string(APPEND path64 "${CP_PATH_SEP}${base}/stub/bin")
-string(REPLACE ";" "\\;" path64_env "PATH=${path64}")
-cp_run("${base}/cwd" out_p64 err_p64 res_p64
-  "${CMAKE_COMMAND}" -E env
-  "${path64_env}"
-  "ProgramFiles=${base}/empty"
-  "KICAD_CLI="
-  "KICAD_SHARE="
-  "COPPERLINE_KICAD_TIMEOUT_MS="
-  "${CLI}" inspect "${base}/path-budget-project" --part R1)
-cp_assert_eq("${res_p64}" "0" "64 PATH entries exit (${err_p64})")
-cp_json_assert_on("${out_p64}" "64 PATH entries ok" "ok")
-cp_json_assert_eq("${out_p64}" "recorded_profile"
-  "64 PATH entries selection reason" "toolchain" "selection_reason")
-cp_json_assert_match("${out_p64}" "stub/bin/kicad-cli"
-  "64 PATH entries selected stub" "toolchain" "selected" "cli")
-set(path65 "")
-foreach(i RANGE 1 64)
-  if(NOT "${path65}" STREQUAL "")
-    string(APPEND path65 "${CP_PATH_SEP}")
-  endif()
-  string(APPEND path65 "${base}/path-pad-${i}")
-endforeach()
-string(APPEND path65 "${CP_PATH_SEP}${base}/stub/bin")
-string(REPLACE ";" "\\;" path65_env "PATH=${path65}")
-cp_run("${base}/cwd" out_p65 err_p65 res_p65
-  "${CMAKE_COMMAND}" -E env
-  "${path65_env}"
-  "ProgramFiles=${base}/empty"
-  "KICAD_CLI="
-  "KICAD_SHARE="
-  "COPPERLINE_KICAD_TIMEOUT_MS="
-  "${CLI}" inspect "${base}/path-budget-project" --part R1)
-cp_expect_error("${res_p65}" "${out_p65}" "2" "invalid_input" "limit_exceeded"
-  "65 PATH entries")
-
 cp_hide_host_kicad()
+
+# --- The PATH budget ---
+# The search reads 1024 entries and 32766 bytes. A PATH above one of these
+# limits stops the command, because an entry that is not read can have another
+# KiCad. A valid KICAD_CLI selects the KiCad, so no PATH stops the command then.
+set(path_most 1024)
+math(EXPR path_over "${path_most}+1")
+set(path_root "/")
+if(WIN32)
+  set(path_root "C:/")
+endif()
+cp_install_stub("${base}/stub-explicit" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+set(path_cli "${base}/stub-explicit/bin/kicad-cli${EXE_SUFFIX}")
+cp_prepare_recorded_project("${base}/path-recorded")
+cp_prepare_project("${base}/path-plain")
+
+# count entries that do not exist, and entry at place. Place 1 is the first one.
+function(cp_path_entries out_var count place entry)
+  set(text "")
+  foreach(i RANGE 1 ${count})
+    if(i GREATER 1)
+      string(APPEND text "${CP_PATH_SEP}")
+    endif()
+    if(i EQUAL place)
+      string(APPEND text "${entry}")
+    else()
+      string(APPEND text "${path_root}cp-none-${i}")
+    endif()
+  endforeach()
+  set(${out_var} "${text}" PARENT_SCOPE)
+endfunction()
+
+function(cp_path_run path cli)
+  string(REPLACE ";" "\\;" path_env "PATH=${path}")
+  cp_run("${base}/cwd" out err result
+    "${CMAKE_COMMAND}" -E env
+    "${path_env}"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${cli}"
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" ${ARGN})
+  set(out "${out}" PARENT_SCOPE)
+  set(err "${err}" PARENT_SCOPE)
+  set(result "${result}" PARENT_SCOPE)
+endfunction()
+
+function(cp_path_accept label path cli reason selected)
+  cp_path_run("${path}" "${cli}" inspect "${base}/path-recorded" --part R1)
+  cp_assert_eq("${result}" "0" "${label}: exit (${err}) ${out}")
+  cp_json_assert_on("${out}" "${label}: ok" "ok")
+  cp_json_assert_eq("${out}" "${reason}" "${label}: reason"
+    "toolchain" "selection_reason")
+  cp_json_assert_match("${out}" "/limits/${selected}/bin/kicad-cli"
+    "${label}: selected" "toolchain" "selected" "cli")
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+# The recovery text names the settings that remove the limit.
+function(cp_path_refuse label path)
+  cp_path_run("${path}" "" inspect "${base}/path-recorded" --part R1)
+  cp_expect_error("${result}" "${out}" "2" "invalid_input" "limit_exceeded"
+    "${label}")
+  cp_json_assert_match("${out}" "PATH" "${label}: message" "error" "message")
+  cp_json_assert_match("${out}" "^Set KICAD_CLI .*1024 .*32766 "
+    "${label}: recovery" "error" "recovery")
+endfunction()
+
+cp_snapshot("${base}/path-recorded" path_before)
+foreach(count 64 65 85 ${path_most} ${path_over})
+  math(EXPR middle "(${count}+1)/2")
+  foreach(place 1 ${middle} ${count})
+    set(label "${count} PATH entries, KiCad in entry ${place}")
+    cp_path_entries(path ${count} ${place} "${base}/stub/bin")
+    if(count GREATER path_most)
+      cp_path_refuse("${label}" "${path}")
+    else()
+      cp_path_accept("${label}" "${path}" "" "recorded_profile" "stub")
+    endif()
+    cp_path_accept("${label}, with KICAD_CLI" "${path}" "${path_cli}"
+      "machine_setting" "stub-explicit")
+  endforeach()
+endforeach()
+
+# Two installations stay ambiguous, also in the first and the last entry.
+cp_path_entries(path ${path_most} ${path_most} "${base}/stub/bin")
+string(REPLACE "${path_root}cp-none-1${CP_PATH_SEP}"
+  "${base}/stub-explicit/bin${CP_PATH_SEP}" path "${path}")
+cp_path_run("${path}" "" inspect "${base}/path-plain" --part R1)
+cp_expect_error("${result}" "${out}" "7" "environment" "ambiguous_toolchain"
+  "two installations in ${path_most} PATH entries")
+# A recorded build stays binding. The last entry does not have it.
+cp_install_stub("${base}/stub-other" "10.0.9"
+  "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
+cp_path_entries(path ${path_most} ${path_most} "${base}/stub-other/bin")
+cp_path_run("${path}" "" inspect "${base}/path-recorded" --part R1)
+cp_expect_error("${result}" "${out}" "7" "environment" "recorded_missing"
+  "recorded build absent in ${path_most} PATH entries")
+
+# A KICAD_CLI that names no file does not become a limit error.
+cp_path_entries(path ${path_over} 1 "${base}/stub/bin")
+cp_path_run("${path}" "${base}/missing-bin/kicad-cli${EXE_SUFFIX}"
+  inspect "${base}/path-recorded" --part R1)
+cp_expect_error("${result}" "${out}" "7" "environment" "missing_cli"
+  "missing KICAD_CLI above the PATH limit")
+# An upgrade compares all installations, so KICAD_CLI does not remove its limit.
+cp_path_run("${path}" "${path_cli}" upgrade "${base}/path-recorded")
+cp_expect_error("${result}" "${out}" "2" "invalid_input" "limit_exceeded"
+  "upgrade above the PATH limit")
+cp_json_assert_match("${out}" "^Keep PATH .*1024 .*32766 "
+  "upgrade above the PATH limit: recovery" "error" "recovery")
+cp_assert_absent("${base}/path-recorded.copperline-upgrade"
+  "upgrade above the PATH limit")
+
+# More than 8 installations do not stop a command with KICAD_CLI.
+cp_path_accept("nine installations with KICAD_CLI" "${many_path}"
+  "${path_cli}" "machine_setting" "stub-explicit")
+
+# Empty entries do not count. A relative, a missing, a too long and an equal
+# entry count, and they do not stop the search. Windows permits quotes.
+string(REPEAT "${CP_PATH_SEP}" 1100 path)
+string(REPEAT "a" 5000 long_tail)
+set(entry "${base}/stub/bin")
+if(WIN32)
+  set(entry "\"${base}/stub/bin\"")
+endif()
+string(APPEND path "bin${CP_PATH_SEP}${path_root}cp-none${CP_PATH_SEP}"
+  "${path_root}${long_tail}${CP_PATH_SEP}${base}/empty${CP_PATH_SEP}"
+  "${base}/empty${CP_PATH_SEP}${entry}${CP_PATH_SEP}${entry}")
+cp_path_accept("unusual PATH entries" "${path}" "" "recorded_profile" "stub")
+string(REGEX MATCHALL "\"cli\":\"[^\"]*/limits/stub/bin/" found "${out}")
+list(LENGTH found count)
+cp_assert_eq("${count}" "2" "an equal entry gives no second candidate")
+string(REPEAT "${base}/stub/bin${CP_PATH_SEP}" 200 path)
+cp_path_accept("200 equal PATH entries" "${path}" "" "recorded_profile" "stub")
+string(REPEAT "/a${CP_PATH_SEP}" ${path_over} path)
+cp_path_refuse("${path_over} equal PATH entries" "${path}")
+
+# The length of PATH. The command line of Windows has a limit too, so a test there
+# gives a longer PATH in another way, below.
+set(path_lengths 8191 8192 32766 32767)
+if(WIN32)
+  set(path_lengths 8191 8192 30000)
+endif()
+foreach(length IN LISTS path_lengths)
+  set(tail "${CP_PATH_SEP}${base}/stub/bin")
+  string(LENGTH "${tail}" rest)
+  math(EXPR rest "${length}-${rest}")
+  string(REPEAT "p" 499 unit)
+  string(REPEAT "${unit}${CP_PATH_SEP}" 70 path)
+  string(SUBSTRING "${path}" 0 ${rest} path)
+  string(APPEND path "${tail}")
+  string(LENGTH "${path}" observed_len)
+  cp_assert_eq("${observed_len}" "${length}" "PATH length")
+  if(length GREATER 32766)
+    cp_path_refuse("PATH of ${length} bytes" "${path}")
+  else()
+    cp_path_accept("PATH of ${length} bytes" "${path}" "" "recorded_profile"
+      "stub")
+  endif()
+  cp_path_accept("PATH of ${length} bytes with KICAD_CLI" "${path}"
+    "${path_cli}" "machine_setting" "stub-explicit")
+endforeach()
+# A program can start another one with a longer PATH than the 32766 characters
+# that Windows can read. A program that needs a runtime library from PATH does not
+# start then (0xc0000017), so only a build with a static runtime can do this test.
+set(long_path "${WIN32}")
+if(WIN32)
+  file(STRINGS "${CLI}" runtime LIMIT_COUNT 1
+    REGEX "([Vv][Cc][Rr][Uu][Nn][Tt][Ii][Mm][Ee]140|ucrtbase)[Dd]?[.]dll")
+  if(NOT runtime STREQUAL "")
+    message(STATUS "No test of a long PATH: the runtime is not static")
+    set(long_path OFF)
+  endif()
+endif()
+if(long_path)
+  file(MAKE_DIRECTORY "${base}/long-path")
+  foreach(length 32766 32767 32768 65536)
+    foreach(cli "" "${path_cli}")
+      set(label "PATH of ${length} characters, KICAD_CLI '${cli}'")
+      set(start "${CMAKE_COMMAND}" -E env "ProgramFiles=${base}/empty"
+        "KICAD_CLI=${cli}" "KICAD_SHARE=" "COPPERLINE_KICAD_TIMEOUT_MS="
+        "${STUB_EXE}" --with-path ${length} "${base}/stub/bin" "${CLI}")
+      set(output "${base}/stub/share/kicad/new")
+      cp_run("${base}/cwd" out err result ${start} inspect
+        "${base}/path-recorded")
+      if(length GREATER 32766 AND cli STREQUAL "")
+        cp_expect_error("${result}" "${out}" "2" "invalid_input"
+          "limit_exceeded" "${label}")
+      else()
+        cp_assert_eq("${result}" "0" "${label}: exit (${err}) ${out}")
+      endif()
+      set(reason invalid_destination)
+      if(length GREATER 32766)
+        set(reason limit_exceeded)
+      endif()
+      cp_run("${base}/cwd" out err result ${start} roundtrip
+        "${base}/path-recorded" --copy "${output}")
+      cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+        "${label}: copy")
+      cp_assert_absent("${output}" "${label}")
+    endforeach()
+  endforeach()
+endif()
+cp_snapshot("${base}/path-recorded" path_after)
+cp_assert_unchanged("${path_before}" "${path_after}" "PATH budget preservation")
 
 # Windows standard-root discovery honors the 128-entry directory budget.
 if(WIN32)

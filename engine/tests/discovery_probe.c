@@ -19,11 +19,12 @@ static int print_pair(const char *key, const char *value)
 
 static int print_discovered(void)
 {
+    static CpDiscoveryWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     CpDiscoveredCli found[CP_MAX_DISCOVERY];
     bool limit_exceeded = false;
     bool scan_error = false;
-    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY,
-        &limit_exceeded, &scan_error);
+    size_t count = cp_platform_discover_kicad(&work, found,
+        CP_MAX_DISCOVERY, &limit_exceeded, &scan_error);
     char digits[32] = {0};
     CpText text;
     cp_text_init(&text, digits, sizeof digits);

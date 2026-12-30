@@ -55,7 +55,7 @@ In the smallest project, most of the time of a full run is the start of KiCad, w
 | Peak resident memory of the server | 28 MiB | 45 MiB | 85 MiB |
 | Peak of a cold opening, with the KiCad process | 60 MiB | 60 MiB | 60 MiB |
 
-**The build before this change.** `inspect --net GND` of the two builds gives equal output. In 31 alternating pairs, the p50 / p95 were 194 / 201 ms before and 196 / 201 ms after the change. If the earlier build refuses the installed KiCad with `unsupported_version` in each pair, there is no comparison, and the report has `baseline_refused_kicad` and the refusal. `inspect` then has no time limit from an earlier build, only the limit of 10 s for each run. The candidate must still find the net, with the same output in each pair. This does not prove that the other content of the output is correct: other tests do that.
+**The build before this change.** `inspect --net GND` of the two builds gives equal output. In 31 alternating pairs, the p50 / p95 were 194 / 201 ms before and 196 / 201 ms after the change. If the earlier build refuses the installed KiCad with `unsupported_version` in each pair, there is no comparison. `summary.json` then has only `baseline_refused_kicad`, and `raw.json` has the exit, the category and the reason of the refusal for each pair. `inspect` then has no time limit from an earlier build, only the limit of 10 s for each run. The candidate must still find the net, with the same output in each pair. This does not prove that the other content of the output is correct: other tests do that.
 
 | Item | Value |
 | --- | --- |

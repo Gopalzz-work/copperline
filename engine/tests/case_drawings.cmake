@@ -52,6 +52,7 @@ endfunction()
 # finding, and the result is still an error.
 fresh()
 file(READ "${source}/answers/rules.json" text)
+cp_beside_old("review" 3 generate review "${base}/project" --output OUTPUT)
 review("recorded" 3)
 results("recorded" errors errors no_findings TRUE)
 cp_json_assert_eq("${out}" "1" "recorded: errors" electrical errors)

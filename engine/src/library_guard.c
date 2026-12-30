@@ -18,6 +18,12 @@ typedef struct {
     Ancestors ancestors;
     CpKlibTable table;
     char text[CP_MAX_TABLE_BYTES + 1];
+    char share[CP_PATH_CAP];
+    char root[CP_PATH_CAP];
+    char part[CP_PATH_CAP];
+    char folder[CP_PATH_CAP];
+    char file[CP_PATH_CAP];
+    char sample[CP_PATH_CAP];
 } Guard;
 
 /* Too large for the stack. One process runs one command. */
@@ -106,33 +112,55 @@ static bool in_library(const char *folder, const char *file, bool symbols) // NO
                   || has_ancestor(&guard.ancestors, real));
 }
 
-/* An installation can have no table. A table that is there but cannot be read
- * completely can name a library behind any directory. */
+/* A table only adds the libraries that are behind a link. A table that cannot be
+ * read, such as one of KiCad 9, adds nothing, and the directory is protected
+ * without it. */
 static bool in_table(const char *share, bool symbols)
 {
-    char table[CP_PATH_CAP];
-    char sample[CP_PATH_CAP];
-    char folder[CP_PATH_CAP];
     size_t length = 0U;
-    if (!cp_path_join(folder, share, symbols ? "symbols" : "footprints")
-        || has_ancestor(&guard.ancestors, folder)
-        || !(symbols ? cp_adapter_symbol_paths(share, table, sample)
-                     : cp_adapter_footprint_paths(share, table, sample))) {
+    if (!cp_path_join(guard.folder, share, symbols ? "symbols" : "footprints")
+        || has_ancestor(&guard.ancestors, guard.folder)
+        || !(symbols ? cp_adapter_symbol_paths(share, guard.file, guard.sample)
+                     : cp_adapter_footprint_paths(share, guard.file,
+                                                  guard.sample))) {
         return true;
     }
-    if (cp_platform_entry_kind(table) == CP_ENTRY_NONE) {
-        return false;
-    }
-    if (cp_project_read_bounded(NULL, table, guard.text,
+    if (cp_project_read_bounded(NULL, guard.file, guard.text,
                                 (size_t)CP_MAX_TABLE_BYTES, &length)
             != CP_READ_OK
         || cp_klib_table_parse(guard.text, length, symbols, &guard.table)
             != CP_KLIB_OK) {
-        return true;
+        return false;
     }
     for (size_t i = 0U; i < guard.table.count; ++i) {
         const CpKlibRow *row = &guard.table.rows[i];
-        if (row->supported && in_library(folder, row->file, symbols)) {
+        if (row->supported && in_library(guard.folder, row->file, symbols)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A link to 3D models without a target adds nothing. */
+static bool in_models(void)
+{
+    CpDirIdentity id = {0U, 0U};
+    return (bool)((cp_platform_entry_kind(guard.part) != CP_ENTRY_LINK
+                   || cp_platform_path_identity(guard.part, &id))
+                  && has_ancestor(&guard.ancestors, guard.part));
+}
+
+/* Each KiCad installs one of these, also without its library packages. The data
+ * directory of a user, ~/.local/share/kicad, has them one level lower. A name
+ * without an answer counts as there. */
+static bool is_installed(const char *share)
+{
+    static const char *const names[] = {
+        "template", "symbols", "footprints", "3dmodels"
+    };
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (!cp_path_join(guard.part, share, names[i])
+            || cp_platform_entry_kind(guard.part) != CP_ENTRY_NONE) {
             return true;
         }
     }
@@ -141,14 +169,64 @@ static bool in_table(const char *share, bool symbols)
 
 static bool in_share(const char *share)
 {
-    char templates[CP_PATH_CAP];
     if (share[0] == '\0') {
         return false;
     }
     return (bool)(has_ancestor(&guard.ancestors, share)
-                  || !cp_path_join(templates, share, "template")
-                  || has_ancestor(&guard.ancestors, templates)
+                  || !cp_path_join(guard.part, share, "template")
+                  || has_ancestor(&guard.ancestors, guard.part)
+                  || !cp_path_join(guard.part, share, "3dmodels")
+                  || in_models()
                   || in_table(share, true) || in_table(share, false));
+}
+
+/* Remove the last name of a path. PATH and KICAD_CLI can have each separator of
+ * the platform, and "/." at the end is no name. False for the top directory. */
+static bool cut_name(char *path)
+{
+    size_t end = 0U;
+    while (path[end] != '\0') {
+        end++;
+    }
+    while (end > 0U
+           && (cp_platform_is_path_separator(path[end - 1U])
+               || (end > 1U && path[end - 1U] == '.'
+                   && cp_platform_is_path_separator(path[end - 2U])))) {
+        end--;
+    }
+    while (end > 0U && !cp_platform_is_path_separator(path[end - 1U])) {
+        end--;
+    }
+    if (end == 0U) {
+        return false;
+    }
+    path[end] = '\0';
+    return true;
+}
+
+/* KICAD_SHARE replaces only the libraries that a command reads. A program has
+ * its own ones beside its directory, and the name of the directory does not
+ * matter. A program without installed libraries there protects nothing. */
+static bool beside_program(const CpCandidate *item, bool link)
+{
+    static const char *const places[] = {
+        "share/kicad", "SharedSupport", "Resources/kicad"
+    };
+    if (!cp_copy(guard.root, sizeof guard.root,
+                 link ? item->launch_path : item->path)
+        || !cut_name(guard.root)) {
+        return false;
+    }
+    /* The parent of the top directory is the top directory. */
+    (void)cut_name(guard.root);
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        if (!cp_path_join(guard.share, guard.root, places[i])
+            || (!cp_text_is(guard.share, item->library_root)
+                && is_installed(guard.share) && in_share(guard.share))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool cp_guard_opened(const CpDirRef *directory)
@@ -165,16 +243,29 @@ bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory)
     if (toolchain == NULL || directory == NULL) {
         return true;
     }
+    /* An installation that is not in the list has libraries too. An empty list
+     * says that no search found the selected installation. */
+    if (toolchain->limit_exceeded || toolchain->search_failed
+        || toolchain->candidate_count == 0U) {
+        return true;
+    }
     if (!list_ancestors(directory, &guard.ancestors)) {
         return true;
     }
     for (size_t i = 0U; i < toolchain->candidate_count; ++i) {
-        const char *share = toolchain->candidates[i].library_root;
+        const CpCandidate *item = &toolchain->candidates[i];
+        const char *share = item->library_root;
         bool seen = false;
         for (size_t k = 0U; k < i && !seen; ++k) {
             seen = cp_text_is(toolchain->candidates[k].library_root, share);
         }
-        if (!seen && in_share(share)) {
+        /* Only a person names a directory of another form, with KICAD_SHARE. */
+        seen = (bool)(seen || (!toolchain->has_explicit_share
+                               && !is_installed(share)));
+        /* A link and the real program can be in different directories. */
+        if ((!seen && in_share(share)) || beside_program(item, false)
+            || (!cp_text_is(item->path, item->launch_path)
+                && beside_program(item, true))) {
             return true;
         }
     }
