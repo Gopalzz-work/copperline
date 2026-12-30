@@ -1,7 +1,7 @@
 // The rules of the benchmark: a failure is never a good sample, and a missing
 // sample stops the run. Run it with Bun or Node.
 import { deepStrictEqual, equal, throws } from 'node:assert/strict';
-import { comparison, hits, judge, pairOrder, problems, regressions, samples, slowPairs, stats, targets } from './bench.mjs';
+import { comparison, hits, judge, judgePairs, pairOrder, problems, refusesKicad, regressions, samples, slowPairs, stats, targets } from './bench.mjs';
 
 const good = (count, ms) => Array.from({ length: count }, () => ({ ms, outcome: 'ok' }));
 
@@ -61,6 +61,42 @@ deepStrictEqual(regressions({ baseline: build, candidate: { ...build, p50_ms: 17
 equal(regressions({ baseline: build, candidate: { ...build, p50_ms: 176 } }).length, 1);
 equal(regressions({ baseline: build, candidate: { ...build, p95_ms: 301 } }).length, 1);
 equal(regressions({ baseline: build, candidate: { ...build, failures: 1, p95_ms: null } }).length, 1);
+
+// Only the exact refusal of the installed KiCad makes the earlier build no baseline.
+const refusal = (category, reason, more = {}) => ({ outcome: 'failed', status: 7, text: JSON.stringify({ ok: false, error: { category, reason } }), ...more });
+equal(refusesKicad(refusal('environment', 'unsupported_version')), true);
+for (const other of [
+  refusal('environment', 'missing_cli'), refusal('invalid_input', 'unsupported_version'),
+  refusal('environment', 'unsupported_version', { status: 2 }), refusal('environment', 'unsupported_version', { status: null }),
+  refusal('environment', 'unsupported_version', { outcome: 'timeout' }), refusal('environment', 'unsupported_version', { outcome: undefined }),
+  { outcome: 'failed', status: 7, text: '' }, { outcome: 'failed', status: 7, text: 'null' }, { outcome: 'failed', status: 7, text: '{"ok":false}' },
+  { outcome: 'failed', status: 7, text: '{"ok":true,"error":{"category":"environment","reason":"unsupported_version"}}' },
+]) equal(refusesKicad(other), false);
+
+// A refusal in each pair ends the comparison, and never hides a failure of the
+// candidate. A refusal in some pairs only is a failure.
+const pairsOf = (baseline, candidate) => Array.from({ length: samples.pairs }, (_, i) => ({ baseline: baseline(i), candidate: candidate(i) }));
+const outcomeOf = pairs => {
+  const baseline_refused_kicad = judgePairs(pairs);
+  return regressions({ baseline_refused_kicad, baseline: stats(pairs.map(pair => pair.baseline), samples.pairs), candidate: stats(pairs.map(pair => pair.candidate), samples.pairs) });
+};
+const refusedSample = () => ({ ms: null, outcome: 'failed', digest: 'r', refused: true });
+const failedSample = () => ({ ms: null, outcome: 'failed', digest: 'r', refused: false });
+const goodSample = (digest = 'c') => ({ ms: 100, outcome: 'ok', digest });
+equal(judgePairs([]), false);
+deepStrictEqual(outcomeOf(pairsOf(refusedSample, () => goodSample())), []);
+deepStrictEqual(outcomeOf(pairsOf(() => ({ ...goodSample(), refused: false }), () => goodSample())), []);
+for (const at of [0, 15, samples.pairs - 1]) {
+  for (const outcome of ['failed', 'timeout']) {
+    equal(outcomeOf(pairsOf(refusedSample, i => (i === at ? { ms: null, outcome, digest: 'x' } : goodSample()))).length > 0, true);
+  }
+  equal(outcomeOf(pairsOf(refusedSample, i => goodSample(i === at ? 'other' : 'c'))).length > 0, true);
+  equal(outcomeOf(pairsOf(i => (i === at ? failedSample() : refusedSample()), () => goodSample())).length > 0, true);
+  equal(outcomeOf(pairsOf(i => (i === at ? { ...goodSample(), refused: false } : refusedSample()), () => goodSample())).length > 0, true);
+  equal(outcomeOf(pairsOf(i => (i === at ? refusedSample() : { ...goodSample(), refused: false }), () => goodSample())).length > 0, true);
+}
+equal(outcomeOf(pairsOf(failedSample, () => goodSample())).length > 0, true);
+equal(outcomeOf(pairsOf(() => ({ ...goodSample('b'), refused: false }), () => goodSample())).length > 0, true);
 deepStrictEqual(slowPairs({ panel: { pairs: { value: { ratio_p50: 2 }, lookup: { ratio_p50: 1.9 }, block: { ratio_p50: null } } } }),
   ['panel lookup: not 2 times as fast as a full run', 'panel block: not 2 times as fast as a full run']);
 deepStrictEqual(targets, { open: 1000, lookup: 10, lookup_gnd: 10, value: 50, block: 200 });

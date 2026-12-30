@@ -251,7 +251,31 @@ async function measure(context, project, size) {
 
 const withProject = ([tool, argument], size) => [tool, { project: size, ...argument }];
 
-// The same command of the build before the change. The output must be equal.
+// An earlier build can refuse the installed KiCad, because it does not know this
+// version. Then it is no baseline. Only this exact refusal counts: each other
+// failure of the earlier build stays a failure.
+export function refusesKicad({ outcome, status, text }) {
+  if (outcome !== 'failed' || status !== 7) return false;
+  try {
+    const report = JSON.parse(text);
+    return report.ok === false && report.error.category === 'environment' && report.error.reason === 'unsupported_version';
+  } catch {
+    return false;
+  }
+}
+
+// The output of the two builds must be equal. If the earlier build refused KiCad in
+// each pair, the output of the candidate must be the same in each pair.
+export function judgePairs(pairs) {
+  const refused = pairs.length > 0 && pairs.every(pair => pair.baseline.refused === true);
+  for (const { baseline, candidate } of pairs) {
+    const expected = refused ? pairs[0].candidate.digest : baseline.digest;
+    if (candidate.outcome === 'ok' && candidate.digest !== expected) candidate.outcome = 'mismatch';
+  }
+  return refused;
+}
+
+// The same command of the build before the change.
 function compareBuilds(context, project) {
   const pairs = [];
   const command = name => [context[name], 'inspect', project, '--net', 'GND'];
@@ -260,12 +284,12 @@ function compareBuilds(context, project) {
     for (const side of pairOrder(i)) {
       const name = side === 'first' ? 'baseline' : 'cli';
       const answer = run(context, command(name), limits.cold);
-      pair[side === 'first' ? 'baseline' : 'candidate'] = { ms: round(answer.ms), outcome: answer.outcome ?? 'ok', digest: hash(answer.text), kib: answer.kib };
+      pair[side === 'first' ? 'baseline' : 'candidate'] = { ms: round(answer.ms), outcome: answer.outcome ?? 'ok', digest: hash(answer.text), kib: answer.kib, ...(side === 'first' ? { refused: refusesKicad(answer) } : {}) };
     }
-    if (pair.baseline.digest !== pair.candidate.digest) pair.candidate.outcome = 'mismatch';
     pairs.push(pair);
   }
-  return { pairs, baseline: stats(pairs.map(pair => pair.baseline), samples.pairs), candidate: stats(pairs.map(pair => pair.candidate), samples.pairs) };
+  const baseline_refused_kicad = judgePairs(pairs);
+  return { pairs, baseline_refused_kicad, baseline: stats(pairs.map(pair => pair.baseline), samples.pairs), candidate: stats(pairs.map(pair => pair.candidate), samples.pairs) };
 }
 
 // Input for c-cpp compare: the baseline is the full recomputation.
@@ -295,8 +319,12 @@ export function problems(projects, enforce) {
 
 // The build before the change ran on the same machine at the same time. Most of the
 // time is the start of KiCad, so a small part of it is noise.
-export function regressions({ baseline, candidate }) {
+export function regressions({ baseline, candidate, baseline_refused_kicad = false }) {
   const found = [];
+  if (baseline_refused_kicad) {
+    if (baseline.failures !== baseline.samples || candidate.failures + candidate.timeouts > 0) found.push('inspect: a sample failed or the outputs differ');
+    return found;
+  }
   if (baseline.failures + baseline.timeouts + candidate.failures + candidate.timeouts > 0) found.push('inspect: a sample failed or the outputs differ');
   for (const key of ['p50_ms', 'p95_ms']) {
     const limit = baseline[key] * 1.25 + 50;
@@ -378,7 +406,8 @@ if (import.meta.main) {
       process.stdout.write(`${size} ${kind}: p50 ${p50_ms} ms, p95 ${p95_ms} ms, target ${target_ms} ms, ${met ? 'met' : 'NOT MET'}, ${failures} failures, ${timeouts} timeouts\n`);
     }
   }
-  if (report.builds) process.stdout.write(`inspect: baseline p95 ${report.builds.baseline.p95_ms} ms, candidate p95 ${report.builds.candidate.p95_ms} ms\n`);
+  if (report.builds?.baseline_refused_kicad) process.stdout.write(`inspect: NOT COMPARED, the earlier build refuses this KiCad, candidate p95 ${report.builds.candidate.p95_ms} ms\n`);
+  else if (report.builds) process.stdout.write(`inspect: baseline p95 ${report.builds.baseline.p95_ms} ms, candidate p95 ${report.builds.candidate.p95_ms} ms\n`);
   for (const problem of report.problems) process.stdout.write(`problem ${problem}\n`);
   process.exitCode = report.problems.length > 0 ? 1 : 0;
 }

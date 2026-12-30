@@ -55,7 +55,7 @@ In the smallest project, most of the time of a full run is the start of KiCad, w
 | Peak resident memory of the server | 28 MiB | 45 MiB | 85 MiB |
 | Peak of a cold opening, with the KiCad process | 60 MiB | 60 MiB | 60 MiB |
 
-**The build before this change.** `inspect --net GND` of the two builds gives equal output. In 31 alternating pairs, the p50 / p95 were 194 / 201 ms before and 196 / 201 ms after the change.
+**The build before this change.** `inspect --net GND` of the two builds gives equal output. In 31 alternating pairs, the p50 / p95 were 194 / 201 ms before and 196 / 201 ms after the change. If the earlier build refuses the installed KiCad with `unsupported_version` in each pair, there is no comparison, and the report has `baseline_refused_kicad`. The candidate must still give the same good answer in each pair.
 
 | Item | Value |
 | --- | --- |
