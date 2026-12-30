@@ -59,7 +59,7 @@ typedef struct {
     uint32_t count;
 } LooseNets;
 
-/* If a part of the copper is not known, such as a zone without a fill, this part can connect the loose
+/* If a part of the copper is not known, such as a hatched drawing, this part can connect the loose
  * copper to a pad. So the loose copper is then not compared. */
 static void drop_unknown(CpMeasure *m, CpMeasureJoined *joined)
 {

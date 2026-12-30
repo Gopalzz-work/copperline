@@ -4,7 +4,7 @@
  *     make name=<name> seed=<number> out=<board>       write a generated board
  *     plan board=<board> dir=<directory>               write round0/b.kicad_dru to round5/...
  *     compare board=<board> dir=<directory> version=<version of KiCad>
- *     fills board=<board that KiCad filled> other=<path for a board>
+ *     fills board=<board that KiCad filled> other=<path of a work file>
  *
  * plan measures all objects of the board, and writes custom rules with a limit just above and
  * just below each native value. A test script starts KiCad for each round, and compare measures

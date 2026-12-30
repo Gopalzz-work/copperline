@@ -6,16 +6,16 @@ These rules measure one net or two objects. They have no fix, because no single 
 |---|---|---|---|
 | Trace length (`general.trace_length`) | The smallest and the largest routed length of the nets that are the subject. The length is the one of KiCad: see "The routed length" for nets with the same length. | Some nm for a simple net. See the limits of the routed length. | A net is not completely routed, or the setting for the height of the vias is not known and changes the value |
 | Number of vias (`general.via_count`) | The smallest and the largest number of vias of these nets. As in KiCad, a pin with a plated hole is no via, also if the net changes its layer there. | 0 | A net is not completely routed |
-| Distance (`general.distance`) | The smallest and the largest distance from copper to copper between the subject and each other object, in the plane of the board. The shapes and zones on copper of a footprint, such as an antenna, are copper of the part. They are also copper of each pin and net whose pads they touch. | 0 along an axis, 2 nm, or 1 µm for each object with a curve: see [error of a distance](../layout-measurements.md#error-of-a-distance) | An object has no copper, or a zone has no fill. A text on copper of a part can be nearer than the result. |
+| Distance (`general.distance`) | The smallest and the largest distance from copper to copper between the subject and each other object, in the plane of the board. The shapes and zones on copper of a footprint, such as an antenna, are copper of the part. They are also copper of each pin and net whose pads they touch. | 0 along an axis, 2 nm, or 1 µm for each object with a curve: see [error of a distance](../layout-measurements.md#error-of-a-distance) | An object has no copper. A text on copper of a part can be nearer than the result. |
 
 **Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition:
 
 | Rule | The value is proven if |
 |---|---|
 | Trace length, number of vias | The net is completely routed. For the length, the project says if the height of the vias counts, or this does not change the value. |
-| Distance | Both objects have only copper with a known shape: no zone without a fill, no text on copper and no counterbore. |
+| Distance | Both objects have only copper with a known shape: no hatched drawing, no text on copper and no counterbore. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the number of vias, only a counterbore has an effect, because it can divide the net. Other copper is no via.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a hatched drawing of such a net or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the number of vias, only a counterbore has an effect, because it can divide the net. Other copper is no via.
 
 **Known limits**
 

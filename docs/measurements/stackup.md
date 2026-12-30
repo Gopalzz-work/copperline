@@ -7,7 +7,7 @@ Both rules need no subject. They read the stackup in the board file, the filled 
 | Rule | How it measures | Error | Incomplete, absent or none found | Fix |
 |---|---|---|---|---|
 | Distance to a plane (`stackup.plane_distance`) | For each layer with a trace of a signal: the insulation and the copper layers between it and the nearest other plane layer. The value is the largest of these. The note gives the part of the plane layer that has copper. | 0 with a stackup | Absent if a layer with signals has no other plane layer. Without a stackup, an estimate for a board with more than two layers. Not examined without a signal. | None |
-| Asymmetry (`stackup.asymmetry`) | Compares each layer with the one at the same distance from the middle of the board. It counts the layers without an equal one: the same thickness of copper, and both or none is a plane layer. An outer layer with a trace of a signal is no plane layer here. For two layers only the thickness counts. | 0 | Incomplete without a stackup, or if a zone without a fill can be a plane | None |
+| Asymmetry (`stackup.asymmetry`) | Compares each layer with the one at the same distance from the middle of the board. It counts the layers without an equal one: the same thickness of copper, and both or none is a plane layer. An outer layer with a trace of a signal is no plane layer here. For two layers only the thickness counts. | 0 | Incomplete without a stackup or without an edge of the board | None |
 
 **A stackup that is not known.** The engine reads the stackup only if it knows each layer in it. Between two copper layers there must be a "core" or a "prepreg", each copper layer must have the type "copper", and each of these layers needs a thickness. Else all rules work as without a stackup, because a wrong distance to a plane can hide a fault.
 
@@ -15,10 +15,10 @@ Both rules need no subject. They read the stackup in the board file, the filled 
 
 | Rule | The value is proven if |
 |---|---|
-| Distance to a plane | The stackup is known, the board has an edge, and no zone without a fill can be a plane. A text on copper is no plane. |
+| Distance to a plane | The stackup is known, and the board has an edge. A text on copper is no plane. |
 | Asymmetry | The same |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. A zone without a fill has an effect only if it is large enough to change a plane layer. The same is true for all counterbores together.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a hatched drawing of such a net or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. All counterbores together have an effect only if they can cut a plane layer below its limit.
 
 **Known limits**
 

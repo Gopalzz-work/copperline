@@ -458,6 +458,26 @@ static void test_counterbore_at_feedback(void)
     }
 }
 
+/* A counterbore can cut the pad of the supply pin. Then the distance of the capacitors from it is not known. */
+static void test_counterbore_in_pin(void)
+{
+    static const char *const names[2] = {"", " (front_post_machining counterbore (size 1.8) (depth 0.3))"};
+    mt_board();
+    for (int bored = 0; bored < 2; ++bored) {
+        mt_again();
+        mt_two_pads("C1", "100n", at(10, 10), 0, "VDD", "GND");
+        mt_two_pads("C2", "1u", at(6, 10), 0, "VDD", "GND");
+        mt_add("(footprint \"T:J\" (layer \"F.Cu\") (uuid J1) (at 14 10)\n"
+               "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\" \"*.Mask\")%s (net \"VDD\")"
+               " (uuid J1_1)))\n", names[bored]);
+        CHECK(mt_open(), "a supply pin with a hole");
+        const CpOblState state = bored == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS;
+        expect(mt_obligation(CP_OBL_DECOUPLING_PIN_DISTANCE, "S:C1.1 V:J1.1", -1, 10 * MM), state, "the distance");
+        expect(mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER, "S1:C1.1 S2:C2.1 V:J1.1", -1, 0), state, "the order");
+    }
+}
+
 /* The loop from C1 to U1 goes 5 mm away from the two parts, and a counterbore is there. */
 static void test_counterbore_in_loop(void)
 {
@@ -606,6 +626,7 @@ void test_measure_doubts(void)
     test_counterbore_at_plane();
     test_counterbore_at_feedback();
     test_counterbore_in_loop();
+    test_counterbore_in_pin();
     test_counterbore_of_signal();
     test_net_without_name();
     test_largest_coordinate();

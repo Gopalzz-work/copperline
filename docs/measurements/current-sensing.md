@@ -26,7 +26,7 @@ No rule has a fix, because another way for a line is a decision of the engineer.
 |---|---|
 | All three rules | The pins of each line are on one net, or behind a resistor in series. Known copper connects each pin to the sense resistor. For the last two rules, this copper is only tracks, arcs, vias and pads. All copper of a net in the area between the lines has a known shape. A text or a drawing without a net does not count, so it has no effect. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a hatched drawing of such a net or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
 
 **Known limits**
 

@@ -147,7 +147,7 @@ elseif(PART STREQUAL "parts")
   compare_board(parts 1
     "mechanics.courtyard_overlaps: 145 objects, 145 compared, 192 limits, 0 not checked")
 elseif(PART STREQUAL "fills")
-  # KiCad fills the zones. Without the fill of one zone or of all, no result is different.
+  # KiCad fills the zones. Each area is a violation, and without the statement about the fills there is no result.
   set(dir "${base}/fills")
   file(MAKE_DIRECTORY "${dir}/home" "${dir}/temporary")
   run_tool(make name=fills seed=1 "out=${dir}/b.kicad_pcb")

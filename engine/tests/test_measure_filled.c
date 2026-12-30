@@ -20,6 +20,7 @@ enum {
 #endif
     PARTS = 3, /* The groups filled_1 to filled_3. */
     FORMS = 4,
+    ZONES = 8, /* Of a board with random fills. */
     REPORTS = 20
 };
 
@@ -80,32 +81,45 @@ static bool read_answers(Answers *answers, uint32_t number)
     return good;
 }
 
-/* Zones at random places with random copper in them. KiCad would not fill them so. */
-static void random_zones(uint32_t *seed, unsigned layers)
+/* A zone at the copper or at a pad of one rule after the other, with random copper in it. KiCad would not fill it so. */
+typedef struct {
+    char net[64];
+    char layer[16];
+    CpBoardBox area;
+    CpBoardBox fill;
+    bool empty;
+} RandomZone;
+
+static RandomZone random_zones[ZONES];
+
+/* The names and the places come from the open board. */
+static void choose_zones(uint32_t number, uint32_t seed, unsigned layers)
 {
-    static const char *const nets[] = {"GND", "VDD", "GND_ISO", "CLK", "SW", "DP", "GND", "XI"};
-    for (int i = 0; i < 8; ++i) {
-        char layer[16] = "F.Cu";
-        const uint32_t number = tr_below(seed, layers);
-        const int32_t x = tr_from(seed, 1000, 60000);
-        const int32_t y = tr_from(seed, 1000, 50000);
-        const CpBoardBox area = {{x * UM, y * UM}, {(x + tr_from(seed, 2000, 38000)) * UM, (y + tr_from(seed, 2000, 28000)) * UM}};
-        const CpBoardBox fill = {{area.min.x + tr_from(seed, 0, 900) * UM, area.min.y + tr_from(seed, 0, 900) * UM},
-                                 {area.max.x - tr_from(seed, 0, 900) * UM, area.max.y - tr_from(seed, 0, 900) * UM}};
-        if (number > 0U) {
-            (void)snprintf(layer, sizeof layer, number + 1U == layers ? "B.Cu" : "In%u.Cu", (unsigned)number);
-        }
-        mt_zone(nets[i], layer, area, tr_below(seed, 4U) == 0U ? NULL : &fill, NULL, 0U);
+    for (uint32_t i = 0U; i < (uint32_t)ZONES; ++i) {
+        RandomZone *zone = &random_zones[i];
+        const CpOblRuleId rule = (CpOblRuleId)((number * (uint32_t)ZONES + i) % (uint32_t)CP_OBL_RULE_COUNT);
+        const uint32_t layer = tr_below(&seed, 2U) == 0U ? 0U : tr_below(&seed, layers);
+        (void)snprintf(zone->net, sizeof zone->net, "%s", tr_net(&seed, rule));
+        const CpBoardPoint middle = tr_below(&seed, 2U) == 0U ? tr_place(&seed, rule) : tr_on_net(&seed, zone->net);
+        const int32_t x = tr_from(&seed, 400, 6000) * UM;
+        const int32_t y = tr_from(&seed, 400, 6000) * UM;
+        const int32_t less = tr_from(&seed, 0, 300) * UM;
+        (void)snprintf(zone->layer, sizeof zone->layer, layer == 0U ? "F.Cu" : layer + 1U == layers ? "B.Cu" : "In%u.Cu",
+                       (unsigned)layer);
+        zone->area = (CpBoardBox){{middle.x - x, middle.y - y}, {middle.x + x, middle.y + y}};
+        zone->fill = (CpBoardBox){{zone->area.min.x + less, zone->area.min.y}, {zone->area.max.x, zone->area.max.y - less}};
+        zone->empty = (bool)(tr_below(&seed, 4U) == 0U);
     }
 }
 
-static void write_form(MaBoard board, int form, uint32_t seed)
+static void write_form(MaBoard board, int form)
 {
     board.no_fill = (bool)(form == 1);
     board.no_zones = (bool)(form > 1);
     ma_board(&board);
-    if (form == 2) {
-        random_zones(&seed, board.layers);
+    for (size_t i = 0U; form == 2 && i < (size_t)ZONES; ++i) {
+        const RandomZone *zone = &random_zones[i];
+        mt_zone(zone->net, zone->layer, zone->area, zone->empty ? NULL : &zone->fill, NULL, 0U);
     }
 }
 
@@ -151,7 +165,8 @@ static void compare(const Case *item, const Answers *stated, const Answers *open
             continue;
         }
         CHECK(!one->value.old_fills.found, "no estimate with the statement");
-        const bool pads = (bool)(rule == CP_OBL_DECOUPLING_PIN_DISTANCE || rule == CP_OBL_OSCILLATOR_CHIP_DISTANCE);
+        const bool pads = (bool)(rule == CP_OBL_DECOUPLING_PIN_DISTANCE || rule == CP_OBL_DECOUPLING_VALUE_ORDER
+                                  || rule == CP_OBL_OSCILLATOR_CHIP_DISTANCE);
         if (zones && (cp_measure_no_fills(rule) == NULL || (pads && item->pads))) {
             estimates[id] += two->value.old_fills.found ? 1U : 0U;
             if (!is_only_estimate(two, one)) {
@@ -179,10 +194,13 @@ static void run(uint32_t number)
     MaBoard board;
     tr_board(&seed, &board);
     for (int form = 0; form < (int)FORMS; ++form) {
-        write_form(board, form, seed);
+        if (form == 2) {
+            choose_zones(number, seed, board.layers);
+        }
+        write_form(board, form);
         mt_filled(MT_FILLED_EMPTY);
         bool good = read_answers(&stated[form], number);
-        write_form(board, form, seed);
+        write_form(board, form);
         /* An edit after the fill, or no fill at all. */
         mt_filled(number % 2U == 0U ? MT_FILLED_NOT : MT_FILLED_BEFORE);
         good = (bool)(read_answers(&open, number) && good);
@@ -334,6 +352,65 @@ static void test_partial_fills(void)
     mt_filled(MT_FILLED_ALL);
 }
 
+/* DP and DN have gaps that only a fill closes, and a zone of IN is nearer to them than its trace. The table must say that these rules depend on fills, because the random boards
+ * seldom show it. */
+static void write_gaps(bool filled)
+{
+    static const char *const nets[2] = {"DP", "DN"};
+    mt_two_pads("J1", "In", at(10, 20.8), 270, "DP", "DN");
+    mt_two_pads("U1", "Chip", at(50, 20.8), 270, "DP", "DN");
+    mt_two_pads("D1", "TVS", at(30, 18.4), 270, "GND", "DP");
+    mt_track("F.Cu", at(30, 19.2), at(30, 20), 200 * UM, "DP");
+    const CpBoardBox line = box(28, 44, 32, 50.5);
+    mt_track("F.Cu", at(10, 50), at(50, 50), 200 * UM, "IN");
+    mt_zone("IN", "F.Cu", line, filled ? &line : NULL, NULL, 0U);
+    for (int i = 0; i < 2; ++i) {
+        const double y = 20 + 1.6 * i;
+        const CpBoardBox gap = box(38, y - 0.3, 42, y + 0.3);
+        const CpBoardBox near = box(18, y - 0.3, 22, y + 0.3);
+        mt_track("F.Cu", at(10, y), at(19, y), 200 * UM, nets[i]);
+        mt_track("F.Cu", at(21, y), at(39, y), 200 * UM, nets[i]);
+        mt_via(i == 0 ? "V1" : "V2", at(35, y), nets[i]);
+        mt_track("F.Cu", at(41, y), at(50, y), 200 * UM, nets[i]);
+        mt_zone(nets[i], "F.Cu", gap, filled ? &gap : NULL, NULL, 0U);
+        mt_zone(nets[i], "F.Cu", near, filled ? &near : NULL, NULL, 0U);
+    }
+}
+
+static void test_gaps(void)
+{
+    static const struct {
+        CpOblRuleId rule;
+        const char *objects;
+    } rows[] = {{CP_OBL_MATCHING_GROUP_SPREAD, "S:=DP S:=DN"}, {CP_OBL_MATCHING_PAIR_SKEW, "S:=DP S:=DN"},
+                {CP_OBL_MATCHING_VIA_DIFFERENCE, "S:=DP S:=DN"}, {CP_OBL_PAIR_UNPAIRED_VIAS, "S:=DP S:=DN"},
+                {CP_OBL_GENERAL_TRACE_LENGTH, "S:=DP"}, {CP_OBL_GENERAL_VIA_COUNT, "S:=DP"},
+                {CP_OBL_CURRENT_VIA_COUNT, "S:=DP V:J1.1 V:U1.1"}, {CP_OBL_GENERAL_DISTANCE, "S:=DP A:=IN"},
+                {CP_OBL_PROTECTION_PATH_ORDER, "S:D1.2 V:J1.1 R:=GND"}, {CP_OBL_SWITCHING_LOOP_LAYERS, "S:J1.1 S:U1.1 S:U1.2 S:J1.2"}};
+    static CpOblMeasurement values_of[2][sizeof rows / sizeof rows[0]];
+    static CpOblState states[2][sizeof rows / sizeof rows[0]];
+    mt_board();
+    mt_filled(MT_FILLED_EMPTY);
+    for (int filled = 0; filled < 2; ++filled) {
+        mt_again();
+        write_gaps((bool)(filled == 1));
+        CHECK(mt_open(), "open traces with gaps");
+        for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+            const CpOblBound bound = cp_obl_rule(rows[i].rule)->bound;
+            const CpOblResult *result = mt_judge(mt_obligation(rows[i].rule, rows[i].objects, bound == CP_OBL_BOUND_MAX ? -1 : MM,
+                                                               bound == CP_OBL_BOUND_MIN ? -1 : 1000 * (int64_t)MM));
+            values_of[filled][i] = result->measured;
+            states[filled][i] = result->state;
+        }
+    }
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        const char *name = cp_obl_rule(rows[i].rule)->name;
+        CHECK(states[0][i] != states[1][i] || !mt_same_value(&values_of[0][i], &values_of[1][i]), name);
+        CHECK(cp_measure_no_fills(rows[i].rule) == NULL, name);
+    }
+    mt_filled(MT_FILLED_ALL);
+}
+
 /* ---- When the statement is necessary -------------------------------------------------------------------- */
 
 static void area(const char *layer, const char *pour)
@@ -387,15 +464,19 @@ static void test_pad_without_ring(void)
     for (int i = 0; i < 3; ++i) {
         mt_again();
         mt_two_pads("C1", "100n", at(10, 10), 0, "VDD", "GND");
+        mt_two_pads("C2", "1u", at(6, 10), 0, "VDD", "GND");
         mt_add("(footprint \"T:J\" (layer \"F.Cu\") (uuid J1) (at 14 10)\n"
                "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.Fab\"))\n"
                "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\" \"*.Mask\")%s (net \"VDD\")"
                " (uuid J1_1)))\n", modes[i]);
         mt_plane("GND", "B.Cu", box(60, 60, 70, 70), NULL, 0U);
         CHECK(mt_open(), "a part with a hole");
-        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_PIN_DISTANCE, "S:C1.1 V:J1.1", -1, 10 * MM);
-        CHECK(mt_judge(item)->state == (i == 2 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), modes[i]);
-        CHECK(mt_judge(item)->measured.old_fills.found == (i == 2), "an estimate");
+        const uint32_t items[2] = {mt_obligation(CP_OBL_DECOUPLING_PIN_DISTANCE, "S:C1.1 V:J1.1", -1, 10 * MM),
+                                   mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER, "S1:C1.1 S2:C2.1 V:J1.1", -1, 0)};
+        for (size_t k = 0U; k < 2U; ++k) {
+            CHECK(mt_judge(items[k])->state == (i == 2 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), modes[i]);
+            CHECK(mt_judge(items[k])->measured.old_fills.found == (i == 2), "an estimate");
+        }
     }
     mt_filled(MT_FILLED_ALL);
 }
@@ -406,6 +487,7 @@ void test_measure_filled(unsigned part)
 {
     if (part == 0U) {
         test_partial_fills();
+        test_gaps();
         test_need();
         test_pad_without_ring();
     }

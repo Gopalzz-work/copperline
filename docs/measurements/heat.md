@@ -4,13 +4,15 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 
 | Rule | How it measures | Error | Incomplete |
 |---|---|---|---|
-| Thermal vias (`heat.pad_vias`) | Vias and plated holes with their center in the thermal pad that connect to the area of the next rule. The note gives the vias that reach only other copper, and names the vias beside the pad. | 0. If two areas can both be the largest one, a half of the difference between their numbers of vias | Two or more different largest pads: name the pin. A zone without a fill. No value if the pad reaches more than 64 areas |
+| Thermal vias (`heat.pad_vias`) | Vias and plated holes with their center in the thermal pad that connect to the area of the next rule. The note gives the vias that reach only other copper, and names the vias beside the pad. | 0. If two areas can both be the largest one, a half of the difference between their numbers of vias | Two or more different largest pads: name the pin. No value if the pad reaches more than 64 areas |
 | Contact with a plane (`heat.plane_contact`) | The largest area of filled copper on another layer that such a via reaches. If two areas can both be the largest one with their errors, for example two equal pours, the number of thermal vias is a range over both of them. The note gives the vias that connect only through spokes, and the copper behind a neck. | Below 1 mm² with straight edges. More with many curves, or if the neck is not at one clear place | The same |
-| Copper area (`heat.copper_area`) | The pad and the filled copper that connects to it on its layer. A plated pin uses the layer with the largest area. Of several largest pads, the one with the smallest area counts. | The same | A zone without a fill |
+| Copper area (`heat.copper_area`) | The pad and the filled copper that connects to it on its layer. A plated pin uses the layer with the largest area. Of several largest pads, the one with the smallest area counts. | The same | Two or more different largest pads: name the pin |
 | Distance to sensitive parts (`heat.sensitive_distance`) | The smallest distance between the courtyards of the hot part and of each listed part. Without a courtyard, the shapes of the part count. | 2 µm | A part without a courtyard and without shapes |
 | Temperature (`heat.temperature`) | The ambient temperature, as a lower limit | 0, but the value is only a lower limit | Always incomplete |
 
-**Clearance holes and spokes.** The hole around one via or pin of another net makes no neck, and also not the thermal relief of a pin or via. The check fills these holes, looks for necks, and then subtracts the area of the holes again. This also works if the reliefs of the pins of the thermal pad overlap.
+**Clearance holes and spokes.** The hole around one via or pin of another net makes no neck, and also not the thermal relief of a pin or via. The check fills these holes, looks for necks, and then subtracts the area of the holes again. Of a hole that is only partly in the area, it subtracts only this part. This also works if the reliefs of the pins of the thermal pad overlap.
+
+**Corners.** A corner of the copper gets only narrower, so it is no neck and belongs to the area. The thermal pad always counts completely.
 
 **Temperature.** A calculation needs the cooling of the two sides and the conductivity of the board. Neither the board file nor the obligation gives them, and the check guesses neither. So the rule fails only if the ambient temperature is above the limit.
 
@@ -24,12 +26,12 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 
 | Rule | The value is proven if |
 |---|---|
-| Thermal vias, contact with a plane | The part has one clear thermal pad. Each zone of its net has a fill, and all areas that its vias reach fit into the memory of the check. |
-| Copper area | The part has one clear thermal pad, and each zone of its net has a fill. |
+| Thermal vias, contact with a plane | The part has one clear thermal pad, and all areas that its vias reach fit into the memory of the check. |
+| Copper area | The part has one clear thermal pad. |
 | Distance to sensitive parts | Each part has a closed courtyard, or shapes. Copper has no effect. |
 | Temperature | Never for a `pass`. A `fail` is proven if the ambient temperature is above the limit. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a hatched drawing of such a net or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
 
 **Known limits**
 

@@ -89,6 +89,27 @@ static void test_clearance_of_pads(void)
     }
 }
 
+/* Two rectangular pads are exactly 0.8 mm apart. Two round pads have the same distance at an angle, so their distance is not
+ * exact. Each of the two pairs can be the nearest one, so the error is the larger one, for each order in the file. */
+static void test_clearance_of_two_pairs(void)
+{
+    static const char *const pads[4] = {
+        "(pad \"1\" smd rect (at -0.9 0) (size 1 1) (layers \"F.Cu\") (net \"GND\") (uuid U3_1))\n",
+        "(pad \"2\" smd rect (at 0.9 0) (size 1 1) (layers \"F.Cu\") (net \"GND_ISO\") (uuid U3_2))\n",
+        "(pad \"3\" smd circle (at -0.9 10) (size 1 1) (layers \"F.Cu\") (net \"GND\") (uuid U3_3))\n",
+        "(pad \"4\" smd circle (at 0.18 11.44) (size 1 1) (layers \"F.Cu\") (net \"GND_ISO\") (uuid U3_4))\n"};
+    for (int i = 0; i < 2; ++i) {
+        mt_board();
+        mt_add("(footprint \"T:OPTO\" (layer \"F.Cu\") (uuid U3) (at 44 20)\n"
+               "(property \"Reference\" \"U3\" (at 0 0) (layer \"F.Fab\"))\n%s%s%s%s)\n", pads[2 * i], pads[2 * i + 1],
+               pads[2 - 2 * i], pads[3 - 2 * i]);
+        CHECK(mt_open(), "two pairs of pads of an isolation");
+        const uint32_t item = mt_obligation(CP_OBL_ISOLATION_CLEARANCE, "S:U3 R:=GND R:=GND_ISO", 800 * UM, -1);
+        CHECK(mt_judge(item)->measured.low == 800 * UM && mt_judge(item)->measured.error > 0, "the error of the other pair");
+        expect(item, CP_OBL_NOT_CHECKED, "the distance of two pairs");
+    }
+}
+
 /* The two ground vias are 5 mm from the layer change. One of them is beside it, and its distance is exact. The other one is
  * at an angle. Each of the two can be the nearest one, so the error is the larger one, for each order in the file. */
 static void test_equal_vias(void)
@@ -377,6 +398,7 @@ void test_measure_exact(void)
     test_drawing_in_list();
     test_slanted_lines();
     test_clearance_of_pads();
+    test_clearance_of_two_pairs();
     test_equal_vias();
     test_hidden_track();
     test_kept_circles();

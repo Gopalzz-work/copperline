@@ -32,11 +32,11 @@ A pair has two lines. With two nets, each net is a line. With parts in series, t
 | Length without the other line, vias without a partner | The same as for the width |
 | Spacing | Both lines are completely routed. Copper of other nets without a known shape is farther away than the result. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the vias without a partner, only a counterbore has an effect, because it can divide the net. Other copper is no via. An exception is `pair.spacing`: it only looks at the copper that is not farther away than the result, and at a counterbore that can remove the nearest copper.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a hatched drawing of such a net or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this. For the vias without a partner, only a counterbore has an effect, because it can divide the net. Other copper is no via. An exception is `pair.spacing`: it only looks at the copper that is not farther away than the result, and at a counterbore that can remove the nearest copper.
 
 **Known limits**
 
-- Spacing: copper of which the shape is not known, such as a zone without a fill, makes the check incomplete. It has no effect if it is farther away than the nearest known copper.
+- Spacing: copper of which the shape is not known, such as a hatched drawing, makes the check incomplete. It has no effect if it is farther away than the nearest known copper.
 - Width: a pair with a gap of less than 0.2 mm gets no fix, because the check of free space does not know the smaller clearance in a pair.
 - Zones and shapes of the two lines have no middle line, so the width, the gap and the length without the other line do not include them, and the answer is then incomplete. A teardrop does not count as a zone.
 - Length without the other line: if the arc of the net `_N` starts some nanometres before the arc of the net `_P`, KiCad counts no part of the two arcs, and so does Copperline. The two names must be the same except for `P` and `N`, or `+` and `-`, and only digits and `_` can follow, for example `CK_P_1` and `CK_N_1`. For other names, KiCad has no pair, and the shorter one of the two possible lengths counts.

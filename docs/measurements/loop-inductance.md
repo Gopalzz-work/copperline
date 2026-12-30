@@ -36,7 +36,7 @@ The exact calculation is a separate Python program with the images of the two vi
 
 **Error.** Usually ±20 % to ±40 % of the value. It is up to ±60 % above an opening of some millimetres, and on a board without a stackup. Above a gap through all of the plane it is up to ±90 %. It is also larger if the current can use more ways in parallel. The upper bound includes 5 % for the model above a plane, 15 % for vias between two planes, and 30 % of the effect of an opening.
 
-**No result.** The check is incomplete if the copper does not connect the pads, if a zone of the two nets in the area that it reads has no fill, if a capacitor is not fitted or is not between the two nets, if the IC has no ground pin, or if the obligation names no pin or no ground net. It is also incomplete if a way has too many pieces, and if the two bounds do not agree.
+**No result.** The check is incomplete if the copper does not connect the pads, if a capacitor is not fitted or is not between the two nets, if the IC has no ground pin, or if the obligation names no pin or no ground net. It is also incomplete if a way has too many pieces, and if the two bounds do not agree.
 
 **The fix.** The engine searches it only for a value above the limit. It starts with the side that has the larger part of the inductance, and changes the other side only if the limit is still not met.
 
@@ -122,7 +122,7 @@ A slot across a trace, 0.2 mm above the plane:
 
 In all 13 layouts the Python result is between the two bounds. On 2400 random boards (traces of 1.5 mm to 40 mm, up to two planes, holes) the upper bound was always at least 1.11 times the lower one.
 
-**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition, for `decoupling.loop_inductance`: known copper of the two nets makes one closed loop, each zone of the two nets in the area that it reads has a fill, and the two bounds agree. For a `pass`, each piece of the upper bound is in its model: a trace above a plane or without one, a gap with its two sides, or vias between two planes that satisfy the conditions above.
+**Proven values.** See [the conditions for all rules](../layout-measurements.md#proven-values). In addition, for `decoupling.loop_inductance`: known copper of the two nets makes one closed loop, and the two bounds agree. For a `pass`, each piece of the upper bound is in its model: a trace above a plane or without one, a gap with its two sides, or vias between two planes that satisfy the conditions above.
 
 **Known limits**
 

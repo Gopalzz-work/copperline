@@ -636,8 +636,8 @@ static bool compare_part(CpMeasure *m, Feedback *work, uint32_t part)
 
 /* ---- The rule --------------------------------------------------------------------------- */
 
-/* The layers with a ground plane. good is false if they are not all known: a zone without a fill can make
- * another plane, and a plane can be too large for the memory. */
+/* The layers with a ground plane. good is false if they are not all known: the board has no edge, or a plane
+ * is too large for the memory. */
 static uint32_t ground_planes(CpMeasure *m, uint32_t ground, bool *good)
 {
     uint32_t planes = 0U;

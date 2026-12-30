@@ -68,7 +68,7 @@ cp_measure_judge(&measure, &set, item, profile, &result);
 | Field | Meaning |
 | --- | --- |
 | `hash` | `cp_obl_board_hash` for the board and its settings. A result belongs to this hash. |
-| `fills_old` | An edit changed something since KiCad filled the zones. Each measurement that reads filled copper is then incomplete. The engine cannot find this itself, so the caller must set it, or fill the zones after each edit. See [zones without a fill](#zones-without-a-fill-and-old-fills). |
+| `filled` | The statement that KiCad filled all zones of exactly this board: the `hash` of the board after the fill. Keep it and give it again with each later hash. Each edit changes `hash`, so it removes the statement. 0 is no statement. See [the fills of the zones](#the-fills-of-the-zones). |
 | `groove` | The smallest groove width of the project (`rules.min_groove_width`), for the creepage. |
 | `heights` | The project setting for the height of the vias in a length (`use_height_for_length_calcs`). |
 
@@ -85,45 +85,41 @@ These conditions apply to all rules, and the pages do not say them again:
    | Object | What can be different |
    | --- | --- |
    | A counterbore or a countersink | Up to 3 mm from its pad, the copper of all nets on all layers of this hole can be less. |
-   | A zone without a fill | There can be copper of this net at each place of the zone. The fills of other zones can be different too. See [zones without a fill](#zones-without-a-fill-and-old-fills). |
    | A hatched drawing | There can be more copper of this net. |
    | A text, a barcode, a table, a dimension or an image on copper | There can be more copper without a net. |
 
-   One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. It also says in which direction more copper and less copper can change the value. If such an object has an effect, there is no `pass`. If it can move the value from outside of the limit to inside, there is also no value and no `fail`. If it can only make the value worse, a `fail` stays. An old fill (`fills_old`) can have more copper and less copper than the real one. A rule without a row has no result.
-
-   A zone without a fill has a stricter rule: it has an effect on each rule, unless the common code has a proof that it has none.
-2. **The copper is near enough to have an effect.** Some rules look at a plane or at a ground net only near the copper that they measure. For them, an unknown object of this net counts only in the rectangle around this copper and a distance around it. The distance is in the same table: 5 mm to 20 mm for the oscillators, the converters, the ground vias of capacitors and of protection parts, and ten times the thickness of the board for `impedance.single`, `impedance.differential`, `impedance.trace_width` and `return.plane_crossings`. If the value itself is larger than this distance, all of the net counts. A rule that measures a trace uses **all copper of its net**, also if the obligation names only a pin, a via or a track: `critical.spacing`, `pair.spacing`, `impedance`, `return.plane_crossings` and `switching.feedback_distance`. The oscillator rules use all pads of the part of a pin. **The other rules use their nets on the complete board.** For them, an unknown object of such a net also counts far away. The note says this. There are four exceptions, because the value cannot change:
-   - The ground net of an obligation counts only in a rule that reads its copper. For example, a zone of the ground net without a fill has no effect on the width of a trace of another net (`impedance.trace_width`, `pair.width`, `current.copper_width`) or on the number of its vias. But it has an effect on `protection.trace_width`, because this rule also measures the copper from the ground pad to the plane.
+   One table in this file has a row for each of the 72 rules. The row says which of these objects cannot have an effect on the rule, or that the rule itself looks for them at the correct place. It also says in which direction more copper and less copper can change the value. If such an object has an effect, there is no `pass`. If it can move the value from outside of the limit to inside, there is also no value and no `fail`. If it can only make the value worse, a `fail` stays. A new rule without a row does not compile.
+2. **Copper of a net or a plane has an effect at each distance.** A rule follows its nets, and a plane, as far as they go: a connection far away can decide if copper near a trace belongs to the plane. So an unknown object of such a net also counts far away, and the note says this. A rule that compares distances only reads the area as far as its result. A rule that measures a trace uses **all copper of its net**, also if the obligation names only a pin, a via or a track: `critical.spacing`, `pair.spacing`, `impedance`, `return.plane_crossings` and `switching.feedback_distance`. The oscillator rules use all pads of the part of a pin. There are four exceptions, because the value cannot change:
+   - The ground net of an obligation counts only in a rule that reads its copper. For example, a hatched drawing of the ground net has no effect on the width of a trace of another net (`impedance.trace_width`, `pair.width`, `current.copper_width`) or on the number of its vias. But it has an effect on `protection.trace_width`, because this rule also measures the copper from the ground pad to the plane.
    - The rules that count vias (`general.via_count`, `matching.via_difference`, `pair.unpaired_vias`) only use the vias of a completely routed net. More copper is no via. A counterbore has an effect, because it can divide the net.
    - `current.temperature` and `heat.temperature` only compare the temperature of the air.
-   - A rule that only asks which layers are plane layers, or which part of the ground is the plane, compares the size of the unknown copper. So a small zone far away has no effect, and a large one has an effect at each place. The answer is not known if a zone without a fill can make a plane layer, or if all counterbores together can cut a plane layer below its limit. It is also not known which part is the plane if a counterbore can divide its largest area, and if a ground via is then outside of the largest part. If a ground zone without a fill is on one plane layer, it can join areas of each plane layer through vias. Then it is not known if the vias in the smaller areas reach the plane.
+   - A rule that only asks which layers are plane layers compares the size of the unknown copper. The answer is not known if all counterbores together can cut a plane layer below its limit.
 3. **Each step is complete.** The same table names the steps that a rule needs, such as "the net is completely routed", "the edge of the board is closed" or "each part of the trace has a known reference plane". A step is complete only after its last object, and only if each object gave a result. If a step is not complete, the check is incomplete.
-4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. The same is true for a check that fails because something is absent, such as the ground via of a capacitor: if a counterbore, an old fill or a zone without a fill can hide it or its way, the check is `not_checked`. An array that is too small, or an object that is not clear, gives no count and no `fail`.
+4. **A `fail` needs a proven fault.** An incomplete check fails only if the value that is known is already outside of the limit, and if the unknown objects cannot correct it. The same is true for a check that fails because something is absent, such as the ground via of a capacitor: if a counterbore or a hatched drawing can hide it or its way, the check is `not_checked`. An array that is too small, or an object that is not clear, gives no count and no `fail`.
 5. **The board has an edge.** If the lines on `Edge.Cuts` are not closed, or if most of the pads are outside of them, the board has no edge. A board on which only a cutout is drawn is an example. A board with most of its parts still beside it is another one: place the parts first. Distances to the edge then have no value, and the plane layers are not known.
 
-### Zones without a fill and old fills
+### The fills of the zones
 
-Nobody knows where a zone without a fill has copper. After the fill, it can connect two areas, make an island in a clearance hole, be the plane beneath a trace, or make a barrier narrower. A rule can forget one of these cases. For this reason, the common code decides, and not the rule.
+Only KiCad knows the copper of a zone. A new fill can change copper at each distance: KiCad deletes parts of a zone that connect to no pad, and a zone on another layer or a via can connect them again. A via or a pad can also get its ring on a layer from a fill. The file does not show if a fill is current, and a zone without a fill can be a zone that nobody filled, or a zone that has no space. So the engine does not guess. The caller states it.
 
-**The default.** Each measurement keeps a list of everything that it read. If the list changes, the answer is old. A new fill of a zone is such a change. So a zone without a fill makes an answer `not_checked` if its new fill would make this answer old. This is the default for each rule, also for a new one. The note says "Fill the zones in KiCad first".
+**With the statement** (`CpMeasureRevision.filled`), the filled copper of the file is the copper of the board, and a zone without a fill has no copper. All rules use their full logic.
 
-**The proofs.** `measure_unfilled.c` has the proofs that a zone has no effect on an answer. The table in `measure_proof.c` gives each rule at most one of them. All six proofs only use names, layers and rectangles.
+**Without the statement**, each rule that can depend on filled copper is `not_checked`. The note says: "Fill all zones in KiCad, then measure again." This is one decision in the common code, and no rule has a part of it. A board needs no statement if it has no zone and no rule area without copper pour on a copper layer.
 
-| Proof | A zone without a fill has an effect only | Rules |
-| --- | --- | --- |
-| None: the default | if the rule read its net, its area, the plane layers or all copper, and the zone is not too far away for the rule | `return.plane_crossings`, `return.missing_ground_via`, `return.ground_via_distance`, `impedance.single`, `impedance.differential`, `decoupling.loop_inductance`, `switching.feedback_distance`, `oscillator.ground_gaps`, `oscillator.plane_edge_distance`, `protection.filter_coupling` |
-| Nets and areas | if its net is in the list, or its rectangle touches an area that the rule read | The rules about traces, currents, heat and measurement lines, and `general.distance` |
-| Named nets | if its net is in the list. The rule goes only along the copper of its nets. | `decoupling.own_ground_via`, and the rules of `protection` without `protection.filter_coupling` |
-| Distance | if it is not farther from the nets of the obligation than the result, and if it can be a signal | `critical.spacing`, `pair.spacing` |
-| Two sides | if it can change the pieces between the two sides or be nearer than the result | The rules of `isolation` |
-| Plane layers | if its area can make a plane layer | The rules of `stackup` |
-| No zones | never. The rule compares values, bodies, pads or vias. | `decoupling.value_order`, `decoupling.value_ratio`, `heat.sensitive_distance`, `oscillator.chip_distance`, `oscillator.other_side`, the rules of `mechanics`, and the rules that count vias |
+The rule still calculates with the copper that the file has now. This value is only an **estimate**. It has its own member `estimate` in the result, never `measured`, and it has no error. An estimate is never a `pass` or a `fail`, completes no step and is no proof. Nobody knows how far it is from the correct value. If the rule has no value, there is no estimate.
 
-A `fail` stays only if more copper cannot correct it. So on a board without fills, most checks are `not_checked`. Fill the zones first.
+The [specification of phase 2](specs/2026-12-22-phase-2-pcb.md) says that each edit returns its effect ("Rules for every operation", item 2) and that the engine examines clearance, connections, courtyards and each affected obligation after each edit ("Prove", item 1): after an edit, a rule that does not depend on fills gives its result at once, each other rule gives its estimate as the effect, and its result comes with the next measurement after KiCad filled the zones.
 
-**An old fill.** An edit after the last fill makes the fill old: there can be too much copper and too little copper. If `fills_old` is set, a check that read filled copper never gives a `pass`. It gives a `fail` only if no new fill can correct the value. **The engine cannot find an old fill itself.** For example, after the deletion of a track the fill is too small, but it is a possible fill. So the caller must fill the zones after each edit, or set `fills_old`. The answer says if it depends on filled copper (`CpMeasureAnswer.fills`).
+These rules do not depend on fills. One table in `measure_proof.c` has the reason for each of them, and each other rule needs the statement:
 
-There is one case that the engine finds: a zone without a fill is above the filled copper of a zone that must go around it, or nearer to it than the clearance of the two zones. This is a zone with a lower priority. With the same priority and another net, KiCad compares the UUIDs of the two zones, and so does the engine. So the zone is newer than the fill, and the engine sets `fills_old` itself. All fills of the board are then old: in one test, a new zone also changed which parts of another zone, 14 mm away, KiCad deleted.
+| Rules | Why a fill has no effect |
+| --- | --- |
+| `decoupling.value_ratio` | It uses only the values and the nets of parts. |
+| `current.temperature`, `heat.temperature` | They use only the inputs of the obligation. |
+| `heat.sensitive_distance`, `oscillator.other_side`, `mechanics.courtyard_overlaps`, `mechanics.height`, `mechanics.lock_offset`, `mechanics.polarity` | They use only the outlines, the sides, the heights and the marks of parts. |
+| `decoupling.pin_distance`, `decoupling.value_order`, `oscillator.chip_distance` | They use only the pads of parts. They need the statement if a pad of the board can lose its copper on a layer: with "remove unused layers" and without copper on the outer layers, or with another copper on an inner layer. |
+
+The distance to the edge of the board and the width of a trace are not in this table: the copper of a zone is also copper of the net, and the ring of a via can be the nearest copper.
 
 ### Parts that are not fitted
 
@@ -165,12 +161,12 @@ Some rules are different from the board without the part:
 
 ### Tests of the conditions
 
-The tests compare each of the 72 rules on random boards. They also count the definite results: with each kind of unknown copper, each rule must have a possible `pass` on some boards, and a possible `fail` if the unknown copper can only make the value worse. The exceptions are in the test with the reason. So a rule that is too careful is found too. The page of the [regression properties](agents/regression-properties/measure.md) has the details:
+The tests compare each of the 72 rules on random boards. They also count the definite results: with each kind of unknown copper that does not cut a plane of the rule, each rule must have a possible `pass` on some boards, and a possible `fail` if the unknown copper can only make the value worse. The exceptions are in the test with the reason. So a rule that is too careful is found too. The page of the [regression properties](agents/regression-properties/measure.md) has the details:
 
-- The fill of one zone goes away, one zone after the other, or all fills go away. Or a new zone without a fill comes to a random place. The boards include an isolation with loose copper, a divided plane with a layer change beside it, and small zones in the openings of a plane. The result must be equal to that of the filled board, or `not_checked`.
-- An edit makes the fills old: a track goes away, a part comes to another place, or a via is new. The result with `fills_old` must be equal to that of the board after the new fill, or `not_checked`.
+- The zones of a random board have the fills of KiCad, no fills, random copper at random places, or they are gone. A rule that does not depend on fills must have the same answer on each of them, with and without the statement. Each other rule must be `not_checked` without the statement, without a measured value, and its estimate must be the value that the same copper gives with the statement. Each rule must have such a value on some boards.
+- Boards on which KiCad filled only some zones, or with a new object after the fill, from the reviews: an island far from the empty zone, the ring of a via, a plane in two parts, a drawing beneath a trace and a new rule area.
 - All rules run in several random orders. Each answer must be equal to that of a new measurement that runs only this rule.
-- The fill of one zone goes away, or a counterbore, a text or a hatched drawing comes to a random place, or a track goes away. The result must be equal to that of the known board, or `not_checked`.
+- A counterbore, a text or a hatched drawing comes to a random place, or a track goes away. The result must be equal to that of the known board, or `not_checked`.
 - The objects of the file have another order. The result must be equal.
 - Copper comes to a place far from the objects. The result must be equal.
 - A part is not fitted. The result must be equal to that of two other boards, with the exceptions above: on one board the pads are copper shapes and vias, and on the other one the part and its pads are gone.
@@ -186,7 +182,7 @@ For some rules, a change can have no effect on the true value. The tests have a 
 A check never gives `pass` in these cases:
 
 - It compared nothing, or it skipped something.
-- A zone without a fill can have an effect on it, or `fills_old` is set and it read filled copper. See [zones without a fill](#zones-without-a-fill-and-old-fills). KiCad fills all layers of a zone together. So a zone with a fill on only some of its layers is complete: other copper takes all its space on the other layers.
+- It depends on filled copper, and nobody stated that KiCad filled all zones of this board. See [the fills of the zones](#the-fills-of-the-zones). KiCad fills all layers of a zone together. So a zone with a fill on only some of its layers is complete: other copper takes all its space on the other layers.
 - A net that it needs is not completely routed, and the rule is about the route.
 - An object of the obligation is not on the board, or a role that the rule needs has another kind of object.
 - A part that the obligation names is not fitted, and the rule is not only about copper. See [Parts that are not fitted](#parts-that-are-not-fitted).
@@ -265,6 +261,8 @@ Measured on the test board with 500 parts and two planes, on a cloud computer. T
 | The same and 150 loops | 1.05 s | 42 to 53 ms |
 
 A second computer (Intel Core i9-10850K, Linux in WSL, with other programs on it) needed 0.36 s to 0.62 s for the first row, and 14 ms to 24 ms after a move. A later form of the geometry needs about two thirds of this time: on the same computer with MSVC, the first row went from 0.43 s to 0.29 s, and a move from 16 ms to 13 ms. The search for unknown copper and the comparison of all parts of a feedback net do not change this. The speed test has no limit in a build with a sanitizer, because the time says nothing there. It still compares the results with those of a new measurement.
+
+The times after a move are with the same statement about the fills before and after it. The first edit after a fill removes the statement. Then each rule that depends on fills is measured again one time, which needs the time of a full check. The same is true after KiCad filled the zones again.
 
 The loop inductance reads only the copper near its pads, so a move makes only the loops near the changed copper old. A new fill of a zone counts as a change only at the places where the copper is different.
 

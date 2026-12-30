@@ -1,6 +1,6 @@
 # Traces and vias with a large current
 
-With two or more pins on a net, the path is between these pins. With a net only, it is each path from pad to pad. A path through a part, such as a fuse, has its pins on two nets: each net counts. All rules are incomplete if the net is not completely routed or if a zone of it has no fill. The note then names two pads without a connection.
+With two or more pins on a net, the path is between these pins. With a net only, it is each path from pad to pad. A path through a part, such as a fuse, has its pins on two nets: each net counts. All rules are incomplete if the net is not completely routed. The note then names two pads without a connection.
 
 | Rule | How it measures | Error | Incomplete or none found |
 |---|---|---|---|
@@ -39,11 +39,11 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 
 | Rule | The value is proven if |
 |---|---|
-| Copper width, number of vias | Known copper connects all pads of the path. No counterbore cuts it, and each zone of the net has a fill. |
+| Copper width, number of vias | Known copper connects all pads of the path. No counterbore cuts it. |
 | Current density | The same, on one layer and with the copper thickness in the stackup. Both limits of the current agree. |
 | Voltage drop, temperature | Never for a `pass`. A `fail` is proven if the lower limit is above the limit. |
 
-**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a zone of such a net without a fill, a hatched drawing or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
+**Unknown copper far away.** These rules use the copper of their nets on the complete board. So a hatched drawing of such a net or a counterbore in this copper also has an effect if it is far from the objects of the obligation. The note says this.
 
 **Known limits**
 
@@ -56,6 +56,6 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 - Density: if a track is wider than the pad at its end, the copper beside the pad can count as a branch. The upper limit is then too high, and the rule can stay not checked.
 - Voltage drop with several nets: the drops add up only if these pads make one chain from part to part, for example J1 - F1 - U1. Else the check uses the largest drop of one net, and the note says this. Name the pins of the path to get a chain.
 - Voltage drop: the lower limit of a long track is too low. Straight tracks of 20 mm to 90 mm: 0.5 % to 8 % with a width of 1 mm, 11 % to 18 % with 0.5 mm, and 14 % to 30 % with 0.25 mm or 0.3 mm. With 0.15 mm or 0.2 mm, it is 22 % to 25 % too low at a length of 20 mm, and longer tracks usually have no result: the calculation then stops before its end, and the rule is not checked.
-- Voltage drop: the calculation needs the shape of all copper of a net. If the net has a zone without a fill, a hatched shape or a counterbore, there is no lower limit, and no `fail`.
+- Voltage drop: the calculation needs the shape of all copper of a net. If the net has a hatched shape or a counterbore, there is no lower limit, and no `fail`.
 - Voltage drop: the calculation needs 0.15 s to 0.25 s for a net and about 150 MB, which the program must give.
 - On a board with 250 pads and 1200 holes in one net, the width needs 30 ms to 50 ms and the density 60 ms to 130 ms. The speed test ran while other programs used the processors.
