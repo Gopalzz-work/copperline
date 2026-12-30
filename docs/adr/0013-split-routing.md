@@ -20,4 +20,4 @@ Write a general autorouter, or send every net to an external router.
 
 The native router is the largest implementation risk in Phase 2. The adapter must write DSN and read SES because `kicad-cli` 10.0.8 does neither. A second router can replace Freerouting only after a trial on the same boards.
 
-That trial is done for the tscircuit autorouter 0.0.1190 ([issue #69](https://github.com/Gopalzz-work/copperline/issues/69)). It completed 10 of 22 boards and Freerouting 12, so Freerouting stays. See [Comparison of two routers](../router-trial.md).
+That trial is done for the tscircuit autorouter 0.0.1190 ([issue #69](https://github.com/Gopalzz-work/copperline/issues/69)). It completed 10 of 22 boards and Freerouting 12, so Freerouting stays. As measured, before two faults of the converter were corrected, it completed 7. Without the rule for the track width of the net class it would complete 11. No board was complete only with the tscircuit autorouter. See [Comparison of two routers](../router-trial.md).
