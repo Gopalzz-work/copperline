@@ -65,7 +65,7 @@ The last command writes `copperline 1.0.0`.
 Get-Content copperline.exe.sha256
 ```
 
-Copperline finds an installed KiCad itself. [The settings](inspect-cli.md#trusted-machine-settings) select another one.
+Copperline finds an installed KiCad itself. If it finds more than one, it can stop with `ambiguous_toolchain`. Then set `KICAD_CLI` to the `kicad-cli` of the KiCad that you use: see [the settings](inspect-cli.md#trusted-machine-settings).
 
 ## Before you use files of version 0.1.0
 
@@ -94,6 +94,7 @@ Copperline finds an installed KiCad itself. [The settings](inspect-cli.md#truste
 - On Windows, paths and the command line can have [ASCII characters only](inspect-cli.md#texts).
 - On Windows, a file that another program keeps open can [stop a change or a cleanup](transactions.md#limits). The error says so.
 - On a FAT drive, a new file can have the [identity of an old one](roundtrip-cli.md#budgets). So the protection against a file that another program replaces is weaker there. Use an NTFS drive on Windows.
+- Copperline does not write a copied project, a generated schematic or a preview into the libraries of an installed KiCad that it finds. But some commands with `--output`, for example `generate review`, do not check this. They can make a new file or directory there, and an existing one stays as it is. Give `--output` a place outside of KiCad. See [the commands and the other limits](inspect-cli.md#commands-that-need-the-complete-search).
 - Each other KiCad version is refused, also 10.0.10 and 11. The [profile data](../profiles/kicad-10-builds.json) has only 10.0.9 and 10.0.8. See [the selection rules](inspect-cli.md#selection-rules).
 - On macOS, the memory of KiCad and of a simulator has [no limit](schematic-check.md#failures-of-a-tool).
 - OpenModelica was tested on Linux x86-64, Ubuntu 24.04, with `v1.28.0-dev.beta.2+cmake`, package `1.28.0~dev.beta.2-1`. It was not tested on Windows and macOS. Another version is not refused, but its messages can be different, and then a run has no result. See [OpenModelica](system-simulation.md#openmodelica).
