@@ -1041,8 +1041,8 @@ static void scan_program_files(CpDiscoveryWork *work, CpDiscoveredCli *out,
 }
 
 size_t cp_platform_discover_kicad(CpDiscoveryWork *work, CpDiscoveredCli *out,
-                                  size_t max, bool *limit_exceeded,
-                                  bool *scan_error)
+                                  size_t max,
+                                  bool *limit_exceeded, bool *scan_error)
 {
     size_t count = 0U;
     if (limit_exceeded != NULL) {

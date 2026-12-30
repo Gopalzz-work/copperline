@@ -712,8 +712,8 @@ static void scan_path(char value[CP_PATH_LIST_CAP], CpDiscoveredCli *out,
 }
 
 size_t cp_platform_discover_kicad(CpDiscoveryWork *work, CpDiscoveredCli *out,
-                                  size_t max, bool *limit_exceeded,
-                                  bool *scan_error) // NOLINT(bugprone-easily-swappable-parameters)
+                                  size_t max,
+                                  bool *limit_exceeded, bool *scan_error) // NOLINT(bugprone-easily-swappable-parameters)
 {
     size_t count = 0U;
     if (limit_exceeded != NULL) {
