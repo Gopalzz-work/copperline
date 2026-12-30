@@ -2,7 +2,7 @@
 //
 // SimpleRouteJson has one clearance, one via size and rectangles. So the job is
 // converted to limits that are never weaker than those that Freerouting gets.
-import { boxOf, coverPolygon, coversDisc, shapeHas, smallestRectangle }
+import { boxOf, coverPolygon, covers, coversDisc, shapeHas, smallestRectangle }
   from "./shapes.mjs";
 import { TrialError } from "./dsn.mjs";
 
@@ -85,6 +85,14 @@ function shortestLinks(groups) {
 
 const placeOf = ({ x, y }) => `${x.toFixed(1)} ${y.toFixed(1)}`;
 
+// The shapes of a pad without those that another shape of the same layer covers. The router
+// makes its tracks as narrow as the smallest shape at their end, and a pad can have a disc of
+// 10 micrometres in its real copper. Of two equal shapes, the first one stays.
+function outerShapes(shapes) {
+  return shapes.filter((shape, i) => !shapes.some((other, k) => k !== i && other.layer === shape.layer
+    && covers(other, shape) && (k < i || !covers(shape, other))));
+}
+
 class Builder {
   constructor(design, wide, joined) {
     this.design = design;
@@ -133,7 +141,7 @@ class Builder {
       const grow = this.extra(Math.max(pad.clearance, this.clearanceOf(pad.net)));
       const seen = new Map();
       const hidden = !pad.shapes.some((shape) => this.layers.includes(shape.layer));
-      for (const shape of pad.shapes) {
+      for (const shape of outerShapes(pad.shapes)) {
         const rectangle = shape.kind === "circle"
           ? { ...shape.center, width: shape.size, height: shape.size, degrees: 0 }
           : smallestRectangle(shape.points);

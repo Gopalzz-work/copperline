@@ -1,28 +1,32 @@
 // Compare the tscircuit autorouter with Freerouting (#69).
 //
 //   node trial.mjs --tool <copperline-router-trial> --freerouting <freerouting-cli>
-//     --kicad <kicad-cli> --out <new directory> --seconds <limit> <board>...
+//     --kicad <kicad-cli> --out <new directory> --seconds <limit> [--saved <run>] <board>...
+//
+// --saved is the directory of an earlier run. A router whose input is equal does not run
+// again: its session gets a new check (lib/saved.mjs). "source" in the report says it.
 //
 // Each router gets the same design file and the same time. Copperline checks both
 // sessions with one check, and KiCad checks both boards with the same rules.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { cpus } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { cpus, loadavg } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readDesign } from "./lib/dsn.mjs";
 import { generatedBoard, generatedProject, readSession } from "./lib/board.mjs";
-import { drcOf, newErrors, plainName } from "./lib/drc.mjs";
+import { checkProject, drcOf, newErrors, plainName } from "./lib/drc.mjs";
 import { prepareBoard, withRoutes } from "./lib/kicad.mjs";
 import { freeroutingState, tscircuitState } from "./lib/finish.mjs";
 import { judge, noResult, summary, totals } from "./lib/judge.mjs";
+import { savedRun } from "./lib/saved.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: options, positionals: boards } = parseArgs({ allowPositionals: true, options: {
   tool: { type: "string" }, freerouting: { type: "string" }, kicad: { type: "string" },
-  out: { type: "string" }, seconds: { type: "string", default: "60" } } });
+  out: { type: "string" }, saved: { type: "string" }, seconds: { type: "string", default: "60" } } });
 for (const name of ["tool", "freerouting", "kicad", "out"]) {
   if (!options[name]) throw new Error(`--${name} is missing`);
 }
@@ -30,7 +34,12 @@ if (boards.length === 0) throw new Error("no board");
 const seconds = Number(options.seconds);
 if (!(seconds >= 1 && seconds <= 7200)) throw new Error("--seconds is from 1 to 7200");
 const out = resolve(options.out);
+const earlier = options.saved === undefined ? null
+  : JSON.parse(readFileSync(join(options.saved, "report.json"), "utf8"));
 mkdirSync(out);
+
+const shortName = (board) =>
+  board.replace(/\.kicad_pcb$/, "").split("/").at(-1).replace(/[^A-Za-z0-9]+/g, "-");
 
 function lastLine(text) {
   try {
@@ -124,19 +133,20 @@ function kicadCheck(directory, board, design, tracks) {
   const nets = boardNets(directory, board, design);
   const copper = locked(design);
   const file = join(directory, "board.kicad_pcb");
+  let project = null;
   if (board.endsWith(".kicad_pcb")) {
     const text = readFileSync(board, "utf8");
     const names = JSON.parse(readFileSync(join(directory, "names.json"), "utf8"));
-    for (const end of [".kicad_pro", ".kicad_dru"]) {
-      const source = board.replace(/\.kicad_pcb$/, end);
-      if (existsSync(source)) copyFileSync(source, file.replace(/\.kicad_pcb$/, end));
-    }
+    const [source, rules] = [".kicad_pro", ".kicad_dru"].map((end) => board.replace(/\.kicad_pcb$/, end));
+    if (existsSync(source)) project = readFileSync(source, "utf8");
+    if (existsSync(rules)) copyFileSync(rules, join(directory, "board.kicad_dru"));
     writeFileSync(file, withRoutes(text, tracks, names));
   } else {
     writeFileSync(file, generatedBoard(design, {
       wires: [...copper.wires, ...tracks.wires], vias: [...copper.vias, ...tracks.vias] }));
-    writeFileSync(join(directory, "board.kicad_pro"), generatedProject(design));
+    project = generatedProject(design);
   }
+  writeFileSync(join(directory, "board.kicad_pro"), checkProject(project));
   return drcOf(options.kicad, file, new Set(nets.values()));
 }
 
@@ -146,6 +156,19 @@ function routedNets(directory, board, design) {
     .map((net) => names.get(net.name)));
 }
 
+// The result of the earlier run, or a new route. The load says if other work could make the
+// router slower.
+function routeOrSaved(directory, name, route) {
+  const board = basename(dirname(directory));
+  const run = earlier?.results.find((item) => shortName(item.board) === board)?.runs
+    ?.find((item) => item.router === name);
+  const used = earlier === null ? null
+    : savedRun(join(options.saved, board, name), run, directory, seconds, earlier.seconds);
+  if (used !== null) return used;
+  const before = loadavg()[0];
+  return { ...route(directory), source: "route", load: [before, loadavg()[0]] };
+}
+
 function runRouter(board, base, name, route) {
   const directory = join(base, name);
   mkdirSync(directory);
@@ -153,7 +176,7 @@ function runRouter(board, base, name, route) {
   if (!job.ok) throw new Error(`${board}: no job for ${name}: ${job.reason}`);
   const [first, own] = [base, directory].map((place) => hashOf(join(place, "copperline.dsn")));
   if (first !== own) throw new Error(`${board}: ${name} got a different design file`);
-  const run = route(directory);
+  const run = routeOrSaved(directory, name, route);
   let check = { ok: false, complete: false, reason: "router_no_result" };
   if (existsSync(join(directory, "copperline.ses"))) {
     check = run.finished ? tool("check", board, directory) : { ...check, reason: "router_unfinished" };
@@ -164,7 +187,7 @@ function runRouter(board, base, name, route) {
 // The runs of one board, or the reason that no router got it. The two are the same for
 // each router.
 function compare(name) {
-  const base = join(out, name.replace(/\.kicad_pcb$/, "").split("/").at(-1).replace(/[^A-Za-z0-9]+/g, "-"));
+  const base = join(out, shortName(name));
   mkdirSync(base);
   const isFile = name.endsWith(".kicad_pcb");
   const board = isFile ? join(base, "prepared.kicad_pcb") : name;

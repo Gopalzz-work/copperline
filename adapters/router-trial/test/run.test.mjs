@@ -2,12 +2,13 @@
 // is the real route.mjs without its package, so it fails: that is a result too.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { drcOf } from "../lib/drc.mjs";
+import { checkProject, drcOf } from "../lib/drc.mjs";
+import { problemOf, savedRun } from "../lib/saved.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 // Windows does not start a script as a program.
@@ -100,14 +101,93 @@ test("only a whole chain of good answers gives a complete board", { skip }, () =
   assert.ok(existsSync(join(out, "generated-good", "freerouting", "tmp")));
 }));
 
+test("a saved result gets a new check only when the input is equal", { skip }, () => inDirectory((directory, made) => {
+  const trial = (out, tools, ...more) => {
+    const run = spawnSync(process.execPath, [here("../trial.mjs"), "--tool", made.tool, "--freerouting", tools,
+      "--kicad", made.kicad, "--out", join(directory, out), ...more], { encoding: "utf8" });
+    return { run, report: JSON.parse(readFileSync(join(directory, out, "report.json"), "utf8")) };
+  };
+  const names = ["generated:good", "generated:crash"];
+  const first = trial("a", made.freerouting, "--seconds", "20", ...names).report;
+  assert.ok(first.results.every((item) => item.runs.every((one) => one.source === "route" && one.load.length === 2)));
+  // A program that always fails: only the saved result can be complete.
+  const again = (out, seconds = "20") =>
+    trial(out, "/bin/false", "--saved", join(directory, "a"), "--seconds", seconds, ...names).report.results;
+  const [good, crash] = again("b").map((item) => item.runs[0]);
+  assert.deepEqual([good.source, good.complete, good.ms], ["saved", true, first.results[0].runs[0].ms]);
+  // A bad exit code stays bad.
+  assert.deepEqual([crash.source, crash.exit, crash.complete], ["saved", 1, false]);
+  // With another time limit, the routers must run.
+  assert.deepEqual(again("c", "21").map((item) => [item.runs[0].source, item.runs[0].complete]), [["route", false], ["route", false]]);
+}));
+
+test("each input of a router decides if its saved result is used", () => {
+  const directory = mkdtempSync(join(tmpdir(), "router-trial-"));
+  try {
+    const [from, to] = ["from", "to"].map((name) => join(directory, name));
+    const fill = (place, changes = {}) => {
+      rmSync(place, { recursive: true, force: true });
+      mkdirSync(place);
+      const files = { "copperline.dsn": design, "freerouting.json": JSON.stringify({ router: { ...settings.router, result_json: place } }),
+        "groups.json": JSON.stringify({ connections: 3, groups: [0, 1, 2, 3, 4, 5, 6, 7], copper: [] }), ...changes };
+      for (const [name, text] of Object.entries(files)) if (text !== null) writeFileSync(join(place, name), text);
+    };
+    const result = JSON.stringify({ app_version: "2.6.0", final_state: "COMPLETED", output_written: true });
+    const free = { router: "freerouting", ms: 5, exit: 0 };
+    const second = { router: "tscircuit-normal", ms: 5, exit: 0, version: "0.0.1190", state: "solved" };
+    fill(to);
+    const { text: problem } = problemOf(to, false);
+    const use = (run, changes, target = {}, times = [20, 20]) => {
+      fill(from, { "result.json": result, "copperline.ses": "(session)", "problem.json": problem, ...changes });
+      fill(to, target);
+      return savedRun(from, run, to, ...times);
+    };
+    assert.deepEqual([use(free).finished, use(free).source], [true, "saved"]);
+    assert.equal(readFileSync(join(to, "copperline.ses"), "utf8"), "(session)");
+    const session = readFileSync(here("../../../fixtures/router/freerouting-2.6.0.ses"), "utf8");
+    assert.equal(use(second, { "copperline.ses": session }).finished, true);
+    assert.ok(existsSync(join(to, "copperline.ses")));
+    // No session is a result too, but not a finished one.
+    assert.deepEqual([use({ ...second, state: "timeout" }, { "copperline.ses": null }).finished, existsSync(join(to, "copperline.ses"))], [false, false]);
+    for (const run of [free, second]) {
+      const other = design.replace("(net n0", "(net  n0");
+      assert.equal(use(run, { "copperline.ses": null }, { "copperline.dsn": other }), null);
+      assert.equal(use(run, { "copperline.ses": null }, { "freerouting.json": JSON.stringify({ router: { hole_clearance_um: 1 } }) }), null);
+      assert.equal(use(run, { "copperline.ses": null }, {}, [20, 21]), null);
+      assert.equal(use(run, { "copperline.dsn": null }), null);
+      assert.equal(use(run, { "freerouting.json": null }), null);
+    }
+    assert.equal(use(undefined), null);
+    assert.equal(use(free, { "result.json": null }), null);
+    // The converter of now makes a different problem, or the old one is not there. "wide" has its own.
+    assert.equal(use(second, { "copperline.ses": null, "problem.json": problem.replace("0.25", "0.26") }), null);
+    assert.equal(use(second, { "copperline.ses": null, "problem.json": null }), null);
+    assert.equal(use(second, { "copperline.ses": null }, { "groups.json": JSON.stringify({ connections: 2, groups: [0, 1, 2, 3, 4, 1, 6, 7], copper: [] }) }), null);
+    // With class k1, the board has two widths.
+    const widths = { "freerouting.json": JSON.stringify({ router: { ...settings.router, autorouter: { ignore_net_classes: ["k2"] } } }),
+      "groups.json": null };
+    fill(to, widths);
+    const [normal, wide] = [false, true].map((is) => problemOf(to, is).text);
+    assert.notEqual(wide, normal);
+    for (const [router, own, other] of [["tscircuit-normal", normal, wide], ["tscircuit-wide", wide, normal]]) {
+      const saved = (text) => use({ ...second, router }, { ...widths, "copperline.ses": session, "problem.json": text }, widths);
+      assert.deepEqual([saved(own).finished, saved(other)], [true, null]);
+    }
+    assert.equal(use({ ...second, exit: 1 }, { "copperline.ses": session }).finished, false);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
 test("the check of KiCad looks at the rules of the project", { skip }, () => inDirectory((directory, made) => {
   const board = join(directory, "a.kicad_pcb");
   const checked = (text) => {
     if (text !== null) writeFileSync(join(directory, "a.kicad_pro"), text);
     return drcOf(made.kicad, board, new Set()).unchecked;
   };
-  assert.deepEqual(checked(null), []);
-  assert.deepEqual(checked("{}"), []);
-  assert.deepEqual(checked('{"board":{"design_settings":{"rule_severities":{"clearance":"warning"}}}}'), ["clearance"]);
+  assert.ok(checked(null).includes("hole_to_hole"));
+  assert.ok(checked("{}").includes("hole_to_hole"));
+  assert.deepEqual(checked(checkProject("{}")), []);
+  assert.deepEqual(checked(checkProject('{"board":{"design_settings":{"rule_severities":{"clearance":"warning"}}}}')), ["clearance"]);
   assert.throws(() => checked("{"), SyntaxError);
 }));

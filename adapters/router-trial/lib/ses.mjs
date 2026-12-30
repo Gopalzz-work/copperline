@@ -1,5 +1,6 @@
 // Write the result of the tscircuit autorouter as a Specctra session, so that the
 // same check of Copperline (cp_ses_check) examines the results of both routers.
+import { readSession } from "./board.mjs";
 import { TrialError } from "./dsn.mjs";
 import { routerLayer } from "./srj.mjs";
 
@@ -57,6 +58,17 @@ function lockedOf(design) {
   return { wires, vias };
 }
 
+// The router lists a via once for each connection that uses it. On the board it is one via.
+function oneViaForEachPlace(vias) {
+  const places = new Set();
+  return vias.filter((via) => {
+    const place = [via.net, via.stack, via.x, via.y].join(" ");
+    const first = !places.has(place);
+    places.add(place);
+    return first;
+  });
+}
+
 export function sessionItems(design, layers, traces) {
   const names = new Map(layers.map((layer, i) => [routerLayer(i, layers.length), layer]));
   const layerOf = (name) => names.get(name) ?? refuse(`The layer "${name}" is unknown.`);
@@ -70,7 +82,17 @@ export function sessionItems(design, layers, traces) {
       items.vias.push({ ...via, net: net.name, stack: net.class.via, locked: false });
     }
   }
-  return items;
+  return { ...items, vias: oneViaForEachPlace(items.vias) };
+}
+
+// Write a session of an earlier version of this tool again, with each via one time.
+export function rewriteSession(design, text) {
+  const { wires, vias } = readSession(text);
+  const items = { wires: wires.flatMap(({ points, ...wire }) => points.slice(1).map((to, i) => ({ ...wire,
+    width: micrometres(wire.width), from: { x: micrometres(points[i].x), y: micrometres(points[i].y) },
+    to: { x: micrometres(to.x), y: micrometres(to.y) } }))),
+  vias: oneViaForEachPlace(vias.map((via) => ({ ...via, x: micrometres(via.x), y: micrometres(via.y) }))) };
+  return { text: writeSession(design, items), same_vias: vias.length - items.vias.length };
 }
 
 export function writeSession(design, items) {

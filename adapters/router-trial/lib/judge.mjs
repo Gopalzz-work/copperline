@@ -62,7 +62,7 @@ export function totals(results) {
 
 export function summary({ board, job, runs }) {
   const lines = runs.map((run) => `  ${run.router.padEnd(17)} ${run.complete ? "COMPLETE" : "not     "}`
-    + ` ${String(run.ms).padStart(7)} ms  ${run.state}`
+    + ` ${String(run.ms).padStart(7)} ms  ${run.source === "saved" ? "saved " : ""}${run.state}`
     + `  missing ${run.check.ok ? run.check.unrouted : "?"}/${job.connections}`
     + `  custom rules ${run.check.custom_rules ?? "?"}`
     + `  kicad-open ${run.kicad ? run.open_nets.length : "?"}  failed ${JSON.stringify(run.failed)}`

@@ -124,6 +124,23 @@ export function coversDisc(shape, disc) {
     distanceToSegment(center, point, shape.points[(i + 1) % shape.points.length]) >= size / 2);
 }
 
+// Is the complete second shape in the first one? A common edge is permitted. In steps of 0.1
+// micrometres, a corner on an edge can be 0.05 micrometres away from it.
+export function covers(shape, other) {
+  if (other.kind === "circle") return coversDisc(shape, other);
+  if (shape.kind === "circle") {
+    return other.points.every((p) => Math.hypot(p.x - shape.center.x, p.y - shape.center.y) <= shape.size / 2);
+  }
+  const edges = (points) => points.map((a, i) => [a, points[(i + 1) % points.length]]);
+  const onEdge = (p, points) => edges(points).some(([a, b]) => distanceToSegment(p, a, b) <= 0.05);
+  const side = (a, b, p) => Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+  const cross = ([a, b], [c, d]) => side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0
+    && ![[a, c, d], [b, c, d], [c, a, b], [d, a, b]].some(([p, q, r]) => distanceToSegment(p, q, r) <= 0.05);
+  return other.points.every((p) => inside(p, shape.points) || onEdge(p, shape.points))
+    && !shape.points.some((p) => inside(p, other.points) && !onEdge(p, other.points))
+    && !edges(shape.points).some((one) => edges(other.points).some((two) => cross(one, two)));
+}
+
 export function shapeHas(shape, point, slack = 0) {
   return shape.kind === "circle"
     ? Math.hypot(point.x - shape.center.x, point.y - shape.center.y) <= shape.size / 2 + slack

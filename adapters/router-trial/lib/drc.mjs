@@ -24,11 +24,22 @@ const needed = ["clearance", "shorting_items", "tracks_crossing", "unconnected_i
   "hole_to_hole", "copper_edge_clearance", "track_width", "via_diameter", "annular_width",
   "drill_out_of_range", "items_not_allowed"];
 
-// The needed checks that a project does not report as errors. text is the project file,
-// or null for a board without one: KiCad then has its own values, which are errors.
+// The project for the check: each needed check without a value is an error. KiCad has its own
+// values for them, and "hole_to_hole" is then only a warning, which is not in our report. A
+// value of the project stays. text is null for a board without a project.
+export function checkProject(text) {
+  const project = text === null ? { meta: { version: 3 } } : JSON.parse(text);
+  const settings = project.board?.design_settings;
+  const levels = { ...Object.fromEntries(needed.map((type) => [type, "error"])), ...settings?.rule_severities };
+  return JSON.stringify({ ...project, board: { ...project.board,
+    design_settings: { ...settings, rule_severities: levels } } }, null, 1);
+}
+
+// The needed checks that a project does not report as errors. Without a value, or without a
+// project (null), it is not known what KiCad does: this is not an error.
 export function uncheckedRules(text) {
   const levels = text === null ? {} : JSON.parse(text).board?.design_settings?.rule_severities ?? {};
-  return needed.filter((type) => (levels[type] ?? "error") !== "error");
+  return needed.filter((type) => levels[type] !== "error");
 }
 
 // report is the JSON report of KiCad, and nets has the plain names of all nets. A report

@@ -4,14 +4,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseTree, readDesign } from "../lib/dsn.mjs";
 import { toRouteJson } from "../lib/srj.mjs";
-import { sessionItems, writeSession } from "../lib/ses.mjs";
+import { rewriteSession, sessionItems, writeSession } from "../lib/ses.mjs";
 import { readSession } from "../lib/board.mjs";
-import { drcOf, newErrors, plainName, readReport, uncheckedRules } from "../lib/drc.mjs";
+import { checkProject, drcOf, newErrors, plainName, readReport, uncheckedRules } from "../lib/drc.mjs";
 import { freeroutingState, tscircuitState } from "../lib/finish.mjs";
 import { removeTracks, reservedNets, withRoutes } from "../lib/kicad.mjs";
 import { ownErrors } from "../lib/own.mjs";
 import { judge, summary, totals } from "../lib/judge.mjs";
-import { coverPolygon, areaOf, inside, smallestRectangle } from "../lib/shapes.mjs";
+import { coverPolygon, covers, areaOf, inside, smallestRectangle } from "../lib/shapes.mjs";
 
 const text = readFileSync(new URL("../../../fixtures/router/copperline.dsn", import.meta.url), "utf8");
 const settings = { router: { hole_clearance_um: 250, hole_to_hole_um: 250,
@@ -159,6 +159,32 @@ test("a result becomes a session with the locked copper", () => {
     [{ net: "n1", stack: "v0", x: 20000, y: -10000, locked: false }]);
 });
 
+test("a via that more than one connection uses is one via", () => {
+  const via = (x, y) => ({ route_type: "via", x, y, from_layer: "top", to_layer: "bottom" });
+  const path = (name, x, y) => ({ connection_name: name, route: [wire(5, y, "top"), wire(x, y, "top"), via(x, y),
+    wire(x, y, "bottom"), wire(25, y, "bottom")] });
+  const made = (...traces) => sessionItems(design, layers, traces);
+  const added = (items) => items.vias.filter((item) => !item.locked).map((item) => [item.net, item.x, item.y]);
+  // The same place, two and three times, for connections of one net.
+  assert.deepEqual(added(made(path("n1_link0", 20, -10), path("n1_link1", 20, -10), path("n1", 20, -10))),
+    [["n1", 200000, -100000]]);
+  // A different place, also when it is only 0.1 micrometres away, or a different net: these are errors to find.
+  assert.equal(added(made(path("n1_link0", 20, -10), path("n1_link1", 20.0001, -10))).length, 2);
+  assert.equal(added(made(path("n1_link0", 20, -10), path("n1_link1", 20, -10.0001))).length, 2);
+  assert.equal(added(made(path("n1", 20, -10), path("n0", 20, -10))).length, 2);
+  // The tracks and the locked copper stay.
+  const items = made(path("n1_link0", 20, -10), path("n1_link1", 20, -10));
+  assert.deepEqual([items.wires.length, items.vias.filter((item) => item.locked).length], [4 + 4, 1]);
+  // A saved session with the via two times becomes the session that the tool writes now.
+  const now = writeSession(design, items);
+  const line = /\n( *\(via v0 200000 -100000\))/.exec(now)[1];
+  assert.deepEqual(rewriteSession(design, now.replace(line, `${line}\n${line}`)), { text: now, same_vias: 1 });
+  assert.deepEqual(rewriteSession(design, now), { text: now, same_vias: 0 });
+  // A via with other copper at the same place is not the same via.
+  const other = now.replace(line, `${line}\n${line.replace("v0", "v9")}`);
+  assert.deepEqual(rewriteSession(design, other), { text: other, same_vias: 0 });
+});
+
 test("an unknown part of a result is refused", () => {
   const bad = (trace) => assert.throws(() => sessionItems(design, layers, [trace]), { reason: "router_output" });
   bad({ connection_name: "n9", route: [] });
@@ -293,8 +319,19 @@ test("a report without one of its parts, or without a needed check, is no pass",
     [true, false, false]);
   assert.deepEqual(both({}, { unchecked: ["clearance"] }).unchecked, ["clearance"]);
   const project = (levels) => JSON.stringify({ board: { design_settings: { rule_severities: levels } } });
-  assert.deepEqual([null, "{}", project({ clearance: "error", padstack: "warning" })].map(uncheckedRules), [[], [], []]);
-  assert.deepEqual(uncheckedRules(project({ clearance: "warning", shorting_items: "ignore" })), ["clearance", "shorting_items"]);
+  // A check without a value is not known to be an error: KiCad only warns about "hole_to_hole".
+  for (const text of [null, "{}", project({}), project({ clearance: "error", padstack: "warning" })]) {
+    assert.ok(uncheckedRules(text).includes("hole_to_hole"));
+    // The project for the check turns on each one that has no value.
+    assert.deepEqual(uncheckedRules(checkProject(text)), []);
+  }
+  assert.ok(!uncheckedRules(project({ clearance: "error" })).includes("clearance"));
+  // A value of the project stays, and so does all other content.
+  const own = JSON.parse(checkProject(JSON.stringify({ a: 1, board: { b: 2, design_settings: { c: 3,
+    rule_severities: { clearance: "warning", shorting_items: "ignore", padstack: "ignore" } } } })));
+  assert.deepEqual([own.a, own.board.b, own.board.design_settings.c, own.board.design_settings.rule_severities.padstack],
+    [1, 2, 3, "ignore"]);
+  assert.deepEqual(uncheckedRules(JSON.stringify(own)), ["clearance", "shorting_items"]);
 });
 
 test("each error that the board did not have is new, also if the number is the same", () => {
@@ -388,6 +425,57 @@ test("the area around the hole of a pad does not stop or change the track to thi
   // A larger area at a pad without a net is closed for all.
   const free = text.replace("(net n0 (pins c0-0 c1-6))", "(net n0 (pins c0-0))");
   assert.deepEqual(areas("25000 -15000", 1600, "via_keepout", free), [[]]);
+});
+
+const square = (x, y, half, layer = "l0") => ({ kind: "polygon", layer,
+  points: [[-half, -half], [half, -half], [half, half], [-half, half]].map(([a, b]) => ({ x: x + a, y: y + b })) });
+const disc = (x, y, size, layer = "l0") => ({ kind: "circle", layer, center: { x, y }, size });
+
+test("a shape covers another one only when it has all of it", () => {
+  const corners = (...points) => ({ kind: "polygon", points: points.map(([x, y]) => ({ x, y })) });
+  const u = corners([0, 0], [30, 0], [30, 30], [20, 30], [20, 10], [10, 10], [10, 30], [0, 30]);
+  const slanted = corners([0, 0], [100, 33.3], [100, 100], [0, 100]);
+  const box = (x1, y1, x2, y2) => corners([x1, y1], [x2, y1], [x2, y2], [x1, y2]);
+  for (const [shape, other, answer] of [
+    [square(0, 0, 10), square(0, 0, 5), true], [square(0, 0, 5), square(0, 0, 10), false],
+    [square(0, 0, 10), square(5, 0, 5), true], [square(0, 0, 10), square(5.1, 0, 5), false],
+    [square(0, 0, 10), square(0, 0, 10), true], [square(0, 0, 10), square(40, 0, 5), false],
+    [square(0, 0, 10), disc(0, 0, 20), true], [square(0, 0, 10), disc(1, 0, 20), false],
+    [disc(0, 0, 20), square(0, 0, 7), true], [disc(0, 0, 20), square(0, 0, 7.2), false],
+    [disc(0, 0, 20), disc(5, 0, 10), true], [disc(0, 0, 20), disc(5.1, 0, 10), false],
+    // The corners are in the copper, but the opening of the U is not.
+    [u, box(1, 11, 29, 20), false], [u, box(1, 1, 29, 9), true], [u, box(0, 12, 30, 28), false], [u, box(1, 1, 9, 29), true],
+    [u, box(5, 5, 25, 25), false],
+    // Corners at the edge: exactly on the disc, and only some of them in the copper.
+    [disc(0, 0, 50), box(-15, -20, 15, 20), true], [disc(0, 0, 50), box(-15, -20, 16, 20), false],
+    [square(0, 0, 10), box(10, -10, 20, 10), false],
+    [corners([0, 0], [30, 0], [30, 30], [15, 15], [0, 30]), corners([0, 30], [30, 30], [15, 5]), false],
+    // The rounding of a corner on a slanted edge is no error, but more is.
+    [slanted, corners([50, 16.6], [100, 33.3], [100, 100]), true],
+    [slanted, corners([50, 16.5], [100, 33.3], [100, 100]), false]]) {
+    assert.equal(covers(shape, other), answer, JSON.stringify([shape, other]));
+  }
+});
+
+test("a small shape in the copper of its pad is not for the router", () => {
+  // Pad c0-0 is a square of 1 mm at 5, -5 mm. The router makes its tracks as narrow as the smallest shape.
+  const sizes = (...shapes) => {
+    const lines = shapes.map((s) => ` (shape (${s.kind === "circle" ? `circle ${s.layer} ${s.size} ${s.center.x} ${s.center.y}`
+      : `polygon ${s.layer} 0 ${s.points.map((p) => `${p.x} ${p.y}`).join(" ")}`}))`).join("");
+    const source = text.replace(/\(padstack p0 \(shape \(polygon[^)]*\)\)/, () => `(padstack p0${lines}`);
+    assert.notEqual(source, text);
+    return toRouteJson(readDesign(source, settings)).problem.obstacles
+      .filter((item) => item.connectedTo.includes("n0") && item.center.x < 10).map((item) => [item.width, item.layers.join(" ")]);
+  };
+  const pad = square(0, 0, 500);
+  const [only] = sizes(pad);
+  assert.deepEqual(only, [1, "top"]);
+  for (const small of [disc(0, 0, 10), square(100, 0, 150), square(350, 0, 150), square(0, 0, 500)]) {
+    assert.deepEqual([sizes(pad, small), sizes(small, pad)], [[only], [only]]);
+  }
+  // A part outside the copper is copper that the router must know, and so is a shape on another layer.
+  assert.deepEqual(sizes(pad, square(400, 0, 150)), [only, [0.3, "top"]]);
+  assert.deepEqual(sizes(pad, disc(0, 0, 10, "l2")), [only, [0.01, "bottom"]]);
 });
 
 test("copper and areas that the router cannot see close more, not less", () => {
