@@ -208,12 +208,13 @@ function(cp_unread_searches directory program_directory)
 endfunction()
 
 # Run a command with this PATH and KICAD_CLI. The caller sets workdir and
-# temporary, the directories for the work and for temporary files.
+# temporary, the directories for the work and for temporary files. It can set
+# search_share, the value of KICAD_SHARE.
 function(cp_run_search path cli)
   string(REPLACE ";" "\\;" path_env "PATH=${path}")
   cp_run("${workdir}" out err result "${CMAKE_COMMAND}" -E env "${path_env}"
     "ProgramFiles=${workdir}" "TMPDIR=${temporary}" "TMP=${temporary}"
-    "TEMP=${temporary}" "KICAD_CLI=${cli}" "KICAD_SHARE="
+    "TEMP=${temporary}" "KICAD_CLI=${cli}" "KICAD_SHARE=${search_share}"
     "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" ${ARGN})
   set(out "${out}" PARENT_SCOPE)
   set(err "${err}" PARENT_SCOPE)
@@ -229,6 +230,84 @@ function(cp_refuse_search label path cli)
     "reason")
   cp_json_assert_match("${out}" "^Keep PATH within 1024 .* also with KICAD_CLI"
     "${label}: recovery" "error" "recovery")
+endfunction()
+
+# KICAD_SHARE names the libraries that the command reads. It must not remove the
+# protection of the libraries of an installation. first is the installation that
+# KICAD_CLI selects. The other arguments are the command, with OUTPUT for the
+# new directory. reason is the one for a directory that is protected.
+function(cp_protect_installations directory first reason)
+  set(other "${directory}/share-other")
+  set(third "${directory}/share-third")
+  foreach(copy "${other}" "${third}")
+    file(REMOVE_RECURSE "${copy}")
+    file(COPY "${first}/" DESTINATION "${copy}")
+  endforeach()
+  file(REMOVE_RECURSE "${third}/bin")
+  cp_stub_cli(cli "${first}")
+  cp_snapshot("${first}/share" first_before)
+  cp_snapshot("${other}" other_before)
+  cp_snapshot("${third}" third_before)
+  foreach(set "" "${first}" "${other}" "${third}")
+    set(search_share "")
+    set(outputs "${first}/share/kicad/new" "${other}/share/kicad/new")
+    if(NOT set STREQUAL "")
+      set(search_share "${set}/share/kicad")
+    endif()
+    if(set STREQUAL "${third}")
+      list(APPEND outputs "${third}/share/kicad/new"
+        "${other}/share/kicad/symbols/new")
+    endif()
+    foreach(output IN LISTS outputs)
+      set(label "KICAD_SHARE '${search_share}', output ${output}")
+      string(REPLACE "OUTPUT" "${output}" command "${ARGN}")
+      cp_run_search("${other}/bin" "${cli}" ${command})
+      cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+        "${label}")
+      cp_assert_absent("${output}" "${label}")
+      cp_assert_absent("${output}.copperline-stage" "${label}")
+    endforeach()
+  endforeach()
+  # A setting without libraries stops the command before the check.
+  foreach(set "${directory}/no-share" "${cli}")
+    set(search_share "${set}")
+    string(REPLACE "OUTPUT" "${other}/share/kicad/new" command "${ARGN}")
+    cp_run_search("${other}/bin" "${cli}" ${command})
+    if(result STREQUAL "0")
+      message(FATAL_ERROR "invalid KICAD_SHARE ${set}: ${out}")
+    endif()
+    cp_assert_absent("${other}/share/kicad/new" "invalid KICAD_SHARE ${set}")
+  endforeach()
+  # Another directory is permitted. An installation without a share directory
+  # has no libraries, so it does not stop the command.
+  set(search_share "${first}/share/kicad")
+  string(REPLACE "OUTPUT" "${directory}/share-free-1" command "${ARGN}")
+  cp_run_search("${other}/bin" "${cli}" ${command})
+  cp_assert_eq("${result}" "0" "free directory: exit (${out})")
+  cp_snapshot("${first}/share" first_after)
+  cp_snapshot("${other}" other_after)
+  cp_snapshot("${third}" third_after)
+  cp_assert_unchanged("${first_before}" "${first_after}" "first installation")
+  cp_assert_unchanged("${other_before}" "${other_after}" "other installation")
+  cp_assert_unchanged("${third_before}" "${third_after}" "third directory")
+  file(REMOVE_RECURSE "${other}/share")
+  string(REPLACE "OUTPUT" "${directory}/share-free-2" command "${ARGN}")
+  cp_run_search("${other}/bin" "${cli}" ${command})
+  cp_assert_eq("${result}" "0" "no share directory: exit (${out})")
+  # The libraries of a program in a directory of another name are not known.
+  file(RENAME "${other}/bin" "${other}/tools")
+  string(REPLACE "OUTPUT" "${directory}/share-free-3" command "${ARGN}")
+  cp_run_search("${other}/tools" "${cli}" ${command})
+  cp_expect_error("${result}" "${out}" "7" "environment" "unreadable_directory"
+    "unknown libraries")
+  cp_json_assert_match("${out}" "share-other/tools/kicad-cli"
+    "unknown libraries" "error" "message")
+  cp_assert_absent("${directory}/share-free-3" "unknown libraries")
+  # KICAD_SHARE gives the libraries of the installation of KICAD_CLI.
+  cp_stub_cli(tool "${other}")
+  string(REPLACE "/bin/" "/tools/" tool "${tool}")
+  cp_run_search("${directory}/no-share" "${tool}" ${command})
+  cp_assert_eq("${result}" "0" "named libraries: exit (${out})")
 endfunction()
 
 function(cp_make_empty directory)

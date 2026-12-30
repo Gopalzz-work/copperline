@@ -48,7 +48,7 @@ Paths in settings are trusted machine settings. They never come from design inpu
 | Setting | Rules |
 | --- | --- |
 | `KICAD_CLI` | Absolute path to a readable executable. An explicit valid executable overrides the recorded profile and automatic selection for a read-only preview. A missing or invalid value produces an environment error. |
-| `KICAD_SHARE` | Absolute path to a trusted `share/kicad` library directory. It is used for library checks of discovered installations. |
+| `KICAD_SHARE` | Absolute path to a trusted `share/kicad` library directory. Copperline reads this directory in place of the own libraries of each discovered installation, and it checks and records these libraries. It does not remove the [protection](#commands-that-need-the-complete-search) of the own libraries. |
 | `COPPERLINE_KICAD_TIMEOUT_MS` | Decimal subprocess timeout from `100` to `60000` milliseconds. Default `10000`. |
 
 Discovery scans canonicalized executable paths and removes duplicates. It scans `PATH` entries and these default locations:
@@ -66,16 +66,20 @@ The search of `PATH` has these rules:
 
 ### Commands that need the complete search
 
-Copperline does not write into the libraries of an installed KiCad, also not into those of an installation that it does not use. For this, it must know each installation. If the search reached a limit, these commands stop with `limit_exceeded` before they write, also with a valid `KICAD_CLI` and for each destination:
+These commands do not write into the libraries of an installed KiCad, also not into those of an installation that they do not use. For this, they must know each installation. If the search reached a limit, they stop with `limit_exceeded` before they write, also with a valid `KICAD_CLI` and for each destination:
 
 - `roundtrip` and `generate schematic`
 - `eval`, also with `--apply`
 - `upgrade`
 - `check schematic`, `check upgrade`, `generate expectation` and `generate review`, and each other command that makes a private copy of the project for KiCad
 
-Use a shorter `PATH`, or remove installations from it. `KICAD_CLI` is not sufficient here. On Windows, a standard KiCad directory that cannot be read stops these commands too, with `unreadable_directory`.
+The protected directories are the own library directory of each installation and the one of `KICAD_SHARE`. An installation without a library directory protects nothing and stops nothing. If `kicad-cli` of an installation is not in a directory with the name `bin` (`MacOS` in the application bundle), Copperline does not know its libraries, and the commands stop with `unreadable_directory`. Remove such an entry from `PATH`. If it is the `kicad-cli` that the command uses, `KICAD_SHARE` names its libraries, and the command continues.
 
-When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation.
+The search ignores a relative entry of `PATH` and a directory that the user cannot open, so an installation there is not protected. The same is true for the directory `%ProgramFiles%/KiCad` if the variable `ProgramFiles` is not set or names another directory. The other commands with `--output`, for example `generate review` and `generate bom`, do not examine if the new directory is in the libraries of KiCad.
+
+Above a limit, use a shorter `PATH`, or remove installations from it. `KICAD_CLI` is not sufficient here. On Windows, a standard KiCad directory that cannot be read stops these commands too, with `unreadable_directory`.
+
+When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation for the libraries that Copperline reads.
 
 ## Selection rules
 

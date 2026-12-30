@@ -1068,8 +1068,39 @@ static void set_search_failed_error(CpError *error, bool can_set_cli)
             : "Check permissions of the standard KiCad directories. This command must know each installation, also with KICAD_CLI.");
 }
 
+static void set_unknown_library_error(const CpCandidate *candidate,
+                                      CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "The library directory of a KiCad installation is not known, because kicad-cli is not in a directory with the name bin: ");
+    cp_text_add(&text, candidate->path);
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    set_env_error(error, "unreadable_directory", message,
+        "Remove the directory of this kicad-cli from PATH. This command must know the libraries of each installation. If KICAD_CLI names it, set KICAD_SHARE to its share/kicad directory.");
+}
+
+bool cp_toolchain_own_library(const CpToolchain *tc, size_t index,
+                              char out[CP_PATH_CAP])
+{
+    if (tc == NULL || out == NULL || index >= tc->candidate_count) {
+        return false;
+    }
+    const CpCandidate *candidate = &tc->candidates[index];
+    if (cp_adapter_derive_share(candidate->path, out)) {
+        return true;
+    }
+    out[0] = '\0';
+    return (bool)(tc->has_explicit_share
+                  && (candidate->selected || candidate->explicit_setting));
+}
+
 bool cp_toolchain_is_complete(const CpToolchain *tc, CpError *error)
 {
+    char library[CP_PATH_CAP];
     if (tc == NULL || error == NULL) {
         return false;
     }
@@ -1080,6 +1111,12 @@ bool cp_toolchain_is_complete(const CpToolchain *tc, CpError *error)
     if (tc->search_failed) {
         set_search_failed_error(error, false);
         return false;
+    }
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (!cp_toolchain_own_library(tc, i, library)) {
+            set_unknown_library_error(&tc->candidates[i], error);
+            return false;
+        }
     }
     return true;
 }

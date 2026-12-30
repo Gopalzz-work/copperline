@@ -327,6 +327,68 @@ cp_expect_error("${result}" "${out}" "2" "invalid_input" "invalid_destination"
 cp_snapshot("${base}/hidden-kicad" unread_after)
 cp_assert_unchanged("${unread_before}" "${unread_after}"
   "libraries of the other installation")
+cp_protect_installations("${base}" "${base}/stub" invalid_destination
+  roundtrip "${base}/project-noop" --copy OUTPUT)
+
+# Other spellings of the destination and of PATH name the same installation.
+set(search_share "${base}/stub/share/kicad")
+set(spelled "${base}/hidden-kicad")
+file(REAL_PATH "${spelled}" spelled_real)
+string(TOUPPER "${spelled}" spelled_upper)
+set(spellings "${spelled}" "${spelled_real}" "${base}/cwd/../hidden-kicad"
+  "${base}/linked-kicad")
+if(CMAKE_HOST_WIN32)
+  # A junction needs no right of an administrator.
+  file(TO_NATIVE_PATH "${base}/linked-kicad" native_link)
+  file(TO_NATIVE_PATH "${spelled}" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET ERROR_QUIET)
+  cp_assert_eq("${link_result}" "0" "junction")
+else()
+  file(CREATE_LINK "${spelled}" "${base}/linked-kicad" SYMBOLIC)
+endif()
+if(EXISTS "${spelled_upper}")
+  list(APPEND spellings "${spelled_upper}")
+endif()
+foreach(install IN LISTS spellings)
+  foreach(output IN LISTS spellings)
+    # Each spelling of one with the first spelling of the other one.
+    if(NOT install STREQUAL spelled AND NOT output STREQUAL spelled)
+      continue()
+    endif()
+    cp_run_search("${install}/bin" "${unread_cli}" roundtrip
+      "${base}/project-noop" --copy "${output}/share/kicad/new")
+    cp_expect_error("${result}" "${out}" "2" "invalid_input"
+      "invalid_destination" "PATH ${install}, output ${output}")
+    cp_assert_absent("${spelled}/share/kicad/new" "output ${output}")
+  endforeach()
+endforeach()
+# The 3D models can be behind a link too.
+file(MAKE_DIRECTORY "${base}/models")
+if(CMAKE_HOST_WIN32)
+  file(TO_NATIVE_PATH "${spelled}/share/kicad/3dmodels" native_link)
+  file(TO_NATIVE_PATH "${base}/models" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET ERROR_QUIET)
+  cp_assert_eq("${link_result}" "0" "junction of the models")
+else()
+  file(CREATE_LINK "${base}/models" "${spelled}/share/kicad/3dmodels" SYMBOLIC)
+endif()
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${base}/models/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input"
+  "invalid_destination" "output in the linked models")
+cp_assert_absent("${base}/models/new" "output in the linked models")
+file(REMOVE "${spelled}/share/kicad/3dmodels")
+# A parent that does not exist gives no new directory.
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${spelled}/share/kicad/none/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input"
+  "invalid_destination" "output below a missing directory")
+cp_snapshot("${base}/hidden-kicad" unread_after)
+cp_assert_unchanged("${unread_before}" "${unread_after}"
+  "libraries with other spellings")
+set(search_share "")
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")
 cp_snapshot("${base}/project-dest" inside_after)

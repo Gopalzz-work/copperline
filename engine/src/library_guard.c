@@ -18,6 +18,7 @@ typedef struct {
     Ancestors ancestors;
     CpKlibTable table;
     char text[CP_MAX_TABLE_BYTES + 1];
+    char own[CP_PATH_CAP];
 } Guard;
 
 /* Too large for the stack. One process runs one command. */
@@ -141,14 +142,36 @@ static bool in_table(const char *share, bool symbols)
 
 static bool in_share(const char *share)
 {
-    char templates[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
     if (share[0] == '\0') {
         return false;
     }
     return (bool)(has_ancestor(&guard.ancestors, share)
-                  || !cp_path_join(templates, share, "template")
-                  || has_ancestor(&guard.ancestors, templates)
+                  || !cp_path_join(path, share, "template")
+                  || has_ancestor(&guard.ancestors, path)
+                  || !cp_path_join(path, share, "3dmodels")
+                  || has_ancestor(&guard.ancestors, path)
                   || in_table(share, true) || in_table(share, false));
+}
+
+/* KICAD_SHARE names the libraries that the command reads. The installation
+ * still has its own ones, so both directories are protected. */
+static bool in_installation(const CpToolchain *toolchain, size_t index)
+{
+    const char *share = toolchain->candidates[index].library_root;
+    if (!cp_toolchain_own_library(toolchain, index, guard.own)
+        || in_share(guard.own)) {
+        return true;
+    }
+    if (cp_text_is(guard.own, share)) {
+        return false;
+    }
+    for (size_t i = 0U; i < index; ++i) {
+        if (cp_text_is(toolchain->candidates[i].library_root, share)) {
+            return false;
+        }
+    }
+    return in_share(share);
 }
 
 bool cp_guard_opened(const CpDirRef *directory)
@@ -175,12 +198,7 @@ bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory)
         return true;
     }
     for (size_t i = 0U; i < toolchain->candidate_count; ++i) {
-        const char *share = toolchain->candidates[i].library_root;
-        bool seen = false;
-        for (size_t k = 0U; k < i && !seen; ++k) {
-            seen = cp_text_is(toolchain->candidates[k].library_root, share);
-        }
-        if (!seen && in_share(share)) {
+        if (in_installation(toolchain, i)) {
             return true;
         }
     }
