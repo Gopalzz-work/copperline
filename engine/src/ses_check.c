@@ -1649,7 +1649,7 @@ static bool fits(const Check *check)
 static bool start(Check *check)
 {
     CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false,
-                         check->job->custom_rules};
+                         check->job->custom_rules, false};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
@@ -1770,13 +1770,15 @@ static bool check_session(const CpDsnJob *job, CpRouterSession *session, const C
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    return check_session(job, session, work, NULL, result, error, false);
+    result->checked = check_session(job, session, work, NULL, result, error, false);
+    return result->checked;
 }
 
 bool cp_ses_check_permitted(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                             const CpSesPermit *permit, CpSesResult *result, CpError *error)
 {
-    return check_session(job, session, work, permit, result, error, false);
+    result->checked = check_session(job, session, work, permit, result, error, false);
+    return result->checked;
 }
 
 /* The copper of the pads is first in the list of the pieces (add_pads). */
@@ -1787,6 +1789,13 @@ void cp_ses_parts(const CpDsnJob *job, const CpSesWork *work, uint32_t *parts)
         parts[i] = root_of(work->items, piece);
         piece += job->pads[i].copper_count;
     }
+}
+
+bool cp_ses_complete(const CpSesResult *result)
+{
+    return (bool)(result->checked && result->nets > 0U && result->unrouted == 0U
+                  && result->outside == 0U && result->near_vias == 0U
+                  && result->near_rings == 0U);
 }
 
 /* Fill the session with the tracks and vias of the board. */
