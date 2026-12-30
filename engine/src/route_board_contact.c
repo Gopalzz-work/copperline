@@ -164,27 +164,34 @@ static void mark_net(CpRouteBoard *work, uint32_t net)
     }
 }
 
+/* These two items touch. A hole is not a connection. */
+static void note_contact(const Contacts *contacts, uint32_t first, uint32_t second)
+{
+    CpRouteBoard *work = contacts->work;
+    const uint32_t net = net_of(work, first);
+    const uint32_t other = net_of(work, second);
+    if (net != other) {
+        mark_net(work, net);
+        mark_net(work, other);
+    }
+    if (work->items[first].kind != CP_ROUTE_HOLE && work->items[second].kind != CP_ROUTE_HOLE) {
+        join(contacts, first, second);
+    }
+}
+
 /* Compare the item at this place of the order with those that start before its right end. */
 static void compare_next(const Contacts *contacts, size_t place)
 {
-    CpRouteBoard *work = contacts->work;
+    const CpRouteItem *items = contacts->work->items;
     const size_t one = contacts->order[place];
     const CpBoardBox *box = &contacts->boxes[one];
-    const uint32_t net = net_of(work, one);
     const int64_t end = (int64_t)box->max.x + (int64_t)CONTACT_NM;
     for (size_t i = place + 1U; i < contacts->count
          && (int64_t)contacts->boxes[contacts->order[i]].min.x <= end; ++i) {
         const size_t other = contacts->order[i];
-        const uint32_t second = net_of(work, other);
         if (boxes_near(box, &contacts->boxes[other])
-            && is_contact(&work->items[one], &work->items[other])) {
-            if (net != second) {
-                mark_net(work, net);
-                mark_net(work, second);
-            }
-            if (work->items[one].kind != CP_ROUTE_HOLE && work->items[other].kind != CP_ROUTE_HOLE) {
-                join(contacts, (uint32_t)one, (uint32_t)other);
-            }
+            && is_contact(&items[one], &items[other])) {
+            note_contact(contacts, (uint32_t)one, (uint32_t)other);
         }
     }
 }
