@@ -159,8 +159,8 @@ elseif(PART STREQUAL "fills")
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
   cp_assert_eq("${result}" "0" "fill the zones with KiCad: ${output}${error}")
   run_tool(fills "board=${dir}/b.kicad_pcb" "other=${dir}/other.kicad_pcb")
-  cp_assert_eq("${tool_output}" "9 zones, 20 checks: 8 pass and 10 fail. Without a fill: 0 wrong\n"
-    "the results without a fill")
+  cp_assert_eq("${tool_output}" "20 checks: 8 pass and 10 fail. 0 wrong\n"
+    "the results with and without the statement")
 elseif(PART STREQUAL "fixtures")
   # A pad of GND has a counterbore, so the width and the length of its copper are not
   # known. One part is not fitted, so its courtyard does not count.
@@ -170,11 +170,10 @@ elseif(PART STREQUAL "fixtures")
     "mechanics.courtyard_overlaps: 3 objects, 2 compared, 2 limits, 1 not checked"
     "general.trace_length: 2 objects, 1 compared, 3 limits, 1 not checked"
     "general.via_count: 2 objects, 2 compared, 4 limits, 0 not checked")
-  # The zone without a fill has an effect on the width and the length, but it is no via.
-  # So only the number of vias also has a limit that passes.
+  # The tool states that all zones have their fills. So the zone without a fill is empty and has no effect.
   compare_board(legacy-items boards/kicad-10/legacy/legacy-items.kicad_pcb
     "impedance.trace_width: 1 objects, 1 compared, 2 limits, 0 not checked"
-    "general.trace_length: 1 objects, 1 compared, 2 limits, 0 not checked"
+    "general.trace_length: 1 objects, 1 compared, 3 limits, 0 not checked"
     "general.via_count: 1 objects, 1 compared, 3 limits, 0 not checked")
   compare_board(proof board-proof/proof.kicad_pcb
     "impedance.trace_width: 1 objects, 1 compared, 3 limits, 0 not checked"

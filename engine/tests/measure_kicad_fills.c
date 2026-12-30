@@ -7,7 +7,8 @@
  *
  * The board has the places at which a demonstration board of KiCad gave a wrong PASS: a supply area in the ground plane, with
  * its via, beneath a trace, at a layer change and beneath a crystal. The areas have sizes from 1.6 mm to 9 mm. The program
- * writes the zones without a fill, and KiCad fills them. Then each trace and the crystal above a supply area is a FAIL. Without the
+ * writes the zones without a fill, and KiCad fills them. Then each trace above a supply area is a FAIL. The crystal is not
+ * checked, because the nearest layer has a supply area beneath it and only the next one has the complete ground. Without the
  * statement, each check is not checked, and its estimate is the value of the same copper. */
 
 enum {
@@ -105,10 +106,11 @@ int mk_compare_fills(const char *path, const char *other)
         values[i] = (CpOblEstimate){result->measured.has_value, result->measured.low, result->measured.high};
         counts[0] += result->state == CP_OBL_PASS ? 1U : 0U;
         counts[1] += result->state == CP_OBL_FAIL ? 1U : 0U;
-        /* The first rule is for a trace above an area, and the last two are for the crystal. */
-        if ((i % 6 == 0 || i >= (int)CHECKS - 2) && result->state != CP_OBL_FAIL) {
+        /* The last two checks are for the crystal. Each sixth check before them is for a trace above an area. */
+        const CpOblState right = i >= (int)CHECKS - 2 ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL;
+        if ((i % 6 == 0 || i >= (int)CHECKS - 2) && result->state != right) {
             wrong++;
-            printf("check %d: %s, and not a fail\n", i, cp_obl_state_name(result->state));
+            printf("check %d: %s, and not %s\n", i, cp_obl_state_name(result->state), cp_obl_state_name(right));
         }
     }
     mt_filled(MT_FILLED_NOT);
