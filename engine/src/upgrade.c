@@ -124,6 +124,9 @@ bool cp_upgrade_new_path(CpUpgrade *u, const char *path, char out[CP_PATH_CAP])
             "The directory for the new directory does not exist.",
             "Give the path of a new directory in an existing directory.");
     }
+    if (!cp_toolchain_is_complete(&u->tools, &u->error)) {
+        return false;
+    }
     if (cp_guard_is_inside(u->directory, canonical)
         || cp_platform_is_within(out, u->directory)
         || cp_guard_in_libraries(&u->tools, canonical)) {

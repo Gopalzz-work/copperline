@@ -293,6 +293,40 @@ if(NOT CMAKE_HOST_WIN32)
   cp_expect_error("${res}" "${out}" "2" "invalid_input"
     "invalid_destination" "destination in the linked project")
 endif()
+
+# An installation that an incomplete search did not find is protected too. The
+# command does not know its libraries, so it refuses each destination.
+set(workdir "${base}/cwd")
+set(temporary "${base}/hidden-kicad-tmp")
+file(MAKE_DIRECTORY "${temporary}")
+cp_install_stub("${base}/hidden-kicad" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_unread_searches("${base}" "${base}/hidden-kicad/bin")
+set(unread_cli "${base}/stub/bin/kicad-cli${EXE_SUFFIX}")
+cp_snapshot("${base}/hidden-kicad" unread_before)
+foreach(name IN LISTS UNREAD_NAMES)
+  foreach(output "${base}/hidden-kicad/share/kicad/new" "${base}/hidden-kicad-new")
+    if(output MATCHES "hidden-kicad-new$" AND NOT name STREQUAL "entry_1025")
+      continue()
+    endif()
+    cp_refuse_search("incomplete search ${name}, ${output}" "${UNREAD_${name}}"
+      "${unread_cli}" roundtrip "${base}/project-noop" --copy "${output}")
+    cp_assert_absent("${output}" "incomplete search ${name}")
+    cp_assert_absent("${output}.copperline-stage" "incomplete search ${name}")
+  endforeach()
+  # A command that only reads continues.
+  cp_run_search("${UNREAD_${name}}" "${unread_cli}" inspect
+    "${base}/project-noop")
+  cp_assert_eq("${result}" "0" "inspect with search ${name} (${out})")
+endforeach()
+# A complete search finds the libraries.
+cp_run_search("${base}/hidden-kicad/bin" "${unread_cli}" roundtrip "${base}/project-noop" --copy
+  "${base}/hidden-kicad/share/kicad/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input" "invalid_destination"
+  "complete search")
+cp_snapshot("${base}/hidden-kicad" unread_after)
+cp_assert_unchanged("${unread_before}" "${unread_after}"
+  "libraries of the other installation")
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")
 cp_snapshot("${base}/project-dest" inside_after)

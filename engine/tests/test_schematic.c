@@ -1463,6 +1463,46 @@ static void test_guard(TestState *state)
                && !cp_guard_opened(&other), "guard: another directory");
 }
 
+/* A list of installations without all of them protects nothing for sure. */
+static void test_guard_search(TestState *state)
+{
+    static CpToolchain tools;
+    char here[CP_PATH_CAP];
+    CpError error;
+    cp_error_clear(&error);
+    tools.candidate_count = 1U;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_platform_canonical(tools.candidates[0].library_root,
+                                        "fixtures")
+               && cp_toolchain_is_complete(&tools, &error)
+               && error.status == CP_STATUS_OK
+               && !cp_guard_in_libraries(&tools, here),
+               "guard: complete search");
+    tools.limit_exceeded = true;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && !cp_toolchain_is_complete(&tools, &error)
+               && error.status == CP_STATUS_INPUT
+               && strcmp(error.reason, "limit_exceeded") == 0
+               && strstr(error.message, "ProgramFiles") != NULL
+               && strstr(error.recovery, "also with KICAD_CLI") != NULL,
+               "guard: limit of the search");
+    tools.limit_exceeded = false;
+    tools.search_failed = true;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && !cp_toolchain_is_complete(&tools, &error)
+               && error.status == CP_STATUS_ENV
+               && strcmp(error.reason, "unreadable_directory") == 0
+               && strstr(error.recovery, "also with KICAD_CLI") != NULL,
+               "guard: unreadable standard directory");
+    tools.search_failed = false;
+    tools.candidate_count = 0U;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && cp_guard_in_libraries(NULL, here)
+               && !cp_toolchain_is_complete(NULL, &error)
+               && !cp_toolchain_is_complete(&tools, NULL),
+               "guard: no search");
+}
+
 /* The report never states that a reviewer is a known person. */
 static void test_reviewer(TestState *state)
 {
@@ -1516,6 +1556,7 @@ int main(void)
     test_amount_texts(&state);
     test_values(&state);
     test_guard(&state);
+    test_guard_search(&state);
     test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);

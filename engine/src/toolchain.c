@@ -286,6 +286,7 @@ static bool load_settings(CpToolchain *tc, CpError *error)
     tc->explicit_cli[0] = '\0';
     tc->explicit_share[0] = '\0';
     tc->limit_exceeded = false;
+    tc->search_failed = false;
     if (!parse_timeout_env(&tc->timeout_ms, error)) {
         return false;
     }
@@ -390,11 +391,8 @@ static void sort_candidates(CpToolchain *tc)
     }
 }
 
-static void collect_candidates(CpToolchain *tc, bool *scan_failed)
+static void collect_candidates(CpToolchain *tc)
 {
-    if (scan_failed != NULL) {
-        *scan_failed = false;
-    }
     if (tc->has_explicit_cli && !tc->explicit_missing) {
         add_candidate(tc, tc->explicit_cli, tc->explicit_cli, false, true);
     }
@@ -402,7 +400,7 @@ static void collect_candidates(CpToolchain *tc, bool *scan_failed)
     bool env_limit = false;
     size_t count = cp_platform_discover_kicad(&tc->work, found,
                                               CP_MAX_DISCOVERY, &env_limit,
-                                              scan_failed);
+                                              &tc->search_failed);
     if (env_limit) {
         tc->limit_exceeded = true;
     }
@@ -1049,18 +1047,47 @@ static void set_search_limit_error(CpError *error, bool can_set_cli)
     cp_text_uint(&text, (unsigned long long)CP_MAX_SCAN_ENTRIES);
     cp_text_add(&text, " names of at most ");
     cp_text_uint(&text, (unsigned long long)CP_NAME_CAP - 1U);
-    cp_text_add(&text, " bytes.");
+    cp_text_add(&text, " bytes, and ProgramFiles ");
+    cp_text_uint(&text, (unsigned long long)CP_ENV_CAP - 1U);
+    cp_text_add(&text, can_set_cli ? " bytes."
+        : " bytes. This command must know each installation, also with KICAD_CLI.");
     if (text.failed) {
         recovery[0] = '\0';
     }
     set_input_error(error, "limit_exceeded",
-        "The search for KiCad reached a limit: the entries or the length of PATH, the number of installations, or the names in the standard KiCad directory.",
+        "The search for KiCad reached a limit: the entries or the length of PATH, the length of ProgramFiles, the number of installations, or the names in the standard KiCad directory.",
         recovery);
+}
+
+static void set_search_failed_error(CpError *error, bool can_set_cli)
+{
+    set_env_error(error, "unreadable_directory",
+        "The KiCad standard installation directory could not be read during discovery.",
+        can_set_cli
+            ? "Check permissions of the standard KiCad directories, or set KICAD_CLI and KICAD_SHARE to trusted paths."
+            : "Check permissions of the standard KiCad directories. This command must know each installation, also with KICAD_CLI.");
+}
+
+bool cp_toolchain_is_complete(const CpToolchain *tc, CpError *error)
+{
+    if (tc == NULL || error == NULL) {
+        return false;
+    }
+    if (tc->limit_exceeded) {
+        set_search_limit_error(error, false);
+        return false;
+    }
+    if (tc->search_failed) {
+        set_search_failed_error(error, false);
+        return false;
+    }
+    return true;
 }
 
 /* With complete, the caller compares the installations, so each one must be
  * known. In the other cases a valid KICAD_CLI alone selects the installation.
- * An installation that the search did not reach cannot change that. */
+ * An installation that the search did not reach cannot change that. The caller
+ * must ask cp_toolchain_is_complete before it uses the other installations. */
 static bool find_candidates(CpToolchain *tc, const char *project_root,
                             bool complete, CpError *error)
 {
@@ -1068,16 +1095,13 @@ static bool find_candidates(CpToolchain *tc, const char *project_root,
     if (!load_settings(tc, error)) {
         return false;
     }
-    bool scan_failed = false;
-    collect_candidates(tc, &scan_failed);
+    collect_candidates(tc);
     if (tc->limit_exceeded && (complete || !tc->has_explicit_cli)) {
         set_search_limit_error(error, !complete);
         return false;
     }
-    if (scan_failed && !tc->has_explicit_cli) {
-        set_env_error(error, "unreadable_directory",
-            "The KiCad standard installation directory could not be read during discovery.",
-            "Check permissions of the standard KiCad directories, or set KICAD_CLI and KICAD_SHARE to trusted paths.");
+    if (tc->search_failed && !tc->has_explicit_cli) {
+        set_search_failed_error(error, true);
         return false;
     }
     probe_all(tc, project_root);

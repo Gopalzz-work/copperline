@@ -163,6 +163,74 @@ endfunction()
 
 cp_hide_host_kicad()
 
+# --- A search for KiCad that is not complete -------------------------------
+# Give some values of PATH with the programs of one installation. The search
+# reaches a limit in each of them. UNREAD_NAMES has their names, and
+# UNREAD_<name> has the text. A name says which limit it is and where the
+# installation is.
+function(cp_unread_searches directory program_directory)
+  set(root "/")
+  if(WIN32)
+    set(root "C:/")
+  endif()
+  set(names "")
+  # The position that the search does not reach is the first one.
+  foreach(place 1025 512 1)
+    set(path "")
+    foreach(i RANGE 1 1025)
+      if(i EQUAL place)
+        string(APPEND path "${program_directory}${CP_PATH_SEP}")
+      else()
+        string(APPEND path "${root}cp-none-${i}${CP_PATH_SEP}")
+      endif()
+    endforeach()
+    list(APPEND names "entry_${place}")
+    set(UNREAD_entry_${place} "${path}" PARENT_SCOPE)
+  endforeach()
+  # Windows has no variable of this length.
+  if(NOT WIN32)
+    string(REPEAT "p" 499 unit)
+    string(REPEAT "${unit}${CP_PATH_SEP}" 70 path)
+    list(APPEND names bytes_last bytes_first)
+    set(UNREAD_bytes_first "${program_directory}${CP_PATH_SEP}${path}" PARENT_SCOPE)
+    set(UNREAD_bytes_last "${path}${program_directory}" PARENT_SCOPE)
+  endif()
+  set(path "")
+  foreach(i RANGE 1 8)
+    cp_install_stub("${directory}/more-${i}" "11.0.0"
+      "0123456789abcdef0123456789abcdef01234567")
+    string(APPEND path "${directory}/more-${i}/bin${CP_PATH_SEP}")
+  endforeach()
+  list(APPEND names installation_last installation_first)
+  set(UNREAD_installation_first "${program_directory}${CP_PATH_SEP}${path}" PARENT_SCOPE)
+  set(UNREAD_installation_last "${path}${program_directory}" PARENT_SCOPE)
+  set(UNREAD_NAMES "${names}" PARENT_SCOPE)
+endfunction()
+
+# Run a command with this PATH and KICAD_CLI. The caller sets workdir and
+# temporary, the directories for the work and for temporary files.
+function(cp_run_search path cli)
+  string(REPLACE ";" "\\;" path_env "PATH=${path}")
+  cp_run("${workdir}" out err result "${CMAKE_COMMAND}" -E env "${path_env}"
+    "ProgramFiles=${workdir}" "TMPDIR=${temporary}" "TMP=${temporary}"
+    "TEMP=${temporary}" "KICAD_CLI=${cli}" "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" ${ARGN})
+  set(out "${out}" PARENT_SCOPE)
+  set(err "${err}" PARENT_SCOPE)
+  set(result "${result}" PARENT_SCOPE)
+endfunction()
+
+# The command can write into libraries that the search did not find, so it must
+# write nothing. KICAD_CLI does not help, and the recovery text says it.
+function(cp_refuse_search label path cli)
+  cp_run_search("${path}" "${cli}" ${ARGN})
+  cp_assert_eq("${result}" "2" "${label}: exit (${err}) ${out}")
+  cp_json_assert_eq("${out}" "limit_exceeded" "${label}: reason" "error"
+    "reason")
+  cp_json_assert_match("${out}" "^Keep PATH within 1024 .* also with KICAD_CLI"
+    "${label}: recovery" "error" "recovery")
+endfunction()
+
 function(cp_make_empty directory)
   file(REMOVE_RECURSE "${directory}")
   file(MAKE_DIRECTORY "${directory}")

@@ -165,6 +165,12 @@ bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory)
     if (toolchain == NULL || directory == NULL) {
         return true;
     }
+    /* An installation that is not in the list has libraries too. An empty list
+     * says that no search found the selected installation. */
+    if (toolchain->limit_exceeded || toolchain->search_failed
+        || toolchain->candidate_count == 0U) {
+        return true;
+    }
     if (!list_ancestors(directory, &guard.ancestors)) {
         return true;
     }

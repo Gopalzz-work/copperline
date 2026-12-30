@@ -31,6 +31,8 @@ typedef struct {
     char explicit_share[CP_PATH_CAP];
     unsigned timeout_ms;
     bool limit_exceeded;
+    /* A standard directory could not be read. */
+    bool search_failed;
     /* Work storage for the discovery. It is too large for the stack. */
     CpDiscoveredCli found[CP_MAX_DISCOVERY];
     CpDiscoveryWork work;
@@ -47,6 +49,11 @@ bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
 /* List and check each installation, and select none. */
 bool cp_toolchain_list(CpToolchain *toolchain, const char *project_root,
                        CpError *error);
+
+/* True when the search found each installation. A valid KICAD_CLI selects its
+ * installation also without that, so a command that compares or protects the
+ * other installations must ask first. False sets the error. */
+bool cp_toolchain_is_complete(const CpToolchain *toolchain, CpError *error);
 
 /* Use this installation for each selection until a call with NULL. path is the
  * path of a candidate of cp_toolchain_list. The recorded profile and KICAD_CLI

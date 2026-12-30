@@ -610,6 +610,9 @@ static bool prepare_destination(const CpContext *context,
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the original project directory.");
     }
+    if (!cp_toolchain_is_complete(&context->toolchain, error)) {
+        return false;
+    }
     if (cp_guard_in_libraries(&context->toolchain, parent_path)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the installed KiCad libraries. A library directory or table that cannot be read gives the same result.");

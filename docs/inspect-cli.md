@@ -58,11 +58,22 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 
 The search of `PATH` has these rules:
 
-- It reads at most 32,767 bytes and 1,024 entries. Windows permits 32,767 characters in a variable, so an entry can have 32 bytes on average. The Windows PC that showed the need has 85 entries with 42 characters on average.
+- It reads at most 32,767 bytes and 1,024 entries. Windows permits 32,767 characters in a variable, so an entry can have 32 bytes on average. Windows itself can refuse to start a program with a `PATH` near this length: on a Windows 11 computer, no program started above about 32,630 characters, and Copperline cannot give a message then. The Windows PC that showed the need has 85 entries with 42 characters on average.
 - Above a limit, the command stops with `limit_exceeded`, because an entry that was not read can have another KiCad. Set `KICAD_CLI`, or remove entries from `PATH`.
-- A valid `KICAD_CLI` selects the KiCad with each `PATH`. The limits of the search then do not stop the command. `copperline upgrade` is different: it compares all installations, so a limit stops it also with `KICAD_CLI`.
+- With a valid `KICAD_CLI`, the limits of the search do not stop a command that only reads KiCad, for example `inspect`, `lookup` or `check part`. [Other commands](#commands-that-need-the-complete-search) stop.
 - An empty entry does not count. A relative entry, an entry that does not exist and an entry of 1,024 bytes or more count, but the search ignores them. Equal entries also count, and they give one candidate. On Windows, the search removes spaces and double quotes at both ends of an entry.
 - Each entry is one request to the file system. On a Windows 11 computer, 1,024 local entries need about 30 ms. The first request to a server that does not answer needed 21 seconds there, and Windows then remembered the result for the other entries of that server. If the search is slow, remove such an entry from `PATH`. `KICAD_CLI` does not prevent this search.
+
+### Commands that need the complete search
+
+Copperline does not write into the libraries of an installed KiCad, also not into those of an installation that it does not use. For this, it must know each installation. If the search reached a limit, these commands stop with `limit_exceeded` before they write, also with a valid `KICAD_CLI` and for each destination:
+
+- `roundtrip` and `generate schematic`
+- `eval`, also with `--apply`
+- `upgrade`
+- `check schematic`, `check upgrade`, `generate expectation` and `generate review`, and each other command that makes a private copy of the project for KiCad
+
+Use a shorter `PATH`, or remove installations from it. `KICAD_CLI` is not sufficient here. On Windows, a standard KiCad directory that cannot be read stops these commands too, with `unreadable_directory`.
 
 When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation.
 

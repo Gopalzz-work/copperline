@@ -195,6 +195,40 @@ refuse("no previous revision" 2 invalid_previous "${base}/x" "${plan}"
   --previous "${base}/switch")
 refuse("no plan" 2 unreadable_input "${base}/x" "${base}/none.json")
 
+# An installation that an incomplete search did not find is protected too. The
+# command does not know its libraries, so it refuses each destination.
+set(workdir "${base}/cwd")
+set(temporary "${base}/hidden-kicad-tmp")
+file(MAKE_DIRECTORY "${temporary}")
+cp_install_stub("${base}/hidden-kicad" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_unread_searches("${base}" "${base}/hidden-kicad/bin")
+set(unread_cli "${kicad}/bin/kicad-cli${EXE_SUFFIX}")
+cp_snapshot("${base}/hidden-kicad" unread_before)
+# The case of the round trip has the other places.
+list(REMOVE_ITEM UNREAD_NAMES entry_512 bytes_first installation_first)
+foreach(name IN LISTS UNREAD_NAMES)
+  foreach(output "${base}/hidden-kicad/share/kicad/new" "${base}/hidden-kicad-new")
+    if(output MATCHES "hidden-kicad-new$" AND NOT name STREQUAL "entry_1025")
+      continue()
+    endif()
+    cp_refuse_search("incomplete search ${name}, ${output}" "${UNREAD_${name}}"
+      "${unread_cli}" generate schematic
+      "${plan}" --output "${output}")
+    cp_assert_absent("${output}" "incomplete search ${name}")
+    cp_assert_absent("${output}.copperline-stage" "incomplete search ${name}")
+  endforeach()
+endforeach()
+# A complete search finds the libraries.
+cp_run_search("${base}/hidden-kicad/bin" "${unread_cli}" generate schematic
+  "${plan}" --output
+  "${base}/hidden-kicad/share/kicad/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input" "invalid_destination"
+  "complete search")
+cp_snapshot("${base}/hidden-kicad" unread_after)
+cp_assert_unchanged("${unread_before}" "${unread_after}"
+  "libraries of the other installation")
+
 # The installation through another spelling of its path is still the
 # installation. The project must not get into it: not with a link in the path,
 # not with a derived share, not in the directory of a linked library and not
