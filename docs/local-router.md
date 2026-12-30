@@ -2,16 +2,87 @@
 
 Copperline has its own router for short connections that need care, such as decoupling, hot loops and thermal vias. Ordinary nets go to [Freerouting](freerouting.md). The router connects the copper of one net with new tracks and vias. It works in C and needs no other program.
 
-No command uses it yet. This is its first part: the search for a way, the clearances, and the explanation when there is no way. The part that reads a KiCad board and writes the tracks to it follows in [issue #66](https://github.com/Gopalzz-work/copperline/issues/66).
+No command uses it yet. It has two layers. The lower one (`route.h`) finds a way in a scene of shapes. The upper one (`route_board.h`) makes that scene from a KiCad board, checks the new copper together with the board, and makes the edits. It does not move its own earlier tracks yet: see [issue #66](https://github.com/Gopalzz-work/copperline/issues/66).
 
 | Question | Section |
 | --- | --- |
-| How do I call it? | [Use it in C](#use-it-in-c) |
+| How do I route a net on a KiCad board? | [On a KiCad board](#on-a-kicad-board) |
+| When is a net complete? | [The answer for a net](#the-answer-for-a-net) |
+| How do I route in a scene of shapes? | [Use it in C](#use-it-in-c) |
 | Which copper can it make? | [New copper](#new-copper) |
 | What does it say when a net cannot be routed? | [A net without a way](#a-net-without-a-way) |
 | How does it find a way? | [How it works](#how-it-works) |
 | How fast is it? | [Speed](#speed) |
 | What can it not do? | [Limits](#limits) |
+
+## On a KiCad board
+
+The comments in `engine/src/route_board.h` are the reference for each value.
+
+1. Make the job of the board with `cp_dsn_board_job` and `keep_tracks`. It is the job that [Freerouting](freerouting.md#the-job-from-a-kicad-board) gets, so both routers have the same rules, areas and refused nets.
+2. `cp_route_board_open` looks for a short circuit and reads the copper, holes, areas, edges, zones and mask openings.
+3. `cp_route_board_run` routes one net. Call it for each net. The new copper of a net is an obstacle for the next one.
+4. `cp_route_board_check` examines all new copper together with the board.
+5. `cp_route_board_answer` gives the state of a net.
+6. `cp_route_board_edits` gives the edits. It refuses them (`not_checked`) when the last change has no successful check.
+7. Fill the zones, and run the design rules check of KiCad. Only then report a success to a person.
+
+A failed step removes nothing: the copper of the nets before it stays, and you can do the step again. `cp_route_board_remove` removes the new copper of one net.
+
+| Request | Meaning |
+| --- | --- |
+| `pads` | The pads to connect. Without it, the router connects all pads, tracks and vias of the net. As for KiCad, a separate track is a part that needs a connection. |
+| `width`, `min_width` | The preferred and the smallest width. Without them, both are the width of the net class. A smaller width is only used when it is in the request, and it is never below the minimum of the board. |
+| `layers`, `no_vias` | The layers for new tracks, and no new vias. The router refuses a layer that is not for tracks, such as a power layer. |
+| `via_in_pad` | Permits a new via in a pad without a hole. It is off by default, because solder flows into the hole. `via_to_pad` is an additional distance to such a pad. |
+| `through_zones` | The filled copper of other nets is no obstacle. KiCad then fills these zones again around the new tracks, and a zone can become two parts. A teardrop is always an obstacle. |
+
+These boards and nets are refused before the search:
+
+| Reason | Cause |
+| --- | --- |
+| `board_short` | The board already has a short circuit. The maintainer decided this for both routers. |
+| `invalid_route_net` | The net does not exist, has no pad, or has copper that no router can connect. [Nets that stay with KiCad](freerouting.md#nets-that-stay-with-kicad) has the causes. |
+| `invalid_route_pad`, `invalid_route_width`, `invalid_route_layers`, `invalid_route_options` | A wrong value in the request |
+| `limit_exceeded` | A size above a limit, or not sufficient memory. No copper is left out silently. |
+
+### The answer for a net
+
+`CP_ROUTE_COMPLETE` of the search is no answer. The search and the check have no data in common: the check is the one for the sessions of Freerouting ([What the check refuses](freerouting.md#what-the-check-refuses)), and it measures the connections again. It does not measure all clearances. Only the router does that (`cp_route_check`), so the DRC of KiCad is still necessary.
+
+| State | Meaning |
+| --- | --- |
+| `CP_ROUTE_NET_COMPLETE` | All copper of the net is connected, without a zone. |
+| `CP_ROUTE_NET_JOINED` | The pads of the request are connected, without a zone. Other copper of the net is not. |
+| `CP_ROUTE_NET_OPEN` | A connection is missing. `missing` has the number. |
+| `CP_ROUTE_NOT_CHECKED` | Nobody knows. This is the value of a structure of zeros. `doubt` has the reason. |
+
+| Doubt | Reason |
+| --- | --- |
+| `CP_ROUTE_DOUBT_NO_CHECK` | There was no check after the last change, or the check refused the new copper. |
+| `CP_ROUTE_DOUBT_NET` | No router can connect the net. Its number of missing connections is not known, and it is not 0. |
+| `CP_ROUTE_DOUBT_CONTACT` | Before the route, copper of the net is less than 20 µm from copper or a hole of another net, or it overlaps it. The check does not refuse such a small overlap, and KiCad does not always report it before the net is connected. |
+| `CP_ROUTE_DOUBT_HOLES` | The hole of a new via is too near to that of another via. |
+| `CP_ROUTE_DOUBT_RINGS` | KiCad possibly brings back unused copper that is too near to other copper. |
+| `CP_ROUTE_DOUBT_RULES` | The project has custom rules (`.kicad_dru`), or the caller did not look for them. Copperline cannot apply them. |
+| `CP_ROUTE_DOUBT_ZONES` | Only a zone makes a connection. A new track can cut a zone, so the filled copper in the file is no proof. |
+
+A doubt about holes, rings or rules is for the complete board. Then no net is complete.
+
+### Unused copper that comes back
+
+KiCad can remove the copper of a pad on a layer where nothing connects to it, and other copper can be in this place. When a new track touches the pad there, the copper comes back and can cause a short circuit ([Copper that comes back](freerouting.md#copper-that-comes-back)). The router has two protections:
+
+- Before the search, it looks at each such pad of the net. On a layer where the copper has no space, new tracks keep away from the complete pad. If one layer has no space, new vias keep away too.
+- The check then examines this copper again with its own rule. A result in doubt is never complete.
+
+### Copper that gets a net
+
+KiCad gives a drawing without a net, and a floating track, the net of the pad that they touch. They then need the clearance of that net class. So the router looks for groups of copper that touch, and each piece of a group has the largest clearance of its nets. Pieces less than 20 µm apart count as touching.
+
+### Solder mask
+
+An opening of the solder mask that is drawn on the board is closed for nets that have no copper in it. KiCad reports copper of two nets in one opening. `mask_clearance` is the distance to it.
 
 ## Use it in C
 
@@ -27,6 +98,7 @@ const CpRouteOutcome outcome = cp_route_connect(&scene, &rule, &memory, &result)
 | Scene | The copper, holes, board edges and forbidden areas near the net, with a clearance for each. The pads, vias, tracks and areas of the net where a new track can start or end. The box that the router never leaves. |
 | Rule | The preferred and the smallest track width, the clearances, the size of new vias, and the layers for new tracks. |
 | Memory | 64 MiB is good for four layers, and 8 MiB is the minimum. The router allocates nothing. With less memory, more nets end with `CP_ROUTE_WORK_LIMIT`. |
+| `work_limit` in the result | The largest number of steps, or 0 for the usual limit. See [Limit of the work](#limit-of-the-work). |
 
 The caller says which pads and tracks are already connected: they have the same group number. The router connects all groups.
 
@@ -72,7 +144,7 @@ A partial result has the connections that are complete, and for the shortest mis
 | `CP_ROUTE_NO_WAY` | Other objects close each way, also on the finest grid. |
 | `CP_ROUTE_NO_LAYER` | The rule closes the way: the two ends have no layer in common, and the rule has no via or no track on their layer. There is no object in the way. |
 | `CP_ROUTE_REGION` | The way can be outside of the largest region of the search. |
-| `CP_ROUTE_WORK_LIMIT` | A way can exist, but the router cannot find it. This is also the reason when nothing shows a different one. The memory is too small for the finest grid, the arrays for the result are full, or each way that the search found has two vias too near to each other. |
+| `CP_ROUTE_WORK_LIMIT` | A way can exist, but the router cannot find it. This is also the reason when nothing shows a different one. The work is at its limit, the memory is too small for the finest grid, the arrays for the result are full, or each way that the search found has two vias too near to each other. |
 | `CP_ROUTE_CHECK_FAILED` | The measurement refused a route. This is a defect of the router. |
 
 The router never makes a width or a clearance smaller to finish a net.
@@ -81,7 +153,7 @@ The router never makes a width or a clearance smaller to finish a net.
 
 1. It takes the two groups that are nearest to each other, and a region around them.
 2. It puts a grid on each layer and marks the points and lines that are too near to an item. The marks come from the exact distance to the real shape, for the preferred width, the smallest width and a via.
-3. It searches for the cheapest way with the A* method. Length, corners, vias and narrow tracks have a cost. Short lines at 45 degrees connect a pad that is between the points of the grid.
+3. It searches for the cheapest way with the A* method. Length, corners, vias and narrow tracks have a cost. Short lines at 45 degrees connect a pad that is between the points of the grid. The outline of a zone can have thousands of sides, so its sides are in a list for each strip of the board, and only the near ones are measured.
 4. It makes the way shorter and removes corners. Then `cp_route_check` measures the new tracks and vias.
 5. If there is no way, it searches from the other end, on a finer grid, and in a larger region. The steps of the grid are 0.1, 0.05 and 0.025 mm.
 6. When a coarser grid has no way out of a place, a simple and faster search looks at this place on the finest grid. It visits each point that new copper can reach. Only when this grid is closed too, the router says that there is no way.
@@ -101,6 +173,24 @@ The proof for the objects in the way needs time only when a net stays open. At 0
 
 The nets without a complete route are those that earlier nets have closed. The router does not move earlier nets yet. `unit_route_speed` measures the first 100 nets at 0.8 mm, and ten nets with a closed pad, in each test run. It uses 20 nets and a limit of 1,000 ms in a build without optimization.
 
+### Limit of the work
+
+A call ends after a fixed number of steps, and not after a time. So the result does not depend on the computer or its load. The limit is 1,073,741,824 steps (`CP_ROUTE_WORK`). `work` has the number that was used. A step needed 1.5 to 3.7 ns on the computer above, so a call needs up to about 2 to 4 s. The scene of 5,000 large items that needed 14 to 19 s before now ends after this time.
+
+At the limit, the result keeps the connections that are complete. The reason is `CP_ROUTE_WORK_LIMIT`, and it never says that there is no way.
+
+### Speed on KiCad boards
+
+One net of a KiCad demonstration board was removed and routed again, on 14 boards. A local net has a distance of at most 20 mm between its ends. The computer is the one above, and each number is for one core.
+
+| Zones of other nets | Local nets | Median | p95 | Largest |
+| --- | --- | --- | --- | --- |
+| No obstacle (`through_zones`) | 333 | 3.8 ms | 81 ms | 821 ms |
+| Obstacle | 333 | 18 ms | 560 ms | 2,761 ms |
+| Obstacle, only the 262 nets with a complete route | 262 | 14 ms | 118 ms | 1,204 ms |
+
+So the limit of 100 ms at p95 holds only with `through_zones`. Use this option when KiCad fills the zones after the route. With filled zones as obstacles, a net often has no way, and the proof of that needs most of the time.
+
 ## Limits
 
 - It does not move or remove existing tracks yet, also not its own.
@@ -110,12 +200,24 @@ The nets without a complete route are those that earlier nets have closed. The r
 - The largest region of the search goes beyond the two ends by eight times their distance, and by at least 32 mm.
 - At a pad, a via or an existing track, the angle to a new track can be less than 135 degrees.
 - It connects only the ends that the caller gives. A thermal via or a wide area of copper needs a caller that asks for it.
-- A net needs more time when it has many large items around it. There is no limit of the time: 5,000 large items needed 14 to 19 s.
+- A net needs more time when it has many large items around it. It can then reach the limit of the work, also when it has a way.
 - A group with areas of more than 65,536 places of the grid can end with `CP_ROUTE_WORK_LIMIT`, although it has a way.
 - The region of a search is around the two nearest ends of two groups. When they have a way only from ends that are far away, the reason is `CP_ROUTE_REGION`.
 - The list of objects can be unknown when the nearest end of a group is an area that is narrower than the smallest track. The search for the objects starts at the nearest ends. This also happens when another end of the group has a way.
-- It can put a via in the middle of a pad. No option prevents that yet. An area without vias on the pad does.
+- In a scene of shapes, it can put a via in the middle of a pad. An area without vias on the pad prevents that. On a KiCad board, the router adds this area.
 - At most 131,072 items, 2,048 ends and 64 groups in one scene, and widths and clearances of at most 20 mm.
+
+On a KiCad board:
+
+- A new via always is the via of the net class. The request has no size for it.
+- A net with more than 64 separate parts needs the names of its pads. A net with more than 8,192 pieces of copper is refused.
+- When a net has more copper than ends, some tracks are no start for the search. A missing way is then no proof, and the reason is `CP_ROUTE_WORK_LIMIT`.
+- The openings of the solder mask around the pads of other nets are not known. A track beside such a pad can be in its opening when the mask has a larger expansion than the clearance.
+- Texts on a mask layer are not known.
+- A distance between two old objects that is too small is not examined, except for a contact. KiCad reports it before the route too. The same applies to a contact with a copper text.
+- The zones that KiCad fills again can have less copper or more parts. Copperline does not calculate that.
+- The router uses the areas of the job. They are a little larger than the real copper of drawings, texts and arcs. A place at the limit can stay unused.
+- The check needs a job without unlocked tracks (`keep_tracks`), because it looks at the board without them.
 
 ## Evidence
 
@@ -131,6 +233,16 @@ The nets without a complete route are those that earlier nets have closed. The r
 | The same outcome in each direction | The scenes of the tests have the same outcome with x and y exchanged, and with the last corner and the last layer first. The board is then also at another place. |
 | The marks of the grid | On 12 random boards, each mark of the grid agrees with the measurement of the single distance, for both widths and for vias, also beside new vias. |
 | Programs of an independent reviewer | 2,730 more random boards have no difference in the clearances, corners and connections (version of 2026-12-27). On 304 small scenes, a separate search on a fine grid found no way where the router said that there is none. |
+| Deliberate faults in the part for KiCad boards | We put 269 faults into the new code, one at a time: the scene, the parts of a net, the unused copper, the contacts, the clearance of a group, the check, the answer, the edits, the limit of the work and the strips. A test fails for 235 of them. By reading the code, we found that the other 34 only change the work or the time, are in a path that cannot happen, or are a second protection. |
 | Deliberate faults | 1,048 faults were put into the code, one at a time. A test fails for 887 of them. By reading the code, we found that the other 161 have no effect, change only the speed or the length of a track, use more memory, or are in a path that cannot happen. One of them removes the call of `cp_route_is_joined`: the search never gives a wrong path, so only the test of the function itself finds a fault there. These numbers are for the version before the proof for the list of objects. For this proof and the other changes of that correction, 44 more faults were put into the code, and a test fails for 31 of them. Most of the other 13 only add work or change a number that measures the work. |
 
-No route of this part was opened in KiCad yet. This follows with the part that reads and writes boards.
+### On KiCad boards
+
+| Check | Result |
+| --- | --- |
+| Random boards, first kind | 20,694 boards from a generator that shares no code with the tests. KiCad 10.0.9 filled the zones and ran its DRC on each result. After the last correction, the router gave the same file and the same answers on 20,663 boards, so their result of KiCad stays valid. KiCad examined the other 31 again. No complete net has a short circuit, a clearance fault or an open connection. |
+| Random boards, second kind | 8,400 boards with about 11 drawings each, which touch pads and tracks. KiCad examined all of them, and none of the 17,083 complete nets has a fault. On 256 of these boards, the program before the last correction had 15 boards with a wrong complete net. So the comparison finds this fault. |
+| New errors on other nets | On 16 of the 29,094 boards, KiCad reports a new error between two objects that were there before the route. The nets of these objects have the answer "open" or "not checked" because of a contact. |
+| Boards that the router refused | 131 boards have a short circuit before the route. |
+| Stricter than KiCad | On 201 boards, a net is open for the router and connected for KiCad. |
+| Demonstration boards | 17 boards with up to 60 nets each, one time with filled zones as obstacles and one time with `through_zones`. One board (`tinytapeout-demo`) has a short circuit, so the router refused it. On the other 16 boards, 799 nets were complete and 181 stayed open. In KiCad, no complete net has an open connection, and there is no new short circuit or clearance fault. |

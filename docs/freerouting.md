@@ -38,7 +38,7 @@ The request names the nets that the router must not get, and the layers for new 
 
 A command must show each value except `CP_DSN_CUSTOM_NONE` to the user. Only the DRC of KiCad checks the custom rules.
 
-`cp_dsn_board_job` changes nothing on the board. Its result has the job, the use of each net and the number of zones that are not in the job.
+`cp_dsn_board_job` changes nothing on the board. Its result has the job, the use of each net and the number of zones that are not in the job. `pad_sources`, `wire_sources`, `via_sources` and `area_sources` have the object of the board for each pad, wire, via and area of the job.
 
 ### Net classes
 
@@ -167,7 +167,7 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | `session_net` | Has an unknown net, or new copper on a net that is not for the router |
 | `session_short` | Connects two nets, also through unused copper that KiCad brings back |
 | `session_layer` | Has an unknown layer, or a track on a layer without routing where its net has no zone |
-| `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted |
+| `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted. The [local router](local-router.md) can permit a smaller width for a net (`cp_ses_check_permitted`). Without this permission, the check stays strict |
 | `session_keepout` | Has a track or via in an area where it is not permitted. A track can go over an area with a clearance, such as the box of a copper text, while it is completely in a pad of its own net |
 | `session_outline` | Has copper outside the board, when `drop_outside` is `false` |
 | `session_placement`, `session_pins` | Moves a footprint or swaps pins |
