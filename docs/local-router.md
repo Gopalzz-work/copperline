@@ -76,6 +76,26 @@ KiCad can remove the copper of a pad on a layer where nothing connects to it, an
 - Before the search, it looks at each such pad of the net. On a layer where the copper has no space, new tracks keep away from the complete pad. If one layer has no space, new vias keep away too.
 - The check then examines this copper again with its own rule. A result in doubt is never complete.
 
+### The distance to each object
+
+The job of Freerouting has no holes, so its clearances are larger where the copper around a hole is narrow. The local router knows holes. So it reads the net classes and the clearances of pads from the board, and it uses these rules. We measured each of them with KiCad 10.0.9: 3 µm nearer is an error, and 3 µm farther is none. `unit_route_pairs` has a board for each cell where only this rule decides.
+
+| Object | New track, or the copper of a new via | The hole of a new via |
+| --- | --- | --- |
+| Pad | The largest value of both net classes and of the pad or its footprint. A pad without a net has the class `Default` | `min_hole_clearance` |
+| Hole of a pad with plating | `min_hole_clearance`, or the clearance of the pad if that is larger | `min_hole_to_hole`, also in the same net. Nothing for a slot |
+| The same on a layer without copper of the pad or via | Also the net classes | As above |
+| NPTH | `min_hole_clearance`, or the clearance of the pad if that is larger. No net class. For a slot also the edge clearance | `min_hole_to_hole`. Nothing for a slot |
+| Track, arc, or copper of a via | The larger value of both net classes | `min_hole_clearance` |
+| Hole of a via | `min_hole_clearance` on the layers of the via. A blind, buried or micro via has no hole on the other layers | `min_hole_to_hole`, for each kind of via |
+| Drawing | The larger value of both net classes. A drawing without a net has the class `Default`, or that of the copper that it touches | `min_hole_clearance` |
+| Text on copper | The class `Default`, from a box around the text | `min_hole_clearance` from this box |
+| Filled zone of another net | The largest value of both net classes and of the zone. Nothing with `through_zones` | `min_hole_clearance` |
+| Board edge, and each shape on the layer `Margin` | `min_copper_edge_clearance` | Nothing: the copper is around the hole |
+| Area without tracks, or without vias | No contact. KiCad has no clearance for it, but the router keeps that of the net class | Nothing |
+
+KiCad does not look at texts, zones, pads and dimensions on `Margin`. For a drawing in a footprint and for a text, KiCad uses a smaller clearance than the router. A clearance of a pad that is smaller than the net class has no effect in the router.
+
 ### Copper that gets a net
 
 KiCad gives a drawing without a net, and a floating track, the net of the pad that they touch. They then need the clearance of that net class. So the router looks for groups of copper that touch, and each piece of a group has the largest clearance of its nets. Pieces less than 20 µm apart count as touching.
@@ -175,7 +195,7 @@ The nets without a complete route are those that earlier nets have closed. The r
 
 ### Limit of the work
 
-A call ends after a fixed number of steps, and not after a time. So the result does not depend on the computer or its load. The limit is 1,073,741,824 steps (`CP_ROUTE_WORK`). `work` has the number that was used. A step needed 1.5 to 3.7 ns on the computer above, so a call needs up to about 2 to 4 s. The scene of 5,000 large items that needed 14 to 19 s before now ends after this time.
+A call ends after a fixed number of steps, and not after a time. On a KiCad board, the steps for the connected parts and for the unused copper of the net are in this number too. So the result does not depend on the computer or its load. The limit is 1,073,741,824 steps (`CP_ROUTE_WORK`). `work` has the number that was used. A step needed 1.5 to 3.7 ns on the computer above, so a call needs up to about 2 to 4 s. The scene of 5,000 large items that needed 14 to 19 s before now ends after this time.
 
 At the limit, the result keeps the connections that are complete. The reason is `CP_ROUTE_WORK_LIMIT`, and it never says that there is no way.
 
@@ -185,11 +205,11 @@ One net of a KiCad demonstration board was removed and routed again, on 14 board
 
 | Zones of other nets | Local nets | Median | p95 | Largest |
 | --- | --- | --- | --- | --- |
-| No obstacle (`through_zones`) | 333 | 3.8 ms | 81 ms | 821 ms |
-| Obstacle | 333 | 18 ms | 560 ms | 2,761 ms |
-| Obstacle, only the 262 nets with a complete route | 262 | 14 ms | 118 ms | 1,204 ms |
+| No obstacle (`through_zones`) | 333 | 2.2 ms | 44 ms | 537 ms |
+| Obstacle | 333 | 11 ms | 313 ms | 1,802 ms |
+| Obstacle, only the 262 nets with a complete route | 262 | 9.5 ms | 62 ms | 708 ms |
 
-So the limit of 100 ms at p95 holds only with `through_zones`. Use this option when KiCad fills the zones after the route. With filled zones as obstacles, a net often has no way, and the proof of that needs most of the time.
+With more load on the computer, an earlier run needed up to two times as long: 81 ms, 560 ms and 118 ms at p95. A net with 3,900 vias without copper on 12 of 14 layers needs 0.54 s. So the limit of 100 ms at p95 holds only with `through_zones`. Use this option when KiCad fills the zones after the route. With filled zones as obstacles, a net often has no way, and the proof of that needs most of the time.
 
 ## Limits
 
@@ -219,6 +239,13 @@ On a KiCad board:
 - The router uses the areas of the job. They are a little larger than the real copper of drawings, texts and arcs. A place at the limit can stay unused.
 - The check needs a job without unlocked tracks (`keep_tracks`), because it looks at the board without them.
 
+A complete net can still cause these reports of KiCad. The answer does not name them, so read the DRC after the zones are filled:
+
+- `solder_mask_bridge`: an opening of the mask already has copper of the net, and the new copper goes near other copper in it.
+- `starved_thermal`: a new track takes the place of a spoke, so a pad in a zone has too few of them.
+- A plane that is cut: with `through_zones`, a new track can divide the zone of another net. Ask for the answer of that net too: it is "not checked" with the doubt `CP_ROUTE_DOUBT_ZONES`. The answer for the routed net does not name the plane.
+- A violation of a custom rule. The doubt `CP_ROUTE_DOUBT_RULES` says that the project has some.
+
 ## Evidence
 
 | Check | Result |
@@ -233,7 +260,7 @@ On a KiCad board:
 | The same outcome in each direction | The scenes of the tests have the same outcome with x and y exchanged, and with the last corner and the last layer first. The board is then also at another place. |
 | The marks of the grid | On 12 random boards, each mark of the grid agrees with the measurement of the single distance, for both widths and for vias, also beside new vias. |
 | Programs of an independent reviewer | 2,730 more random boards have no difference in the clearances, corners and connections (version of 2026-12-27). On 304 small scenes, a separate search on a fine grid found no way where the router said that there is none. |
-| Deliberate faults in the part for KiCad boards | We put 269 faults into the new code, one at a time: the scene, the parts of a net, the unused copper, the contacts, the clearance of a group, the check, the answer, the edits, the limit of the work and the strips. A test fails for 235 of them. By reading the code, we found that the other 34 only change the work or the time, are in a path that cannot happen, or are a second protection. |
+| Deliberate faults in the part for KiCad boards | We put 327 faults into the new code, one at a time: the scene, the distance of each pair, the parts of a net, the unused copper, the contacts, the clearance of a group, the check, the answer, the edits, the limit of the work and the strips. A test fails for 289 of them. By reading the code, we found that the other 38 only change the work or the time, are in a path that cannot happen, or are a second protection. |
 | Deliberate faults | 1,048 faults were put into the code, one at a time. A test fails for 887 of them. By reading the code, we found that the other 161 have no effect, change only the speed or the length of a track, use more memory, or are in a path that cannot happen. One of them removes the call of `cp_route_is_joined`: the search never gives a wrong path, so only the test of the function itself finds a fault there. These numbers are for the version before the proof for the list of objects. For this proof and the other changes of that correction, 44 more faults were put into the code, and a test fails for 31 of them. Most of the other 13 only add work or change a number that measures the work. |
 
 ### On KiCad boards
@@ -242,7 +269,28 @@ On a KiCad board:
 | --- | --- |
 | Random boards, first kind | 20,694 boards from a generator that shares no code with the tests. KiCad 10.0.9 filled the zones and ran its DRC on each result. After the last correction, the router gave the same file and the same answers on 20,663 boards, so their result of KiCad stays valid. KiCad examined the other 31 again. No complete net has a short circuit, a clearance fault or an open connection. |
 | Random boards, second kind | 8,400 boards with about 11 drawings each, which touch pads and tracks. KiCad examined all of them, and none of the 17,083 complete nets has a fault. On 256 of these boards, the program before the last correction had 15 boards with a wrong complete net. So the comparison finds this fault. |
-| New errors on other nets | On 16 of the 29,094 boards, KiCad reports a new error between two objects that were there before the route. The nets of these objects have the answer "open" or "not checked" because of a contact. |
-| Boards that the router refused | 131 boards have a short circuit before the route. |
-| Stricter than KiCad | On 201 boards, a net is open for the router and connected for KiCad. |
+| Random boards, third kind | 5,700 boards where one more rule can decide: a hole clearance up to 0.6 mm, a hole distance up to 0.8 mm, narrow vias, clearances of pads and footprints, blind and buried vias, NPTH, slots, drawings, texts and lines on `Margin`. KiCad examined all of them, and none of the 19,657 complete nets has a fault. The next table shows how often each rule decided. |
+| Old kinds with this version | 1,200 more boards of the first two kinds. No complete net has a fault. |
+| New errors on other nets | On 25 of the 35,994 boards, KiCad reports a new error between two objects that were there before the route. The nets of these objects have the answer "open" or "not checked" because of a contact. |
+| Boards that the router refused | 175 boards have a short circuit before the route. |
+| Stricter than KiCad | On 240 boards, a net is open for the router and connected for KiCad. |
 | Demonstration boards | 17 boards with up to 60 nets each, one time with filled zones as obstacles and one time with `through_zones`. One board (`tinytapeout-demo`) has a short circuit, so the router refused it. On the other 16 boards, 799 nets were complete and 181 stayed open. In KiCad, no complete net has an open connection, and there is no new short circuit or clearance fault. |
+
+For the third kind, 12 more programs routed each board. Each of them does not have one rule. When its result is different, the rule decided on this board. KiCad examined 35 or 36 of these different results for each program.
+
+| Rule | Boards where it decided | Results without it that have an error in KiCad |
+| --- | --- | --- |
+| Clearance of a pad or footprint | 3,081 | 35 of 36 |
+| The same, only where the job for Freerouting has a larger value | 1,127 | 24 of 36 |
+| Hole of a new via to copper | 1,775 | 34 of 36 |
+| New copper to a hole | 1,706 | 36 of 36 |
+| Lines on `Margin` | 1,477 | 34 of 36 |
+| Hole of a new via to drawings and texts | 788 | 22 of 36 |
+| The same, only for texts | 298 | 0 of 36. The box around a text is larger than the text |
+| Copper that gets a net | 98 | 31 of 36 |
+| Layers of a blind or buried via | 1,144 | 0 of 36. Without the rule, the router is too strict |
+| Class of a drawing, not that of the job | 695 | 0 of 36. Too strict |
+| No net class for an NPTH | 44 | 0 of 36. Too strict |
+| No distance between a slot and a new hole | 37 | 0 of 35. Too strict |
+
+The comparison with KiCad finds only wrong copper. It cannot find a wrong "no way", because that is no error in KiCad. For that, there are the tests with their own search, and the table of pairs.

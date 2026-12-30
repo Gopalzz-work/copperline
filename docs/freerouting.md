@@ -6,7 +6,7 @@ Copperline sends the ordinary nets of a board to Freerouting 2.6.0 and checks th
 
 | Files in `engine/src` | Function |
 | --- | --- |
-| `dsn_board`, `dsn_build`, `dsn_edge`, `dsn_pad`, `dsn_shape`, `dsn_area` | Make the job from a KiCad board |
+| `dsn_board`, `dsn_build`, `dsn_edge`, `dsn_pad`, `dsn_shape`, `dsn_area`, `dsn_touch` | Make the job from a KiCad board |
 | `dsn_rules`, `dsn_match` | Read the net classes of the KiCad project and find the class of a net |
 | `dsn_job` | The data that the router gets, and its limits |
 | `dsn_write` | Write the design file (DSN) |
@@ -46,7 +46,7 @@ The values are those of KiCad 10.0.9 for the same project: the order of the clas
 
 A pad or footprint can have a clearance of its own. The job uses it when it is larger than the clearance of the net class. It also applies to a hole without plating. When the copper ring of a pad or via is narrow, or a part of the hole is outside the copper, the clearance is large enough for the hole.
 
-Some copper is an area in the job, not a pad or track: drawn copper, a pad without a position for a track, a locked track outside the board, and a hole in a layer without copper. New copper has the clearance of the net class of that copper to it, or its own clearance if that is larger. Copper without a net has the class `Default`.
+Some copper is an area in the job, not a pad or track: drawn copper, a pad without a position for a track, a locked track outside the board, and a hole in a layer without copper. New copper has the clearance of the net class of that copper to it, or its own clearance if that is larger. Copper without a net has the class `Default`. A drawing without a net that touches copper of a net has the clearance of that net, also through other drawings, because KiCad gives it this net. When a chain has more than 8 contacts in the wrong order, or the board has very many drawings, each drawing without a net gets the largest clearance of the board.
 
 ### Locked tracks and vias
 
