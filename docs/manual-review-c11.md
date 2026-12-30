@@ -599,10 +599,11 @@ A number in parentheses is the number of marks in the file. This command gives t
 git grep -h -o -E 'NOLINT(NEXTLINE)?\([^)]*\)' -- engine/src engine/include | sed 's/.*(//' | sort | uniq -c
 ```
 
-[The list for the maintainer](release-exceptions-1.0.0.md) explains the exceptions without the terms of C. Nobody has accepted them yet. Human review is pending.
+[The list for the maintainer](release-exceptions-1.0.0.md) explains the exceptions without the terms of C. The maintainer accepted them for version 1.0.0: see the record below. The human review of the code is still pending.
 
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
 | --- | --- | --- | --- | --- |
 | Pending candidate | Pending human reviewer | Pending | Pending | Historical ticket #3 11-source record; the sources added by tickets #4, #5 and #6 remain pending human review. No human review or waiver is recorded. |
+| `97844d3f`, version 1.0.0 | Maintainer | Accepted the list of exceptions and risks for version 1.0.0 | 2026-12-30 | An agent asked if the maintainer accepts [the list](release-exceptions-1.0.0.md), and the answer was "yes". An agent wrote this row. It is not a review of the code. No person with knowledge of C has reviewed the code (item 23). |

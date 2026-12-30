@@ -107,4 +107,4 @@ Copperline finds an installed KiCad itself. [The settings](inspect-cli.md#truste
 - No engineer has reviewed [the shipped LM317 circuit](../reference-circuits/adjustable-linear-regulator/README.md). `check reference` says so.
 - Nobody did the [live check with datasheets.md](datasheets-md.md#live-check-with-an-account).
 - The [optional tscircuit adapter](tscircuit-adapter.md) builds a design on Linux only.
-- The [exceptions from the coding rules](release-exceptions-1.0.0.md) wait for the acceptance of a person. No person with knowledge of C has reviewed the code.
+- The maintainer accepted the [exceptions from the coding rules](release-exceptions-1.0.0.md) on 30 December 2026. This is not a review of the code. No person with knowledge of C has reviewed the code.

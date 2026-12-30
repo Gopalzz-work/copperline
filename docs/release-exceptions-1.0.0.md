@@ -1,6 +1,6 @@
 # Exceptions for the maintainer: version 1.0.0
 
-**Status: nobody has accepted one of these items yet.** This list explains the exceptions and the accepted risks of [the manual C11 review](manual-review-c11.md) for a person who does not program in C. Each recommendation is the proposal of an agent. It is not a decision. Where the review says "accepted risk", an agent wrote that, and no person agreed to it.
+**Status: the maintainer accepted this list for version 1.0.0 on 30 December 2026.** The [human review record](manual-review-c11.md#human-review-record) has the decision. No person with knowledge of C has reviewed the code (item 23). This list explains the exceptions and the accepted risks of [the manual C11 review](manual-review-c11.md) for a person who does not program in C. Each recommendation is the proposal of an agent. The decision is only in the record. Where the review says "accepted risk", an agent wrote that before the decision.
 
 - An **exception** is a place where Copperline does not follow a rule for safe C programs.
 - **"Accept"** means: good enough for version 1.0.0 of a desktop program that checks drawings. It does not mean that the program is suitable for a safety function.
