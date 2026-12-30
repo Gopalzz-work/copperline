@@ -187,7 +187,7 @@ No board exists. These rows stay open after the approval: each `bench:` method o
 
 ## Record
 
-A person fills these tables, or an agent copies the words of the person with a link to them. An agent wrote the entries below from [the answers of the maintainer](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8210118915).
+A person fills these tables, or an agent copies the words of the person with a link to them. An agent wrote the entries below from [the answers of the maintainer](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8210118915), the signed package and its files.
 
 | Tracing | Clear or not clear | Remarks |
 | --- | --- | --- |
