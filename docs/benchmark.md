@@ -55,7 +55,7 @@ In the smallest project, most of the time of a full run is the start of KiCad, w
 | Peak resident memory of the server | 28 MiB | 45 MiB | 85 MiB |
 | Peak of a cold opening, with the KiCad process | 60 MiB | 60 MiB | 60 MiB |
 
-**The build before this change.** `inspect --net GND` of the two builds gives equal output. In 31 alternating pairs, the p50 / p95 were 194 / 201 ms before and 196 / 201 ms after the change.
+**The build before this change.** `inspect --net GND` of the two builds gives equal output. In 31 alternating pairs, the p50 / p95 were 194 / 201 ms before and 196 / 201 ms after the change. If the earlier build refuses the installed KiCad with `unsupported_version` in each pair, there is no comparison, and the report has `baseline_refused_kicad` and the refusal. `inspect` then has no time limit from an earlier build, only the limit of 10 s for each run. The candidate must still find the net, with the same output in each pair. This does not prove that the other content of the output is correct: other tests do that.
 
 | Item | Value |
 | --- | --- |
@@ -97,5 +97,5 @@ The run needs about 10 minutes for all projects. The results are in `evidence/be
 - **Real work:** the block must have 25 parts, and each edit must give one parsed sheet.
 - **Failures:** a timeout, a crash, another answer and a start of KiCad in a warm request are failures. A failed sample has no time and counts as slower than each good sample, so it can only make the p95 worse. One failure stops the job.
 - **Validation:** all checks of the operations are on. The build has the options of a release.
-- **Targets:** `--enforce` makes a missed target of `panel` a failure. The hosted job does not use it, because the machines differ. It fails if a warm request is not two times as fast as a full run, or if `inspect` is more than 25% and 50 ms slower than before the change.
+- **Targets:** `--enforce` makes a missed target of `panel` a failure. The hosted job does not use it, because the machines differ. It fails if a warm request is not two times as fast as a full run, or if `inspect` is more than 25% and 50 ms slower than before the change. This last limit does not apply if the earlier build refuses the installed KiCad.
 - **Not measured:** Windows, macOS, a slow or remote disk, a cold file cache of the system, and the time of an AI model.
