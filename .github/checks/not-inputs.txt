@@ -55,6 +55,7 @@ docs/release-review.md
 docs/requirements.md
 docs/review-drawings.md
 docs/roundtrip-cli.md
+docs/router-trial.md
 docs/schematic-generation.md
 docs/schematic-layout.md
 docs/schematic-overview.md
