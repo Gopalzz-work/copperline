@@ -117,7 +117,11 @@ typedef struct {
  * use this field, and KiCad corrects it only when it fills the zones. Without that, KiCad can report
  * a short circuit (shorting_items) that is not there.
  * custom_rules is the value of the job. When it is not CP_DSN_CUSTOM_NONE, the route can break a
- * custom rule of the project, and the user must know that. Only KiCad checks these rules. */
+ * custom rule of the project, and the user must know that. Only KiCad checks these rules.
+ *
+ * checked is true only after cp_ses_check accepted a session. After a count or a refusal it is
+ * false, and then unrouted, outside and the distances are not an answer. Use cp_ses_complete
+ * to ask if a result is complete. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -134,7 +138,14 @@ typedef struct {
     bool distances_open;
     bool refill_zones;
     CpDsnCustomRules custom_rules;
+    bool checked;
 } CpSesResult;
+
+/* Is the route complete? Only an accepted session can be, and only when the job has a net for
+ * the router, no connection is missing, all copper is used and no new hole or ring is too near.
+ * distances_open and by_zones are not in this answer: KiCad must fill the zones and check
+ * the board before anyone calls it finished. */
+bool cp_ses_complete(const CpSesResult *result);
 
 /* Compare a session with the board that the router got. The session is refused
  * when it

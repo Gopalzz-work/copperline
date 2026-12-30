@@ -1791,6 +1791,56 @@ static void test_near_holes(void)
                  && session.wires[0].kept && result.distances_open), "only a new via");
 }
 
+/* ---- The complete result ------------------------------------------------- */
+
+/* A result is complete only after an accepted session, and only without each of these. */
+static void test_complete(void)
+{
+    CpDsnJob job = test_job();
+    const CpSesResult nothing = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, false, false,
+                                 CP_DSN_CUSTOM_NONE, false};
+    check((bool)!cp_ses_complete(&nothing), "a result without a check");
+    check((bool)(cp_ses_count(&job, &work, &result, &error) && !result.checked
+                 && !cp_ses_complete(&result)), "a count is not a check");
+    CpSesResult counted = result;
+    counted.unrouted = 0U;
+    check((bool)!cp_ses_complete(&counted), "a count without a missing connection");
+    check((bool)(accepted(&job, original) && result.checked && cp_ses_complete(&result)),
+          "the complete session");
+    const CpSesResult good = result;
+    static const char *const labels[] = {"no check", "no net for the router", "a missing connection",
+        "copper over the edge", "a hole too near", "a ring too near"};
+    for (size_t i = 0U; i < sizeof labels / sizeof labels[0]; ++i) {
+        CpSesResult bad = good;
+        bad.checked = i != 0U;
+        bad.nets = i == 1U ? 0U : good.nets;
+        bad.unrouted = i == 2U ? 1U : 0U;
+        bad.outside = i == 3U ? 1U : 0U;
+        bad.near_vias = i == 4U ? 1U : 0U;
+        bad.near_rings = i == 5U ? 1U : 0U;
+        check((bool)!cp_ses_complete(&bad), labels[i]);
+    }
+    /* These do not change the answer. */
+    CpSesResult other = good;
+    other.by_zones = 1U;
+    other.zone_tracks = 1U;
+    other.old_rings = 1U;
+    other.skipped_nets = 9U;
+    other.distances_open = true;
+    other.refill_zones = true;
+    other.custom_rules = CP_DSN_CUSTOM_NOT_USED;
+    check(cp_ses_complete(&other), "facts that are for KiCad");
+    /* A refusal after a complete session leaves no complete result. */
+    change(original, "(net n0", "(net n0", "(net n1");
+    check((bool)(!accepted(&job, changed) && !result.checked && !cp_ses_complete(&result)),
+          "a refused session");
+    CpSesWork small = work;
+    small.steps = 1U;
+    reset();
+    check((bool)(accepted(&job, original) && !cp_ses_check(&job, &session, &small, &result, &error)
+                 && !result.checked && !cp_ses_complete(&result)), "a check that was cut short");
+}
+
 /* ---- The work of the check --------------------------------------------- */
 
 enum {
@@ -3656,6 +3706,7 @@ int main(int argc, char **argv)
     test_ring_forms();
     test_ring_places();
     test_near_holes();
+    test_complete();
     test_work();
     test_trial();
     test_ring_pairs();
