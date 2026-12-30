@@ -534,7 +534,7 @@ This section records the additions of ticket #27. It does not claim approval.
 - **Fuzzing:** the mode `handoff-json` reads the list. `fuzz_replay` has 48 modes.
 - **Accepted risk:** a person can change a file of the package after the check. Do the check again before you use the package. `check handoff` proves that the files are those of the review. It does not prove that the design is good.
 - **Analyzer annotations for reviewer acceptance:** 31 of `bugprone-easily-swappable-parameters` and 5 of `cppcoreguidelines-avoid-non-const-global-variables` for static objects.
-- **Not run locally:** Windows and macOS. The review of a person is pending. See [review of the first release](release-review.md).
+- **Not run locally:** Windows and macOS. The maintainer signed the package of version 1.0.0: see [the record](release-review.md#record). The human review of the code is pending. See [review of the first release](release-review.md).
 
 ## Ticket #158 inventory and evidence
 
@@ -606,4 +606,4 @@ git grep -h -o -E 'NOLINT(NEXTLINE)?\([^)]*\)' -- engine/src engine/include | se
 | Revision | Reviewer | Decision | Date | Notes |
 | --- | --- | --- | --- | --- |
 | Pending candidate | Pending human reviewer | Pending | Pending | Historical ticket #3 11-source record; the sources added by tickets #4, #5 and #6 remain pending human review. No human review or waiver is recorded. |
-| `97844d3f`, version 1.0.0 | Maintainer | Accepted the list of exceptions and risks for version 1.0.0 | 2026-12-30 | An agent asked if the maintainer accepts [the list](release-exceptions-1.0.0.md), and the answer was "yes". An agent wrote this row. It is not a review of the code. No person with knowledge of C has reviewed the code (item 23). |
+| `97844d3f`, version 1.0.0 | Maintainer | Accepted the list of exceptions and risks for version 1.0.0 | 2026-12-30 | An agent asked if the maintainer accepts [the list](release-exceptions-1.0.0.md), and the answer was ["yes"](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8210118915). An agent wrote this row. It is not a review of the code. No person with knowledge of C has reviewed the code (item 23). |

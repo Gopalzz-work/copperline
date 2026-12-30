@@ -41,10 +41,10 @@
 
 ## Next
 
-On 30 December 2026, the maintainer signed the package of version 1.0.0, accepted [the exceptions](release-exceptions-1.0.0.md), and gave a yes for the merge and a yes for the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). [The release review](release-review.md#record) has the record and each command. These steps follow, in this order:
+On 30 December 2026, the maintainer signed the package of version 1.0.0, accepted [the exceptions](release-exceptions-1.0.0.md), and gave a yes for the merge and a yes for the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). [The record](release-review.md#record) has the decisions, and [section 5](release-review.md#5-decide-and-release) has each command. These steps follow, in this order:
 
 1. Merge `integration/phase-1` into `main` through a pull request with green checks.
-2. Take `copperline.exe` from the hosted run of the merge commit, and check it with the signed package.
+2. Take `copperline.exe` from the green hosted run of the merge commit on `main`, and check it with the signed package.
 3. Publish version 1.0.0, and check the published files.
 
 Work on boards is in [Phase 2](specs/2026-12-22-phase-2-pcb.md). Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) for each ticket, and keep the experimental branch separate.
