@@ -196,10 +196,10 @@ static void spacing(CpMeasure *m)
         searched += m->index->nets[search.net].item_count;
         cp_measure_compared_net(m, search.net);
     }
-    for (uint32_t i = 0U; gap.unknown && net_next(m, &i); ++i) {
+    for (uint32_t i = 0U; net_next(m, &i); ++i) {
         const CpMeasureNetSearch search = {m->objects[i].net, layers, layers, true,
                                            (unsigned)SIGNAL};
-        cp_measure_net_unknown(m, &search, &gap);
+        cp_measure_nearest_net_end(m, &search, &gap);
     }
     cp_measure_examined(m, searched);
     if (cp_measure_ground(m) == CP_BOARD_NONE) {
@@ -213,7 +213,6 @@ static void spacing(CpMeasure *m)
     }
     const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(&gap)};
     cp_measure_value(m, range);
-    cp_measure_gap_cut(m, &gap);
     cp_measure_gap_place(m, &gap);
     cp_measure_say_object(m, gap.one);
     cp_measure_say(m, " is ");

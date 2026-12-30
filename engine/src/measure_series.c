@@ -81,12 +81,17 @@ static bool has_two_nets(const CpMeasure *m, uint32_t part)
     return good;
 }
 
-/* The obligation does not have to name the ground net. */
+/* The obligation does not have to name the ground net. A return line is a ground here too: no current goes on through it. */
 static bool has_ground_name(const CpMeasure *m, uint32_t net)
 {
     enum { NAME_CAP = 256 }; /* A longer name is that of a signal in a deep sheet. */
     char name[NAME_CAP];
-    return (bool)(cp_board_text_copy(m->index, m->index->nets[net].name, name, sizeof name) && cp_rc_name_ground(name));
+    char last[NAME_CAP];
+    if (!cp_board_text_copy(m->index, m->index->nets[net].name, name, sizeof name)) {
+        return false;
+    }
+    return (bool)(cp_rc_name_ground(name)
+                  || (cp_rc_name_net(last, sizeof last, name) && cp_rc_name_has(last, " COM COMMON RTN RETURN ")));
 }
 
 /* The net is between parts with two nets, as in a chain. This is the same for all obligations, so the board keeps it. */

@@ -426,31 +426,6 @@ static void test_opening_on_other_layer(void)
     }
 }
 
-/* A zone without a fill around a complete loop: the note does not say that the loop is not
- * complete. The same zone far away has no effect. */
-static void test_zone_without_fill(void)
-{
-    static const int places[2] = {60, 10};
-    uint32_t item = 0U;
-    mt_board();
-    for (int i = 0; i < 2; ++i) {
-        mt_again();
-        add_loop('1', 15000);
-        mt_track("F.Cu", at_um(15000, 40800), at_um(18000, 40800), 300 * UM, "GND");
-        full_zone("GND", "In1.Cu", "");
-        mt_add("(zone (net \"GND\") (layer \"F.Cu\") (uuid Z9) (hatch edge 0.5)\n"
-               "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes)\n"
-               "(polygon (pts (xy %d 30) (xy %d 30) (xy %d 50) (xy %d 50))))\n",
-               places[i], places[i] + 20, places[i] + 20, places[i]);
-        CHECK(mt_open(), "open the board");
-        item = i == 0 ? mt_obligation(CP_OBL_DECOUPLING_LOOP_INDUCTANCE, "S:C1.2 V:U1.2 R:=GND",
-                                      -1, 100 * NH) : item;
-        CHECK((mt_judge(item)->state == CP_OBL_PASS) == (i == 0), "only the near zone counts");
-        CHECK(!mt_note_has(item, "no complete loop"), "the loop is complete");
-        CHECK(i == 0 || mt_note_has(item, "zone without a fill"), "the reason");
-    }
-}
-
 /* The outline of a fill on another layer crosses itself, or no longer does. A check that uses one
  * layer does not see it. */
 static void test_crossed_outline(void)
@@ -506,7 +481,6 @@ void test_measure_fills(void)
     test_large_opening();
     test_other_order_of_zones();
     test_opening_on_other_layer();
-    test_zone_without_fill();
     test_crossed_outline();
     test_random_openings();
     test_random_fills();

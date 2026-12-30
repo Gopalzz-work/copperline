@@ -135,7 +135,8 @@ static CpBoardPoint middle_of(const CpGeomMesh *mesh, int32_t triangle)
 static CpGeomStatus fill_rim(CpMeasure *m, const CpGeomMesh *from, CpGeomEdge start,
                              CpMeasureSolid *solid)
 {
-    CpMeasureSolidHole hole = {.at = middle_of(from, start.triangle)};
+    CpMeasureSolidHole hole = {.at = middle_of(from, start.triangle),
+                               .number = (uint32_t)-(from->triangles[start.triangle].part + 1)};
     if (m->solid_hole_count >= (uint32_t)CP_MEASURE_HOLES || !read_rim(m, from, start, &hole)) {
         return CP_GEOM_FULL;
     }

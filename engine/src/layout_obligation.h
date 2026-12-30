@@ -1211,6 +1211,14 @@ typedef struct {
  * fix is one JSON value: the edit that would help, ready to send, with its
  * predicted value. The caller keeps the texts and the places until the result
  * was written. A NULL text is absent. */
+/* The value for the copper that the file has now, when nobody knows that KiCad filled the zones of this board. It is no
+ * measured value: it has no error, and no state, no waiver and no release looks at it. */
+typedef struct {
+    bool found;
+    int64_t low;
+    int64_t high;
+} CpOblEstimate;
+
 typedef struct {
     bool ran;
     uint64_t board_hash;
@@ -1240,6 +1248,7 @@ typedef struct {
     int64_t low;
     int64_t high;
     int64_t error;
+    CpOblEstimate old_fills; /* Only without has_value. */
     CpOblProof kicad;
     const CpOblPlace *places;
     size_t place_count;

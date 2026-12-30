@@ -31,7 +31,8 @@ static bool text_full = false;
 static char work_path[CP_PATH_CAP];
 static int failures = 0;
 static uint64_t revision = 1U;
-static bool fills_old = false;
+static uint64_t last_hash = 0U; /* Of the board that was open before. */
+static MtFilled filled_state = MT_FILLED_ALL;
 static int32_t groove = 0;
 static unsigned track_number = 0U; /* The same object gets the same name in the next revision. */
 static unsigned plane_number = 0U;
@@ -202,7 +203,7 @@ void mt_board(void)
 {
     new_measure();
     cp_obl_init(&set);
-    fills_old = false;
+    filled_state = MT_FILLED_ALL;
     once = false;
     groove = 0;
     via_heights = CP_MEASURE_HEIGHTS_COUNT;
@@ -469,9 +470,19 @@ void mt_shuffle(uint32_t seed)
 
 /* ---- The measurement ----------------------------------------------------------- */
 
-void mt_fills_old(bool old)
+void mt_filled(MtFilled filled)
 {
-    fills_old = old;
+    filled_state = filled;
+}
+
+/* A zone without a fill is on the board. */
+static bool has_empty_zone(void)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < board_index.counts.zones; ++i) {
+        found = (bool)(!board_index.zones[i].rule_area && board_index.zones[i].fill_count == 0U);
+    }
+    return found;
 }
 
 void mt_groove(int32_t width)
@@ -496,10 +507,14 @@ static bool read_board(void)
     is_open = true;
     compared = false;
     revision++;
-    const CpMeasureRevision now = {cp_obl_board_hash(revision, 1U), fills_old, groove,
-                                   via_heights};
+    CpMeasureRevision now = {cp_obl_board_hash(revision, 1U), 0U, groove, via_heights};
     bool good = (bool)(cp_board_read(board.data, board.len, NULL, &info, &error)
                        && cp_board_index_build(&board_index, &board, &error));
+    if (good && (filled_state == MT_FILLED_EMPTY || (filled_state == MT_FILLED_ALL && !has_empty_zone()))) {
+        now.filled = now.hash;
+    }
+    now.filled = filled_state == MT_FILLED_BEFORE ? last_hash : now.filled;
+    last_hash = now.hash;
     const clock_t start = clock();
     good = (bool)(good && cp_measure_board(&measure, &board_index, &now, &error));
     board_time = seconds_since(start);
@@ -741,7 +756,7 @@ const CpMeasureAnswer *mt_answer(uint32_t number)
     return answer != NULL ? answer : &nothing;
 }
 
-static bool same_value(const CpOblMeasurement *one, const CpOblMeasurement *two)
+bool mt_same_value(const CpOblMeasurement *one, const CpOblMeasurement *two)
 {
     return (bool)(one->ran == two->ran && one->examined == two->examined
                   && one->skipped == two->skipped && one->absent == two->absent
@@ -750,6 +765,8 @@ static bool same_value(const CpOblMeasurement *one, const CpOblMeasurement *two)
                   && one->object_missing == two->object_missing
                   && one->has_value == two->has_value && one->low == two->low
                   && one->high == two->high && one->error == two->error
+                  && one->old_fills.found == two->old_fills.found && one->old_fills.low == two->old_fills.low
+                  && one->old_fills.high == two->old_fills.high
                   && one->place_count == two->place_count
                   && one->has_predicted == two->has_predicted
                   && one->predicted == two->predicted);
@@ -801,7 +818,7 @@ static void compare_with_new(void)
     (void)cp_measure_board(&measure, &board_index, &now, &error);
     for (size_t i = count; i > 0U; --i) {
         judge_item(i - 1U);
-        const bool same = (bool)(same_value(&before[i - 1U], &result.measured)
+        const bool same = (bool)(mt_same_value(&before[i - 1U], &result.measured)
                                  && verdicts[i - 1U] == verdict_of(&result)
                                  && strcmp(notes[i - 1U], measure.answers[i - 1U].note) == 0
                                  && strcmp(fixes[i - 1U], fix_of(&result)) == 0);

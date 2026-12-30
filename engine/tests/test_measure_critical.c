@@ -609,7 +609,7 @@ static void test_layers_of_two(void)
     mt_expect(last, CP_OBL_PASS, 2 * CP_OBL_SCALE, 0);
 }
 
-/* A zone without a fill is not measured. */
+/* The fill of a zone is copper of its net. */
 static void test_layers_of_zones(void)
 {
     static const CpBoardBox fill = {{20 * MM, 4 * MM}, {30 * MM, 6 * MM}};
@@ -622,18 +622,17 @@ static void test_layers_of_zones(void)
     mt_again();
     reset_at(5.0);
     mt_plane("NRST", "In1.Cu", fill, NULL, 0U);
-    mt_fills_old(true);
+    mt_filled(MT_FILLED_NOT);
     CHECK(mt_open(), "the fills are old");
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_EMPTY);
     mt_again();
     reset_at(5.0);
     mt_add("(zone (net \"NRST\") (layer \"In1.Cu\") (uuid empty) (hatch edge 0.5)\n"
            "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.3)\n"
            " (thermal_bridge_width 0.3))\n(polygon (pts (xy 1 1) (xy 9 1) (xy 9 9) (xy 1 9))))\n");
-    CHECK(mt_open(), "open the board with a zone without a fill");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
-    CHECK(mt_note_has(item, "a hatched shape or a counterbore. NRST uses F.Cu. "), "two sentences");
+    CHECK(mt_open(), "KiCad found no space for a zone");
+    mt_expect(item, CP_OBL_PASS, 1 * CP_OBL_SCALE, 0);
 }
 
 /* ---- The guard ring ---------------------------------------------------------------- */

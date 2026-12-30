@@ -169,6 +169,23 @@ bool tr_names(CpOblRuleId rule, const char *name)
     return false;
 }
 
+bool tr_follows_ground(CpOblRuleId rule)
+{
+    static const CpOblRuleId rules[] = {
+        CP_OBL_CRITICAL_GUARD_RING_GAPS, CP_OBL_DECOUPLING_OWN_GROUND_VIA, CP_OBL_HEAT_COPPER_AREA, CP_OBL_HEAT_PAD_VIAS,
+        CP_OBL_HEAT_PLANE_CONTACT, CP_OBL_IMPEDANCE_DIFFERENTIAL, CP_OBL_IMPEDANCE_SINGLE,
+        CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, CP_OBL_OSCILLATOR_GROUND_GAPS, CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
+        CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, CP_OBL_OSCILLATOR_SIGNALS_BENEATH, CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
+        CP_OBL_PROTECTION_TRACE_WIDTH, CP_OBL_RETURN_GROUND_SPLITS, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+        CP_OBL_RETURN_MISSING_GROUND_VIA, CP_OBL_RETURN_PLANE_CROSSINGS, CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+        CP_OBL_SWITCHING_LOOP_LAYERS, CP_OBL_SWITCHING_LOOP_LENGTH};
+    bool found = false;
+    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+        found = (bool)(found || rules[i] == rule);
+    }
+    return found;
+}
+
 /* Copy a text of the board. */
 static void copy_text(CpBoardText text, char *out, size_t cap)
 {

@@ -326,69 +326,6 @@ static void test_predicted_width(void)
     CHECK(mt_predicted(item) == 250 * UM, "the largest width after the edit");
 }
 
-/* ---- Copper that is not known ------------------------------------------------------------------------ */
-
-static void unfilled(int32_t top)
-{
-    mt_add("(zone (net \"PWR\") (layer \"F.Cu\") (uuid empty) (hatch edge 0.5)\n"
-           "(connect_pads yes (clearance 0.2)) (min_thickness 0.2)\n"
-           "(polygon (pts (xy 15 %.3f) (xy 25 %.3f) (xy 25 %.3f) (xy 15 %.3f))))\n",
-           (double)top / 1e3, (double)top / 1e3, (double)top / 1e3 + 2.0, (double)top / 1e3 + 2.0);
-}
-
-/* A zone without a fill is 0.9 mm from the trace, and the next trace is 3.8 mm away. If the zone is
- * farther than that trace, it has no effect. */
-static void test_unfilled_zone(void)
-{
-    for (int i = 0; i < 4; ++i) {
-        mt_board();
-        if (i / 2 == 1) {
-            unfilled(i % 2 == 0 ? 11000 : 14500);
-        }
-        mt_track("F.Cu", at_um(10000, 10000), at_um(30000, 10000), 200 * UM, "CLK");
-        mt_track("F.Cu", at_um(10000, 14000), at_um(30000, 14000), 200 * UM, "SIG");
-        if (i / 2 == 0) {
-            unfilled(i % 2 == 0 ? 11000 : 14500);
-        }
-        CHECK(mt_open(), "open a trace beside a zone without a fill");
-        const uint32_t item = mt_obligation(CP_OBL_CRITICAL_SPACING, "S:=CLK", 2 * MM, -1);
-        if (i % 2 == 0) {
-            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "the zone can be too near");
-            CHECK(mt_judge(item)->measured.incomplete || mt_judge(item)->measured.skipped > 0U,
-                  "the zone is not compared");
-        } else {
-            mt_expect(item, CP_OBL_PASS, 3800 * UM, 5);
-        }
-    }
-}
-
-/* CK_N has a trace that is 0.3 mm away. The zone without a fill is 0.9 mm from CK_P, so it has no
- * effect. The first line that the search takes is CK_P or CK_N. */
-static void test_unfilled_beside_pair(void)
-{
-    for (int i = 0; i < 4; ++i) {
-        mt_board();
-        if (i / 2 == 1) {
-            unfilled(37000);
-        }
-        two_lines();
-        mt_track("F.Cu", at_um(20000, 40900), at_um(50000, 40900), 200 * UM, "SIG");
-        if (i / 2 == 0) {
-            unfilled(37000);
-        }
-        CHECK(mt_open(), "open a pair beside a zone without a fill");
-        const uint32_t item = mt_obligation(CP_OBL_PAIR_SPACING, turns[i % 2], 250 * UM, -1);
-        mt_expect(item, CP_OBL_PASS, 300 * UM, 0);
-        /* Without this trace, the zone can be the nearest copper. */
-        mt_board();
-        two_lines();
-        unfilled(37000);
-        CHECK(mt_open(), "open a pair with only the zone");
-        const uint32_t alone = mt_obligation(CP_OBL_PAIR_SPACING, turns[i % 2], 250 * UM, -1);
-        CHECK(mt_judge(alone)->state == CP_OBL_NOT_CHECKED, "the zone can be too near");
-    }
-}
-
 /* ---- A large outline ------------------------------------------------------------------------------ */
 
 /* The line that closes an outline of 100 corners is the nearest one: 2.9 mm. */
@@ -430,7 +367,5 @@ void test_measure_doubles(void)
     test_pair_names();
     test_undecided_note();
     test_two_widths();
-    test_unfilled_zone();
-    test_unfilled_beside_pair();
     test_closing_line();
 }

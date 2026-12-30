@@ -197,9 +197,9 @@ static void run_fitted(uint32_t number, CpOblRuleId focus)
 enum { COUNTERSUNK_HOLE = 8, SAME_COPPER = 99 };
 
 static const char *const far_names[] = {
-    "a trace with two pads", "a text", "a zone without a fill of a new net", "a ground via with a counterbore",
-    "a part on the ground net", "a zone without a fill of the ground net", "a net tie", "a high part",
-    "a hole with a countersink", "a zone without a fill of VDD", "a hatched shape", "a text on the other side"};
+    "a trace with two pads", "a text", "a zone of a new net", "a ground via with a counterbore",
+    "a part on the ground net", "a zone of the ground net", "a net tie", "a high part",
+    "a hole with a countersink", "a zone of VDD", "a hatched shape", "a text on the other side"};
 
 static void far_pad(const char *name, double x, double y, const char *net, const char *more)
 {
@@ -213,7 +213,9 @@ static void far_zone(double x, double y, const char *net)
 {
     mt_add("(zone (net \"%s\") (layer \"F.Cu\") (uuid farz) (hatch edge 0.5)\n"
            "(connect_pads yes (clearance 0.2)) (min_thickness 0.2) (fill yes)\n"
-           "(polygon (pts (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f))))\n", net, x, y,
+           "(polygon (pts (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f)))\n", net, x, y,
+           x + 3.0, y, x + 3.0, y + 2.0, x, y + 2.0);
+    mt_add("(filled_polygon (layer \"F.Cu\") (pts (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f))))\n", x, y,
            x + 3.0, y, x + 3.0, y + 2.0, x, y + 2.0);
 }
 
@@ -292,23 +294,11 @@ static bool has_all_of_board(CpOblRuleId rule)
                   || rule == CP_OBL_STACKUP_PLANE_DISTANCE);
 }
 
-/* These rules follow the ground copper over the complete board, so unknown copper of the ground has an effect
- * from each place: the result is NOT CHECKED. See "Proven values" in docs/layout-measurements.md. */
-static bool follows_ground(CpOblRuleId rule)
+/* Unknown copper has an effect here, also from far away: a hole through a plane, or a new drawing for a rule that follows the
+ * ground. A hole through the fill of a barrier zone is an edge of this copper. */
+static bool can_be_open(CpOblRuleId rule, unsigned kind)
 {
-    return (bool)(rule == CP_OBL_RETURN_MISSING_GROUND_VIA || rule == CP_OBL_RETURN_GROUND_VIA_DISTANCE
-                  || rule == CP_OBL_PROTECTION_TRACE_WIDTH || rule == CP_OBL_HEAT_PLANE_CONTACT
-                  || rule == CP_OBL_HEAT_PAD_VIAS || rule == CP_OBL_HEAT_COPPER_AREA
-                  || rule == CP_OBL_CRITICAL_GUARD_RING_GAPS);
-}
-
-/* Unknown copper has an effect here, also from far away. If the other board has no via for a ground pin, the new copper
- * can be the missing connection. A hole through the fill of a barrier zone is an edge of this copper. */
-static bool can_be_open(CpOblRuleId rule, unsigned kind, const TrAnswer *other)
-{
-    const bool ground = (bool)(rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE
-                               || rule == CP_OBL_DECOUPLING_OWN_GROUND_VIA);
-    return (bool)(follows_ground(rule) || (ground && other->bad[0] == INT64_MAX)
+    return (bool)(tr_follows_ground(rule)
                   || (rule == CP_OBL_ISOLATION_CREEPAGE && kind == (unsigned)COUNTERSUNK_HOLE));
 }
 
@@ -319,7 +309,7 @@ static void compare_equal(const char *what, const TrAnswers *own, const TrAnswer
     for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
         const TrAnswer *one = &own->rules[id];
         const TrAnswer *two = &other->rules[id];
-        const bool open = (bool)(!all && one->state == CP_OBL_NOT_CHECKED && can_be_open((CpOblRuleId)id, kind, two));
+        const bool open = (bool)(!all && one->state == CP_OBL_NOT_CHECKED && can_be_open((CpOblRuleId)id, kind));
         if ((all || !has_all_of_board((CpOblRuleId)id)) && !open
             && (!tr_is_equal(one, two) || one->state != two->state)) {
             report(what, (CpOblRuleId)id, one, two);

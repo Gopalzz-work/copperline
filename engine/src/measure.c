@@ -3,81 +3,6 @@
 #include "measure_work.h"
 #include "text.h"
 
-static const CpOblRuleId checkers[] = {
-    CP_OBL_DECOUPLING_PIN_DISTANCE,
-    CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
-    CP_OBL_DECOUPLING_OWN_GROUND_VIA,
-    CP_OBL_DECOUPLING_THIN_CONNECTION,
-    CP_OBL_PROTECTION_CONNECTOR_DISTANCE,
-    CP_OBL_PROTECTION_PATH_ORDER,
-    CP_OBL_PROTECTION_SIDE_BRANCH,
-    CP_OBL_PROTECTION_TRACE_WIDTH,
-    CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
-    CP_OBL_PROTECTION_FILTER_COUPLING,
-    CP_OBL_OSCILLATOR_CHIP_DISTANCE,
-    CP_OBL_OSCILLATOR_OTHER_SIDE,
-    CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE,
-    CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
-    CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
-    CP_OBL_OSCILLATOR_GROUND_GAPS,
-    CP_OBL_OSCILLATOR_SIGNALS_BENEATH,
-    CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
-    CP_OBL_ISOLATION_CLEARANCE,
-    CP_OBL_ISOLATION_CREEPAGE,
-    CP_OBL_ISOLATION_BRIDGES,
-    CP_OBL_MECHANICS_LOCK_OFFSET,
-    CP_OBL_MECHANICS_HEIGHT,
-    CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
-    CP_OBL_MECHANICS_POLARITY,
-    CP_OBL_MECHANICS_TEST_ACCESS,
-    CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE,
-    CP_OBL_CRITICAL_RESET_EDGE_DISTANCE,
-    CP_OBL_CRITICAL_LAYERS,
-    CP_OBL_CRITICAL_SPACING,
-    CP_OBL_DECOUPLING_VALUE_RATIO,
-    CP_OBL_DECOUPLING_VALUE_ORDER,
-    CP_OBL_SWITCHING_LOOP_LENGTH,
-    CP_OBL_SWITCHING_LOOP_LAYERS,
-    CP_OBL_SWITCHING_NODE_AREA,
-    CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
-    CP_OBL_CRITICAL_GUARD_RING_GAPS,
-    CP_OBL_STACKUP_PLANE_DISTANCE,
-    CP_OBL_STACKUP_ASYMMETRY,
-    CP_OBL_RETURN_UNCONNECTED_COPPER,
-    CP_OBL_RETURN_PLANE_CROSSINGS,
-    CP_OBL_RETURN_MISSING_GROUND_VIA,
-    CP_OBL_RETURN_GROUND_VIA_DISTANCE,
-    CP_OBL_RETURN_GROUND_SPLITS,
-    CP_OBL_CURRENT_COPPER_WIDTH,
-    CP_OBL_CURRENT_VIA_COUNT,
-    CP_OBL_IMPEDANCE_SINGLE,
-    CP_OBL_IMPEDANCE_DIFFERENTIAL,
-    CP_OBL_IMPEDANCE_TRACE_WIDTH,
-    CP_OBL_MATCHING_GROUP_SPREAD,
-    CP_OBL_MATCHING_PAIR_SKEW,
-    CP_OBL_MATCHING_VIA_DIFFERENCE,
-    CP_OBL_MATCHING_LAYERS,
-    CP_OBL_PAIR_WIDTH,
-    CP_OBL_PAIR_GAP,
-    CP_OBL_PAIR_UNCOUPLED_LENGTH,
-    CP_OBL_PAIR_UNPAIRED_VIAS,
-    CP_OBL_PAIR_SPACING,
-    CP_OBL_SENSE_OFF_PAD_STARTS,
-    CP_OBL_SENSE_UNPAIRED_LENGTH,
-    CP_OBL_SENSE_PARTS_BETWEEN,
-    CP_OBL_GENERAL_TRACE_LENGTH,
-    CP_OBL_GENERAL_VIA_COUNT,
-    CP_OBL_GENERAL_DISTANCE,
-    CP_OBL_CURRENT_VOLTAGE_DROP,
-    CP_OBL_CURRENT_DENSITY,
-    CP_OBL_CURRENT_TEMPERATURE,
-    CP_OBL_HEAT_PAD_VIAS,
-    CP_OBL_HEAT_PLANE_CONTACT,
-    CP_OBL_HEAT_COPPER_AREA,
-    CP_OBL_HEAT_SENSITIVE_DISTANCE,
-    CP_OBL_HEAT_TEMPERATURE
-};
-
 void cp_measure_init(CpMeasure *measure)
 {
     measure->index = NULL;
@@ -167,6 +92,34 @@ static void read_layers(CpMeasure *measure, const CpBoardIndex *index)
     }
 }
 
+/* KiCad can put copper into a zone, and a rule area without copper pour changes it. Without one of them on a copper layer,
+ * no fill can be old. */
+static bool needs_fill(const CpBoardIndex *index)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < index->counts.zones; ++i) {
+        const CpBoardZone *zone = &index->zones[i];
+        const bool counts = (bool)(!zone->rule_area || (zone->keepout & (unsigned)CP_BOARD_KEEPOUT_COPPER) != 0U);
+        for (uint32_t k = 0U; !found && counts && k < index->copper_count; ++k) {
+            found = cp_board_layer_has(zone->layers, (CpBoardLayer)k);
+        }
+    }
+    return found;
+}
+
+/* KiCad removes the copper of such a pad on a layer without a connection, and a fill gives it back. If the ends of the hole
+ * keep it, a layer between them has the same copper, or the pad has another copper there. */
+static bool has_changing_pad(const CpBoardIndex *index)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < index->counts.pads; ++i) {
+        const CpBoardPad *pad = &index->pads[i];
+        found = (bool)(pad->unused == CP_BOARD_UNUSED_REMOVE_ALL
+                       || (pad->unused == CP_BOARD_UNUSED_KEEP_ENDS && pad->copper_count > 1U));
+    }
+    return found;
+}
+
 bool cp_measure_board(CpMeasure *measure, const CpBoardIndex *index,
                       const CpMeasureRevision *revision, CpError *error)
 {
@@ -182,6 +135,8 @@ bool cp_measure_board(CpMeasure *measure, const CpBoardIndex *index,
     const bool same_groove = (bool)(measure->revision.groove == revision->groove);
     measure->index = index;
     measure->revision = *revision;
+    measure->fills_known = (bool)((revision->filled != 0U && revision->filled == revision->hash) || !needs_fill(index));
+    measure->pads_change = has_changing_pad(index);
     cp_measure_history_read(&measure->history, index);
     if (!same_groove) {
         /* The board does not have this setting. Each answer before this round is then old. */
@@ -192,21 +147,16 @@ bool cp_measure_board(CpMeasure *measure, const CpBoardIndex *index,
     cp_measure_read_fills(measure);
     cp_measure_copper_round(measure);
     cp_measure_read_stranges(measure);
-    cp_measure_find_new_zones(measure);
     cp_measure_read_unfitted(measure);
     return true;
 }
 
 /* ---- One obligation -------------------------------------------------------- */
 
-bool cp_measure_has_checker(CpOblRuleId rule)
+/* The rule depends on filled copper, and nobody said that the fills are those of this board. */
+static bool is_estimate(const CpMeasure *measure)
 {
-    for (size_t i = 0U; i < sizeof checkers / sizeof checkers[0]; ++i) {
-        if (checkers[i] == rule) {
-            return true;
-        }
-    }
-    return false;
+    return (bool)(cp_measure_has_checker(measure->item->rule) && !cp_measure_fills_known(measure, measure->item->rule));
 }
 
 void cp_measure_answer_start(CpMeasure *measure)
@@ -215,13 +165,13 @@ void cp_measure_answer_start(CpMeasure *measure)
     cp_measure_zero(answer, sizeof *answer);
     answer->number = measure->item->number;
     answer->basis = cp_obl_basis(measure->set, measure->item);
-    answer->fills_old = measure->revision.fills_old;
+    answer->fills_known = cp_measure_fills_known(measure, measure->item->rule);
     answer->heights = measure->revision.heights;
     answer->value.basis = answer->basis;
     answer->value.board_hash = measure->revision.hash;
     answer->facts.board_hash = measure->revision.hash;
     cp_measure_needs_start(&answer->needs, &measure->history);
-    cp_measure_prove_start(measure);
+    cp_measure_prove_start(measure, measure->item->rule);
     cp_text_init(&measure->note, answer->note, sizeof answer->note);
     measure->full = false;
     measure->alone = false;
@@ -229,6 +179,10 @@ void cp_measure_answer_start(CpMeasure *measure)
     measure->quiet = false;
     measure->no_value = false;
     measure->fix.count = 0U; /* A measurement without a fix reads the board as it is. */
+    if (is_estimate(measure)) {
+        cp_measure_say(measure, "The fills are possibly not current. Fill all zones in KiCad, then measure again. "
+                                "An estimate is only for the copper in the file now.");
+    }
 }
 
 /* The outline and the stackup, for the fit of a limit. */
@@ -315,7 +269,6 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     cp_measure_load_objects(measure);
     cp_measure_account_start(measure);
     if (cp_measure_leave_unfitted(measure)) {
-        cp_measure_prove_area(measure, rule->id);
         run_family(measure, rule);
         cp_measure_account(measure);
         cp_measure_prove(measure, rule->id);
@@ -358,6 +311,25 @@ static void end_note(CpMeasure *measure)
     cp_text_add(note, more);
 }
 
+/* The only place for a result with fills that are not current. The rule used the copper in the file, so its value is an
+ * estimate. The answer then has nothing that can pass or fail. */
+static void keep_estimate(CpMeasure *measure)
+{
+    CpOblMeasurement *value = &measure->answer->value;
+    if (value->has_value) {
+        const CpOblEstimate estimate = {true, value->low, value->high};
+        value->old_fills = estimate;
+    }
+    value->has_value = false;
+    value->low = 0;
+    value->high = 0;
+    value->error = 0;
+    value->absent = false;
+    value->none_found = false;
+    value->not_applicable = false;
+    value->incomplete = true;
+}
+
 static void finish_answer(CpMeasure *measure)
 {
     CpMeasureAnswer *answer = measure->answer;
@@ -365,18 +337,13 @@ static void finish_answer(CpMeasure *measure)
     if (measure->full) {
         cp_measure_give_up(measure, "The copper is too large for the memory of this check.");
     }
-    if (answer->fills && measure->revision.fills_old) {
-        cp_measure_incomplete(measure, "Fill the zones in KiCad again first.");
-        if (measure->stranges.newer) {
-            cp_measure_say(measure, "A zone without a fill is above the copper of another zone. If it stays without copper "
-                                    "after the fill, remove it.");
-        }
-        measure->no_value = (bool)(measure->no_value || cp_measure_old_fill_repairs(measure->item->rule));
-    }
     if (measure->no_value) {
         /* An object that is absent now is possibly there with the copper that is not known. */
         value->has_value = false;
         value->absent = false;
+    }
+    if (is_estimate(measure)) {
+        keep_estimate(measure);
     }
     say_something(measure);
     end_note(measure);
@@ -388,7 +355,7 @@ static bool is_current(const CpMeasure *measure, const CpMeasureAnswer *answer,
                        const CpObligation *item, uint64_t basis)
 {
     return (bool)(answer->number == item->number && answer->basis == basis
-                  && (!answer->fills || answer->fills_old == measure->revision.fills_old)
+                  && answer->fills_known == cp_measure_fills_known(measure, item->rule)
                   && (!answer->vias || answer->heights == measure->revision.heights)
                   && cp_measure_needs_same(&answer->needs, &measure->history));
 }

@@ -112,15 +112,6 @@ void cp_iso_check_known(CpMeasure *m, const CpIsoResult *result);
 /* Add the box of each such object without a side to the pieces in CpMeasure.counted[0]. Return their kinds.
  * A counterbore that can cut a piece goes to CpMeasure.unknown. full is true if they do not fit. */
 unsigned cp_iso_add_strange(CpMeasure *m, bool *full);
-/* A zone without a fill can change the result of the isolation. Call cp_iso_zones_start one time after the rule, before
- * the first zone: it reads all copper without a side again. */
-void cp_iso_zones_start(CpMeasure *m);
-bool cp_iso_zone_counts(CpMeasure *m, const CpMeasureStrange *zone);
-/* The same for the pieces between the sides (measure_isolation_bridge.c). */
-bool cp_iso_pieces_start(CpMeasure *m);
-bool cp_iso_pieces_change(CpMeasure *m, const CpMeasureStrange *zone, unsigned side);
-/* The same for a zone without a side: its copper can be a piece or a part of one. */
-bool cp_iso_pieces_more(CpMeasure *m, const CpMeasureStrange *zone);
 
 /* A distance that is not smaller than that of the nearest copper of the two sides, on the
  * layers with a bit in layers. It is INT64_MAX if a side has no pad and no via there. */

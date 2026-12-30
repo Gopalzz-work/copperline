@@ -116,8 +116,14 @@ bool mt_open_file(const char *path);
 bool mt_measure_again(void);
 /* The index of the open board. */
 const CpBoardIndex *mt_index(void);
-/* The zones are older than the last edit. */
-void mt_fills_old(bool old);
+/* What the caller of the engine says about the fills, from the next mt_open. A new board has MT_FILLED_ALL. */
+typedef enum {
+    MT_FILLED_ALL = 0, /* KiCad filled this board, if each zone of it has a fill. Else nobody filled it. */
+    MT_FILLED_NOT,     /* Nobody says that the fills are those of this board. */
+    MT_FILLED_BEFORE,  /* KiCad filled the last board, and this one comes from an edit. */
+    MT_FILLED_EMPTY    /* KiCad filled this board, and a zone without a fill has no copper. */
+} MtFilled;
+void mt_filled(MtFilled filled);
 /* The smallest groove width of the project, from the next mt_open. */
 void mt_groove(int32_t width);
 /* The project setting for the height of the vias. A new board has CP_MEASURE_HEIGHTS_COUNT. */
@@ -152,6 +158,9 @@ uint64_t mt_verdict(uint32_t number);
 /* The harness keeps the calculated impedances of the cross-sections from one board to the next.
  * With true, each new measurement calculates them again. */
 void mt_forget_lines(bool forget);
+
+/* All fields of a value with a number or a yes and no. */
+bool mt_same_value(const CpOblMeasurement *one, const CpOblMeasurement *two);
 
 /* Measure and judge. The pointer is valid until the next call. */
 const CpOblResult *mt_judge(uint32_t number);
@@ -231,9 +240,9 @@ void test_measure_holes(void);
 void test_measure_left_out(void);
 void test_measure_planes(void);
 void test_measure_small_planes(void);
-void test_measure_unfilled(unsigned part);
 void test_measure_sequence(void);
 void test_measure_zones(void);
+void test_measure_filled(unsigned part);
 void test_measure_series(void);
 void test_measure_exact(void);
 void test_measure_far(unsigned part);

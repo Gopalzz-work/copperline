@@ -457,7 +457,7 @@ static bool read_input(CpMeasure *m, const CpBoardNet *record, Found *found)
 static bool look_at_layer(CpMeasure *m, CpCriticalRing ring, Found *found)
 {
     const CpGeomMesh *mesh = cp_measure_mesh(m, ring.guard, found->layer);
-    if (mesh == NULL || mesh->unfilled > 0U || mesh->hatched > 0U) {
+    if (mesh == NULL || mesh->hatched > 0U) {
         return false;
     }
     if (mesh->piece_count == 0U) {

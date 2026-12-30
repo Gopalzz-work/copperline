@@ -231,7 +231,7 @@ static bool open_form(const Case *item, Form form, uint32_t number, TrAnswers *a
     if (board.no_edge) {
         write_edge(missing);
     }
-    mt_fills_old((bool)((missing & (unsigned)OLD_FILL) != 0U));
+    mt_filled(((missing & (unsigned)OLD_FILL) != 0U) ? MT_FILLED_NOT : MT_FILLED_ALL);
     return tr_open(answers, number);
 }
 
@@ -300,7 +300,7 @@ void test_measure_planes(void)
     for (uint32_t i = 0U; i < (uint32_t)BOARDS; ++i) {
         run(i);
     }
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
     for (size_t i = 0U; i < sizeof users / sizeof users[0]; ++i) {
         const CpOblRuleId id = users[i];
         printf("     %-34s %3u results, %3u without one\n", cp_obl_rule(id)->name, results[id], open[id]);

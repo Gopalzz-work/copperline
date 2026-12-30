@@ -37,20 +37,11 @@ static void add_fills(CpMeasure *m, const CpBoardZone *zone)
             m->filled[polygon->layer] += polygon_area(m->index, polygon);
         }
     }
-    /* KiCad fills all layers of a zone together, and a layer can stay empty. */
-    if (zone->fill_count > 0U || zone->outline_count == 0U || zone->teardrop) {
-        return;
-    }
-    const double area = polygon_area(m->index, &m->index->polygons[zone->first_polygon]);
-    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        m->unfilled[i] += cp_board_layer_has(zone->layers, (CpBoardLayer)i) ? area : 0.0;
-    }
 }
 
 void cp_measure_read_fills(CpMeasure *m)
 {
     cp_measure_zero(m->filled, sizeof m->filled);
-    cp_measure_zero(m->unfilled, sizeof m->unfilled);
     for (uint32_t i = 0U; i < m->index->counts.zones; ++i) {
         const CpBoardZone *zone = &m->index->zones[i];
         if (!zone->rule_area) {
@@ -65,7 +56,7 @@ static bool is_plane(const CpMeasure *m, double area)
     return (bool)(m->outline.area > 0 && area * (double)PLANE_PARTS >= (double)m->outline.area);
 }
 
-uint32_t cp_measure_plane_bits(const CpMeasure *m)
+static uint32_t plane_bits(const CpMeasure *m)
 {
     uint32_t layers = 0U;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
@@ -78,8 +69,7 @@ uint32_t cp_measure_plane_bits(const CpMeasure *m)
 static uint32_t plane_layers(CpMeasure *m)
 {
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ZONES | (unsigned)CP_MEASURE_READ_EDGE);
-    m->answer->fills = true;
-    return cp_measure_plane_bits(m);
+    return plane_bits(m);
 }
 
 /* The largest area that counterbores can cut out of this layer. */
@@ -101,7 +91,6 @@ typedef enum {
     DOUBT_NONE = 0,
     DOUBT_EDGE,    /* The board has no edge, or the edge is open, so the size of the board is not known. */
     DOUBT_OUTSIDE, /* The lines are only those of a cutout, or the parts are not on the board yet. */
-    DOUBT_FILL,
     DOUBT_CUT
 } Doubt;
 
@@ -114,16 +103,12 @@ static Doubt doubt_of(const CpMeasure *m, CpBoardLayer layer)
     if (!m->outline.around) {
         return DOUBT_OUTSIDE;
     }
-    if (!plane && is_plane(m, m->filled[layer] + m->unfilled[layer])) {
-        return DOUBT_FILL;
-    }
     return plane && !is_plane(m, m->filled[layer] - cut_area(m, layer)) ? DOUBT_CUT : DOUBT_NONE;
 }
 
 static void say_doubt(CpMeasure *m, CpBoardLayer layer)
 {
     const Doubt doubt = doubt_of(m, layer);
-    const bool first = (bool)!m->answer->value.incomplete;
     if (doubt == DOUBT_EDGE) {
         cp_measure_incomplete(m, m->outline.area <= 0
                               ? "The board has no edge, so its plane layers are not known."
@@ -131,12 +116,6 @@ static void say_doubt(CpMeasure *m, CpBoardLayer layer)
     } else if (doubt == DOUBT_OUTSIDE) {
         cp_measure_incomplete(m, "Most of the pads are outside of the lines on Edge.Cuts, so the plane layers are not "
                                  "known.");
-    } else if (doubt == DOUBT_FILL) {
-        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A zone on ");
-        if (first) {
-            cp_measure_say_layer(m, layer);
-            cp_measure_say(m, " has no fill.");
-        }
     } else {
         cp_measure_unknown(m, CP_MEASURE_STRANGE_CUT, "Counterbores can cut so much copper that the plane layers are "
                                                       "not known.");
@@ -219,10 +198,9 @@ static uint32_t area_at(const CpMeasurePlanes *planes, const CpGeomMesh *mesh, u
     return planes->filled[area] ? area : CP_BOARD_NONE;
 }
 
-/* A via joins the areas of all planes that it touches. Return true if two of them were not joined before. */
-static bool join_link(CpMeasurePlanes *planes, const CpGeomNet *net, const CpGeomLink *link)
+/* A via joins the areas of all planes that it touches. */
+static void join_link(CpMeasurePlanes *planes, const CpGeomNet *net, const CpGeomLink *link)
 {
-    bool changed = false;
     uint32_t last = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < net->layer_count; ++i) {
         if ((planes->planes & link->layers & (1U << i)) == 0U) {
@@ -230,29 +208,10 @@ static bool join_link(CpMeasurePlanes *planes, const CpGeomNet *net, const CpGeo
         }
         const uint32_t area = area_at(planes, &net->layers[i], i, link->at);
         if (area != CP_BOARD_NONE && last != CP_BOARD_NONE) {
-            changed = (bool)(changed || root_of(planes, last) != root_of(planes, area));
             join(planes, last, area);
         }
         last = area != CP_BOARD_NONE ? area : last;
     }
-    return changed;
-}
-
-/* Join the areas with all vias. Return true if two areas are only joined by a via with a counterbore. */
-static bool join_links(CpMeasure *m, const CpGeomNet *net)
-{
-    CpMeasurePlanes *planes = &m->planes;
-    bool bored = false;
-    for (uint32_t i = 0U; i < net->link_count; ++i) {
-        if (!cp_measure_is_machined(m->index, planes->refs[i])) {
-            (void)join_link(planes, net, &net->links[i]);
-        }
-    }
-    for (uint32_t i = 0U; i < net->link_count; ++i) {
-        bored = (bool)((cp_measure_is_machined(m->index, planes->refs[i]) && join_link(planes, net, &net->links[i]))
-                       || bored);
-    }
-    return bored;
 }
 
 /* Mark the group of the largest area on a layer. If more areas are equally large, each of them is
@@ -280,53 +239,6 @@ static void mark_largest(CpMeasurePlanes *planes, const CpGeomMesh *mesh, uint32
             planes->main[root_of(planes, planes->first[layer] + i)] |= 1U << layer;
         }
     }
-}
-
-/* The outlines of the zones of the net without a fill on this layer. */
-static double open_area(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
-{
-    const uint32_t first = record->first_item + record->pad_count + record->track_count
-        + record->via_count;
-    double area = 0.0;
-    for (uint32_t i = 0U; i < record->zone_count; ++i) {
-        const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
-        const bool open = (bool)(!zone->rule_area && !zone->teardrop && zone->fill_count == 0U
-                                 && zone->outline_count > 0U);
-        area += open && cp_board_layer_has(zone->layers, layer)
-            ? polygon_area(m->index, &m->index->polygons[zone->first_polygon]) : 0.0;
-    }
-    return area;
-}
-
-/* A zone without a fill, or a hatched drawing, of this net is on one of its planes. */
-static bool has_open(const CpMeasure *m, uint32_t net)
-{
-    bool found = (bool)((m->stranges.full & (unsigned)CP_MEASURE_STRANGE_OPEN) != 0U);
-    for (uint32_t i = 0U; !found && i < m->stranges.count; ++i) {
-        const CpMeasureStrange *strange = &m->stranges.list[i];
-        found = (bool)(strange->kind == (unsigned)CP_MEASURE_STRANGE_OPEN && strange->net == net
-                       && cp_board_layer_overlap(strange->layers, cp_measure_layer_set(m->planes.planes)));
-    }
-    return found;
-}
-
-/* A zone without a fill can be the largest area, or it can join smaller areas, also those of another layer through vias.
- * It has no effect if it is smaller than the largest area, and if all other areas of all planes count together with the
- * largest ones. If the net has no other area on this plane layer, the zone is the largest one, so its size has no
- * effect. */
-static bool is_unsure(const CpMeasure *m, const CpBoardNet *record, uint32_t layer, bool joins)
-{
-    const CpMeasurePlanes *planes = &m->planes;
-    const bool plane = is_plane(m, m->filled[layer]);
-    const double open = plane ? open_area(m, record, (CpBoardLayer)layer) : 0.0;
-    double most = 0.0;
-    bool other = false;
-    for (uint32_t i = planes->first[layer]; i < planes->first[layer + 1U]; ++i) {
-        const bool main = (bool)((planes->main[root_of(planes, i)] & (1U << layer)) != 0U);
-        most = planes->filled[i] ? fmax(most, (double)planes->sizes[i] / 2.0) : most;
-        other = (bool)(other || (planes->filled[i] && !main));
-    }
-    return (bool)((joins && other) || (open > 0.0 && open >= EQUAL * most));
 }
 
 /* The area counts together with a largest area on this layer. */
@@ -440,7 +352,7 @@ static const CpGeomNet *read_planes(CpMeasure *m, uint32_t net)
         planes->refs[i] = cp_measure_link_ref(m, net, i);
     }
     if (planes->text == copper->text && planes->name == copper->name
-        && planes->layers == layers && planes->strange == m->stranges.hash && planes->text != 0U) {
+        && planes->layers == layers && planes->text != 0U) {
         return geom;
     }
     planes->text = 0U;
@@ -449,25 +361,20 @@ static const CpGeomNet *read_planes(CpMeasure *m, uint32_t net)
         return NULL;
     }
     mark_filled(m, geom, &m->index->nets[net], layers);
-    planes->divided = join_links(m, geom);
-    planes->unsure = 0U;
+    for (uint32_t i = 0U; i < geom->link_count; ++i) {
+        join_link(planes, geom, &geom->links[i]);
+    }
     for (uint32_t i = 0U; i < geom->layer_count; ++i) {
         if ((planes->planes & (1U << i)) != 0U) {
             mark_largest(planes, &geom->layers[i], i);
         }
     }
-    const bool joins = has_open(m, net);
-    for (uint32_t i = 0U; i < geom->layer_count; ++i) {
-        planes->unsure |= is_unsure(m, &m->index->nets[net], i, joins) ? 1U << i : 0U;
-    }
-    planes->divided = (bool)(planes->divided || cp_measure_plane_divided(m, geom, net));
     for (uint32_t i = 0U; i < geom->link_count; ++i) {
         planes->reach[i] = reach_of(planes, geom, &geom->links[i]);
     }
     planes->text = copper->text;
     planes->name = copper->name;
     planes->layers = layers;
-    planes->strange = m->stranges.hash;
     return geom;
 }
 
@@ -487,13 +394,6 @@ bool cp_measure_ground_planes(CpMeasure *m, uint32_t net, CpMeasureGround *groun
     ground->reach = m->planes.reach;
     ground->refs = m->planes.refs;
     ground->planes = m->planes.planes;
-    if (ground->net != NULL && m->planes.unsure != 0U) {
-        cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN, "A zone of the ground net has no fill, so its largest area "
-                                                       "is not known.");
-    }
-    if (ground->net != NULL && m->planes.divided) {
-        cp_measure_unknown(m, CP_MEASURE_STRANGE_CUT, "A counterbore can divide the largest area of the ground net.");
-    }
     return (bool)(ground->net != NULL);
 }
 

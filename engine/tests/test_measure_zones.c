@@ -6,10 +6,8 @@
 /* Boards with a zone without a fill, each with an answer that a person calculated from the definition.
  *
  * Each board is a small form of one that gave a wrong answer in a review. First, all zones have their fill. Then one zone
- * after the other has none, and then all of them. Without a fill, a rule has the result of the filled board or no result.
- * For the zones that a rule must find, the list has the number of the zone, so there it must have no result.
- *
- * A zone can also be new: the plane below it still has its fill from before, without an opening for the new zone. */
+ * after the other has none, and then all of them. Without a fill, nobody can say that KiCad filled the board, so no rule here
+ * has a result. */
 
 enum {
     FILLED = -1, /* All zones have their fill. */
@@ -20,7 +18,6 @@ enum {
 
 typedef struct {
     int hidden; /* The number of the zone without a fill, or FILLED or ALL. */
-    bool drawn; /* The zone with this number is new. */
     int count;  /* The zones up to here. */
 } Form;
 
@@ -41,7 +38,6 @@ static CpBoardBox box(double left, double top, double right, double bottom)
 static void zone_with(const char *net, const char *layer, CpBoardBox area, const CpBoardBox *holes, size_t count)
 {
     const bool open = (bool)(form.hidden == (int)ALL || form.hidden == form.count);
-    mt_priority(form.drawn && open ? 1U : 0U);
     mt_zone(net, layer, area, open ? NULL : &area, holes, count);
     form.count++;
 }
@@ -51,12 +47,11 @@ static void zone(const char *net, const char *layer, CpBoardBox area)
     zone_with(net, layer, area, NULL, 0U);
 }
 
-/* A plane with an opening for the zone that comes next. The opening for a new zone is not there yet. */
+/* A plane with an opening for the zone that comes next. */
 static void plane_around(const char *net, const char *layer, CpBoardBox island)
 {
     const CpBoardBox opening = {{island.min.x - 300 * UM, island.min.y - 300 * UM}, {island.max.x + 300 * UM, island.max.y + 300 * UM}};
-    const bool closed = (bool)(form.drawn && form.hidden == form.count + 1);
-    zone_with(net, layer, box(1, 1, 99, 79), &opening, closed ? 0U : 1U);
+    zone_with(net, layer, box(1, 1, 99, 79), &opening, 1U);
 }
 
 /* A pad on one side of the board. */
@@ -76,28 +71,23 @@ typedef struct {
     int64_t min;
     int64_t max;
     CpOblState filled;
-    unsigned zones; /* One bit for each zone that the rule must miss. Bit 31 is all zones. */
 } Check;
 
 typedef struct {
     const char *name;
     void (*write)(void);
-    int drawn; /* The number of a zone that can be new, or 0. */
     Check checks[CHECKS];
 } Board;
 
 static void judge(const Board *board, const uint32_t *items)
 {
-    const unsigned bit = form.hidden == (int)ALL ? 1U << 31U : 1U << (unsigned)(form.hidden < 0 ? 0 : form.hidden);
     for (size_t i = 0U; i < (size_t)CHECKS && board->checks[i].objects != NULL; ++i) {
         const Check *check = &board->checks[i];
-        const CpOblState state = mt_judge(items[i])->state;
-        const bool open = (bool)(form.hidden != (int)FILLED && (form.drawn || (check->zones & bit) != 0U));
-        const bool good = open ? (bool)(state == CP_OBL_NOT_CHECKED)
-                               : (bool)(state == check->filled || (form.hidden != (int)FILLED && state == CP_OBL_NOT_CHECKED));
+        const bool good = (bool)(mt_judge(items[i])->state
+                                 == (form.hidden == (int)FILLED ? check->filled : CP_OBL_NOT_CHECKED));
         CHECK(good, board->name);
         if (!good) {
-            printf("     the zone without a fill is %d of %d%s\n", form.hidden, form.count, form.drawn ? ", and it is new" : "");
+            printf("     the zone without a fill is %d of %d\n", form.hidden, form.count);
             ma_print(items[i], cp_obl_rule(check->rule)->name);
         }
     }
@@ -113,19 +103,11 @@ static void run(const Board *board)
         items[i] = mt_obligation(check->rule, check->objects, check->min, check->max);
     }
     for (int hidden = (int)ALL; hidden < count || hidden <= (int)FILLED; ++hidden) {
-        const Form next = {hidden, false, 0};
+        const Form next = {hidden, 0};
         form = next;
         mt_again();
         board->write();
         count = form.count;
-        CHECK(mt_open(), board->name);
-        judge(board, items);
-    }
-    if (board->drawn > 0) {
-        const Form next = {board->drawn, true, 0};
-        form = next;
-        mt_again();
-        board->write();
         CHECK(mt_open(), board->name);
         judge(board, items);
     }
@@ -299,7 +281,7 @@ static void write_joined(void)
     zone("GND", "In2.Cu", box(1, 1, 54, 79)); /* So the small zone is not the largest area of its layer. */
 }
 
-/* A supply strip divides the ground plane, and C1 is on the right side of it. A new strip is above the complete plane. */
+/* A supply strip divides the ground plane, and C1 is on the right side of it. */
 static void write_strip(void)
 {
     mt_two_pads("C1", "100n", at(84, 30), 0, "VDD", "GND");
@@ -310,42 +292,37 @@ static void write_strip(void)
     mt_track("F.Cu", at(18.4, 30), at(19.2, 30), LINE, "GND");
     zone("GND", "In2.Cu", box(1, 1, 3, 3));
     zone("VDD", "In1.Cu", box(79.8, 1, 80.2, 79));
-    if (form.drawn) {
-        zone("GND", "In1.Cu", most);
-    } else {
-        zone("GND", "In1.Cu", box(1, 1, 79.5, 79));
-        zone("GND", "In1.Cu", box(80.5, 1, 99, 79));
-    }
+    zone("GND", "In1.Cu", box(1, 1, 79.5, 79));
+    zone("GND", "In1.Cu", box(80.5, 1, 99, 79));
 }
 
-#define BIT_ALL (1U << 31U)
-#define RETURNS(state, zones) \
-    {{CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=LINE R:=GND", -1, 0, state, zones}, \
-     {CP_OBL_RETURN_GROUND_VIA_DISTANCE, "S:=LINE R:=GND", -1, 5 * MM, state, zones}}
+#define RETURNS(state) \
+    {{CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=LINE R:=GND", -1, 0, state}, \
+     {CP_OBL_RETURN_GROUND_VIA_DISTANCE, "S:=LINE R:=GND", -1, 5 * MM, state}}
 
 static const Board boards[] = {
-    {"a fiducial in the barrier", write_barrier, 0,
-     {{CP_OBL_ISOLATION_BRIDGES, "S:U3 R:=GND R:=GND_ISO", -1, 0, CP_OBL_FAIL, BIT_ALL | 15U}}},
-    {"a layer change above a supply area", write_split_supply, 0, RETURNS(CP_OBL_FAIL, BIT_ALL | 2U)},
-    {"a layer change above a ground area", write_split_ground, 0, RETURNS(CP_OBL_PASS, BIT_ALL | 2U)},
-    {"vias near the pads, above VCC", write_near_vcc, 0, RETURNS(CP_OBL_FAIL, BIT_ALL | 1U)},
-    {"vias near the pads, above AGND", write_near_agnd, 0, RETURNS(CP_OBL_FAIL, BIT_ALL | 1U)},
-    {"vias near the pads, VBUS above GND", write_near_ground, 0, RETURNS(CP_OBL_FAIL, BIT_ALL | 1U)},
-    {"vias near the pads, VBUS above VCC", write_near_supply, 0, RETURNS(CP_OBL_FAIL, BIT_ALL | 1U)},
-    {"a trace above a supply area", write_island_trace, 1,
-     {{CP_OBL_RETURN_PLANE_CROSSINGS, "S:=LINE R:=GND", -1, 0, CP_OBL_FAIL, BIT_ALL | 3U}}},
-    {"a layer change in a supply area", write_island_change, 1, RETURNS(CP_OBL_FAIL, BIT_ALL | 3U)},
-    {"a crystal above a supply area", write_island_crystal, 1,
-     {{CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0, CP_OBL_FAIL, BIT_ALL | 3U},
-      {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1, CP_OBL_FAIL, BIT_ALL | 3U}}},
-    {"a supply area between the feedback and the switch net", write_island_feedback, 1,
-     {{CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1, CP_OBL_FAIL, BIT_ALL | 2U}}},
-    {"a small zone connects two ground areas", write_joined, 0,
-     {{CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", -1, MM, CP_OBL_PASS, BIT_ALL | 6U},
-      {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:D1.1 R:=GND", -1, MM, CP_OBL_PASS, BIT_ALL | 6U}}},
-    {"a strip divides the ground plane", write_strip, 1,
-     {{CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", -1, MM, CP_OBL_FAIL, BIT_ALL},
-      {CP_OBL_RETURN_GROUND_SPLITS, "R:=GND", -1, 0, CP_OBL_FAIL, BIT_ALL}}}};
+    {"a fiducial in the barrier", write_barrier,
+     {{CP_OBL_ISOLATION_BRIDGES, "S:U3 R:=GND R:=GND_ISO", -1, 0, CP_OBL_FAIL}}},
+    {"a layer change above a supply area", write_split_supply, RETURNS(CP_OBL_FAIL)},
+    {"a layer change above a ground area", write_split_ground, RETURNS(CP_OBL_PASS)},
+    {"vias near the pads, above VCC", write_near_vcc, RETURNS(CP_OBL_FAIL)},
+    {"vias near the pads, above AGND", write_near_agnd, RETURNS(CP_OBL_FAIL)},
+    {"vias near the pads, VBUS above GND", write_near_ground, RETURNS(CP_OBL_FAIL)},
+    {"vias near the pads, VBUS above VCC", write_near_supply, RETURNS(CP_OBL_FAIL)},
+    {"a trace above a supply area", write_island_trace,
+     {{CP_OBL_RETURN_PLANE_CROSSINGS, "S:=LINE R:=GND", -1, 0, CP_OBL_FAIL}}},
+    {"a layer change in a supply area", write_island_change, RETURNS(CP_OBL_FAIL)},
+    {"a crystal above a supply area", write_island_crystal,
+     {{CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0, CP_OBL_FAIL},
+      {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1, CP_OBL_FAIL}}},
+    {"a supply area between the feedback and the switch net", write_island_feedback,
+     {{CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", 2 * MM, -1, CP_OBL_FAIL}}},
+    {"a small zone connects two ground areas", write_joined,
+     {{CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", -1, MM, CP_OBL_PASS},
+      {CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:D1.1 R:=GND", -1, MM, CP_OBL_PASS}}},
+    {"a strip divides the ground plane", write_strip,
+     {{CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", -1, MM, CP_OBL_FAIL},
+      {CP_OBL_RETURN_GROUND_SPLITS, "R:=GND", -1, 0, CP_OBL_FAIL}}}};
 
 /* ---- An area with two forms ------------------------------------------------------------------------ */
 
@@ -363,35 +340,33 @@ static void write_area(bool gap)
     }
 }
 
-/* The fill has the form from before an edit. A new fill can make the way shorter or longer. A new zone of another net in the
- * area shows that the fill is old, also if the caller does not know it. */
+/* The fill has the form from before an edit. A new fill can make the way shorter or longer. */
 static void test_way_in_area(void)
 {
     static const struct {
         const char *label;
         bool gap;
         bool old;
-        int wall; /* A zone of another net in the gap: 1 without a fill, 2 with it. */
+        bool wall; /* A zone of another net is in the gap. */
         CpOblState far;  /* For a limit of 35 mm. */
         CpOblState near; /* For a limit of 20 mm. */
-    } rows[] = {{"the area has no gap", false, false, 0, CP_OBL_PASS, CP_OBL_FAIL},
-                {"the area has a gap", true, false, 2, CP_OBL_FAIL, CP_OBL_FAIL},
-                {"the track in the gap is gone", true, true, 0, CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED},
-                {"the area is old", false, true, 0, CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED},
-                {"a zone in the area is new", false, false, 1, CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED}};
+    } rows[] = {{"the area has no gap", false, false, false, CP_OBL_PASS, CP_OBL_FAIL},
+                {"the area has a gap", true, false, true, CP_OBL_FAIL, CP_OBL_FAIL},
+                {"the track in the gap is gone", true, true, false, CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED},
+                {"the area is old", false, true, false, CP_OBL_NOT_CHECKED, CP_OBL_NOT_CHECKED}};
     const CpBoardBox wall = box(33.3, 24, 33.7, 57.7);
     mt_board();
     const uint32_t far = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.2 V:J1.1", -1, 35 * MM);
     const uint32_t near = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.2 V:J1.1 R:=GND", -1, 20 * MM);
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
-        const Form next = {(int)FILLED, false, 0};
+        const Form next = {(int)FILLED, 0};
         form = next;
         mt_again();
         write_area(rows[i].gap);
-        if (rows[i].wall > 0) {
-            mt_zone("SIG", "F.Cu", wall, rows[i].wall == 2 ? &wall : NULL, NULL, 0U);
+        if (rows[i].wall) {
+            mt_zone("SIG", "F.Cu", wall, &wall, NULL, 0U);
         }
-        mt_fills_old(rows[i].old);
+        mt_filled(rows[i].old ? MT_FILLED_NOT : MT_FILLED_ALL);
         CHECK(mt_open(), rows[i].label);
         if (mt_judge(far)->state != rows[i].far || mt_judge(near)->state != rows[i].near) {
             CHECK(false, rows[i].label);
@@ -399,7 +374,7 @@ static void test_way_in_area(void)
             ma_print(near, "20 mm");
         }
     }
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* ---- A counterbore between two areas ------------------------------------------------------------------ */
@@ -410,7 +385,7 @@ static void test_counterbore_on_neck(void)
 {
     static const char *const labels[2] = {"a neck", "a counterbore on the neck"};
     for (int bored = 0; bored < 2; ++bored) {
-        const Form next = {(int)FILLED, false, 0};
+        const Form next = {(int)FILLED, 0};
         form = next;
         mt_board();
         mt_two_pads("C1", "100n", at(80, 30), 0, "VDD", "GND");
@@ -432,89 +407,82 @@ static void test_counterbore_on_neck(void)
     }
 }
 
+/* ---- Copper of a plane far away -------------------------------------------------------------------------- */
+
+/* A ground area is beneath all traces and parts, but no zone fills it. It is copper of the plane only through a second
+ * drawing or a track that is more than 15 mm away from them. If the copper there is not known, nobody knows if the area
+ * belongs to the plane, so each rule for this plane has no result. */
+static void write_far(int kind)
+{
+    pin("U1", at(10, 6), "CLK", false);
+    mt_track("F.Cu", at(10, 6), at(30, 6), LINE, "CLK");
+    pin("U2", at(30, 6), "CLK", false);
+    mt_two_pads("Y1", "8M", at(20, 12), 0, "XI", "XO");
+    pin("P1", at(10, 18), "FB", false);
+    mt_track("F.Cu", at(10, 18), at(30, 18), LINE, "FB");
+    pin("P2", at(30, 18), "FB", false);
+    pin("P3", at(10, 18), "SW", true);
+    mt_track("B.Cu", at(10, 18), at(30, 18), LINE, "SW");
+    pin("P4", at(30, 18), "SW", true);
+    zone("GND", "In1.Cu", box(1, 40, 99, 79));
+    mt_add("(gr_rect (start 1 1) (end 70 24) (stroke (width 0) (type solid)) (fill yes) (layer \"In1.Cu\") (net \"GND\")"
+           " (uuid area))\n");
+    if (kind < 2) {
+        mt_add("(gr_rect (start 60 20) (end 68 45) (stroke (width 0) (type solid)) (fill %s) (layer \"In1.Cu\")"
+               " (net \"GND\") (uuid bridge))\n", kind == 0 ? "yes" : "hatch");
+    } else {
+        mt_track("In1.Cu", at(64, 20), at(64, 45), MM, "GND");
+        mt_add("(via (at 64 32) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")%s (net \"GND\") (uuid neck))\n",
+               kind == 2 ? "" : " (front_post_machining counterbore (size 2.5) (depth 0.6))");
+    }
+}
+
+static void test_far_connection(void)
+{
+    static const char *const labels[4] = {"a filled drawing far away", "a hatched drawing far away", "a neck far away",
+                                          "a counterbore on a neck far away"};
+    static const Check checks[] = {{CP_OBL_RETURN_PLANE_CROSSINGS, "S:=CLK R:=GND", -1, 0, CP_OBL_PASS},
+                                   {CP_OBL_IMPEDANCE_SINGLE, "S:=CLK", MM, 1000 * MM, CP_OBL_PASS},
+                                   {CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0, CP_OBL_PASS},
+                                   {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1, CP_OBL_PASS},
+                                   {CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB A:=SW R:=GND", MM, -1, CP_OBL_PASS}};
+    for (int kind = 0; kind < 4; ++kind) {
+        const Form next = {(int)FILLED, 0};
+        form = next;
+        mt_board();
+        write_far(kind);
+        CHECK(mt_open(), labels[kind]);
+        for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
+            const uint32_t item = mt_obligation(checks[i].rule, checks[i].objects, checks[i].min, checks[i].max);
+            if (mt_judge(item)->state != (kind % 2 == 1 ? CP_OBL_NOT_CHECKED : checks[i].filled)) {
+                CHECK(false, labels[kind]);
+                ma_print(item, cp_obl_rule(checks[i].rule)->name);
+            }
+        }
+    }
+}
+
 /* ---- The order of the rules ----------------------------------------------------------------------------- */
 
-/* A zone without a fill is the only connection between the pad and the via with its track. A count of vias does not look at
- * the zone. The next rule must find it again. */
+/* A hatched drawing is the only connection between the pad and the via with its track. A count of vias does not look at the
+ * drawing. The next rule must find it again. */
 static void test_count_first(void)
 {
     for (int open = 0; open < 2; ++open) {
-        const Form next = {open == 1 ? (int)ALL : (int)FILLED, false, 0};
-        form = next;
         mt_board();
         mt_measure_once();
         pin("P1", at(20, 20), "SIG", false);
         mt_via("V1", at(30, 20), "SIG");
         mt_track("B.Cu", at(30, 20), at(35, 20), LINE, "SIG");
-        zone("SIG", "F.Cu", box(18, 18, 32, 22));
-        CHECK(mt_open(), "open a zone between a pad and a via");
+        mt_add("(gr_rect (start 18 18) (end 32 22) (stroke (width 0) (type solid)) (fill %s) (layer \"F.Cu\") (net \"SIG\")"
+               " (uuid area))\n", open == 1 ? "hatch" : "yes");
+        CHECK(mt_open(), "open a drawing between a pad and a via");
         const uint32_t count = mt_obligation(CP_OBL_GENERAL_VIA_COUNT, "S:=SIG", -1, MM);
         const uint32_t loose = mt_obligation(CP_OBL_RETURN_UNCONNECTED_COPPER, "", -1, 0);
         CHECK(mt_judge(count)->measured.examined > 0U, "the count runs first");
         if (mt_judge(loose)->state != (open == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS)) {
             CHECK(false, "a rule after a count of vias");
-            ma_print(loose, open == 1 ? "without the fill" : "with the fill");
-        }
-    }
-}
-
-/* ---- New zones ------------------------------------------------------------------------------------------- */
-
-/* A zone without a fill above the copper of another zone is newer than the fill. Then each answer with a fill is old, also
- * that of a net far away. If the fill goes around the zone, only the fill of this zone is missing. */
-static void test_new_zone(void)
-{
-    typedef struct {
-        const char *label;
-        const char *net;
-        int priority;
-        CpBoardBox area;
-        bool higher; /* The plane has the priority 2. */
-        bool around; /* The plane has an opening with the size of the zone. KiCad rounds, so it is 2 um smaller. */
-        bool old;
-        const char *name; /* With the same priority, the zone with the last name in the alphabet comes first. */
-    } New;
-    const CpBoardBox small = box(40, 40, 50, 50);
-    const CpBoardBox large = box(35, 0.5, 45, 79.5);
-    const New zones[] = {{"a new zone of another net", "OUT", 0, small, false, false, true, "zone"},
-                         {"a new zone that comes first", "OUT", 2, small, true, false, true, "zone"},
-                         {"a new zone that comes last", "OUT", 2, small, true, false, false, "a"},
-                         {"a new zone of the same net", "GND", 1, small, false, false, true, "zone"},
-                         {"a new zone of the same net that is higher than the plane", "GND", 1, large, false, false, true, "zone"},
-                         {"a zone with a smaller priority", "OUT", 1, small, true, false, false, "zone"},
-                         {"a zone of the same net with the same priority", "GND", 0, small, false, false, false, "zone"},
-                         {"the plane ends at the zone of the same net", "GND", 1, small, false, true, false, "zone"},
-                         {"a new zone beside the plane", "OUT", 1, box(99.1, 40, 99.9, 50), false, false, true, "zone"},
-                         {"the plane keeps its clearance", "OUT", 1, box(99.2, 40, 99.9, 50), false, false, false, "zone"},
-                         {"no place of the zone has copper", "OUT", 1, box(1, 79.5, 99, 79.9), false, false, false, "zone"}};
-    for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
-        const New *zone = &zones[i];
-        const Form next = {(int)FILLED, false, 0};
-        const CpBoardBox opening = cp_measure_larger_box(zone->area, -(int64_t)2 * UM);
-        form = next;
-        mt_board();
-        if (zone->higher) {
-            mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid higher) (hatch edge 0.5) (priority 2)\n"
-                   "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))\n"
-                   "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))\n"
-                   "(filled_polygon (layer \"In1.Cu\") (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79))))\n");
-        } else {
-            zone_with("GND", "In1.Cu", most, &opening, zone->around ? 1U : 0U);
-        }
-        zone_with("SIG", "F.Cu", box(5, 5, 9, 9), NULL, 0U);
-        mt_add("(zone (net \"%s\") (layer \"In1.Cu\") (uuid %s) (hatch edge 0.5) (priority %d)\n"
-               "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.3) (thermal_bridge_width 0.3))\n"
-               "(polygon (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))\n",
-               zone->net, zone->name, zone->priority, zone->area.min.x / 1e6, zone->area.min.y / 1e6, zone->area.max.x / 1e6,
-               zone->area.min.y / 1e6, zone->area.max.x / 1e6, zone->area.max.y / 1e6, zone->area.min.x / 1e6,
-               zone->area.max.y / 1e6);
-        mt_track("F.Cu", at(5, 7), at(9, 7), LINE, "SIG");
-        CHECK(mt_open(), zone->label);
-        const uint32_t item = mt_obligation(CP_OBL_CRITICAL_LAYERS, "S:=SIG", -1, 2 * MM);
-        if (mt_judge(item)->state != (zone->old ? CP_OBL_NOT_CHECKED : CP_OBL_PASS)
-            || mt_note_has(item, "Fill the zones in KiCad again first.") != zone->old) {
-            CHECK(false, zone->label);
-            ma_print(item, zone->label);
+            ma_print(loose, open == 1 ? "the drawing is hatched" : "the drawing is filled");
         }
     }
 }
@@ -525,15 +493,15 @@ static void test_new_zone(void)
 static void test_open_edge(void)
 {
     static const char *const labels[2] = {"the edge is closed", "the edge is open"};
-    static const Check checks[] = {{CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=LINE R:=GND", -1, 0, CP_OBL_PASS, 0U},
-                                   {CP_OBL_RETURN_GROUND_VIA_DISTANCE, "S:=LINE R:=GND", -1, 5 * MM, CP_OBL_PASS, 0U},
-                                   {CP_OBL_RETURN_PLANE_CROSSINGS, "S:=LINE R:=GND", -1, 0, CP_OBL_PASS, 0U},
-                                   {CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0, CP_OBL_PASS, 0U},
-                                   {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1, CP_OBL_PASS, 0U}};
+    static const Check checks[] = {{CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=LINE R:=GND", -1, 0, CP_OBL_PASS},
+                                   {CP_OBL_RETURN_GROUND_VIA_DISTANCE, "S:=LINE R:=GND", -1, 5 * MM, CP_OBL_PASS},
+                                   {CP_OBL_RETURN_PLANE_CROSSINGS, "S:=LINE R:=GND", -1, 0, CP_OBL_PASS},
+                                   {CP_OBL_OSCILLATOR_GROUND_GAPS, "S:Y1 R:=GND", -1, 0, CP_OBL_PASS},
+                                   {CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", MM, -1, CP_OBL_PASS}};
     mt_board();
     for (int open = 0; open < 2; ++open) {
         const CpBoardBox via = hole(50, 30);
-        const Form next = {(int)FILLED, false, 0};
+        const Form next = {(int)FILLED, 0};
         form = next;
         mt_again_without_edge();
         for (int i = 0; i < 4 - open; ++i) {
@@ -561,9 +529,12 @@ static void test_open_edge(void)
 static void test_plane_questions(void)
 {
     for (int open = 0; open < 2; ++open) {
-        const Form next = {open == 1 ? 0 : (int)FILLED, false, 0};
+        const Form next = {(int)FILLED, 0};
         form = next;
         mt_board();
+        if (open == 1) {
+            mt_again_without_edge();
+        }
         zone("GND", "In1.Cu", most);
         zone("GND", "In2.Cu", most);
         CHECK(mt_open(), "two planes");
@@ -577,8 +548,7 @@ static void test_plane_questions(void)
             CHECK(cp_measure_planes_known(m) == known, "the planes are known");
         }
         CHECK(m->answer->value.incomplete == !known, "the answer is not complete");
-        CHECK(cp_measure_plane_here(m, 1U, &plane) == known && plane == known, "the layer of the zone without a fill");
-        CHECK(cp_measure_plane_here(m, 2U, &plane) && plane, "the layer of the other zone");
+        CHECK(cp_measure_plane_here(m, 1U, &plane) == known && plane == known, "the layer of the zone");
     }
 }
 
@@ -589,8 +559,8 @@ void test_measure_zones(void)
     }
     test_way_in_area();
     test_counterbore_on_neck();
+    test_far_connection();
     test_count_first();
-    test_new_zone();
     test_open_edge();
     test_plane_questions();
 }

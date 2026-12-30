@@ -95,7 +95,7 @@ static Item items[CP_OBL_RULE_COUNT];
 static void open_edit(const Edit *edit)
 {
     ma_board(&edit->board);
-    mt_fills_old((edit->also & (unsigned)OLD_FILLS) != 0U);
+    mt_filled((edit->also & (unsigned)OLD_FILLS) != 0U ? MT_FILLED_NOT : MT_FILLED_ALL);
     mt_heights((edit->also & (unsigned)NO_HEIGHTS) != 0U ? CP_MEASURE_HEIGHTS_IGNORE
                                                         : CP_MEASURE_HEIGHTS_COUNT);
     CHECK(mt_open(), edit->name);

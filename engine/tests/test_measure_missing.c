@@ -139,7 +139,7 @@ static void test_half_plane(void)
         const uint32_t item = mt_obligation(rules[i], "S:C1.2 R:=GND", -1, 5 * MM);
         mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
         CHECK(mt_judge(item)->measured.incomplete, "the answer is incomplete");
-        CHECK(mt_note_has(item, "GND has a zone without a fill"), "the note has the net");
+        CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note says what to do");
     }
 }
 

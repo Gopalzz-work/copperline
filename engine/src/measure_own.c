@@ -584,7 +584,7 @@ static bool open_net(CpMeasure *m, Search *search, CpMeasureGround *ground)
     search->ground = ground;
     search->first_link = m->coppers[m->copper_of[search->net] - 1U].first_link;
     if (own->text != 0U && own->text == m->planes.text && own->name == m->planes.name
-        && own->layers == m->planes.layers && own->strange == m->planes.strange) {
+        && own->layers == m->planes.layers) {
         return true;
     }
     own->text = 0U;
@@ -604,7 +604,6 @@ static bool open_net(CpMeasure *m, Search *search, CpMeasureGround *ground)
     own->text = m->planes.text;
     own->name = m->planes.name;
     own->layers = m->planes.layers;
-    own->strange = m->planes.strange;
     return true;
 }
 

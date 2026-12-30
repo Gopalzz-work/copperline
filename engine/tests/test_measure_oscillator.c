@@ -803,7 +803,7 @@ static void test_plane_not_known(void)
         const uint32_t item = mt_obligation(rules[i], WITH_GROUND, count ? -1 : 1 * MM,
                                             count ? 0 : -1);
         mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-        CHECK(mt_note_has(item, "A zone of GND on In1.Cu has no filled copper"), "the note");
+        CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note");
         /* Only nets, and no part. */
         const uint32_t nets = mt_obligation(rules[i], "S:=XI S:=XO R:=GND", count ? -1 : 1 * MM,
                                             count ? 0 : -1);
@@ -1236,7 +1236,7 @@ static void test_via_in_ground_pad(void)
 static void test_plane_layer_not_known(void)
 {
     static const char *const notes[3] = {
-        "The board has no edge", "A zone on In1.Cu has no fill", ""};
+        "The board has no edge", "Fill all zones in KiCad", ""};
     const CpBoardBox ground = {{10 * MM, 20 * MM}, {40 * MM, 40 * MM}};
     const CpBoardBox rest = {{41 * MM, MM}, {99 * MM, 79 * MM}};
     origin = (CpBoardPoint){0, 0};
@@ -1282,7 +1282,7 @@ static void test_signal_zone(void)
     empty_zone("SCL", "In1.Cu");
     CHECK(mt_open(), "open the board with a signal zone without a fill");
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    mt_fills_old(true);
+    mt_filled(MT_FILLED_NOT);
     mt_again();
     circuit();
     mt_plane("GND", "In2.Cu", whole, NULL, 0U);

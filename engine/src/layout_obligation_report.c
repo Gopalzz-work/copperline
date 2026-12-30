@@ -229,22 +229,31 @@ static void write_places(CpJsonWriter *w, const CpOblMeasurement *m)
     cp_json_write_bool(w, "places_cut", m->places_cut);
 }
 
-static void write_value(CpJsonWriter *w, const CpOblRule *rule,
-                        const CpOblResult *result)
+/* One value, or a range. */
+static void write_range(CpJsonWriter *w, const char *name, const CpOblRule *rule,
+                        const CpOblEstimate *value)
 {
-    const CpOblMeasurement *m = &result->measured;
-    if (!result->has_value) {
-        cp_json_write_null(w, "measured");
-    } else if (m->low == m->high) {
-        cp_obl_value_write(w, "measured", rule->quantity, m->low);
+    if (value->low == value->high) {
+        cp_obl_value_write(w, name, rule->quantity, value->low);
     } else {
         const CpOblLimit range = {
             .scale = CP_OBL_ABSOLUTE, .has_min = true, .has_max = true,
-            .min = m->low, .max = m->high
+            .min = value->low, .max = value->high
         };
-        cp_json_write_object(w, "measured");
+        cp_json_write_object(w, name);
         cp_obl_limit_write(w, rule, &range);
         cp_json_write_end(w);
+    }
+}
+
+static void write_value(CpJsonWriter *w, const CpOblRule *rule,
+                        const CpOblResult *result)
+{
+    const CpOblEstimate value = {true, result->measured.low, result->measured.high};
+    if (result->has_value) {
+        write_range(w, "measured", rule, &value);
+    } else {
+        cp_json_write_null(w, "measured");
     }
 }
 
@@ -271,6 +280,9 @@ static void write_measurement(CpJsonWriter *w, const CpOblRule *rule,
     }
     if (old) {
         return;
+    }
+    if (m->old_fills.found && !result->has_value) {
+        write_range(w, "estimate", rule, &m->old_fills);
     }
     if (m->none_found) {
         cp_json_write_bool(w, "none_found", true);

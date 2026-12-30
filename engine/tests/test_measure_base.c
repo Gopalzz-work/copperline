@@ -301,20 +301,23 @@ static void test_note_of_each_answer(void)
     CHECK(mt_note_has(yards, "The check compared 2 objects."), "the number of objects");
 }
 
-/* Each net has a zone without a fill, and the note names each one. It has space for some. */
+/* The note names each net, and it has space for some. */
 static void test_long_note(void)
 {
+    enum { NETS = 9 };
+    char objects[NETS * 90] = "";
     mt_board();
-    for (int i = 0; i < 12; ++i) {
-        mt_add("(zone (net \"NET%d\") (layer \"B.Cu\") (uuid Z%d) (hatch edge 0.5)\n"
-               "(connect_pads yes (clearance 0.2)) (min_thickness 0.2)\n"
-               "(polygon (pts (xy %d 1) (xy %d 1) (xy %d 79) (xy %d 79))))\n", i, i, 8 * i + 1,
-               8 * i + 7, 8 * i + 7, 8 * i + 1);
+    for (int i = 0; i < (int)NETS; ++i) {
+        char net[90];
+        (void)snprintf(net, sizeof net, "SHEET%d/A_LONG_NAME_OF_A_SUBSHEET/ANOTHER_NAME/SIGNAL", i);
+        mt_track("F.Cu", at_mm(10, 10 + 5 * i), at_mm(40, 10 + 5 * i), 200 * UM, net);
+        const size_t len = strlen(objects);
+        (void)snprintf(objects + len, sizeof objects - len, "S:=%s ", net);
     }
-    CHECK(mt_open(), "open a board with many nets");
-    const uint32_t item = mt_obligation(CP_OBL_RETURN_UNCONNECTED_COPPER, "", -1, 0);
+    CHECK(mt_open(), "open a board with long names");
+    const uint32_t item = mt_obligation(CP_OBL_CRITICAL_LAYERS, objects, -1, CP_OBL_SCALE);
     const char *note = mt_answer(item)->note;
-    static const char rest[] = "counterbore. This note has no space for the rest.";
+    static const char rest[] = "uses F.Cu. This note has no space for the rest.";
     const size_t len = strlen(note);
     CHECK(len > 400U && len < (size_t)CP_MEASURE_NOTE_CAP && len > sizeof rest
           && strcmp(note + len - (sizeof rest - 1U), rest) == 0, "the end of the note");

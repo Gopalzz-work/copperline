@@ -52,44 +52,12 @@ void cp_measure_unknown(CpMeasure *m, unsigned kinds, const char *reason);
 void cp_measure_read_stranges(CpMeasure *m);
 /* Find out if a part is not fitted (measure_series.c). */
 void cp_measure_read_unfitted(CpMeasure *m);
-void cp_measure_prove_start(CpMeasure *m);
+void cp_measure_prove_start(CpMeasure *m, CpOblRuleId rule);
 /* With a net, only such copper of this net has an effect. CP_BOARD_NONE is all copper. */
 void cp_measure_reads_strange(CpMeasure *m, uint32_t net, CpBoardLayerSet layers, CpBoardBox box);
-/* A zone without a fill, or a hatched shape, is on the layer and its box touches this box. */
+/* A hatched shape is on the layer and its box touches this box. */
 bool cp_measure_open_near(const CpMeasure *m, uint32_t layer, CpBoardBox box);
 void cp_measure_prove(CpMeasure *m, CpOblRuleId rule);
-/* Why a zone without a fill can have no effect on a rule (measure_unfilled.c). 0 is for each rule without a proof. */
-typedef enum {
-    CP_MEASURE_ZONE_COUNTS = 0, /* It counts, if it is not far from all copper of the obligation. */
-    CP_MEASURE_ZONE_NETS,       /* The rule uses only the copper of the nets and of the areas in its list. */
-    CP_MEASURE_ZONE_NAMES,      /* The rule follows only the copper of its nets, and it compares nothing beside them. */
-    CP_MEASURE_ZONE_DISTANCE,   /* The zone is not nearer to the copper of the rule than the value. */
-    CP_MEASURE_ZONE_SIDES,      /* The zone is not near the nearest copper of the other side. */
-    CP_MEASURE_ZONE_LAYERS,     /* The rule uses only the list of the plane layers, and it is known. */
-    CP_MEASURE_ZONE_NOTHING     /* The rule uses no copper of a zone. */
-} CpMeasureZoneProof;
-bool cp_measure_is_unfilled(const CpMeasureStrange *strange);
-/* A zone without a fill can have an effect on the answer. Ask after the rule. */
-bool cp_measure_zones_count(CpMeasure *m, CpMeasureZoneProof proof);
-/* Set CpMeasureRevision.fills_old if a zone without a fill is newer than the fills (measure_overlap.c). */
-void cp_measure_find_new_zones(CpMeasure *m);
-/* Before the rule starts: the area in which other copper can change its value. */
-void cp_measure_prove_area(CpMeasure *m, CpOblRuleId rule);
-/* Set the area to the copper that the rule measures and the distance near around it (measure_reach.c). It is the
- * copper of the named objects, with nets that of the complete nets of the subjects, and with parts that of the
- * complete parts of the pins. A distance below 0 is the
- * complete board. */
-void cp_measure_reach_start(CpMeasure *m, const CpMeasureReach *start);
-/* A rule found a way or a distance of this length. If it is longer than the distance around the objects,
- * the complete board has an effect. */
-void cp_measure_reach_to(CpMeasure *m, int64_t distance);
-bool cp_measure_in_reach(const CpMeasure *m, const CpMeasureStrange *strange);
-/* The rule measures all copper of this net. */
-bool cp_measure_reach_owns(const CpMeasure *m, uint32_t net);
-/* The net has copper without a known shape in this area on one of the layers. */
-bool cp_measure_net_in_reach(const CpMeasure *m, uint32_t net, CpBoardLayerSet layers);
-/* A new fill of the zones can bring the value into the limits. */
-bool cp_measure_old_fill_repairs(CpOblRuleId rule);
 /* Items that were compared, and items that were not. */
 void cp_measure_examined(CpMeasure *m, size_t count);
 void cp_measure_skipped(CpMeasure *m, size_t count);
@@ -417,13 +385,13 @@ void cp_measure_reads_area(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box)
 /* The same for an answer that uses only the copper of one net there. */
 void cp_measure_reads_area_of(CpMeasure *m, uint32_t net, CpBoardLayerSet layers, CpBoardBox box);
 /* The answer needs the copper of the net on these layers as far as this box, or all of it if box
- * is NULL. It is incomplete with a zone without a fill, a hatched shape or a counterbore there. It
+ * is NULL. It is incomplete with a hatched shape or a counterbore there. It
  * uses CpMeasure.others. With CpMeasure.unchecked, it adds only the need. */
 void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
                              const CpBoardBox *box);
 
 /* All copper of a net on one layer, or NULL. A layer with copper that cannot be
- * measured, such as a zone without a fill, makes the answer incomplete. */
+ * measured, such as a hatched shape, makes the answer incomplete. */
 const CpGeomMesh *cp_measure_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer);
 /* All layers of a net with its vias, or NULL. Use it until the next call of this
  * function or of cp_measure_layer_net. */
@@ -487,7 +455,7 @@ bool cp_measure_text_near(const CpMeasure *m, CpBoardLayerSet layers, CpBoardBox
 
 /* found is false without copper. from is on the first object. layer is CP_BOARD_NO_LAYER
  * if the two are not on one layer. unknown is true if a search met copper that it perhaps cannot
- * measure: see cp_measure_nearest_unknown. low is the smallest true distance that one of the compared pairs can have,
+ * measure: see cp_measure_nearest_end. low is the smallest true distance that one of the compared pairs can have,
  * with its error: another pair with a curve can be nearer than this one by the error of its curves. */
 typedef struct {
     bool found;
@@ -504,9 +472,6 @@ typedef struct {
  * outline, or 2 nm for the rounding of the corners. It is 0 if the nearest places are on a line along an axis,
  * and if all sizes and positions there are those of the file. So a distance can be exactly equal to a limit. */
 int64_t cp_measure_gap_error(const CpMeasureGap *gap);
-/* A counterbore can remove the copper at one of the two ends of the gap, and then the distance is larger. For a rule that
- * looks for the nearest copper: this copper can be farther away than the area of the objects. */
-void cp_measure_gap_cut(CpMeasure *m, const CpMeasureGap *gap);
 /* The error for two objects: exact is true if the geometry gives their exact distance (see cp_geom_exact). The second
  * one is the error if one of them can have a curve. */
 int64_t cp_measure_pair_error(const CpMeasure *m, CpBoardRef one, CpBoardRef two, bool exact);
@@ -551,11 +516,10 @@ typedef struct {
     unsigned kinds;
 } CpMeasureSearch;
 bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGap *gap);
-/* After the searches for all objects of the obligation: the copper that has no known shape and
- * that can be as near as the result counts as skipped. Only the last distance shows this, so a
- * search does not do it. Without it, the order of the objects would decide the state. */
-void cp_measure_nearest_unknown(CpMeasure *m, const CpMeasureSearch *search,
-                                const CpMeasureGap *gap);
+/* After the searches for all objects of the obligation, always. The answer needs the area as far as the result, and copper
+ * that has no known shape and that can be as near as the result counts as skipped. Only the last distance shows this, so a
+ * search does not do it: with the distance of a search, the order of the objects would decide the state. */
+void cp_measure_nearest_end(CpMeasure *m, const CpMeasureSearch *search, const CpMeasureGap *gap);
 /* The nearest place of the board edge. two is the shape of the edge. The distance is 0 for
  * copper outside the board. */
 bool cp_measure_edge_gap(CpMeasure *m, CpBoardRef subject, CpMeasureGap *gap);
@@ -575,10 +539,8 @@ typedef struct {
     unsigned kinds;
 } CpMeasureNetSearch;
 size_t cp_measure_nearest_net(CpMeasure *m, const CpMeasureNetSearch *search, CpMeasureGap *gap);
-/* Call this for each net after cp_measure_nearest_net for all nets: see
- * cp_measure_nearest_unknown. */
-void cp_measure_net_unknown(CpMeasure *m, const CpMeasureNetSearch *search,
-                            const CpMeasureGap *gap);
+/* Call this for each net after cp_measure_nearest_net for all nets: see cp_measure_nearest_end. */
+void cp_measure_nearest_net_end(CpMeasure *m, const CpMeasureNetSearch *search, const CpMeasureGap *gap);
 /* The same for only one other net, of any kind. */
 size_t cp_measure_net_gap(CpMeasure *m, const CpMeasureNetSearch *search, uint32_t other,
                           CpMeasureGap *gap);
@@ -655,7 +617,7 @@ bool cp_measure_heights(CpMeasure *m, bool differs, uint32_t *use);
 /* The plane layers, with one bit for each copper layer: the layers on which the filled
  * copper of all nets together covers at least a quarter of the board.
  *
- * Without a closed edge around the parts, or with a zone that has no fill and can be a plane, they are not
+ * Without a closed edge around the parts, or if counterbores can cut too much copper, they are not
  * known. The answer is then incomplete, layers is 0, and the result is false: the rule has no value that needs
  * a plane. The functions for the planes of a net below ask the same, and fail too. So no rule can use a plane
  * without this check. */
@@ -667,11 +629,6 @@ bool cp_measure_plane_here(CpMeasure *m, CpBoardLayer layer, bool *plane);
 /* The layers are known. The answer stays as it is: a rule can ask this for a limit that is a number of
  * distances to the plane, because the value itself does not need the planes. */
 bool cp_measure_planes_certain(const CpMeasure *m);
-/* The plane layers with the fills of now. A rule must use cp_measure_plane_layers. This is only for the search for a zone
- * without a fill that has an effect. */
-uint32_t cp_measure_plane_bits(const CpMeasure *m);
-/* A counterbore can divide a largest area of CpMeasure.planes. number is the net (measure_plane_cut.c). */
-bool cp_measure_plane_divided(CpMeasure *m, const CpGeomNet *net, uint32_t number);
 /* The vias and the plated holes of a net, and which of them reach its planes. See "a
  * ground via" in layout_obligation.h. */
 typedef struct {

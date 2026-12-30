@@ -121,8 +121,6 @@ static bool run_boards(const char *group)
         test_measure_planes();
     } else if (strcmp(group, "planes_2") == 0) {
         test_measure_small_planes();
-    } else if (strncmp(group, "unfilled_", 9U) == 0) {
-        test_measure_unfilled((unsigned)(group[9] - '1'));
     } else if (strcmp(group, "exact") == 0) {
         test_measure_exact();
     } else if (strcmp(group, "series") == 0) {
@@ -137,6 +135,8 @@ static bool run_boards(const char *group)
         test_measure_hide((unsigned)(group[5] - '1'));
     } else if (strncmp(group, "fitted_", 7U) == 0) {
         test_measure_fitted((unsigned)(group[7] - '1'));
+    } else if (strncmp(group, "filled_", 7U) == 0) {
+        test_measure_filled((unsigned)(group[7] - '1'));
     } else if (strncmp(group, "far_", 4U) == 0) {
         test_measure_far((unsigned)(group[4] - '1'));
     } else if (strcmp(group, "boards") == 0) {

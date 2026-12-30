@@ -214,29 +214,20 @@ static bool find_side(CpMeasure *m, CpOscPlace *place)
     return true;
 }
 
-/* What the zones of the ground net have on a layer: filled copper, or only an outline. */
-typedef struct {
-    bool filled;
-    bool empty;
-} Fill;
-
-static Fill fill_of(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
+/* The zones of the ground net have filled copper on a layer. */
+static bool has_fill(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer layer)
 {
     const uint32_t first = record->first_item + record->pad_count + record->track_count
         + record->via_count;
-    Fill fill = {false, false};
-    for (uint32_t i = 0U; i < record->zone_count; ++i) {
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < record->zone_count; ++i) {
         const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
-        bool found = false;
         for (uint32_t k = 0U; k < zone->fill_count; ++k) {
             const uint32_t polygon = zone->first_polygon + zone->outline_count + k;
             found = (bool)(found || m->index->polygons[polygon].layer == layer);
         }
-        fill.filled = (bool)(fill.filled || found);
-        fill.empty = (bool)(fill.empty || (zone->fill_count == 0U
-                                           && cp_board_layer_has(zone->layers, layer)));
     }
-    return fill;
+    return found;
 }
 
 /* The filled copper on a layer that is the nearest one to the oscillator, seen from above. */
@@ -300,7 +291,7 @@ static bool has_plane_there(CpMeasure *m, const CpOscPlace *place, CpBoardLayer 
         cp_measure_reads_area(m, cp_measure_layer_set(1U << layer), near);
         if (cp_measure_open_near(m, (uint32_t)layer, near)) {
             cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN,
-                               "A zone near the oscillator has no fill, or a shape is hatched.");
+                               "A shape near the oscillator is hatched.");
         }
     }
     return there;
@@ -323,18 +314,6 @@ static bool say_unclear(CpMeasure *m, const CpOscPlace *place, CpBoardLayer near
     return false;
 }
 
-static bool say_empty(CpMeasure *m, const CpOscPlace *place, CpBoardLayer layer)
-{
-    m->unknown |= (unsigned)CP_MEASURE_STRANGE_OPEN;
-    cp_measure_incomplete(m, "A zone of ");
-    cp_measure_say_net(m, place->ground);
-    cp_measure_say(m, " on ");
-    cp_measure_say_layer(m, layer);
-    cp_measure_say(m, " has no filled copper, so the ground plane is not known. "
-                   "Fill the zones first.");
-    return false;
-}
-
 /* The nearest ground plane on another layer. If the plane of another net is beneath the oscillator there,
  * and a farther layer has the ground plane, the definition does not give one plane. */
 static bool find_plane(CpMeasure *m, CpOscPlace *place)
@@ -344,11 +323,7 @@ static bool find_plane(CpMeasure *m, CpOscPlace *place)
     for (uint32_t i = 1U; i < count; ++i) {
         bool plane = false;
         const CpBoardLayer layer = (CpBoardLayer)(place->own == 0U ? i : count - 1U - i);
-        const Fill fill = fill_of(m, record, layer);
-        if (fill.empty) {
-            return say_empty(m, place, layer);
-        }
-        if (fill.filled && !cp_measure_plane_here(m, layer, &plane)) {
+        if (has_fill(m, record, layer) && !cp_measure_plane_here(m, layer, &plane)) {
             return false;
         }
         if (!plane) {

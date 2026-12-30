@@ -3,7 +3,6 @@ copperline_part(geom
   SOURCES
     engine/src/geom_board.c
     engine/src/geom_cover.c
-    engine/src/geom_cut.c
     engine/src/geom_exits.c
     engine/src/geom_join.c
     engine/src/geom_math.c

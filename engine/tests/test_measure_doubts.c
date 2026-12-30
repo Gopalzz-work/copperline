@@ -169,7 +169,7 @@ static void test_ground_in_two_halves(void)
 
 /* The via of C1 is in a strip of GND on In1.Cu. All zones without a fill are far away from it. A small one can join the
  * strip and the large area, and then G1 is nearer than G2. A large one between two small ones can be the ground plane
- * instead of the only filled zone. The note gives this reason. */
+ * instead of the only filled zone. */
 static void test_far_zones(void)
 {
     static const CpOblRuleId rules[] = {CP_OBL_DECOUPLING_OWN_GROUND_VIA, CP_OBL_PROTECTION_GROUND_VIA_DISTANCE};
@@ -198,9 +198,7 @@ static void test_far_zones(void)
         }
         CHECK(mt_open(), "zones far from the via");
         for (size_t rule = 0U; rule < 2U; ++rule) {
-            const uint32_t item = mt_obligation(rules[rule], "S:C1.2 R:=GND", -1, 5 * MM);
-            expect(item, join ? joined[fill] : larger[fill], fills[fill]);
-            CHECK(fill == (int)FULL || mt_note_has(item, "so its largest area is not known."), "the reason");
+            expect(mt_obligation(rules[rule], "S:C1.2 R:=GND", -1, 5 * MM), join ? joined[fill] : larger[fill], fills[fill]);
         }
     }
 }
@@ -240,16 +238,13 @@ static void test_missing_via(void)
         } else if (kind == 4) {
             counterbore(at(80, 70), "GND");
         }
-        mt_fills_old((bool)(kind == 5));
+        mt_filled((kind == 5) ? MT_FILLED_NOT : MT_FILLED_ALL);
         CHECK(mt_open(), kinds[kind].label);
         for (size_t i = 0U; i < 2U; ++i) {
-            const uint32_t item = mt_obligation(rules[i], "S:C1.2 R:=GND", -1, 5 * MM);
-            expect(item, kinds[kind].state, kinds[kind].label);
-            CHECK(kind != 1 || mt_note_has(item, "If KiCad filled a zone and it has no copper, there is no space for it."),
-                  "what to do for a zone that is empty after a fill");
+            expect(mt_obligation(rules[i], "S:C1.2 R:=GND", -1, 5 * MM), kinds[kind].state, kinds[kind].label);
         }
     }
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* The nearest signal is a filled zone, and its box is as near as its copper. After an edit, a new fill can move the edge of
@@ -262,14 +257,14 @@ static void test_old_zone_near_crystal(void)
         mt_two_pads("Y1", "16MHz", at(50, 40), 0, "XI", "XO");
         mt_two_pads("C9", "100n", at(10, 10), 0, "VCC", "GND");
         mt_plane("SIG", "F.Cu", box(60, 20, 90, 60), NULL, 0U);
-        mt_fills_old((bool)(old == 1));
+        mt_filled((old == 1) ? MT_FILLED_NOT : MT_FILLED_ALL);
         CHECK(mt_open(), "a zone beside a crystal");
         const CpOblState state = old == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS;
         expect(mt_obligation(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "S:Y1 R:=GND", 5 * MM, -1), state, "the fill of the zone");
         expect(mt_obligation(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "S:Y1 R:=GND", 20 * MM, -1),
                old == 1 ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL, "the fill of the zone");
     }
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* ---- A part in series that is not fitted --------------------------------------------------------------- */
@@ -398,13 +393,12 @@ static void test_order_of_curve(void)
     }
 }
 
-/* One track of the trace is on a via of another net, so the distance is 0. The other one is in a zone without a fill. The
- * check names the zone in each order. */
-static void test_order_of_open_zone(void)
+/* One track of the trace is on a via of another net, so the distance is 0. The other one is in a hatched drawing. The
+ * answer is not complete in each order. */
+static void test_order_of_hatched(void)
 {
-    static const char open[] = "(zone (net \"OTHER\") (layer \"F.Cu\") (uuid open) (hatch edge 0.5)"
-                               " (connect_pads yes (clearance 0.2)) (min_thickness 0.2)\n"
-                               " (polygon (pts (xy 50 25) (xy 60 25) (xy 60 35) (xy 50 35))))\n";
+    static const char open[] = "(gr_rect (start 50 25) (end 60 35) (stroke (width 0) (type solid)) (fill hatch)"
+                               " (layer \"F.Cu\") (net \"OTHER\") (uuid open))\n";
     static const char *const parts[4] = {
         TRACK_OF("10.8 30", "40 30", "CLK", "one"), TRACK_OF("40 30", "79.2 30", "CLK", "two"),
         "(via (at 25 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"SIG\") (uuid via))\n", open};
@@ -412,7 +406,7 @@ static void test_order_of_open_zone(void)
     for (int order = 0; order < 2; ++order) {
         const CpOblMeasurement *value = measure_pair_of_tracks(parts, order);
         CHECK(value->has_value && value->high == 0 && value->incomplete,
-              order == 0 ? "the via is at the first track" : "the zone is at the first track");
+              order == 0 ? "the via is at the first track" : "the drawing is at the first track");
     }
 }
 
@@ -517,41 +511,6 @@ static void test_counterbore_of_signal(void)
 
 /* ---- Copper without an effect --------------------------------------------------------------------------------- */
 
-/* A supply zone without a fill is beneath the line, and a ground zone without a fill is far away. The rules for the line and
- * for the pads do not measure them. */
-static void test_zones_of_other_nets(void)
-{
-    static const char *const nets[] = {"VDD", "GND"};
-    mt_board();
-    for (int i = 0; i < 2 * (int)FILLS; ++i) {
-        const int fill = i % (int)FILLS;
-        const char *net = nets[i / (int)FILLS];
-        mt_again();
-        mt_two_pads("J1", "In", at(10, 20), 0, "GND", "LINE");
-        mt_track("F.Cu", at(10.8, 20), at(39.2, 20), 300 * UM, "LINE");
-        mt_two_pads("D1", "TVS", at(20, 19.2), 90, "LINE", "GND");
-        mt_track("F.Cu", at(20, 18.4), at(20, 16), 300 * UM, "GND");
-        mt_via("G1", at(20, 16), "GND");
-        mt_two_pads("U1", "MCU", at(40, 20), 0, "LINE", "GND");
-        mt_two_pads("U2", "MCU", at(40, 50), 0, "GND", "XI");
-        mt_two_pads("Y1", "16MHz", at(44, 50), 0, "XI", "XO");
-        mt_two_pads("C4", "10p", at(44, 52), 0, "XI", "GND");
-        mt_plane("GND", "In1.Cu", most, NULL, 0U);
-        zone(net, "B.Cu", net == nets[0] ? box(12, 16, 18, 26) : box(90, 70, 95, 75), fill);
-        if (net == nets[1]) {
-            zone("GND", "B.Cu", box(39, 48, 45, 52), fill); /* Between the crystal and the chip. */
-        }
-        CHECK(mt_open(), "zones that the rules do not measure");
-        expect(mt_obligation(CP_OBL_PROTECTION_PATH_ORDER, "S:D1.1 V:J1.2 R:=GND", -1, 0), CP_OBL_PASS, fills[fill]);
-        /* The width to the ground uses all copper of the ground net. */
-        expect(mt_obligation(CP_OBL_PROTECTION_TRACE_WIDTH, "S:D1.1 V:J1.2 R:=GND", 300 * UM, -1),
-               net == nets[1] && fill == (int)OPEN ? CP_OBL_NOT_CHECKED : CP_OBL_PASS, fills[fill]);
-        expect(mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:D1.2 R:=GND", -1, 5 * MM), CP_OBL_PASS, fills[fill]);
-        expect(mt_obligation(CP_OBL_OSCILLATOR_CHIP_DISTANCE, "S:Y1.1 S:C4 V:U2 R:=GND", -1, 5 * MM), CP_OBL_PASS,
-               fills[fill]);
-    }
-}
-
 /* XO of the crystal goes only to the place of C9, which is not fitted, and its trace comes near the edge of the board. The
  * obligation must name this net. */
 static void test_net_without_name(void)
@@ -643,12 +602,11 @@ void test_measure_doubts(void)
     test_value_at_limit();
     test_two_curves();
     test_order_of_curve();
-    test_order_of_open_zone();
+    test_order_of_hatched();
     test_counterbore_at_plane();
     test_counterbore_at_feedback();
     test_counterbore_in_loop();
     test_counterbore_of_signal();
-    test_zones_of_other_nets();
     test_net_without_name();
     test_largest_coordinate();
     test_routed();

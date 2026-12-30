@@ -633,6 +633,7 @@ static void distances(int32_t x)
 static void test_distance(void)
 {
     mt_board();
+    mt_filled(MT_FILLED_EMPTY);
     distances(20 * MM);
     CHECK(mt_open(), "open the objects");
     /* The pad of A1 ends at 10.5 mm. The pads of R1 are from 18.8 to 19.6 and 20.4 to 21.2. */
@@ -719,7 +720,7 @@ static void test_distance_open(void)
     CHECK(mt_judge(hole)->state == CP_OBL_NOT_CHECKED, "a hole has no copper");
     CHECK(mt_judge(hole)->measured.skipped == 1U, "nothing was compared");
     CHECK(mt_note_has(hole, "A1 and H1 could not be compared."), "the note");
-    /* The distance to a zone without a fill is too large, so it can be a wrong violation. */
+    /* Nobody says that KiCad filled the zone. */
     const uint32_t zone = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:#u", -1, 5 * MM);
     CHECK(mt_judge(zone)->state == CP_OBL_NOT_CHECKED, "a zone without a fill");
     CHECK(!mt_judge(zone)->measured.has_value, "no value");
@@ -731,11 +732,17 @@ static void test_distance_open(void)
     const uint32_t both = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:=F", -1, 5 * MM);
     CHECK(mt_judge(both)->state == CP_OBL_NOT_CHECKED && !mt_judge(both)->measured.has_value,
           "the distance to the pad is no result");
+    mt_filled(MT_FILLED_EMPTY);
+    mt_again();
+    distances(20 * MM);
+    CHECK(mt_open(), "open the board after a fill");
+    CHECK(mt_judge(zone)->state == CP_OBL_NOT_CHECKED, "a zone without copper has no distance");
     const uint32_t some = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:H1 A:R1", -1, 5 * MM);
     CHECK(mt_judge(some)->state == CP_OBL_FAIL, "a violation is there without the hole");
     const uint32_t missing = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:R9", -1, 5 * MM);
     CHECK(mt_judge(missing)->state == CP_OBL_NOT_CHECKED, "a part that is not there");
     CHECK(mt_note_has(missing, "There are no two objects that the check can compare."), "the note");
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* The fan-out of a part that both nets connect to does not count: A and B start at R1 with a

@@ -8,8 +8,7 @@
 enum {
     SUBJECT = 1 << CP_OBL_ROLE_SUBJECT,
     SERVES = 1 << CP_OBL_ROLE_SERVES,
-    CHAIN_MAX = 64,  /* The nets and the routes of one search. */
-    ROUTES_MAX = 8,  /* Routes with the same number of parts. */
+    CHAIN_MAX = 256, /* The nets of one search. */
     NET_PADS = 256   /* A net with more pads is no short net in a chain. */
 };
 
@@ -354,21 +353,26 @@ bool cp_protect_way(CpMeasure *m, const CpProtectPads groups[2], CpProtectHop *h
 
 /* ---- Parts in series ----------------------------------------------------------------- */
 
-/* One net of the search. The way came through part from the net of the step before. */
+/* One net of the search. The way came through part from the net of the step before, and box is around the pads of the
+ * part on this net. The way up to there is at least so long, and least is a limit for the complete way. */
 typedef struct {
     uint32_t net;
     uint32_t part;
     uint32_t before;
     uint32_t depth;
+    CpBoardBox box;
+    double length;
+    double least;
+    bool done;
 } Step;
 
 typedef struct {
     Step steps[CHAIN_MAX];
     uint32_t count;
-    uint32_t ends[ROUTES_MAX]; /* The steps on a net of the protection part. */
-    uint32_t end_count;
     uint32_t pin;
-    bool full; /* A part in series has no place in the lists. */
+    CpBoardBox end;      /* Around the pads of the protection part. */
+    CpProtectRoute best; /* The shortest route up to now. */
+    double lost;         /* The smallest limit of a way that has no place in the list. */
 } Search;
 
 /* The only other net of a part with two nets, or CP_BOARD_NONE. */
@@ -402,76 +406,16 @@ static uint32_t line_of(const CpMeasure *m, const CpProtectPins *pins, uint32_t 
     return CP_BOARD_NONE;
 }
 
-static bool is_used(const Search *search, uint32_t part)
+/* The way up to this step already has the part, or it was on the net. Another way can use the same part. */
+static bool is_used(const Search *search, uint32_t step, PartNet of)
 {
     bool used = false;
-    for (uint32_t i = 0U; i < search->count; ++i) {
-        used = (bool)(used || search->steps[i].part == part);
+    uint32_t at = step;
+    for (uint32_t i = search->steps[step].depth + 1U; !used && i > 0U; --i) {
+        used = (bool)(search->steps[at].part == of.part || search->steps[at].net == of.net);
+        at = search->steps[at].before;
     }
     return used;
-}
-
-/* Go through one part, from the step at. A net that the connector or the protection part has
- * too, such as ground, is no net of a chain. */
-static void go_through(const CpMeasure *m, const CpProtectPins *pins, Search *search, PartNet at)
-{
-    const uint32_t line = line_of(m, pins, at.part);
-    const PartNet from = {at.part, search->steps[at.net].net};
-    const uint32_t net = line != CP_BOARD_NONE ? line : other_net(m, from);
-    const PartNet other = {part_of(m, search->pin), net};
-    if (net == CP_BOARD_NONE
-        || (line == CP_BOARD_NONE && (net == pins->ground || part_has(m, other)))) {
-        return;
-    }
-    if (search->count >= (uint32_t)CHAIN_MAX
-        || (line != CP_BOARD_NONE && search->end_count >= (uint32_t)ROUTES_MAX)) {
-        search->full = true;
-        return;
-    }
-    const Step step = {net, at.part, at.net, search->steps[at.net].depth + 1U};
-    search->steps[search->count] = step;
-    if (line != CP_BOARD_NONE) {
-        search->ends[search->end_count] = search->count;
-        search->end_count++;
-    }
-    search->count++;
-}
-
-/* Go through all fitted parts on the net of one step. */
-static void go_on(CpMeasure *m, const CpProtectPins *pins, Search *search, uint32_t step)
-{
-    const CpBoardNet *record = &m->index->nets[search->steps[step].net];
-    cp_measure_reads_net(m, search->steps[step].net);
-    for (uint32_t i = 0U; i < record->pad_count && record->pad_count <= (uint32_t)NET_PADS; ++i) {
-        const PartNet at = {part_of(m, m->index->net_items[record->first_item + i].index), step};
-        if (at.part == CP_BOARD_NONE || at.part == part_of(m, search->pin)
-            || cp_measure_is_subject_part(m, at.part) || is_used(search, at.part)) {
-            continue;
-        }
-        /* The pins of a net know only what is behind a part with two pads. */
-        if (m->index->footprints[at.part].pad_count > 2U) {
-            cp_measure_reads_part(m, at.part);
-        }
-        if (cp_measure_is_fitted(m, at.part)) {
-            go_through(m, pins, search, at);
-        }
-    }
-}
-
-/* Find the routes with the smallest number of parts. */
-static void find_chains(CpMeasure *m, const CpProtectPins *pins, Search *search)
-{
-    const Step start = {net_of(m, search->pin), CP_BOARD_NONE, 0U, 0U};
-    uint32_t limit = (uint32_t)CP_PROTECT_HOPS - 1U;
-    search->steps[0] = start;
-    search->count = 1U;
-    search->end_count = 0U;
-    for (uint32_t at = 0U; at < search->count && search->steps[at].depth < limit; ++at) {
-        go_on(m, pins, search, at);
-        if (search->end_count > 0U) {
-            limit = search->steps[search->ends[0]].depth;
-        }
-    }
 }
 
 /* ---- One route ----------------------------------------------------------------------- */
@@ -656,31 +600,128 @@ static void follow(CpMeasure *m, const CpProtectPins *pins, const Search *search
     }
 }
 
+/* ---- The shortest route ----------------------------------------------------------------- */
+
+static CpBoardBox pads_box(const CpMeasure *m, const CpProtectPads *pads)
+{
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    for (uint32_t i = 0U; i < pads->count; ++i) {
+        const CpBoardBox pad = m->index->pads[pads->pads[i]].box;
+        box = i == 0U ? pad : cp_measure_both_boxes(box, pad);
+    }
+    return box;
+}
+
+/* Measure the way with this last step, and keep it if it is the shortest one. */
+static void end_route(CpMeasure *m, const CpProtectPins *pins, Search *search, uint32_t step)
+{
+    CpProtectRoute next = {.known = false};
+    follow(m, pins, search, step, &next);
+    if (!search->best.known
+        || (next.found && (!search->best.found || next.length < search->best.length))) {
+        search->best = next;
+    }
+}
+
+/* A way with this limit can be the shortest one. */
+static bool can_be_best(const Search *search, double least)
+{
+    return (bool)(!search->best.found || least <= (double)search->best.length + (double)search->best.error);
+}
+
+/* Go through one part, from the step at. A net that the connector or the protection part has
+ * too, such as ground, is no net of a chain. */
+static void go_through(CpMeasure *m, const CpProtectPins *pins, Search *search, PartNet at)
+{
+    const Step *before = &search->steps[at.net];
+    const uint32_t line = line_of(m, pins, at.part);
+    const PartNet near = {at.part, before->net};
+    const PartNet far = {at.part, line != CP_BOARD_NONE ? line : other_net(m, near)};
+    const PartNet other = {part_of(m, search->pin), far.net};
+    if (far.net == CP_BOARD_NONE || is_used(search, at.net, far)
+        || (line == CP_BOARD_NONE && (far.net == pins->ground || part_has(m, other)))) {
+        return;
+    }
+    CpProtectPads groups[2];
+    part_pads(m, near, &groups[0]);
+    part_pads(m, far, &groups[1]);
+    Step step = {far.net, at.part, at.net, before->depth + 1U, pads_box(m, &groups[1]), 0.0, 0.0, false};
+    const CpBoardBox box = pads_box(m, &groups[0]);
+    step.length = before->length + cp_measure_box_gap(before->box, box) + cp_measure_box_gap(box, step.box);
+    step.least = step.length + cp_measure_box_gap(step.box, search->end);
+    if (!can_be_best(search, step.least)) {
+        return;
+    }
+    if (search->count >= (uint32_t)CHAIN_MAX) {
+        search->lost = fmin(search->lost, step.least);
+        return;
+    }
+    search->steps[search->count] = step;
+    if (line != CP_BOARD_NONE) {
+        end_route(m, pins, search, search->count);
+    } else {
+        search->count++;
+    }
+}
+
+/* Go through all fitted parts on the net of one step. */
+static void go_on(CpMeasure *m, const CpProtectPins *pins, Search *search, uint32_t step)
+{
+    const CpBoardNet *record = &m->index->nets[search->steps[step].net];
+    cp_measure_reads_net(m, search->steps[step].net);
+    for (uint32_t i = 0U; i < record->pad_count && record->pad_count <= (uint32_t)NET_PADS; ++i) {
+        const PartNet at = {part_of(m, m->index->net_items[record->first_item + i].index), step};
+        if (at.part == CP_BOARD_NONE || at.part == part_of(m, search->pin)
+            || cp_measure_is_subject_part(m, at.part)) {
+            continue;
+        }
+        cp_measure_reads_part(m, at.part);
+        if (cp_measure_is_fitted(m, at.part)) {
+            go_through(m, pins, search, at);
+        }
+    }
+}
+
+/* The open step with the smallest limit that can still give the shortest route, or CP_BOARD_NONE. */
+static uint32_t next_step(const Search *search)
+{
+    uint32_t best = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < search->count; ++i) {
+        const Step *step = &search->steps[i];
+        if (!step->done && step->depth + 1U < (uint32_t)CP_PROTECT_HOPS && can_be_best(search, step->least)
+            && (best == CP_BOARD_NONE || step->least < search->steps[best].least)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
 void cp_protect_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
                       CpProtectRoute *route)
 {
-    static const CpProtectRoute none = {.known = false};
-    Search search = {.pin = pin};
-    *route = none;
-    if (is_line(m, pins, net_of(m, pin))) {
-        const Step start = {net_of(m, pin), CP_BOARD_NONE, 0U, 0U};
-        search.steps[0] = start;
-        search.count = 1U;
-        search.end_count = 1U;
-        search.ends[0] = 0U;
+    Search search = {.count = 1U, .pin = pin, .lost = HUGE_VAL};
+    CpProtectPads pads;
+    CpMeasureStep at = {0U, 0U};
+    uint32_t pad = 0U;
+    pin_pads(m, pin, &pads);
+    const Step start = {net_of(m, pin), CP_BOARD_NONE, 0U, 0U, pads_box(m, &pads), 0.0, 0.0, false};
+    search.steps[0] = start;
+    for (bool first = true; cp_protect_pad_next(m, pins, &at, &pad); first = false) {
+        const CpBoardBox box = m->index->pads[pad].box;
+        search.end = first ? box : cp_measure_both_boxes(search.end, box);
+    }
+    if (is_line(m, pins, start.net)) {
+        end_route(m, pins, &search, 0U);
     } else {
-        find_chains(m, pins, &search);
-    }
-    if (search.full && !m->answer->value.incomplete) {
-        cp_measure_incomplete(m, "The line has too many parts in series for this check.");
-    }
-    for (uint32_t i = 0U; i < search.end_count; ++i) {
-        CpProtectRoute next = none;
-        follow(m, pins, &search, search.ends[i], &next);
-        if (i == 0U || (next.found && (!route->found || next.length < route->length))) {
-            *route = next;
+        for (uint32_t step = 0U; step != CP_BOARD_NONE; step = next_step(&search)) {
+            search.steps[step].done = true;
+            go_on(m, pins, &search, step);
         }
     }
+    if (isfinite(search.lost) && can_be_best(&search, search.lost) && !m->answer->value.incomplete) {
+        cp_measure_incomplete(m, "The line has too many parts in series for this check.");
+    }
+    *route = search.best;
 }
 
 /* ---- The circuit --------------------------------------------------------------------- */

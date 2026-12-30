@@ -54,6 +54,10 @@ void tr_print(const char *label, const TrAnswer *answer);
 /* The rule has an object with this name, such as "U2" or "=GND". A pin "U2.9" is an object of U2. */
 bool tr_names(CpOblRuleId rule, const char *name);
 
+/* On the board of ma_board, the rule follows the ground copper over the complete board. A counterbore can cut this copper at
+ * each place, so the rule has no pass with one. See "Proven values" in docs/layout-measurements.md. */
+bool tr_follows_ground(CpOblRuleId rule);
+
 /* Random numbers that are the same on each computer. */
 uint32_t tr_below(uint32_t *seed, uint32_t count);
 /* A number from low to high, in steps of 1 um. The numbers are in micrometres. */

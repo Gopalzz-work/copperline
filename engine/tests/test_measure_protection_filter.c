@@ -400,19 +400,8 @@ static void test_filter_not_checked(void)
     CHECK(mt_note_has(part, "needs the pins of both sides of one part"), "the part is named");
     mt_expect_reason(mixed, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
     CHECK(mt_note_has(mixed, "not in two halves"), "the sides are mixed");
-    /* A zone without a fill in the area, and then one that is far away. */
+    /* A text on copper has no outline. One is in the area, and another one is far away. */
     static const int places[] = {40, 80};
-    for (size_t i = 0U; i < 2U; ++i) {
-        again(&plain);
-        mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid empty) (hatch edge 0.5)\n"
-               "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.3)\n"
-               " (thermal_bridge_width 0.3))\n(polygon (pts (xy %d 41) (xy 90 41) (xy 90 60)"
-               " (xy %d 60))))\n", places[i], places[i]);
-        CHECK(mt_open(), "open the board with an empty zone");
-        CHECK(mt_judge(item)->state == (i == 0U ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
-              "only a zone in the area");
-    }
-    /* A text on copper has no outline. */
     for (size_t i = 0U; i < 2U; ++i) {
         again(&plain);
         mt_add("(gr_text \"V1\" (at %d 40) (layer \"B.Cu\") (uuid text) (effects (font (size 1 1)"

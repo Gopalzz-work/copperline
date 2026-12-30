@@ -92,17 +92,24 @@ typedef enum {
 } CpMeasureHeights;
 
 /* The board that a call measures. hash is cp_obl_board_hash for these bytes and the
- * settings. fills_old means that an edit can have changed the zones since KiCad
- * filled them (CpBoardBatch.refill_needed). Set it until the next fill: each
- * measurement that reads filled copper is then incomplete. The engine cannot find an
- * old fill itself, apart from a new zone on the copper of another net. groove is
+ * settings.
+ *
+ * filled is the statement that KiCad filled all zones of exactly this board: the hash
+ * of the board after that fill. Keep it, and give it again with each later hash. An
+ * edit of the board or of the settings changes hash, so it removes the statement. 0 is
+ * no statement, because the engine cannot find an old or a missing fill itself. With
+ * the statement, a zone without a fill has no copper. Without it, each rule that
+ * depends on fills is NOT CHECKED, and gives only an estimate: see CpOblEstimate. A
+ * board without zones and without rule areas for copper needs no statement.
+ *
+ * groove is
  * rules.min_groove_width of the .kicad_pro file, in nanometres: a creepage path crosses
  * a slot that is narrower. 0 is the value of a new project, and means that it is not
  * known. If heights is not known, a length is incomplete where the two settings give
  * different results. */
 typedef struct {
     uint64_t hash;
-    bool fills_old;
+    uint64_t filled;
     int32_t groove;
     CpMeasureHeights heights;
 } CpMeasureRevision;
@@ -148,8 +155,7 @@ typedef struct {
 typedef struct {
     uint32_t number;
     uint64_t basis;
-    bool fills;     /* The answer depends on filled copper, so it is only correct if no edit came after the last fill. */
-    bool fills_old; /* CpMeasureRevision.fills_old at that time. */
+    bool fills_known; /* cp_measure_fills_known at that time. */
     bool vias;      /* The answer depends on the height of vias. */
     CpMeasureHeights heights; /* CpMeasureRevision.heights at that time. */
     CpMeasureNeeds needs;
@@ -243,9 +249,6 @@ typedef struct {
     uint64_t name;
     uint32_t layers; /* All plane layers of the board. */
     uint32_t planes; /* Those with a plane of this net. */
-    uint32_t unsure; /* Those on which a zone without a fill can change which area is the largest one. */
-    bool divided;    /* A counterbore can divide a largest area: see measure_plane_cut.c. */
-    uint64_t strange; /* CpMeasureStranges.hash. */
     uint32_t first[CP_GEOM_MAX_LAYERS + 1];
     uint32_t group[CP_MEASURE_AREAS];
     uint32_t main[CP_MEASURE_AREAS]; /* The layers on which this group has a largest area. */
@@ -288,7 +291,6 @@ typedef struct {
 typedef struct {
     uint64_t name;
     uint64_t text; /* Of the net, or 0. */
-    uint64_t strange; /* CpMeasurePlanes.strange. */
     uint32_t layers;
     uint32_t pad_count;
     uint32_t start_count;
@@ -357,6 +359,7 @@ typedef struct {
  * a negative area, and island is the number of this copper in the mesh of the net. */
 typedef struct {
     CpBoardPoint at; /* A point in the hole beside the outline. */
+    uint32_t number; /* The hole in the cover: see measure_cover.c. */
     int32_t triangle; /* The triangle there in the filled mesh. */
     int32_t island;
     int64_t area;
@@ -514,7 +517,7 @@ struct CpMeasureFlow;
 enum {
     CP_MEASURE_STRANGES = 1024,
     CP_MEASURE_STRANGE_CUT = 1,  /* The copper near a counterbore. */
-    CP_MEASURE_STRANGE_OPEN = 2, /* A zone without a fill, or a hatched drawing. */
+    CP_MEASURE_STRANGE_OPEN = 2, /* A hatched drawing. */
     CP_MEASURE_STRANGE_TEXT = 4  /* A text, a barcode, a table, a dimension or an image. */
 };
 typedef struct {
@@ -531,20 +534,8 @@ typedef struct {
     CpMeasureStrange list[CP_MEASURE_STRANGES];
     uint32_t count;
     unsigned full; /* The kinds that had no space. */
-    bool newer;    /* A zone without a fill is newer than the fills: see measure_overlap.c. */
     uint64_t hash;
 } CpMeasureStranges;
-
-/* The area around the objects of the obligation in which a plane or a ground net has an effect on the value.
- * Without it, their copper on the complete board has an effect. */
-typedef struct {
-    bool set;
-    bool nets;  /* The rule follows the complete net of each subject, and not only the named copper. */
-    int64_t near;
-    CpBoardBox box;
-    CpBoardBox named; /* Without the distance near. */
-    bool to_value;    /* The value is a distance from named, so farther copper has no effect on it. */
-} CpMeasureReach;
 
 /* The nets of a chain of parts in series, for one round of the board: see measure_series.c. */
 typedef struct {
@@ -558,14 +549,14 @@ typedef struct {
 typedef struct {
     const CpBoardIndex *index;
     CpMeasureRevision revision;
+    bool fills_known; /* All fills are those of this board, or it needs none: see CpMeasureRevision. */
+    bool pads_change; /* A pad of the board has its copper on a layer only with a trace or a fill there. */
     CpMeasureHistory history;
     CpMeasureStranges stranges;
     unsigned shown;   /* CP_MEASURE_STEP_ bits of the current measurement: a step that was complete. */
     unsigned missed;  /* The same: a step that was not complete one time or more. */
     unsigned unknown; /* CP_MEASURE_STRANGE_ bits of the copper that the rule found without a shape. */
     unsigned unread;  /* The same bits: copper of these kinds has no effect on the rule, also in its nets. */
-    CpMeasureReach reach;
-    bool known_pieces; /* counted[0] has all copper without a side: see cp_iso_zones_start. */
     CpMeasureStack stack;
     CpMeasureOutline outline;
     uint32_t stack_round;
@@ -573,7 +564,6 @@ typedef struct {
     char layer_names[CP_GEOM_MAX_LAYERS][CP_MEASURE_LAYER_CAP];
     uint32_t part_table[CP_MEASURE_PART_SLOTS]; /* By UUID: the part + 1, or 0. */
     double filled[CP_GEOM_MAX_LAYERS]; /* The area of the zone fills. */
-    double unfilled[CP_GEOM_MAX_LAYERS]; /* The area of the zones without a fill. */
 
     /* The current obligation. */
     const CpOblSet *set;
@@ -713,5 +703,10 @@ bool cp_measure_is_current(const CpMeasure *measure, const CpOblSet *set,
 
 /* A rule with a checker. The others stay NOT CHECKED. */
 bool cp_measure_has_checker(CpOblRuleId rule);
+
+/* Why filled copper never has an effect on this rule, or NULL if the rule needs the statement in CpMeasureRevision. */
+const char *cp_measure_no_fills(CpOblRuleId rule);
+/* The fills of the board are known, or they have no effect on this rule. */
+bool cp_measure_fills_known(const CpMeasure *measure, CpOblRuleId rule);
 
 #endif

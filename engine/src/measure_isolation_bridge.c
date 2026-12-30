@@ -310,15 +310,14 @@ static void check_cuts(CpMeasure *m, const Barrier *barrier)
     }
 }
 
-/* A text, a hatched drawing or a zone without a fill can have copper anywhere in its box. If the number of
+/* A text or a hatched drawing can have copper anywhere in its box. If the number of
  * pieces is then different, it is not known. */
 static void check_strange(CpMeasure *m, const Barrier *barrier, size_t pieces)
 {
     bool full = false;
     const unsigned kinds = cp_iso_add_strange(m, &full);
     if (kinds != 0U && (full || count_pieces(m, barrier, false) != pieces)) {
-        cp_measure_unknown(m, kinds, "A text, a hatched drawing or a zone without a fill is possibly "
-                                     "between the two sides.");
+        cp_measure_unknown(m, kinds, "A text or a hatched drawing is possibly between the two sides.");
     }
 }
 
@@ -343,112 +342,4 @@ void cp_iso_bridges(CpMeasure *m)
     if (pieces == 0U && !m->answer->value.incomplete) {
         cp_measure_say(m, "No copper without a side is between the two sides.");
     }
-}
-
-/* ---- A zone without a fill ------------------------------------------------------------- */
-
-/* The first shape of the second side in CpMeasure.counted[1]. */
-static Barrier barrier_of(CpMeasure *m)
-{
-    const CpMeasureCounted *list = &m->counted[1];
-    Barrier barrier = {0U, 0U};
-    while (barrier.second < list->list.shape_count
-           && cp_iso_side_of(m, list->refs[barrier.second]) != (unsigned)CP_ISO_SECOND) {
-        barrier.second++;
-    }
-    return barrier;
-}
-
-bool cp_iso_pieces_start(CpMeasure *m)
-{
-    Barrier barrier = barrier_of(m);
-    if (!read_pieces(m, &barrier, true)) {
-        return false;
-    }
-    (void)count_pieces(m, &barrier, false);
-    return (bool)!m->no_value;
-}
-
-/* The copper of the zone can be nearer to the shape than the other copper of its side, or it can make the barrier
- * narrower at this place. */
-static bool changes_shape(CpMeasure *m, const Barrier *barrier, const CpMeasureStrange *zone, uint32_t shape)
-{
-    const CpMeasureCounted *kept = &m->counted[0];
-    const unsigned own = cp_iso_side(m, zone->net);
-    const unsigned other = (unsigned)CP_ISO_BOTH - own;
-    CpGeomGap near = {0, {0, 0}, {0, 0}};
-    CpGeomGap far = {0, {0, 0}, {0, 0}};
-    CpGeomGap width = {0, {0, 0}, {0, 0}};
-    const CpIsoOutline outline = cp_iso_outline(m, &kept->shapes[shape], kept->boxes[shape]);
-    if (!nearest(m, barrier, &outline, own, &near) || !nearest(m, barrier, &outline, other, &far)) {
-        return true;
-    }
-    if (cp_measure_box_gap(zone->box, kept->boxes[shape]) <= (double)near.distance + (double)SAME) {
-        return true;
-    }
-    const CpBoardBox place = {far.to, far.to};
-    const CpGeomShape point = {&far.to, 1U, 0, false};
-    const CpIsoOutline end = {&point, place, CP_BOARD_NONE};
-    return (bool)(!nearest(m, barrier, &end, own, &width)
-                  || cp_measure_box_gap(zone->box, place) <= (double)width.distance);
-}
-
-/* A new zone of one side only makes the barrier narrower. So a piece that is behind all copper of the other side stays
- * there, and it is not between the sides. */
-bool cp_iso_pieces_change(CpMeasure *m, const CpMeasureStrange *zone, unsigned side)
-{
-    const CpMeasureCounted *kept = &m->counted[0];
-    const unsigned other = (unsigned)CP_ISO_BOTH - side;
-    const Barrier barrier = barrier_of(m);
-    bool found = false;
-    for (uint32_t piece = 0U; !found && cp_piece_next(m, &piece); ++piece) {
-        bool nearer = false;
-        for (uint32_t i = 0U; !nearer && i < kept->list.shape_count; ++i) {
-            nearer = (bool)(((unsigned)kept->from[i] & other) != 0U && cp_piece_has(m, piece, i));
-        }
-        for (uint32_t i = 0U; nearer && !found && i < kept->list.shape_count; ++i) {
-            found = (bool)(cp_piece_has(m, piece, i) && changes_shape(m, &barrier, zone, i));
-        }
-    }
-    return found;
-}
-
-/* The bits of nearer_sides for all copper that can be in the box. The copper can be only in a part of the box, so each
- * part has its own bits. */
-static unsigned bits_of_box(CpMeasure *m, const Barrier *barrier, CpBoardBox box)
-{
-    enum { PARTS = 8 };
-    const double wide = ((double)box.max.x - (double)box.min.x) / (double)PARTS;
-    const double high = ((double)box.max.y - (double)box.min.y) / (double)PARTS;
-    unsigned sides = 0U;
-    for (int i = 0; sides != (unsigned)CP_ISO_BOTH && i < (int)PARTS * (int)PARTS; ++i) {
-        const int row = i / (int)PARTS;
-        const double left = (double)box.min.x + (double)(i - row * (int)PARTS) * wide;
-        const double top = (double)box.min.y + (double)row * high;
-        const CpBoardPoint from = {(int32_t)left, (int32_t)top};
-        const CpBoardPoint to = {(int32_t)(left + wide), (int32_t)(top + high)};
-        const CpBoardPoint corners[4] = {from, {to.x, from.y}, to, {from.x, to.y}};
-        const CpGeomShape part = {corners, 4U, 0, true};
-        CpBoardPoint at = {0, 0};
-        sides |= nearer_sides(m, barrier, &part, &at);
-    }
-    return sides;
-}
-
-bool cp_iso_pieces_more(CpMeasure *m, const CpMeasureStrange *zone)
-{
-    const CpMeasureCounted *kept = &m->counted[0];
-    const Barrier barrier = barrier_of(m);
-    unsigned sides = bits_of_box(m, &barrier, zone->box);
-    for (uint32_t piece = 0U; sides != (unsigned)CP_ISO_BOTH && cp_piece_next(m, &piece); ++piece) {
-        unsigned own = 0U;
-        bool near = false;
-        for (uint32_t i = 0U; i < kept->list.shape_count; ++i) {
-            const bool part = cp_piece_has(m, piece, i);
-            own |= part ? (unsigned)kept->from[i] : 0U;
-            near = (bool)(near || (part && cp_measure_boxes_touch(kept->boxes[i], zone->box)));
-        }
-        sides |= near ? own : 0U;
-    }
-    return (bool)(sides == (unsigned)CP_ISO_BOTH);
 }

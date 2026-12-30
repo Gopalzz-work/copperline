@@ -75,6 +75,10 @@ int64_t cp_measure_narrow_area(CpMeasure *m, const CpMeasureAreas *areas, CpBoar
 
 /* ---- Pads (measure_heat_pad.c) ----------------------------------------------------------- */
 
+/* A mesh of the shapes in CpMeasure.others, such as those of a pad. It is in the free end of the memory, so use it before
+ * the next mesh. */
+CpGeomStatus cp_measure_pad_mesh(CpMeasure *m, CpGeomMesh *mesh);
+
 /* A pad on one layer. width is its smaller side, and area is in square nanometres. */
 typedef struct {
     CpBoardRef ref;

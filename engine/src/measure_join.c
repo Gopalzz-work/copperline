@@ -122,7 +122,6 @@ static bool node_shapes(CpMeasure *m, const CpMeasureNode *node, CpBoardLayer la
     const CpBoardPolygon *polygon = &m->index->polygons[node->polygon];
     const CpGeomShape shape = {&m->index->points[polygon->first_point], polygon->point_count, 0,
                                true};
-    m->answer->fills = true;
     if (list->shape_count >= list->shape_capacity) {
         cp_measure_geom_failed(m, CP_GEOM_FULL);
         return false;
@@ -363,11 +362,10 @@ bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
     cp_measure_reads_net(m, net);
     if (slot != NULL && slot->text != 0U && stored->name == name && stored->text == slot->text) {
         *joined = *stored;
-        m->answer->fills = (bool)(m->answer->fills || m->index->nets[net].zone_count > 0U);
         return true;
     }
-    /* A result that is not complete must say so each time, so do not keep it. A rule that does not look at a zone without
-     * a fill does not see that the result is not complete. */
+    /* A result that is not complete must say so each time, so do not keep it. A rule that does not look at a hatched
+     * drawing does not see that the result is not complete. */
     const bool before = m->answer->value.incomplete;
     m->answer->value.incomplete = false;
     const bool done = cp_measure_join_net(m, net, joined);

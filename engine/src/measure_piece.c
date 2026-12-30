@@ -13,7 +13,7 @@ bool cp_piece_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomSha
     if (!cp_measure_shapes(m, ref, layer, list)) {
         return false;
     }
-    if (list->shape_count == first && !cp_measure_add_wall(m, ref, layer, list)) {
+    if (list->shape_count == first && ref.kind != CP_BOARD_KIND_ZONE && !cp_measure_add_wall(m, ref, layer, list)) {
         cp_measure_geom_failed(m, CP_GEOM_FULL);
         return false;
     }

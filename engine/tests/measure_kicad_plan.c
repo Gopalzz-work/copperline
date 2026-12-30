@@ -395,7 +395,7 @@ bool mk_open(MkBoard *board, const char *path)
 {
     /* These are the settings of the project that measure_kicad_tool.c writes. */
     const CpMeasureRevision revision = {
-        .hash = cp_obl_board_hash(1U, 1U), .groove = MK_GROOVE,
+        .hash = cp_obl_board_hash(1U, 1U), .filled = cp_obl_board_hash(1U, 1U), .groove = MK_GROOVE,
         .heights = CP_MEASURE_HEIGHTS_COUNT};
     CpError error;
     cp_measure_init(&board->measure);

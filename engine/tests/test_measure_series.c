@@ -32,6 +32,10 @@ static const Circuit circuits[] = {
     {"resistors to the ground", ENDS "F1!:VIN,VOUT R1:VIN,GND R2:VOUT,GND", PINS, true},
     {"resistors to the named ground", ENDS "F1!:VIN,VOUT R1:VIN,GND R2:VOUT,GND", NAMED_GROUND, true},
     {"resistors to another ground", ENDS "F1!:VIN,VOUT R1:VIN,AGND R2:VOUT,AGND", PINS, true},
+    /* A return line has the name of a ground. Another name with these letters is a signal. */
+    {"resistors to a return line", ENDS "F1!:VIN,VOUT R1:VIN,24V_RTN R2:VOUT,24V_RTN", PINS, true},
+    {"resistors to a common line", ENDS "F1!:VIN,VOUT R1:VIN,COM R2:VOUT,COM", PINS, true},
+    {"resistors to a signal", ENDS "F1!:VIN,VOUT R1:VIN,COMP R2:VOUT,COMP", PINS, false},
     {"a chip on the ground", ENDS "F1!:VIN,VOUT R1:VIN,GND R2:VOUT,GND U2:GND,A,B", PINS, true},
     /* Two resistors in series are a way. A divider for a chip is not one. */
     {"two resistors", ENDS "F1!:VIN,VOUT R1:VIN,A R2:A,VOUT", PINS, false},

@@ -4,9 +4,7 @@
  * farther from the start of a way than its length can make it shorter. */
 
 typedef enum {
-    ZONE_WITHOUT_FILL,
     HATCHED_SHAPE,
-    ZONE_WITH_OLD_FILL,
     COUNTERBORE
 } Kind;
 
@@ -15,16 +13,7 @@ static void unknown_copper(Kind kind, const char *net, CpBoardPoint at)
 {
     const double x = (double)at.x / 1e6;
     const double y = (double)at.y / 1e6;
-    if (kind == ZONE_WITHOUT_FILL) {
-        mt_add("(zone (net \"%s\") (layer \"F.Cu\") (uuid empty) (hatch edge 0.5)\n"
-               "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.3)\n"
-               " (thermal_bridge_width 0.3))\n(polygon (pts (xy %.3f %.3f) (xy %.3f %.3f)"
-               " (xy %.3f %.3f))))\n", net, x - 0.5, y - 0.5, x + 0.5, y - 0.5, x, y + 0.5);
-    } else if (kind == ZONE_WITH_OLD_FILL) {
-        const CpBoardBox box = {{at.x - 500 * UM, at.y - 500 * UM},
-                                {at.x + 500 * UM, at.y + 500 * UM}};
-        mt_plane(net, "F.Cu", box, NULL, 0U);
-    } else if (kind == HATCHED_SHAPE) {
+    if (kind == HATCHED_SHAPE) {
         mt_add("(gr_rect (start %.3f %.3f) (end %.3f %.3f) (stroke (width 0.1) (type solid))"
                " (fill hatch) (layer \"F.Cu\") (net \"%s\") (uuid hatched))\n",
                x - 0.5, y - 0.5, x + 0.5, y + 0.5, net);
@@ -70,17 +59,15 @@ static void look_at(const Case *want, Kind kind)
     for (int i = 0; i < 2; ++i) {
         line_board();
         unknown_copper(kind, want->net, places[i]);
-        mt_fills_old((bool)(kind == ZONE_WITH_OLD_FILL));
         CHECK(mt_open(), "open the board with one more object");
-        if (i == 1 && (want->rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE || kind == ZONE_WITH_OLD_FILL)) {
-            /* A nearer via is possibly there, or a new fill makes the way shorter, so the distance is not known. */
+        if (i == 1 && want->rule == CP_OBL_PROTECTION_GROUND_VIA_DISTANCE) {
+            /* A nearer via is possibly there, so the distance is not known. */
             mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
         } else {
             mt_expect(item, i == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED, want->value, 5 * UM);
         }
         CHECK(mt_judge(item)->measured.incomplete == (i == 1), "only the near object counts");
         line_board();
-        mt_fills_old(false);
         CHECK(mt_open(), "open the first board again");
         mt_expect(item, CP_OBL_PASS, want->value, 5 * UM);
     }
@@ -100,7 +87,7 @@ static void test_unknown_copper(void)
     }
 }
 
-/* The trace goes around, and a zone without a fill can make the way shorter. So a long way is no
+/* The trace goes around, and a hatched drawing can make the way shorter. So a long way is no
  * failure, but a long straight distance is one. */
 static void test_shorter_way_possible(void)
 {
@@ -116,7 +103,7 @@ static void test_shorter_way_possible(void)
         mt_track("F.Cu", tp_at(10 * MM, 34 * MM), tp_at(15 * MM, 34 * MM), 300 * UM, "LINE");
         mt_track("F.Cu", tp_at(15 * MM, 34 * MM), tp_at(15 * MM, 40 * MM), 300 * UM, "LINE");
         if (i == 1) {
-            unknown_copper(ZONE_WITHOUT_FILL, "LINE", tp_at(12 * MM, 38 * MM));
+            unknown_copper(HATCHED_SHAPE, "LINE", tp_at(12 * MM, 38 * MM));
         }
         CHECK(mt_open(), "open the board");
         if (i == 0) {
@@ -151,7 +138,7 @@ static void test_counterbore_beside(void)
     }
 }
 
-/* Without a way, each zone of the net can be the missing one. */
+/* Without a way, each drawing of the net can be the missing one. */
 static void test_no_way(void)
 {
     mt_board();
@@ -169,11 +156,11 @@ static void test_no_way(void)
         tp_ground_plane();
         tp_protection(tp_at(15 * MM, 40800 * UM));
         if (i == 0) {
-            unknown_copper(ZONE_WITHOUT_FILL, "LINE", tp_at(70 * MM, 20 * MM));
+            unknown_copper(HATCHED_SHAPE, "LINE", tp_at(70 * MM, 20 * MM));
         }
-        CHECK(mt_open(), "open the board with a zone");
+        CHECK(mt_open(), "open the board with a drawing");
         mt_expect(item, CP_OBL_NOT_CHECKED, 4050 * UM, 5 * UM);
-        CHECK(mt_note_has(item, "a zone without a fill") == (i == 0), "the zone in the note");
+        CHECK(mt_note_has(item, "hatched") == (i == 0), "the drawing in the note");
     }
 }
 

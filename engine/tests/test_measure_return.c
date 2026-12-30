@@ -128,12 +128,12 @@ static void test_unfilled(void)
            "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79))))\n");
     CHECK(mt_open(), "open");
     const uint32_t item = loose_rule();
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
-    CHECK(mt_note_has(item, "GND"), "the note has the net");
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note says what to do");
 }
 
-/* The fill of the zone can connect the via of GND to a pad, so the via and its track are not
- * compared. The track of SIG has no zone: it is loose copper with each fill. */
+/* The fill of the zone can connect the via of GND to a pad. The track of SIG has no zone: it is loose copper with each
+ * fill. */
 static void unfilled_board(bool filled, bool loose)
 {
     mt_board();
@@ -160,16 +160,13 @@ static void test_loose_unfilled(void)
     unfilled_board(true, false);
     mt_expect(loose_rule(), CP_OBL_PASS, 0, 0);
     unfilled_board(false, false);
-    const uint32_t open = loose_rule();
-    mt_expect_reason(open, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
-    CHECK(mt_judge(open)->measured.skipped == 2U, "the via and its track");
-    CHECK(mt_judge(open)->measured.place_count == 0U, "no place");
-    unfilled_board(false, true);
+    mt_expect_reason(loose_rule(), CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    unfilled_board(true, true);
     const uint32_t item = loose_rule();
     mt_expect(item, CP_OBL_FAIL, 1 * ONE, 0);
     CHECK(mt_judge(item)->measured.place_count == 1U
           && mt_place_near(item, at_mm(20, 60), 200 * UM), "the place of the track");
-    CHECK(mt_note_has(item, "counterbore. 1 track connects to no pad."), "the note");
+    CHECK(mt_note_has(item, "1 track connects to no pad."), "the note");
 }
 
 static void add_shape(const char *name, double left, double right, const char *net)
@@ -273,18 +270,6 @@ static void test_nearly_touching(void)
     mt_expect(item, CP_OBL_PASS, 0, 0);
 }
 
-/* The result of a net with a zone depends on its fill, also if an earlier obligation read it. */
-static void test_fill_of_net(void)
-{
-    mt_board();
-    route_board(true);
-    mt_plane("SIG", "F.Cu", (CpBoardBox){{29 * MM, 9 * MM}, {31 * MM, 11 * MM}}, NULL, 0U);
-    CHECK(mt_open(), "open");
-    const uint32_t item = loose_rule();
-    const uint32_t width = mt_obligation(CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=SIG", 100 * UM, 1 * MM);
-    CHECK(mt_answer(item)->fills && mt_answer(width)->fills, "both use the fill");
-}
-
 /* Two objects on different layers do not touch without a via. */
 static void test_layers_apart(void)
 {
@@ -322,7 +307,6 @@ static void test_unconnected(void)
     test_without_net();
     test_layers_apart();
     test_nearly_touching();
-    test_fill_of_net();
 }
 
 /* ---- Areas of a ground plane ---------------------------------------------------------- */

@@ -146,14 +146,14 @@ static void test_planes(void)
     open_again("two saws with 5 mm");
     mt_expect(item, CP_OBL_FAIL, 5 * MM, 0);
     /* The zones are not filled after the last edit. */
-    mt_fills_old(true);
+    mt_filled(MT_FILLED_NOT);
     mt_again();
     ti_parts();
     saw("GND", "z1", 40.0, 4.0);
     saw("GND_ISO", "z2", 60.0, -4.0);
     open_again("old fills");
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* ---- The search with boxes ------------------------------------------------------------------ */

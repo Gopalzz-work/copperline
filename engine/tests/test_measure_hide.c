@@ -6,7 +6,7 @@
 
 /* Unknown copper never decides a result.
  *
- * A board has copper that the engine cannot know: a zone without a fill, a hatched shape, a text, or a
+ * A board has copper that the engine cannot know: a zone that nobody filled, a hatched shape, a text, or a
  * counterbore. Other boards have a copper with a known shape in its place: nothing, a small fill, a large
  * fill, or a via without copper on this side. Each of them can be the real board. So the result of the
  * board with the unknown copper must agree with the result of each of them for each limit, or it is NOT
@@ -388,23 +388,17 @@ static bool never_passes(CpOblRuleId rule)
 }
 
 /* The definition has all copper of the board, so there is no pass with unknown copper. Or the rule follows the
- * ground on the complete board, and each via of this board goes through the ground plane. A text is no such
- * copper. */
+ * ground or a plane on the complete board, and each via of this board goes through the ground plane. A text is no such
+ * copper. After an edit of the zones, only a rule that does not depend on a fill has a result. */
 static bool may_not_pass(CpOblRuleId rule, Kind kind)
 {
-    static const CpOblRuleId ground[] = {
-        CP_OBL_RETURN_MISSING_GROUND_VIA, CP_OBL_RETURN_GROUND_VIA_DISTANCE, CP_OBL_RETURN_GROUND_SPLITS,
-        CP_OBL_CRITICAL_GUARD_RING_GAPS, CP_OBL_HEAT_PAD_VIAS, CP_OBL_HEAT_PLANE_CONTACT,
-        CP_OBL_HEAT_COPPER_AREA, CP_OBL_PROTECTION_TRACE_WIDTH};
-    bool found = (bool)(never_passes(rule) || (rule == CP_OBL_RETURN_UNCONNECTED_COPPER && kind != MARK));
-    for (size_t i = 0U; i < sizeof ground / sizeof ground[0]; ++i) {
-        found = (bool)(found || (kind == CUT && ground[i] == rule));
-    }
-    return found;
+    return (bool)(never_passes(rule) || (rule == CP_OBL_RETURN_UNCONNECTED_COPPER && kind != MARK)
+                  || ((kind == POUR || kind == GONE) && cp_measure_no_fills(rule) == NULL)
+                  || (kind == CUT && tr_follows_ground(rule)));
 }
 
 /* The unknown copper can only make the value of these rules worse, or it cannot change it. So a value outside of
- * the limit stays there, and the result is a fail. more is for a zone, a hatched shape and a text: there is
+ * the limit stays there, and the result is a fail. more is for a hatched shape and a text: there is
  * more copper than the engine knows. less is for a counterbore. The table comes from the definitions.
  * current.voltage_drop is not here: its calculation needs the shape of all copper of the net. */
 typedef struct {
@@ -470,7 +464,7 @@ static const char *missing_result(CpOblRuleId rule, Kind *wanted)
         more += kind != (int)CUT ? count->fails : 0U;
     }
     if (bad.more && more == 0U) {
-        *wanted = POUR;
+        *wanted = HATCH;
         return "a fail with more copper";
     }
     return bad.less && definite[CUT][rule].fails == 0U ? "a fail with less copper" : NULL;

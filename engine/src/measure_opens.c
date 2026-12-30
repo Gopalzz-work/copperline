@@ -76,7 +76,7 @@ static bool cut_parts(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureSpot
     return true;
 }
 
-/* A zone without a fill can only cover the parts that are still open. */
+/* A hatched drawing can only cover the parts that are still open. */
 static void check_open(CpMeasure *m, uint32_t layer, uint32_t first)
 {
     bool found = false;
@@ -86,7 +86,7 @@ static void check_open(CpMeasure *m, uint32_t layer, uint32_t first)
     }
     if (found) {
         cp_measure_unknown(m, CP_MEASURE_STRANGE_OPEN,
-                           "Where the trace has no plane, a zone has no fill, or a shape is hatched.");
+                           "Where the trace has no plane, a shape is hatched.");
     }
 }
 

@@ -518,10 +518,10 @@ static void pair_spacing(CpMeasure *m)
         searched += m->index->nets[net].item_count;
         layers |= cp_measure_used_layers(m, net);
     }
-    for (uint32_t i = 0U; gap.unknown && i < lines[0].count + lines[1].count; ++i) {
+    for (uint32_t i = 0U; i < lines[0].count + lines[1].count; ++i) {
         const CpMeasureNetSearch search = {net_at(lines, i), all, all, true,
                                            1U << CP_MEASURE_NET_SIGNAL};
-        cp_measure_net_unknown(m, &search, &gap);
+        cp_measure_nearest_net_end(m, &search, &gap);
     }
     find_plane_height(m, layers);
     /* Not the objects that the search compared: their number depends on copper that is too far away
@@ -533,7 +533,6 @@ static void pair_spacing(CpMeasure *m)
     }
     const CpMeasureRange range = {gap.distance, gap.distance, cp_measure_gap_error(&gap)};
     cp_measure_value(m, range);
-    cp_measure_gap_cut(m, &gap);
     cp_measure_gap_place(m, &gap);
     cp_measure_say_object(m, gap.one);
     cp_measure_say(m, " is ");

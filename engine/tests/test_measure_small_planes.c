@@ -306,7 +306,7 @@ static bool open_form(const Case *item, Form form)
         }
     }
     write_edge(hidden ? item->missing : ALL);
-    mt_fills_old(old);
+    mt_filled(old ? MT_FILLED_NOT : MT_FILLED_ALL);
     return mt_open();
 }
 
@@ -374,7 +374,7 @@ void test_measure_small_planes(void)
     for (uint32_t i = 0U; i < (uint32_t)BOARDS; ++i) {
         run(i);
     }
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
     for (size_t i = 0U; i < (size_t)RULES; ++i) {
         printf("     %-34s %4u results, %4u without one\n", cp_obl_rule(rules[i].rule)->name, rules[i].results,
                rules[i].open);

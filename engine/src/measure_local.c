@@ -224,7 +224,6 @@ static CpGeomStatus draw_group(CpMeasure *m, const CpMeasureGroups *groups, uint
     }
     status = cp_geom_mesh_finish(&piece->mesh);
     piece->mesh.hatched = m->others.hatched;
-    piece->mesh.unfilled = m->others.unfilled;
     const CpGeomNet net = {.layers = &piece->mesh, .depth = m->depth, .layer_count = 1U};
     piece->geom = net;
     return status == CP_GEOM_OK ? cp_geom_net_init(&piece->geom) : status;
@@ -313,8 +312,7 @@ CpGeomNet *cp_measure_piece_net(CpMeasure *m, uint32_t net, CpBoardLayer layer, 
         return NULL;
     }
     /* A hatched shape: the mesh of the layer says this in the answer. */
-    return piece->mesh.hatched + piece->mesh.unfilled > 0U ? cp_measure_layer_net(m, net, layer)
-                                                           : &piece->geom;
+    return piece->mesh.hatched > 0U ? cp_measure_layer_net(m, net, layer) : &piece->geom;
 }
 
 bool cp_measure_in_piece(CpMeasure *m, uint32_t net, CpBoardLayer layer,

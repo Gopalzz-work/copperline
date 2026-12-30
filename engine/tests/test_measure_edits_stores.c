@@ -118,21 +118,14 @@ static void test_hatched_pad_in_hole(void)
 
 typedef enum {
     NOTHING = 0,
-    EMPTY_ZONE = 1,
-    HATCHED_SHAPE = 2,
-    COUNTERBORE = 3
+    HATCHED_SHAPE = 1,
+    COUNTERBORE = 2
 } Unknown;
 
 /* A piece of ground copper on F.Cu that is not known, around this place. */
 static void add_unknown(Unknown kind, double x, double y)
 {
     switch (kind) {
-    case EMPTY_ZONE:
-        mt_add("(zone (net \"GND\") (layer \"F.Cu\") (uuid empty) (hatch edge 0.5)\n"
-               "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes)\n"
-               "(polygon (pts (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f) (xy %.3f %.3f))))\n",
-               x - 1.0, y - 1.0, x + 1.0, y - 1.0, x + 1.0, y + 1.0, x - 1.0, y + 1.0);
-        break;
     case HATCHED_SHAPE:
         mt_add("(gr_rect (start %.3f %.3f) (end %.3f %.3f) (stroke (width 0.1) (type solid))"
                " (fill hatch) (layer \"F.Cu\") (net \"GND\") (uuid hatched))\n",
@@ -161,12 +154,11 @@ static void two_capacitors(void)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
 }
 
-/* Copper that is not known has an effect only near the way to the via. The answers of the two
- * capacitors come from one search, and each of them says so, in each order. After an edit, far
- * copper that is not known stays without an effect. */
+/* The answers of the two capacitors come from one search, and each of them says that copper of the ground is not known, in each
+ * order. The way to the via depends on the complete plane, also far away. The trace of a capacitor does not. */
 static void test_unknown_copper_near_vias(void)
 {
-    static const Unknown kinds[3] = {EMPTY_ZONE, HATCHED_SHAPE, COUNTERBORE};
+    static const Unknown kinds[2] = {HATCHED_SHAPE, COUNTERBORE};
     uint32_t items[4];
     mt_board();
     for (int i = 0; i < 2; ++i) {
@@ -175,7 +167,7 @@ static void test_unknown_copper_near_vias(void)
         items[2 + i] = mt_obligation(CP_OBL_DECOUPLING_THIN_CONNECTION,
                                      i == 0 ? "S:C1" : "S:C2", -1, 0);
     }
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 8; ++i) {
         const Unknown kind = i % 2 == 0 ? NOTHING : kinds[i / 4];
         const bool near = (bool)(i % 4 == 1);
         mt_again();
@@ -184,8 +176,9 @@ static void test_unknown_copper_near_vias(void)
         CHECK(mt_open(), "open the board");
         for (int k = 0; k < 4; ++k) {
             const CpOblResult *result = mt_judge(items[k]);
-            const bool same = (bool)(result->state == (near ? CP_OBL_NOT_CHECKED : CP_OBL_PASS));
-            CHECK(same, "only near copper that is not known has an effect");
+            const bool plane = (bool)(kind == COUNTERBORE && k < 2);
+            const bool same = (bool)(result->state == (near || plane ? CP_OBL_NOT_CHECKED : CP_OBL_PASS));
+            CHECK(same, "copper that is not known has an effect near the way, and a hole in each plane");
             if (!same) {
                 printf("     board %d, obligation %d: %s\n", i, k, mt_answer(items[k])->note);
             }
@@ -193,67 +186,21 @@ static void test_unknown_copper_near_vias(void)
     }
 }
 
-/* ---- Fills that are older than the edit ---------------------------------------------------- */
-
-static void thermal_part(const char *name, int32_t x)
-{
-    mt_add("(footprint \"T:U\" (layer \"F.Cu\") (uuid %s) (at %.3f 40)\n"
-           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n"
-           "(pad \"9\" smd rect (at 0 0) (size 2 2) (layers \"F.Cu\") (net \"GND\")"
-           " (uuid %s_9)))\n", name, (double)x / UM, name, name);
-    mt_via(name[1] == '1' ? "V1" : "V2", at_um(x, 40000), "GND");
-}
-
-/* An old fill has an effect only on the answers that read its layer: not on the copper area of a
- * pad on F.Cu if the only zone is on In1.Cu. Two pads have the same result, because the second one
- * takes the groups of the objects from the first one. */
-static void test_old_fill_on_other_layer(void)
-{
-    const CpBoardBox patch = {{70 * MM, 60 * MM}, {90 * MM, 70 * MM}};
-    uint32_t items[4];
-    mt_board();
-    for (int i = 0; i < 2; ++i) {
-        items[i] = mt_obligation(CP_OBL_HEAT_COPPER_AREA, i == 0 ? "S:U1.9" : "S:U2.9", MM, -1);
-        items[2 + i] = mt_obligation(CP_OBL_HEAT_PAD_VIAS, i == 0 ? "S:U1.9" : "S:U2.9", MM, -1);
-    }
-    for (int i = 0; i < 3; ++i) {
-        mt_again();
-        thermal_part("U1", 30000);
-        thermal_part("U2", 50000);
-        mt_plane("GND", "In1.Cu", most, NULL, 0U);
-        if (i == 2) {
-            mt_plane("GND", "F.Cu", patch, NULL, 0U);
-        }
-        mt_fills_old((bool)(i > 0));
-        CHECK(mt_open(), "open the board");
-        for (int k = 0; k < 4; ++k) {
-            const bool reads = (bool)(i == 2 || (i == 1 && k >= 2));
-            CHECK(mt_judge(items[k])->state == (reads ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
-                  "only a fill on a layer of the check has an effect");
-        }
-    }
-    mt_fills_old(false);
-}
-
 /* ---- Objects behind the nearest one -------------------------------------------------------- */
 
-static void zone_at(const char *net, int32_t y, bool filled)
+static void zone_at(const char *net, int32_t y)
 {
     mt_add("(zone (net \"%s\") (layer \"F.Cu\") (uuid %s_zone) (hatch edge 0.5)\n"
            "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes)\n"
            "(polygon (pts (xy 20 %.3f) (xy 40 %.3f) (xy 40 %.3f) (xy 20 %.3f)))\n",
            net, net, (double)y / UM, (double)y / UM, (double)y / UM + 1.0, (double)y / UM + 1.0);
-    if (filled) {
-        mt_add("(filled_polygon (layer \"F.Cu\") (pts (xy 20 %.3f) (xy 40 %.3f) (xy 40 %.3f)"
-               " (xy 20 %.3f)))\n",
-               (double)y / UM, (double)y / UM, (double)y / UM + 1.0, (double)y / UM + 1.0);
-    }
-    mt_add(")\n");
+    mt_add("(filled_polygon (layer \"F.Cu\") (pts (xy 20 %.3f) (xy 40 %.3f) (xy 40 %.3f) (xy 20 %.3f))))\n",
+           (double)y / UM, (double)y / UM, (double)y / UM + 1.0, (double)y / UM + 1.0);
 }
 
 /* A search for the nearest object compares other objects before it finds that one. Which ones
- * depends on the order in the file, so a farther object has no effect: not on the number of the
- * objects, and not if its copper is not known. */
+ * depends on the order in the file, so a farther object has no effect on the number of the
+ * objects. */
 static void test_objects_behind_nearest(void)
 {
     uint32_t items[2];
@@ -261,7 +208,7 @@ static void test_objects_behind_nearest(void)
     mt_board();
     items[0] = mt_obligation(CP_OBL_PAIR_SPACING, "S:=USB_P S:=USB_N R:=GND", MM / 2, -1);
     items[1] = mt_obligation(CP_OBL_CRITICAL_SPACING, "S:=USB_N R:=GND", MM / 10, -1);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 4; ++i) {
         const int32_t far = i % 2 == 0 ? 1500 : 30000;
         mt_again();
         mt_plane("GND", "In1.Cu", most, NULL, 0U);
@@ -271,8 +218,8 @@ static void test_objects_behind_nearest(void)
             mt_track("F.Cu", at_um(20000, 20600 + far), at_um(40000, 20600 + far), 200 * UM, "D0");
             mt_track("F.Cu", at_um(20000, 21600), at_um(40000, 21600), 200 * UM, "D1");
         } else {
-            zone_at("D0", 21500 + far, (bool)(i < 4)); /* Not on the copper of D1. */
-            zone_at("D1", 21500, true);
+            zone_at("D0", 21500 + far); /* Not on the copper of D1. */
+            zone_at("D1", 21500);
         }
         CHECK(mt_open(), "open the board");
         for (int k = 0; k < 2; ++k) {
@@ -331,7 +278,6 @@ void test_measure_edits_stores(void)
 {
     test_correction_after_other_checks();
     test_objects_behind_nearest();
-    test_old_fill_on_other_layer();
     test_unknown_copper_near_vias();
     test_copper_beside_holes();
     test_hatched_pad_in_hole();

@@ -1,5 +1,6 @@
 #include "measure_heat.h"
 #include <math.h>
+#include "geom_math.h"
 #include "geom_mesh.h"
 #include "measure_current.h"
 
@@ -7,6 +8,7 @@
 
 enum {
     SIDES = 3,
+    CORNERS = 2 * SIDES + 2, /* Of a triangle after three cuts, with one to spare. */
     /* The mark of a triangle. */
     INSIDE = 1, /* The triangle belongs to the area. */
     TIP = 2,    /* It is the end of the area at a corner. */
@@ -116,14 +118,189 @@ static int32_t part_at(const CpGeomMesh *mesh, CpBoardPoint at)
     return mesh->triangles[cp_geom_tri_best(mesh, at)].part;
 }
 
-/* The filled holes are no copper. part is the piece of copper with the area. */
+/* ---- A hole at the end of an area ---------------------------------------------------- */
+
+/* A triangle, or the part of it that is in another one, from a near point. */
+typedef struct {
+    double x[CORNERS];
+    double y[CORNERS];
+    int count;
+} Shape;
+
+static Shape triangle_shape(const CpGeomMesh *mesh, uint32_t index, CpBoardPoint origin)
+{
+    Shape shape = {.count = (int)SIDES};
+    for (int i = 0; i < (int)SIDES; ++i) {
+        const CpBoardPoint at = mesh->vertices[mesh->triangles[index].vertex[i]].at;
+        shape.x[i] = (double)at.x - (double)origin.x;
+        shape.y[i] = (double)at.y - (double)origin.y;
+    }
+    return shape;
+}
+
+/* The part of the shape on the left side of one side of the triangle. */
+static Shape cut_shape(const Shape *shape, const Shape *triangle, int side)
+{
+    const int last = (side + 1) % (int)SIDES;
+    const double right = triangle->x[last] - triangle->x[side];
+    const double up = triangle->y[last] - triangle->y[side];
+    Shape part = {.count = 0};
+    for (int i = 0; i < shape->count; ++i) {
+        const int k = (i + 1) % shape->count;
+        const double one = right * (shape->y[i] - triangle->y[side]) - up * (shape->x[i] - triangle->x[side]);
+        const double two = right * (shape->y[k] - triangle->y[side]) - up * (shape->x[k] - triangle->x[side]);
+        if (one >= 0.0) {
+            part.x[part.count] = shape->x[i];
+            part.y[part.count] = shape->y[i];
+            part.count++;
+        }
+        if ((one >= 0.0) != (two >= 0.0)) {
+            const double along = one / (one - two);
+            part.x[part.count] = shape->x[i] + along * (shape->x[k] - shape->x[i]);
+            part.y[part.count] = shape->y[i] + along * (shape->y[k] - shape->y[i]);
+            part.count++;
+        }
+    }
+    return part;
+}
+
+/* The area that two triangles have in common. */
+static double common_area(Shape one, const Shape *two)
+{
+    double twice = 0.0;
+    for (int side = 0; side < (int)SIDES && one.count > 0; ++side) {
+        one = cut_shape(&one, two, side);
+    }
+    for (int i = 0; i < one.count; ++i) {
+        const int k = (i + 1) % one.count;
+        twice += one.x[i] * one.y[k] - one.y[i] * one.x[k];
+    }
+    return 0.5 * twice;
+}
+
+static bool touches(const CpGeomMesh *mesh, uint32_t index, CpBoardBox box)
+{
+    const int32_t *corner = mesh->triangles[index].vertex;
+    const CpGeomSide side = {mesh->vertices[corner[0]].at, mesh->vertices[corner[1]].at};
+    const CpBoardPoint third = mesh->vertices[corner[2]].at;
+    const CpBoardBox last = {third, third};
+    return cp_measure_boxes_touch(cp_measure_both_boxes(cp_measure_line_box(side), last), box);
+}
+
+/* The triangles behind the ends of the area, in CpMeasurePassages.order. */
+static uint32_t find_ends(CpMeasure *m, const CpGeomMesh *mesh)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
+        bool end = false;
+        for (int32_t k = 0; !end && k < (int32_t)SIDES; ++k) {
+            const int32_t next = mesh->triangles[i].next[k];
+            end = (bool)(mesh->triangles[i].part > 0 && m->passages.mark[i] == 0U && next >= 0
+                         && m->passages.mark[next] != 0U);
+        }
+        if (end) {
+            m->passages.order[count] = i;
+            count++;
+        }
+    }
+    return count;
+}
+
+/* An end of the area is possibly in the hole. */
+static bool is_cut(const CpMeasure *m, const CpGeomMesh *mesh, uint32_t ends, CpBoardBox box)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < ends; ++i) {
+        found = touches(mesh, m->passages.order[i], box);
+    }
+    return found;
+}
+
+/* The triangles of the area that touch a box, in CpMeasurePassages.low. */
+typedef struct {
+    const CpGeomMesh *mesh;
+    CpBoardPoint origin;
+    uint32_t count;
+} Near;
+
+static Near find_near(CpMeasure *m, const CpGeomMesh *mesh, CpBoardBox box)
+{
+    Near near = {mesh, box.min, 0U};
+    for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
+        if (m->passages.mark[i] != 0U && touches(mesh, i, box)) {
+            m->passages.low[near.count] = i;
+            near.count++;
+        }
+    }
+    return near;
+}
+
+/* The part of a triangle of another mesh that is in these triangles. */
+static double part_inside(const CpMeasure *m, const Near *near, const CpGeomMesh *other, uint32_t index)
+{
+    const Shape shape = triangle_shape(other, index, near->origin);
+    double area = 0.0;
+    for (uint32_t i = 0U; i < near->count; ++i) {
+        const Shape own = triangle_shape(near->mesh, m->passages.low[i], near->origin);
+        area += common_area(shape, &own);
+    }
+    return area;
+}
+
+/* The area of the hole in the triangles with a mark. */
+static double hole_inside(CpMeasure *m, const CpMeasureCover *cover, const CpGeomMesh *mesh, uint32_t hole)
+{
+    const Near near = find_near(m, mesh, m->holes.boxes[hole]);
+    double area = 0.0;
+    for (int32_t index = m->holes.first[hole]; index >= 0; index = m->holes.next[index]) {
+        area += part_inside(m, &near, cover->mesh, (uint32_t)index);
+    }
+    return area;
+}
+
+/* The pad always counts, also a corner of it that is behind a neck: two gaps of a relief can come so near to each other. */
+static bool add_pad(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize *size)
+{
+    CpGeomMesh pad;
+    cp_geom_shapes_clear(&m->others);
+    if (!cp_measure_shapes(m, areas->pad, areas->layer, &m->others)) {
+        return false;
+    }
+    const CpGeomStatus status = cp_measure_pad_mesh(m, &pad);
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
+        return false;
+    }
+    double outside = (double)pad.area;
+    const Near near = find_near(m, &areas->solid->mesh, pad.box);
+    for (uint32_t i = 0U; i < pad.triangle_count; ++i) {
+        outside -= pad.triangles[i].part > 0 ? part_inside(m, &near, &pad, i) : 0.0;
+    }
+    const int64_t more = cp_geom_round(fmax(outside, 0.0));
+    size->area += more;
+    size->behind -= more;
+    return true;
+}
+
+/* The filled holes are no copper. part is the piece of copper with the area. If the area ends in a hole, only the part of
+ * the hole in the area counts. */
 static void subtract_holes(CpMeasure *m, const CpMeasureAreas *areas, int32_t part,
                            CpMeasureAreaSize *size)
 {
     const CpMeasureSolid *solid = areas->solid;
+    CpMeasureCover cover = {.mesh = NULL};
+    const uint32_t ends = find_ends(m, &solid->mesh);
+    const bool known = (bool)(ends > 0U && cp_measure_cover(m, areas->net, areas->layer, NULL, &cover));
     for (uint32_t i = 0U; i < solid->hole_count; ++i) {
         const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
-        if (m->passages.mark[hole->triangle] != 0U) {
+        if (known && is_cut(m, &solid->mesh, ends, m->holes.boxes[hole->number])) {
+            /* The triangles of the hole do not have the copper in it, so an outline of this copper changes nothing. */
+            const int64_t inside = hole->area > 0
+                ? cp_geom_round(hole_inside(m, &cover, &solid->mesh, hole->number)) : 0;
+            size->area -= inside;
+            size->error += hole->error;
+            size->behind -= solid->mesh.triangles[hole->triangle].part == part ? hole->area - inside : 0;
+        } else if (m->passages.mark[hole->triangle] != 0U) {
             size->area -= hole->area;
             size->error += hole->error;
         } else if (solid->mesh.triangles[hole->triangle].part == part) {
@@ -180,6 +357,9 @@ bool cp_measure_area_size(CpMeasure *m, const CpMeasureAreas *areas, uint32_t ar
      * curve. A tip can count or not. */
     size->error = (int64_t)ceil(sum.edge) + sum.tips / 2;
     subtract_holes(m, areas, sum.part, size);
+    if (areas->pad.kind != CP_BOARD_KIND_NONE && !add_pad(m, areas, size)) {
+        return false;
+    }
     size->has_neck = (bool)(size->neck > 0.0 && size->behind > size->area / (int64_t)PARTS);
     size->filled = is_filled(m, areas, size->area - size->error);
     return (bool)!m->full;

@@ -1,5 +1,6 @@
 #include "test_measure_protection.h"
 #include <math.h>
+#include <stdio.h>
 
 /* The start of a side branch on a line of many tracks. An editor makes one straight trace of
  * several tracks, for example with a new track at each branch. */
@@ -501,8 +502,111 @@ static void test_two_branches(void)
     }
 }
 
+/* ---- Several routes through parts in series --------------------------------------------------- */
+
+/* A chain of resistors from J1 to D1, on its own line of the board. x is the place of the way down and up. */
+typedef struct {
+    int parts;
+    double y;
+} Chain;
+
+/* Bit i of lanes is chain i. The nets between the parts of a chain have its number. */
+static void write_chains(const Chain *chains, unsigned lanes)
+{
+    tp_two_pins("J1", tp_at(5 * MM, 10 * MM), "IN");
+    tp_two_pins("D1", tp_at(60 * MM, 10 * MM), "LINE");
+    for (int i = 0; i < 3; ++i) {
+        const int64_t y = llround(chains[i].y * 1e6);
+        char net[16] = "IN";
+        int64_t x = 5 * MM;
+        if ((lanes & (1U << (unsigned)i)) == 0U) {
+            continue;
+        }
+        mt_track("F.Cu", tp_at(x, 10 * MM), tp_at(x, y), 200 * UM, net);
+        for (int k = 0; k < chains[i].parts; ++k) {
+            const int64_t at = 5 * MM + 55 * (int64_t)MM * (k + 1) / (chains[i].parts + 1);
+            char name[16];
+            char next[16];
+            (void)snprintf(name, sizeof name, "R%d%d", i + 1, k + 1);
+            if (k + 1 < chains[i].parts) {
+                (void)snprintf(next, sizeof next, "N%d%d", i, k);
+            } else {
+                (void)snprintf(next, sizeof next, "LINE");
+            }
+            mt_track("F.Cu", tp_at(x, y), tp_at(at - 800 * UM, y), 200 * UM, net);
+            mt_two_pads(name, "22", tp_at(at, y), 0, net, next);
+            (void)snprintf(net, sizeof net, "%s", next);
+            x = at + 800 * UM;
+        }
+        mt_track("F.Cu", tp_at(x, y), tp_at(60 * MM, y), 200 * UM, net);
+        mt_track("F.Cu", tp_at(60 * MM, y), tp_at(60 * MM, 10 * MM), 200 * UM, net);
+    }
+}
+
+/* The route is the shortest one, also if another one has fewer parts. With all chains, the value is the smallest one of
+ * the chains alone. */
+static void test_shortest_chain(void)
+{
+    static const int counts[6][3] = {{1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {2, 3, 1}, {3, 1, 2}, {3, 2, 1}};
+    static const double lines[3] = {12.0, 20.0, 40.0};
+    for (int i = 0; i < 6; ++i) {
+        Chain chains[3];
+        int64_t least = INT64_MAX;
+        for (int k = 0; k < 3; ++k) {
+            chains[k] = (Chain){counts[i][k], lines[k]};
+        }
+        mt_board();
+        const uint32_t item = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.1", -1, 65 * MM);
+        for (unsigned lanes = 1U; lanes < 8U; ++lanes) {
+            mt_again();
+            write_chains(chains, lanes);
+            CHECK(mt_open(), "open the board with chains");
+            const CpOblResult *judged = mt_judge(item);
+            const int64_t value = judged->measured.low;
+            const bool alone = (bool)(lanes == 1U || lanes == 2U || lanes == 4U);
+            least = alone && lanes == 1U ? value : least; /* The first chain is always the shortest one. */
+            const bool good = (bool)(judged->measured.has_value && (lanes & 1U) != 0U ? value == least : value > least);
+            CHECK(good && judged->state == ((lanes & 1U) != 0U ? CP_OBL_PASS : CP_OBL_FAIL), "the shortest chain");
+            if (!good) {
+                printf("     %d %d %d parts, chains %u: %.3f mm in place of %.3f mm\n", counts[i][0], counts[i][1],
+                       counts[i][2], lanes, (double)value / 1e6, (double)least / 1e6);
+            }
+        }
+    }
+}
+
+/* Two ways to the net MID, and one part behind it. The way with two parts is the shorter one. */
+static void test_shared_part(void)
+{
+    mt_board();
+    const uint32_t item = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.1", -1, 60 * MM);
+    for (int long_way = 0; long_way < 2; ++long_way) {
+        mt_again();
+        tp_two_pins("J1", tp_at(5 * MM, 10 * MM), "IN");
+        tp_two_pins("D1", tp_at(50 * MM, 10 * MM), "LINE");
+        mt_two_pads("R2", "22", tp_at(15 * MM, 10 * MM), 0, "IN", "NEXT");
+        mt_two_pads("R3", "22", tp_at(25 * MM, 10 * MM), 0, "NEXT", "MID");
+        mt_two_pads("R4", "22", tp_at(40 * MM, 10 * MM), 0, "MID", "LINE");
+        mt_track("F.Cu", tp_at(5 * MM, 10 * MM), tp_at(14200 * UM, 10 * MM), 200 * UM, "IN");
+        mt_track("F.Cu", tp_at(15800 * UM, 10 * MM), tp_at(24200 * UM, 10 * MM), 200 * UM, "NEXT");
+        mt_track("F.Cu", tp_at(25800 * UM, 10 * MM), tp_at(39200 * UM, 10 * MM), 200 * UM, "MID");
+        mt_track("F.Cu", tp_at(40800 * UM, 10 * MM), tp_at(50 * MM, 10 * MM), 200 * UM, "LINE");
+        if (long_way == 1) {
+            mt_two_pads("R1", "22", tp_at(20 * MM, 60 * MM), 0, "IN", "MID");
+            mt_track("F.Cu", tp_at(5 * MM, 10 * MM), tp_at(5 * MM, 60 * MM), 200 * UM, "IN");
+            mt_track("F.Cu", tp_at(5 * MM, 60 * MM), tp_at(19200 * UM, 60 * MM), 200 * UM, "IN");
+            mt_track("F.Cu", tp_at(20800 * UM, 60 * MM), tp_at(35 * MM, 60 * MM), 200 * UM, "MID");
+            mt_track("F.Cu", tp_at(35 * MM, 60 * MM), tp_at(35 * MM, 10 * MM), 200 * UM, "MID");
+        }
+        CHECK(mt_open(), "open the board with two ways to a net");
+        mt_expect(item, CP_OBL_PASS, 44 * MM, MM);
+    }
+}
+
 void test_measure_protection_path(void)
 {
+    test_shortest_chain();
+    test_shared_part();
     test_two_branches();
     test_divided_line();
     test_two_widths();

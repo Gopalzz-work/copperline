@@ -347,8 +347,8 @@ static bool is_complete_after(CpOblRuleId rule, Read read, const char *net)
     return (bool)!m->answer->value.incomplete;
 }
 
-/* A zone without a fill counts if it is in the list of what the rule read, and only then. */
-static void test_zone_in_list(void)
+/* A hatched drawing counts if it is in the list of what the rule read, and only then. */
+static void test_drawing_in_list(void)
 {
     static const struct {
         CpOblRuleId rule;
@@ -356,9 +356,10 @@ static void test_zone_in_list(void)
     } rules[] = {{CP_OBL_CRITICAL_LAYERS, true}, {CP_OBL_SENSE_OFF_PAD_STARTS, true}, {CP_OBL_PROTECTION_TRACE_WIDTH, false}};
     mt_board();
     ma_board(&(MaBoard){.layers = 4U});
-    mt_zone("ZONE", "F.Cu", (CpBoardBox){at(40, 40), at(50, 50)}, NULL, NULL, 0U);
+    mt_add("(gr_rect (start 40 40) (end 50 50) (stroke (width 0) (type solid)) (fill hatch) (layer \"F.Cu\") (net \"ZONE\")"
+           " (uuid area))\n");
     mt_via("OV", at(90, 70), "ALONE");
-    CHECK(mt_open(), "a zone without a fill");
+    CHECK(mt_open(), "a hatched drawing");
     tr_start();
     for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
         const char *name = cp_obl_rule(rules[i].rule)->name;
@@ -373,7 +374,7 @@ static void test_zone_in_list(void)
 void test_measure_exact(void)
 {
     test_steps();
-    test_zone_in_list();
+    test_drawing_in_list();
     test_slanted_lines();
     test_clearance_of_pads();
     test_equal_vias();

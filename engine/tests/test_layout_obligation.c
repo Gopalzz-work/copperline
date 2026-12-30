@@ -2412,6 +2412,30 @@ static void test_none_found(void)
           "KiCad found a violation");
 }
 
+/* A value from fills that are not current is only an estimate, also when it is inside or outside of the limit. */
+static void test_old_fills(void)
+{
+    CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, false, MM(2), "Data sheet X, page 12");
+    cp_obl_init(&set);
+    uint32_t number = add(CP_OBL_RETURN_GROUND_VIA_DISTANCE, "CLK", &limit, 1U);
+    CpOblMeasurement m = measured(0);
+    m.has_value = false;
+    m.incomplete = true;
+    m.note = "Fill all zones.";
+    for (int64_t value = MM(1); value <= MM(3); value += MM(2)) {
+        m.old_fills = (CpOblEstimate){true, value, value};
+        CpOblResult r = judge(number, NULL, NULL, &m);
+        const char *text = finding(&r);
+        check((bool)(r.state == CP_OBL_NOT_CHECKED && !r.has_value), "an estimate has no result");
+        check((bool)(has(text, "\"measured\":null")
+                     && has(text, value == MM(1) ? "\"estimate\":{\"value\":1," : "\"estimate\":{\"value\":3,")),
+              "the estimate has its own field");
+    }
+    m.has_value = true;
+    CpOblResult r = judge(number, NULL, NULL, &m);
+    check((bool)!has(finding(&r), "\"estimate\""), "no estimate beside a measured value");
+}
+
 /* A release does not count a result for another profile. */
 static void test_other_profile(void)
 {
@@ -4279,6 +4303,7 @@ int main(int argc, char **argv)
     test_pair_lines();
     test_waiver_profile();
     test_none_found();
+    test_old_fills();
     test_other_profile();
     test_person_check();
     test_file();

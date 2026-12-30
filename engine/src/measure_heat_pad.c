@@ -23,20 +23,28 @@ static double shape_area(const CpGeomShape *shape)
     return (shape->filled ? 0.5 * fabs(twice) : 0.0) + around * radius + pi * radius * radius;
 }
 
-/* The outline of a pad with several shapes, in the free end of the memory. */
-static bool read_outline(CpMeasure *m, CpMeasurePad *pad)
+CpGeomStatus cp_measure_pad_mesh(CpMeasure *m, CpGeomMesh *mesh)
 {
     const uint32_t vertices = m->memory.vertices_used;
     const uint32_t triangles = m->memory.triangles_used;
-    CpGeomMesh mesh;
-    CpGeomStatus status = cp_geom_mesh_begin(&mesh, &m->memory);
+    CpGeomStatus status = cp_geom_mesh_begin(mesh, &m->memory);
     if (status == CP_GEOM_OK) {
         for (uint32_t i = 0U; status == CP_GEOM_OK && i < m->others.shape_count; ++i) {
-            status = cp_geom_mesh_add(&mesh, &m->others.shapes[i]);
+            status = cp_geom_mesh_add(mesh, &m->others.shapes[i]);
         }
-        const CpGeomStatus last = cp_geom_mesh_finish(&mesh);
+        const CpGeomStatus last = cp_geom_mesh_finish(mesh);
         status = status == CP_GEOM_OK ? last : status;
     }
+    m->memory.vertices_used = vertices;
+    m->memory.triangles_used = triangles;
+    return status;
+}
+
+/* The outline of a pad with several shapes. */
+static bool read_outline(CpMeasure *m, CpMeasurePad *pad)
+{
+    CpGeomMesh mesh;
+    const CpGeomStatus status = cp_measure_pad_mesh(m, &mesh);
     if (status == CP_GEOM_OK) {
         /* The smaller side of an "L" is not that of its box. */
         const int32_t triangle = cp_geom_tri_best(&mesh, pad->center);
@@ -46,8 +54,6 @@ static bool read_outline(CpMeasure *m, CpMeasurePad *pad)
                                                        : pad->width;
         pad->area = (double)mesh.area;
     }
-    m->memory.vertices_used = vertices;
-    m->memory.triangles_used = triangles;
     return (bool)(status == CP_GEOM_OK);
 }
 

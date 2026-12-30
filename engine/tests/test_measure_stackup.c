@@ -165,7 +165,7 @@ static void add_empty_zone(int size)
            ")))\n", size, size, size, size);
 }
 
-/* A zone without a fill can be a plane, so nothing is absent. A small zone has no effect. */
+/* A zone that nobody filled can be a plane, so nothing is absent. If KiCad filled the board, the zone has no copper. */
 static void test_unfilled(void)
 {
     mt_board();
@@ -177,14 +177,13 @@ static void test_unfilled(void)
     const uint32_t other = symmetry_rule();
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
     mt_expect_reason(other, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    CHECK(mt_note_has(item, "A zone on In1.Cu has no fill.") && mt_note_has(item, "Fill the zones in KiCad first."),
-          "the note");
-    CHECK(!mt_note_has(item, "Fill the zones in KiCad first. Fill"), "one instruction in the note");
+    CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note");
+    mt_filled(MT_FILLED_EMPTY);
     mt_again();
     mt_track("F.Cu", at_mm(10, 20), at_mm(30, 20), 200 * UM, "SIG");
     mt_two_pads("R1", "10k", at_mm(10, 10), 0, "SIG", "GND");
-    add_empty_zone(20);
-    CHECK(mt_open(), "open with a small zone");
+    add_empty_zone(79);
+    CHECK(mt_open(), "open with the statement");
     mt_expect_reason(item, CP_OBL_FAIL, CP_OBL_REASON_ABSENT);
     mt_expect(other, CP_OBL_PASS, 0, 0);
 }

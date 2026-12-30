@@ -347,6 +347,64 @@ static void test_long_relief(void)
     }
 }
 
+/* ---- A relief that is only partly at the area ---------------------------------------------- */
+
+/* The zone ends beside the pad, so two of the four gaps of the relief are open. The closed one is between the spokes on
+ * the right and at the bottom. The copper behind them has a neck that is narrower than the pad, so the area is that of the
+ * pad and of a part of the gap. The gap is no copper, and its other part is not in the area. So the area is never smaller
+ * than the pad. */
+static void test_part_of_relief(void)
+{
+    const double left = 16.4;
+    const double top = 17.6;
+    for (int i = 0; i < 6; ++i) {
+        const double gap = i < 3 ? 1.0 : 0.5;
+        const double wide = 6.0 - 0.5 * (double)(i % 3); /* The size of the pad is wide x high. */
+        const double high = 5.0 - 0.3 * (double)(i % 3);
+        const double right = 20.0 + wide / 2.0;
+        const double down = 20.0 + high / 2.0;
+        static char pads[256];
+        mt_board();
+        (void)snprintf(pads, sizeof pads, "(pad \"1\" smd rect (at 0 0) (size %.3f %.3f) (layers \"F.Cu\")"
+                       " (net \"GND\") (uuid U1_1))\n", wide, high);
+        part("U1", ct_at(20.0, 20.0), pads);
+        mt_plane("GND", "F.Cu", ct_box(left, down + gap, right + gap + 1.0, down + gap + 2.0), NULL, 0U);
+        mt_plane("GND", "F.Cu", ct_box(right + gap, top, right + gap + 1.0, down + gap + 2.0), NULL, 0U);
+        mt_plane("GND", "F.Cu", ct_box(19.6, down - 0.1, 20.4, down + gap + 0.1), NULL, 0U);
+        mt_plane("GND", "F.Cu", ct_box(right - 0.1, 19.6, right + gap + 0.1, 20.4), NULL, 0U);
+        CHECK(mt_open(), "open the board");
+        const int64_t pad = llround(wide * high * 1e6);
+        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", pad - 2 * MM, -1);
+        const CpOblResult *judged = mt_judge(item);
+        const CpOblMeasurement *value = &judged->measured;
+        const bool good = (bool)(judged->state == CP_OBL_PASS && value->low + value->error >= pad
+                                 && value->low - value->error <= pad + 2 * MM);
+        CHECK(good, "the area is not smaller than the pad");
+        if (!good) {
+            printf("     board %d: %.4f mm2, error %.4f, pad %.4f: %s\n", i, (double)value->low / 1e6,
+                   (double)value->error / 1e6, (double)pad / 1e6, value->note);
+        }
+    }
+}
+
+/* Two squares with a connection of 3 mm, which is narrower than the pad of 4 mm. The clearance hole of a via is in the middle
+ * of the neck, so only one half of it is in the area. */
+static void test_hole_on_neck(void)
+{
+    static const char outline[] = "(xy 20 20) (xy 34 20) (xy 34 28.5) (xy 34.2 28.5) (xy 34.2 29.5) (xy 33.5 29.5) (xy 33.5 30.5)"
+                                  " (xy 34.5 30.5) (xy 34.5 29.5) (xy 34.2 29.5) (xy 34.2 28.5) (xy 38 28.5) (xy 38 20) (xy 52 20)"
+                                  " (xy 52 40) (xy 38 40) (xy 38 31.5) (xy 34 31.5) (xy 34 40) (xy 20 40)";
+    mt_board();
+    thermal("");
+    mt_add("(via (at 34 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"SIG\") (uuid V1))\n"
+           "(zone (net \"GND\") (layer \"F.Cu\") (uuid neck) (hatch edge 0.5) (connect_pads yes (clearance 0.2))\n"
+           "(min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts %s))\n"
+           "(filled_polygon (layer \"F.Cu\") (pts %s)))\n", outline, outline);
+    CHECK(mt_open(), "open the board");
+    const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.9", 100 * MM, -1);
+    mt_expect(item, CP_OBL_PASS, 280 * MM - MM / 2, 100);
+}
+
 /* ---- One mesh for several answers -------------------------------------------------------- */
 
 /* Eight vias of another net are around U1. The plane has a space of 3 mm between their
@@ -428,6 +486,8 @@ void test_heat_special(void)
     test_round_reliefs();
     test_open_relief();
     test_long_relief();
+    test_part_of_relief();
+    test_hole_on_neck();
     test_change_in_hole();
     test_one_mesh();
 }

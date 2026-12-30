@@ -252,10 +252,11 @@ static void test_open_net(void)
     mt_expect(item, CP_OBL_FAIL, 500 * UM, 0);
 }
 
-/* Copper that the engine cannot measure must not give a value. */
-static void test_no_fill(void)
+/* Nobody filled the zone, or KiCad found no space for its copper. */
+static void test_no_fill(bool empty)
 {
     mt_board();
+    mt_filled(empty ? MT_FILLED_EMPTY : MT_FILLED_ALL);
     open_net(2.0);
     mt_add("(zone (net \"VIN\") (layer \"F.Cu\") (uuid Z1) (hatch edge 0.5)\n"
            "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes)\n"
@@ -263,9 +264,9 @@ static void test_no_fill(void)
     CHECK(mt_open(), "open the board");
     const uint32_t item = mt_obligation(CP_OBL_CURRENT_COPPER_WIDTH, "S:=VIN", 3 * MM, -1);
     const uint32_t vias = mt_obligation(CP_OBL_CURRENT_VIA_COUNT, "S:=VIN", 1 * MM, -1);
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
-    mt_expect_reason(vias, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
-    CHECK(mt_note_has(item, "zone without a fill"), "the note says why");
+    CHECK(mt_judge(item)->measured.has_value == empty && (empty || mt_judge(item)->state == CP_OBL_NOT_CHECKED), "the width");
+    mt_expect_reason(vias, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    CHECK(mt_note_has(item, "Fill all zones in KiCad") == !empty, "the note says why");
 }
 
 /* Nets without a path, and an object that is not there. */
@@ -303,13 +304,13 @@ static void test_other_edit(void)
     mt_plane("VIN", "F.Cu", ct_box(5.0, 5.0, 45.0, 30.0), NULL, 0U);
     CHECK(mt_open(), "add a pour");
     CHECK(mt_judge(item)->measured.low > 3 * MM, "the pour is wider");
-    mt_fills_old(true);
+    mt_filled(MT_FILLED_NOT);
     mt_again();
     small_load();
     mt_plane("VIN", "F.Cu", ct_box(5.0, 5.0, 45.0, 30.0), NULL, 0U);
     CHECK(mt_open(), "an edit after the fill");
     mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* ---- Branches ------------------------------------------------------------------------------ */
@@ -517,7 +518,8 @@ void test_measure_current(void)
     test_arc_contact();
     test_named_pins();
     test_open_net();
-    test_no_fill();
+    test_no_fill(false);
+    test_no_fill(true);
     test_no_path();
     test_other_edit();
     test_branches();

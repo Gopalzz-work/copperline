@@ -5,7 +5,6 @@
   "files": {
     "engine/src/geom_board.c": {"line_percent": 96.0, "branch_percent": 85.0, "measured_line_percent": 97.65, "measured_branch_percent": 88.21},
     "engine/src/geom_cover.c": {"line_percent": 96.0, "branch_percent": 89.0, "measured_line_percent": 97.63, "measured_branch_percent": 92.72},
-    "engine/src/geom_cut.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.10},
     "engine/src/geom_exits.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 100.00, "measured_branch_percent": 91.67},
     "engine/src/geom_join.c": {"line_percent": 97.0, "branch_percent": 86.0, "measured_line_percent": 98.86, "measured_branch_percent": 90.17},
     "engine/src/geom_math.c": {"line_percent": 99.0, "branch_percent": 99.0, "measured_line_percent": 100.00, "measured_branch_percent": 100.00},

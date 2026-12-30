@@ -538,19 +538,15 @@ size_t cp_measure_nearest_net(CpMeasure *m, const CpMeasureNetSearch *search, Cp
     return compared + compare_shared(m, search, gap);
 }
 
-void cp_measure_net_unknown(CpMeasure *m, const CpMeasureNetSearch *search,
-                            const CpMeasureGap *gap)
+void cp_measure_nearest_net_end(CpMeasure *m, const CpMeasureNetSearch *search, const CpMeasureGap *gap)
 {
     const CpBoardNet *record = &m->index->nets[search->net];
-    if (!gap->unknown) {
-        return;
-    }
     mark_nets(m, search->net);
     for (uint32_t i = 0U; i < record->item_count; ++i) {
         const CpMeasureSearch one = {
             m->index->net_items[record->first_item + i], search->on, search->near,
             search->same_layer, true, search->kinds};
-        cp_measure_nearest_unknown(m, &one, gap);
+        cp_measure_nearest_end(m, &one, gap);
     }
 }
 
@@ -581,13 +577,12 @@ static bool is_new(Done *done, uint32_t net)
     return true;
 }
 
-/* The copper without a known shape near all copper of the subjects. */
-static void say_subject_unknown(CpMeasure *m, const CpMeasureNetSearch *search,
-                                const CpMeasureGap *gap)
+/* The end of the search for all copper of the subjects. */
+static void end_subject_gap(CpMeasure *m, const CpMeasureNetSearch *search, const CpMeasureGap *gap)
 {
     CpMeasureStep step = {0U, 0U};
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
-    while (gap->unknown && cp_measure_copper_next(m, &step, &ref)) {
+    while (cp_measure_copper_next(m, &step, &ref)) {
         CpBoardFacts facts;
         const CpMeasureSearch near = {ref, search->on, search->near, search->same_layer, true,
                                       search->kinds};
@@ -595,7 +590,7 @@ static void say_subject_unknown(CpMeasure *m, const CpMeasureNetSearch *search,
         if (cp_board_facts(m->index, ref, &facts) && facts.net != CP_BOARD_NONE) {
             mark_nets(m, facts.net);
         }
-        cp_measure_nearest_unknown(m, &near, gap);
+        cp_measure_nearest_end(m, &near, gap);
     }
 }
 
@@ -623,7 +618,7 @@ size_t cp_measure_subject_gap(CpMeasure *m, const CpMeasureNetSearch *search, Cp
             compared += compare_shared(m, &one, gap);
         }
     }
-    say_subject_unknown(m, search, gap);
+    end_subject_gap(m, search, gap);
     m->fan.limited = false;
     return compared;
 }

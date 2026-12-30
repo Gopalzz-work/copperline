@@ -108,7 +108,7 @@ static void run(uint32_t number)
     const uint32_t form = number % 6U;
     board.empty_zone = form == 1U || form == 2U || form == 4U ? 1U + tr_below(&seed, 6U) : 0U;
     board.no_fill = (bool)(form == 3U);
-    mt_fills_old((bool)(form == 4U));
+    mt_filled((form == 4U) ? MT_FILLED_NOT : MT_FILLED_ALL);
     ma_board(&board);
     if (form == 2U || form == 5U) {
         const CpBoardPoint low = {tr_from(&seed, 3000, 60000) * UM, tr_from(&seed, 3000, 30000) * UM};
@@ -136,5 +136,5 @@ void test_measure_sequence(void)
     for (uint32_t i = 0U; i < (uint32_t)BOARDS; ++i) {
         run(i);
     }
-    mt_fills_old(false);
+    mt_filled(MT_FILLED_ALL);
 }
