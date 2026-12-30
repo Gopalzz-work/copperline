@@ -72,6 +72,7 @@ enum {
     CP_MEASURE_BLOCK = 64, /* Lines, or boxes, that have one box together. */
     CP_MEASURE_BLOCK_BOXES = 65536,
     CP_MEASURE_YARDS = 2 * CP_MEASURE_PARTS, /* The two sides of each part. */
+    CP_MEASURE_CHAIN_STEPS = 256, /* The nets of one search for a route. */
     CP_MEASURE_FAN_PARTS = 64,
     CP_MEASURE_RING_TRIANGLES = 262144,
     CP_MEASURE_PIECE_NETS = 4096,
@@ -497,6 +498,21 @@ typedef struct {
     uint8_t closed[CP_LOOP_ROUNDS]; /* The small openings of one plane. */
 } CpMeasureLoop;
 
+/* One net of the search for the shortest route through parts in series: see
+ * measure_protection_route.c. The way came through part from the net of the step before, and box
+ * is around the pads of the part on this net. The way up to there is at least so long, and least
+ * is a limit for the complete way. */
+typedef struct {
+    uint32_t net;
+    uint32_t part;
+    uint32_t before;
+    uint32_t depth;
+    CpBoardBox box;
+    double length;
+    double least;
+    bool done;
+} CpMeasureChainStep;
+
 /* The vias and plated holes with their center in a thermal pad. A new via of a fix has no
  * object. */
 typedef struct {
@@ -674,6 +690,7 @@ typedef struct {
     uint32_t room_count;
     CpMeasureMoved moved;
     CpMeasureLoop loop;
+    CpMeasureChainStep chain_steps[CP_MEASURE_CHAIN_STEPS];
 } CpMeasure;
 
 void cp_measure_init(CpMeasure *measure);

@@ -8,7 +8,6 @@
 enum {
     SUBJECT = 1 << CP_OBL_ROLE_SUBJECT,
     SERVES = 1 << CP_OBL_ROLE_SERVES,
-    CHAIN_MAX = 256, /* The nets of one search. */
     NET_PADS = 256   /* A net with more pads is no short net in a chain. */
 };
 
@@ -353,21 +352,8 @@ bool cp_protect_way(CpMeasure *m, const CpProtectPads groups[2], CpProtectHop *h
 
 /* ---- Parts in series ----------------------------------------------------------------- */
 
-/* One net of the search. The way came through part from the net of the step before, and box is around the pads of the
- * part on this net. The way up to there is at least so long, and least is a limit for the complete way. */
 typedef struct {
-    uint32_t net;
-    uint32_t part;
-    uint32_t before;
-    uint32_t depth;
-    CpBoardBox box;
-    double length;
-    double least;
-    bool done;
-} Step;
-
-typedef struct {
-    Step steps[CHAIN_MAX];
+    CpMeasureChainStep *steps; /* CpMeasure.chain_steps */
     uint32_t count;
     uint32_t pin;
     CpBoardBox end;      /* Around the pads of the protection part. */
@@ -585,7 +571,7 @@ static void follow(CpMeasure *m, const CpProtectPins *pins, const Search *search
     route->found = true;
     for (uint32_t i = 0U; route->found && i <= depth; ++i) {
         const uint32_t net = search->steps[order[i]].net;
-        const Step *next = &search->steps[order[i < depth ? i + 1U : i]];
+        const CpMeasureChainStep *next = &search->steps[order[i < depth ? i + 1U : i]];
         const PartNet near = {next->part, net};
         const PartNet far = {next->part, next->net};
         if (i < depth) {
@@ -633,7 +619,7 @@ static bool can_be_best(const Search *search, double least)
  * too, such as ground, is no net of a chain. */
 static void go_through(CpMeasure *m, const CpProtectPins *pins, Search *search, PartNet at)
 {
-    const Step *before = &search->steps[at.net];
+    const CpMeasureChainStep *before = &search->steps[at.net];
     const uint32_t line = line_of(m, pins, at.part);
     const PartNet near = {at.part, before->net};
     const PartNet far = {at.part, line != CP_BOARD_NONE ? line : other_net(m, near)};
@@ -645,14 +631,14 @@ static void go_through(CpMeasure *m, const CpProtectPins *pins, Search *search, 
     CpProtectPads groups[2];
     part_pads(m, near, &groups[0]);
     part_pads(m, far, &groups[1]);
-    Step step = {far.net, at.part, at.net, before->depth + 1U, pads_box(m, &groups[1]), 0.0, 0.0, false};
+    CpMeasureChainStep step = {far.net, at.part, at.net, before->depth + 1U, pads_box(m, &groups[1]), 0.0, 0.0, false};
     const CpBoardBox box = pads_box(m, &groups[0]);
     step.length = before->length + cp_measure_box_gap(before->box, box) + cp_measure_box_gap(box, step.box);
     step.least = step.length + cp_measure_box_gap(step.box, search->end);
     if (!can_be_best(search, step.least)) {
         return;
     }
-    if (search->count >= (uint32_t)CHAIN_MAX) {
+    if (search->count >= (uint32_t)CP_MEASURE_CHAIN_STEPS) {
         search->lost = fmin(search->lost, step.least);
         return;
     }
@@ -687,7 +673,7 @@ static uint32_t next_step(const Search *search)
 {
     uint32_t best = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < search->count; ++i) {
-        const Step *step = &search->steps[i];
+        const CpMeasureChainStep *step = &search->steps[i];
         if (!step->done && step->depth + 1U < (uint32_t)CP_PROTECT_HOPS && can_be_best(search, step->least)
             && (best == CP_BOARD_NONE || step->least < search->steps[best].least)) {
             best = i;
@@ -699,12 +685,12 @@ static uint32_t next_step(const Search *search)
 void cp_protect_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
                       CpProtectRoute *route)
 {
-    Search search = {.count = 1U, .pin = pin, .lost = HUGE_VAL};
+    Search search = {.steps = m->chain_steps, .count = 1U, .pin = pin, .lost = HUGE_VAL};
     CpProtectPads pads;
     CpMeasureStep at = {0U, 0U};
     uint32_t pad = 0U;
     pin_pads(m, pin, &pads);
-    const Step start = {net_of(m, pin), CP_BOARD_NONE, 0U, 0U, pads_box(m, &pads), 0.0, 0.0, false};
+    const CpMeasureChainStep start = {net_of(m, pin), CP_BOARD_NONE, 0U, 0U, pads_box(m, &pads), 0.0, 0.0, false};
     search.steps[0] = start;
     for (bool first = true; cp_protect_pad_next(m, pins, &at, &pad); first = false) {
         const CpBoardBox box = m->index->pads[pad].box;
