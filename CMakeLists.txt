@@ -1400,6 +1400,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_k1_ambiguous case_k1_ambiguous.cmake)
   copperline_add_installed_case(installed_invalid_input case_invalid_input.cmake)
   copperline_add_installed_case(installed_limits case_limits.cmake)
+  # The PATH budget needs many starts of the programs. They are slow on Windows.
+  set_tests_properties(installed_limits PROPERTIES TIMEOUT 300)
   copperline_add_installed_case(installed_image_size case_image_size.cmake)
   copperline_add_installed_case(installed_unsupported_format case_unsupported_format.cmake)
   copperline_add_installed_case(installed_timeout case_timeout.cmake)

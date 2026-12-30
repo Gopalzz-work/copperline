@@ -572,6 +572,17 @@ This section records the additions of ticket #162. It does not claim approval.
 - **Accepted risks:** a file that stays open for more than two seconds keeps the private directory, and the error names it. A private file that another program moves out during the cleanup stays at its new place without a report: a removed file that another program had open looks the same, and a virus scanner can move a file to its quarantine. A FAT drive can give a new file the identity of the first one.
 - Human review is pending.
 
+## The search for KiCad in a long PATH
+
+This section records a correction for version 1.0.0 (ticket #140). It does not claim approval.
+
+- **Bounds:** `CP_PATH_LIST_CAP` is 32,768 bytes with the null byte, and `CP_MAX_PATH_ENTRIES` is 1,024. One loop reads the text one time. Each entry that is not empty gives one request for the kind of a file, and at most 16 files are kept. Above a limit, the search stops and reports it.
+- **Selection:** `find_candidates` ignores a limit of the search only if `KICAD_CLI` is set and the caller does not compare installations. `select_explicit` then uses only the installation of `KICAD_CLI`, or gives an error. `cp_toolchain_list` and a pinned installation of an upgrade need the complete search.
+- **Stack and static storage:** the text of `PATH` and the names of the standard directory are in `CpDiscoveryWork`, a member of `CpToolchain`, which is always static in the program. The longest call path through the search in `win32.c`, from `main` through the MCP server, needed 46,424 bytes before this. It now needs 21,848 bytes, and 29,704 bytes with the version calls after the search (GCC 16.2.0 of MSYS2, `-O2 -fcallgraph-info=su`, without calls through pointers; MSVC was not measured). On Linux, no frame of the search is above 5,328 bytes (GCC 13.3.0, `-O3 -fstack-usage`). The same measurement shows another path of the MCP server on Windows with 42,784 bytes: the cleanup of a copy in `check schematic`. This correction does not change it.
+- **Accepted risk:** a request to a server that does not answer can need more than 20 seconds, and Copperline cannot stop it. This is not new. More entries can now name more such servers.
+- **Analyzer annotations:** no new one in `engine/src`. The numbers of the next section are the same.
+- Human review is pending.
+
 ## All analyzer annotations of version 1.0.0
 
 This section completes the entries above. It does not claim approval. A script compared each `NOLINT` in `engine/src` and `engine/include` at 1be43991 with this document. An entry counted if it named the rule and the file, or the rule and the new sources of its ticket. The tests, the fuzz harness and the benchmark are not in the numbers.

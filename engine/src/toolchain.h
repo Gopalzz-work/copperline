@@ -33,6 +33,7 @@ typedef struct {
     bool limit_exceeded;
     /* Work storage for the discovery. It is too large for the stack. */
     CpDiscoveredCli found[CP_MAX_DISCOVERY];
+    CpDiscoveryWork work;
 } CpToolchain;
 
 /* Parse copperline-toolchain.json. Malformed fields are invalid input (exit 2). */

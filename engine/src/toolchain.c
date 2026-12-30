@@ -400,7 +400,8 @@ static void collect_candidates(CpToolchain *tc, bool *scan_failed)
     }
     CpDiscoveredCli *found = tc->found;
     bool env_limit = false;
-    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit,
+    size_t count = cp_platform_discover_kicad(&tc->work, found,
+                                              CP_MAX_DISCOVERY, &env_limit,
                                               scan_failed);
     if (env_limit) {
         tc->limit_exceeded = true;
@@ -1030,8 +1031,38 @@ static void set_explicit_missing_error(const CpToolchain *tc, CpError *error)
     set_env_error(error, "missing_cli", message, recovery);
 }
 
+/* The limits of the search for KiCad. */
+static void set_search_limit_error(CpError *error, bool can_set_cli)
+{
+    char recovery[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, can_set_cli
+        ? "Set KICAD_CLI to the absolute path of one kicad-cli, or keep PATH within "
+        : "Keep PATH within ");
+    cp_text_uint(&text, (unsigned long long)CP_MAX_PATH_ENTRIES);
+    cp_text_add(&text, " entries and ");
+    cp_text_uint(&text, (unsigned long long)CP_PATH_LIST_CAP - 1U);
+    cp_text_add(&text, " bytes, with at most ");
+    cp_text_uint(&text, (unsigned long long)CP_MAX_CANDIDATES);
+    cp_text_add(&text, " KiCad installations. The standard KiCad directory can have ");
+    cp_text_uint(&text, (unsigned long long)CP_MAX_SCAN_ENTRIES);
+    cp_text_add(&text, " names of at most ");
+    cp_text_uint(&text, (unsigned long long)CP_NAME_CAP - 1U);
+    cp_text_add(&text, " bytes.");
+    if (text.failed) {
+        recovery[0] = '\0';
+    }
+    set_input_error(error, "limit_exceeded",
+        "The search for KiCad reached a limit: the entries or the length of PATH, the number of installations, or the names in the standard KiCad directory.",
+        recovery);
+}
+
+/* With complete, the caller compares the installations, so each one must be
+ * known. In the other cases a valid KICAD_CLI alone selects the installation.
+ * An installation that the search did not reach cannot change that. */
 static bool find_candidates(CpToolchain *tc, const char *project_root,
-                            CpError *error)
+                            bool complete, CpError *error)
 {
     cp_error_clear(error);
     if (!load_settings(tc, error)) {
@@ -1039,10 +1070,8 @@ static bool find_candidates(CpToolchain *tc, const char *project_root,
     }
     bool scan_failed = false;
     collect_candidates(tc, &scan_failed);
-    if (tc->limit_exceeded) {
-        set_input_error(error, "limit_exceeded",
-            "KiCad discovery exceeded the documented environment, candidate or directory-entry budget.",
-            "Shorten trusted environment values, use shorter PATH or standard directory entry names, and keep at most 8 candidate installations.");
+    if (tc->limit_exceeded && (complete || !tc->has_explicit_cli)) {
+        set_search_limit_error(error, !complete);
         return false;
     }
     if (scan_failed && !tc->has_explicit_cli) {
@@ -1063,13 +1092,13 @@ bool cp_toolchain_list(CpToolchain *tc, const char *project_root,
                        CpError *error)
 {
     return (bool)(tc != NULL && error != NULL
-                  && find_candidates(tc, project_root, error));
+                  && find_candidates(tc, project_root, true, error));
 }
 
 bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *error)
 {
     if (tc == NULL || error == NULL
-        || !find_candidates(tc, project_root, error)) {
+        || !find_candidates(tc, project_root, pinned[0] != '\0', error)) {
         return false;
     }
     if (pinned[0] != '\0') {

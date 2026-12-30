@@ -62,6 +62,14 @@ typedef struct {
     char source[24];
 } CpDiscoveredCli;
 
+/* Work storage of the search for KiCad. It is too large for the stack. */
+typedef struct {
+    /* PATH, and on Windows then ProgramFiles. */
+    char text[CP_PATH_LIST_CAP];
+    /* The names in the standard directory of Windows. */
+    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+} CpDiscoveryWork;
+
 typedef struct {
     /* NULL for each name. Names with another ending do not count in seen. */
     const char *suffix;
@@ -108,8 +116,11 @@ void cp_platform_sleep_ms(unsigned ms);
  * renames. A process starts with one operation, and a server calls this for each
  * later one. */
 void cp_platform_operation_begin(void);
-size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
-                                  bool *limit_exceeded, bool *scan_error);
+/* limit_exceeded is true if the search did not read all of PATH or all names of
+ * the standard directory. */
+size_t cp_platform_discover_kicad(CpDiscoveryWork *work, CpDiscoveredCli *out,
+                                  size_t max, bool *limit_exceeded,
+                                  bool *scan_error);
 
 /* List at most max entries and report complete, truncated or failed scans. */
 CpScanStatus cp_platform_list_names(const char *directory,

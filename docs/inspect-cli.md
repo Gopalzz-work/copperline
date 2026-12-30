@@ -56,13 +56,21 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 - Windows: `%ProgramFiles%/KiCad/bin/kicad-cli.exe` and `%ProgramFiles%/KiCad/<version>/bin/kicad-cli.exe`.
 - POSIX: `/usr/bin`, `/usr/local/bin`, `/opt/kicad/bin`, `/snap/bin` and `/Applications/KiCad/KiCad.app/Contents/MacOS`.
 
+The search of `PATH` has these rules:
+
+- It reads at most 32,767 bytes and 1,024 entries. Windows permits 32,767 characters in a variable, so an entry can have 32 bytes on average. The Windows PC that showed the need has 85 entries with 42 characters on average.
+- Above a limit, the command stops with `limit_exceeded`, because an entry that was not read can have another KiCad. Set `KICAD_CLI`, or remove entries from `PATH`.
+- A valid `KICAD_CLI` selects the KiCad with each `PATH`. The limits of the search then do not stop the command. `copperline upgrade` is different: it compares all installations, so a limit stops it also with `KICAD_CLI`.
+- An empty entry does not count. A relative entry, an entry that does not exist and an entry of 1,024 bytes or more count, but the search ignores them. Equal entries also count, and they give one candidate. On Windows, the search removes spaces and double quotes at both ends of an entry.
+- Each entry is one request to the file system. On a Windows 11 computer, 1,024 local entries need about 30 ms. The first request to a server that does not answer needed 21 seconds there, and Windows then remembered the result for the other entries of that server. If the search is slow, remove such an entry from `PATH`. `KICAD_CLI` does not prevent this search.
+
 When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation.
 
 ## Selection rules
 
 1. Validate trusted settings, project location and `copperline-toolchain.json` when present.
 2. Probe each candidate with `kicad-cli version --format plain` and `kicad-cli version --format commit`. Each probe uses the bounded subprocess timeout and stdout capture budget.
-3. If `KICAD_CLI` is a valid explicit executable, select it with `selection_reason: "machine_setting"`. It must be supported and have usable libraries. This is the explicit read-only preview override.
+3. If `KICAD_CLI` is a valid explicit executable, select it with `selection_reason: "machine_setting"`. It must be supported and have usable libraries. This is the explicit read-only preview override. A limit of the search does not stop this selection.
 4. Otherwise, when `copperline-toolchain.json` is present, select the one installation that matches the recorded exact build and both recorded library fingerprints, with `selection_reason: "recorded_profile"`.
    - No matching installation gives reason `recorded_missing`.
    - A matching build with a different library fingerprint gives reason `library_mismatch`.
@@ -144,7 +152,7 @@ Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `
 | `adapter`, `adapter_version`, `profile_id`, `report_schema` | Versioned adapter identity |
 | `timeout_ms` | Effective subprocess timeout |
 | `recorded` | `null` or the recorded `schema`, `adapter`, `profile_id`, `build` (`version`, `commit`, `exact_build`) and `libraries` (`symbols.fingerprint`, `footprints.fingerprint`) |
-| `available` | Candidate objects discovered during this invocation, sorted by canonical executable path |
+| `available` | Candidate objects discovered during this invocation, sorted by canonical executable path. With `KICAD_CLI`, the list is not complete if the search reached a limit |
 | `selected` | The selected candidate object or `null` |
 | `selection_reason` | `recorded_profile`, `machine_setting`, `single_available`, or empty when nothing was selected |
 | `supported_operations` | Versioned list of supported operation identifiers |
@@ -177,7 +185,7 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Budget | Value |
 | --- | --- |
 | Canonical path | 1024 bytes |
-| Environment value | 8192 bytes |
+| Environment value, without `PATH` | 8192 bytes |
 | File name, footprint, UUID, version, commit | 128, 192, 64, 32, 64 bytes |
 | Reference, value, label name, sheet name, title | 512 bytes each. This is 127 characters of any script |
 | Library ID | 256 bytes |
@@ -195,7 +203,7 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Inventory | 2048 parts, 16384 labels, 1024 unique nets |
 | Candidate installations | 8 candidates from 16 discovered paths |
 | Directory scan names | 128 entries |
-| `PATH` entries scanned | 64 per platform adapter |
+| `PATH` in the search for KiCad | 32,767 bytes and 1,024 entries that are not empty |
 | Subprocess arguments | 8 arguments including `argv[0]` |
 | Subprocess stdout capture | 256 bytes |
 | Subprocess command line (Windows) | 8192 bytes |
