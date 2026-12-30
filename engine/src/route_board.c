@@ -98,6 +98,8 @@ static bool reserve_all(CpRouteBoard *work, const CpRouteMemory *memory, CpGeomS
     work->point_capacity = (uint32_t)POINTS_FOR_HOLE * (holes + job->contour_count)
         + (uint32_t)CP_ROUTE_RING_POINTS * job->pad_count;
     work->items = cp_route_reserve(&arena, work->item_capacity, sizeof *work->items);
+    work->area_clearances = cp_route_reserve(&arena, job->keepout_count,
+                                             sizeof *work->area_clearances);
     work->points = cp_route_reserve(&arena, work->point_capacity, sizeof *work->points);
     work->nets = cp_route_reserve(&arena, (size_t)index->net_count + 1U, sizeof *work->nets);
     work->parts = cp_route_reserve(&arena, job->pad_count, sizeof *work->parts);
@@ -170,6 +172,7 @@ static void add_areas(CpRouteBoard *work)
         item.object = number_of(work->source.board->area_sources[i]);
         item.shape = cp_route_shape(job, &area->shape);
         item.clearance = area->clearance;
+        work->area_clearances[i] = area->clearance;
         item.no_tracks = area->tracks;
         item.no_vias = area->vias;
         cp_route_put_item(work, &item);

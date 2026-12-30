@@ -20,12 +20,14 @@ static int32_t larger(int32_t first, int32_t second)
 
 /* The distance that copper of the pad needs to an area of the job, or a negative value. own is the
  * clearance of the pad. */
-static int32_t space_to_area(const CpDsnJob *job, const CpDsnPad *pad, const CpDsnKeepout *area,
-                             int32_t own)
+static int32_t space_to_area(const CpRouteBoard *work, const CpDsnPad *pad, uint32_t index, int32_t own) // NOLINT(bugprone-easily-swappable-parameters)
 {
+    const CpDsnJob *job = &work->job;
+    const CpDsnKeepout *area = &job->keepouts[index];
     if (area->clearance > 0) {
         return area->net == pad->net ? -1
-            : larger(own, larger(area->clearance, cp_route_class_clearance(job, area->net)));
+            : larger(own, larger(work->area_clearances[index],
+                                 cp_route_class_clearance(job, area->net)));
     }
     const bool rule = (bool)(area->drill == 0 && (pad->via ? area->vias : area->pads));
     return rule ? (int32_t)CP_DSN_OUTLINE_ERROR_NM : -1;
@@ -41,7 +43,7 @@ static int32_t space_to(const CpRouteBoard *work, const CpDsnPad *pad, uint32_t 
         return item->clearance;
     }
     if (item->kind == CP_ROUTE_AREA) {
-        return index < work->area_count ? space_to_area(job, pad, &job->keepouts[index], own) : -1;
+        return index < work->area_count ? space_to_area(work, pad, index, own) : -1;
     }
     return item->net == pad->net || kind == (uint32_t)CP_BOARD_KIND_ZONE ? -1
         : larger(own, larger(item->clearance, cp_route_class_clearance(job, item->net)));

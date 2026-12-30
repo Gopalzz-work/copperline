@@ -368,6 +368,11 @@ static void test_ring_places(void)
         {RING_BOARD("(gr_circle (center 11.7 15) (end 12.2 15) (stroke (width 0.2) (type solid))"
                     " (fill yes) (layer \"In1.Cu\") (uuid \"" UUID("05") "\"))"), 2U, 2U,
          "ring: a drawn circle"},
+        /* The drawing touches a track of HV, so it has that net. The check does not know it. */
+        {RING_BOARD("(gr_line (start 11.7 10) (end 11.7 20) (stroke (width 0.2) (type solid))"
+                    " (layer \"In1.Cu\") (uuid \"" UUID("05") "\"))"
+                    TRACK("11.7 20", "11.7 25", "0.2", "In1.Cu", "HV", UUID("01"))), 2U, 0U,
+         "ring: a drawing with the clearance of a net"},
         {RING_BOARD("(zone (net 0) (layers \"In1.Cu\") (uuid \"" UUID("f2") "\") (hatch edge 0.5)"
                     " (keepout (tracks allowed) (vias allowed) (pads not_allowed)"
                     " (copperpour allowed) (footprints allowed)) (polygon (pts (xy 10.5 10)"
@@ -666,6 +671,108 @@ static void test_contacts(void)
 #undef CONTACT
 }
 
+/* The largest distance that copper at this place asks for, or a negative value. */
+static int32_t clearance_at(CpBoardPoint place, uint32_t layer)
+{
+    const CpGeomShape point = {&place, 1U, 0, false};
+    int32_t most = -1;
+    for (uint32_t i = 0U; i < work.item_count; ++i) {
+        const CpRouteItem *item = &work.items[i];
+        CpGeomGap gap = {0};
+        if ((item->layers >> layer & 1U) != 0U && item->clearance > most
+            && (item->kind == CP_ROUTE_COPPER || item->kind == CP_ROUTE_AREA)
+            && cp_geom_distance(&point, &item->shape, &gap) == CP_GEOM_OK && gap.distance <= 0) {
+            most = item->clearance;
+        }
+    }
+    return most;
+}
+
+/* KiCad gives a drawing without a net, and a floating track, the net of the pad that they touch. So
+ * other copper needs the clearance of that net. HV needs 1 mm, and the other nets need 0.2 mm. The pad
+ * of HV has its right side at x = 10.5, and the place is near the end of the copper. */
+static void test_clearance_of_group(void)
+{
+#define DRAWN(from, to, layer, id) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
+        " (type solid)) (layer \"" layer "\") (uuid \"" UUID(id) "\"))"
+#define GROUP(more) PART("20 15", SMD("1", "-10 0", "1 1", "HV") SMD("2", "-10 10", "1 1", "HV") \
+                         SMD("3", "-8 -10", "1 1", "A") SMD("4", "8 -10", "1 1", "A")) more
+    static const struct {
+        const char *body;
+        double x;
+        uint32_t layer;
+        int32_t expected;
+        const char *label;
+    } cases[] = {
+        {GROUP(DRAWN("12 15", "15 15", "F.Cu", "a4")), 14.0, 0U, MM(0.2), "group: a drawing alone"},
+        {GROUP(DRAWN("10.4 15", "15 15", "F.Cu", "a4")), 14.0, 0U, MM(1.0), "group: a drawing"},
+        {GROUP(DRAWN("10.619 15", "15 15", "F.Cu", "a4")), 14.0, 0U, MM(1.0),
+         "group: a drawing 19 um away"},
+        {GROUP(DRAWN("10.621 15", "15 15", "F.Cu", "a4")), 14.0, 0U, MM(0.2),
+         "group: a drawing 21 um away"},
+        {GROUP(DRAWN("10.4 15", "15 15", "B.Cu", "a4")), 14.0, 3U, MM(0.2),
+         "group: a drawing on another layer"},
+        {GROUP(DRAWN("13 15", "15 15", "F.Cu", "a4") DRAWN("12 15", "13 15", "F.Cu", "a5")
+               DRAWN("10.4 15", "12 15", "F.Cu", "a6")), 14.5, 0U, MM(1.0), "group: three drawings"},
+        {GROUP(DRAWN("10.4 15", "12 15", "F.Cu", "a4") DRAWN("12 15", "13 15", "F.Cu", "a5")
+               DRAWN("13 15", "15 15", "F.Cu", "a6")), 14.5, 0U, MM(1.0),
+         "group: three drawings from the pad"},
+        {GROUP(TRACK("10.6 15", "15 15", "0.2", "F.Cu", "B", UUID("01"))), 14.0, 0U, MM(1.0),
+         "group: a floating track"},
+        {GROUP(TRACK("13 15", "15 15", "0.2", "F.Cu", "B", UUID("01"))
+               TRACK("10.6 15", "13 15", "0.2", "F.Cu", "B", UUID("02"))), 14.5, 0U, MM(1.0),
+         "group: two floating tracks"},
+        {GROUP(DRAWN("12 15", "15 15", "F.Cu", "a4")
+               TRACK("15 14", "15 16", "0.2", "F.Cu", "HV", UUID("01"))), 14.0, 0U, MM(1.0),
+         "group: a drawing and a track"},
+        {GROUP(DRAWN("10.4 15", "13 15", "F.Cu", "a4") DRAWN("13 15", "15 15", "B.Cu", "a5")
+               PART("13 15", "(pad \"\" thru_hole circle (at 0 0) (size 1 1) (drill 0.5)"
+                             " (layers \"*.Cu\"))")), 14.5, 3U, MM(1.0),
+         "group: drawings on two layers and a pad without a net"},
+        {GROUP(DRAWN("10.4 15", "13 15", "F.Cu", "a4") DRAWN("13 15", "15 15", "B.Cu", "a5")
+               PART("13 15", "(pad \"\" thru_hole circle (at 0 0) (size 1 1) (drill 0.5)"
+                             " (layers \"*.Cu\") (padstack (mode front_inner_back)"
+                             " (layer \"Inner\" (shape circle) (size 0.8 0.8))"
+                             " (layer \"B.Cu\" (shape rect) (size 1.2 1.2))))")), 14.5, 3U, MM(1.0),
+         "group: a pad with other copper on each layer"},
+        {GROUP(DRAWN("12 15", "15 15", "F.Cu", "a4")
+               "(gr_line (start 15 14) (end 15 16) (stroke (width 0.2) (type solid))"
+               " (layer \"F.Cu\") (net \"HV\") (uuid \"" UUID("a5") "\"))"), 14.0, 0U, MM(1.0),
+         "group: a drawing of the net"},
+        {GROUP(DRAWN("13 15", "15 15", "In1.Cu", "a4")
+               PART("13 15", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8)"
+                             " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes)"
+                             " (net \"HV\"))")), 14.5, 1U, MM(0.2),
+         "group: a hole does not give its net"},
+        {GROUP("(gr_text \"TTTTTTT\" (at 12 15) (layer \"F.Cu\") (uuid \"" UUID("04") "\")"
+               " (effects (font (size 1 1) (thickness 0.2))))"), 12.0, 0U, MM(0.2), "group: a text"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        bool open = open_board(cases[i].body);
+        const CpRouteBoardNet net = net_named("A");
+        open = open && cp_route_board_net(&work, &net, &error);
+        const int32_t found = open ? clearance_at(at(cases[i].x, 15.0), cases[i].layer) : -2;
+        check(found == cases[i].expected, cases[i].label);
+        if (found != cases[i].expected) {
+            (void)printf("clearance %d %s\n", (int)found, open ? "" : error.reason);
+        }
+    }
+    /* The straight way of A at y = 5 is 0.6 mm from the drawing. */
+    if (open_board(GROUP(DRAWN("10.4 15", "20 5.8", "F.Cu", "a4")))) {
+        const CpBoardPoint ends[2] = {at(10.4, 15.0), at(20.0, 5.8)};
+        const CpGeomShape drawing = {ends, 2U, MM(0.1), false};
+        bool far = run_net("A") == CP_ROUTE_COMPLETE && work.copper_count > 0U;
+        for (uint32_t i = work.old_items; i < work.board_items; ++i) {
+            CpGeomGap gap = {0};
+            far = (bool)(far && ((work.items[i].layers & 1U) == 0U
+                || (cp_geom_distance(&work.items[i].shape, &drawing, &gap) == CP_GEOM_OK
+                    && gap.distance >= MM(1.0) - 1)));
+        }
+        check(far && check_all() && is_complete("A"), "group: a route beside the drawing");
+    }
+#undef GROUP
+#undef DRAWN
+}
+
 /* The check looks at the board without its unlocked tracks, so the job must keep all. */
 static void test_unlocked_job(void)
 {
@@ -939,6 +1046,7 @@ void test_answers(void)
     test_complete_with_doubt();
     test_board_short();
     test_contacts();
+    test_clearance_of_group();
     test_unlocked_job();
     test_custom_rules();
     test_narrow_tracks();

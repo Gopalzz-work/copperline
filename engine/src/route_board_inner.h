@@ -64,7 +64,8 @@ void cp_route_close_openings(CpRouteBoard *work);
  * space. */
 void cp_route_close_rings(CpRouteBoard *work);
 
-/* Find the nets whose copper touches copper of another net on the board before a route. Return
+/* Find the nets whose copper touches copper of another net on the board before a route. Copper that
+ * touches copper of a net with a larger clearance gets that clearance. Return
  * false when there is not sufficient memory. */
 bool cp_route_mark_contacts(CpRouteBoard *work, const CpRouteMemory *scratch, CpError *error);
 

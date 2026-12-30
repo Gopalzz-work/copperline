@@ -470,7 +470,8 @@ static void set_areas(CpRouteBoard *work)
     for (uint32_t i = 0U; i < work->area_count; ++i) {
         const CpDsnKeepout *area = &work->job.keepouts[i];
         const int32_t own = area->drill > 0 ? 0 : work->rule.clearance;
-        work->items[i].clearance = area->clearance > own ? area->clearance : own;
+        const int32_t least = work->area_clearances[i];
+        work->items[i].clearance = least > own ? least : own;
     }
 }
 

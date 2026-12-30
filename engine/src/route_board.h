@@ -146,6 +146,9 @@ typedef struct {
     CpRouteItem *items;
     /* The first items are the areas of the job. Their distance follows the net. */
     uint32_t area_count;
+    /* The clearance of each area. It is larger than that of the job when the area is a drawing that
+     * touches copper of a net with a larger clearance. */
+    int32_t *area_clearances;
     /* The openings of the solder mask are areas too. Each net closes those that have no
      * copper of it. */
     uint32_t mask_first;

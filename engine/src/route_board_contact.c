@@ -9,6 +9,10 @@
  * the route, the track is connected to its own net too, and then KiCad reports the short circuit.
  * So a net with such a contact is never complete.
  *
+ * A floating track, and a drawing without a net, get the net of a pad that they touch. Then they
+ * also have the clearance of that net. The router does not follow the exact rule of KiCad. Each
+ * piece of a group of copper that touches has the largest clearance of all nets in the group.
+ *
  * The filled copper of a zone is not examined, because KiCad fills it again. A text is not examined
  * either: it has no net, so KiCad reports a contact with it also before the route. */
 
@@ -24,6 +28,10 @@ typedef struct {
     bool *removed;
     size_t *order;
     size_t count;
+    /* For each item an earlier item of its group, or itself. The first item of a group has the
+     * largest clearance of its nets. */
+    uint32_t *group;
+    int32_t *largest;
 } Contacts;
 
 /* The net of an item. An area of the job can be copper of a net. */
@@ -97,6 +105,58 @@ static bool is_contact(const CpRouteItem *first, const CpRouteItem *second)
                       || gap.distance <= (int64_t)CONTACT_NM));
 }
 
+static uint32_t first_of(uint32_t *group, uint32_t index)
+{
+    uint32_t place = index;
+    while (group[place] != place) {
+        group[place] = group[group[place]];
+        place = group[place];
+    }
+    return place;
+}
+
+static void join(const Contacts *contacts, uint32_t first, uint32_t second)
+{
+    const uint32_t one = first_of(contacts->group, first);
+    const uint32_t other = first_of(contacts->group, second);
+    const uint32_t low = one < other ? one : other;
+    const uint32_t high = one < other ? other : one;
+    if (contacts->largest[high] > contacts->largest[low]) {
+        contacts->largest[low] = contacts->largest[high];
+    }
+    contacts->group[high] = low;
+}
+
+/* Each item is a group. The pieces of one pad, via or drawing are one group. */
+static void start_groups(const Contacts *contacts)
+{
+    const CpRouteBoard *work = contacts->work;
+    for (uint32_t i = 0U; i < work->item_count; ++i) {
+        contacts->group[i] = i;
+        contacts->largest[i] = cp_route_net_clearance(work, net_of(work, i));
+    }
+    for (uint32_t i = 1U; i < work->item_count; ++i) {
+        if (work->items[i].object == work->items[i - 1U].object && is_solid(work, i)
+            && is_solid(work, i - 1U)) {
+            join(contacts, i - 1U, i);
+        }
+    }
+}
+
+/* The items of pads can have a larger distance than that of their net. */
+static void raise_clearances(const Contacts *contacts)
+{
+    CpRouteBoard *work = contacts->work;
+    for (uint32_t i = 0U; i < work->item_count; ++i) {
+        const int32_t least = contacts->largest[first_of(contacts->group, i)];
+        int32_t *clearance = i < work->area_count ? &work->area_clearances[i]
+                                                  : &work->items[i].clearance;
+        if (is_solid(work, i) && work->items[i].kind != CP_ROUTE_HOLE && *clearance < least) {
+            *clearance = least;
+        }
+    }
+}
+
 static void mark_net(CpRouteBoard *work, uint32_t net)
 {
     if (net < work->source.index->net_count) {
@@ -116,10 +176,15 @@ static void compare_next(const Contacts *contacts, size_t place)
          && (int64_t)contacts->boxes[contacts->order[i]].min.x <= end; ++i) {
         const size_t other = contacts->order[i];
         const uint32_t second = net_of(work, other);
-        if (net != second && boxes_near(box, &contacts->boxes[other])
+        if (boxes_near(box, &contacts->boxes[other])
             && is_contact(&work->items[one], &work->items[other])) {
-            mark_net(work, net);
-            mark_net(work, second);
+            if (net != second) {
+                mark_net(work, net);
+                mark_net(work, second);
+            }
+            if (work->items[one].kind != CP_ROUTE_HOLE && work->items[other].kind != CP_ROUTE_HOLE) {
+                join(contacts, (uint32_t)one, (uint32_t)other);
+            }
         }
     }
 }
@@ -128,15 +193,18 @@ static void compare_next(const Contacts *contacts, size_t place)
 bool cp_route_mark_contacts(CpRouteBoard *work, const CpRouteMemory *scratch, CpError *error)
 {
     CpRouteArena arena = {scratch->bytes, scratch->size, 0U, false};
-    Contacts contacts = {work, NULL, NULL, NULL, 0U};
+    Contacts contacts = {work, NULL, NULL, NULL, 0U, NULL, NULL};
     contacts.boxes = cp_route_reserve(&arena, work->item_count, sizeof *contacts.boxes);
     contacts.removed = cp_route_reserve(&arena, work->item_count, sizeof *contacts.removed);
     contacts.order = cp_route_reserve(&arena, work->item_count, sizeof *contacts.order);
+    contacts.group = cp_route_reserve(&arena, work->item_count, sizeof *contacts.group);
+    contacts.largest = cp_route_reserve(&arena, work->item_count, sizeof *contacts.largest);
     if (arena.full) {
         return cp_route_refuse(error, "limit_exceeded",
             "The board is too large for the scratch memory of the local router.");
     }
     find_removed(work, contacts.removed);
+    start_groups(&contacts);
     for (uint32_t i = 0U; i < work->item_count; ++i) {
         if (!contacts.removed[i] && is_solid(work, i)
             && cp_geom_box(&work->items[i].shape, &contacts.boxes[i]) == CP_GEOM_OK) {
@@ -148,5 +216,6 @@ bool cp_route_mark_contacts(CpRouteBoard *work, const CpRouteMemory *scratch, Cp
     for (size_t i = 0U; i < contacts.count; ++i) {
         compare_next(&contacts, i);
     }
+    raise_clearances(&contacts);
     return true;
 }
