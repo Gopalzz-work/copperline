@@ -120,7 +120,7 @@ static bool reserve_all(CpRouteBoard *work, const CpRouteMemory *memory, CpGeomS
 static bool read_nets(CpRouteBoard *work, CpError *error)
 {
     const CpBoardIndex *index = work->source.index;
-    const CpRouteNetFacts empty = {CP_BOARD_NONE, CP_BOARD_NONE, 0, 0, 0U};
+    const CpRouteNetFacts empty = {CP_BOARD_NONE, CP_BOARD_NONE, 0, 0, 0U, false};
     char name[NAME_CAP] = "";
     CpDsnNetRule rule;
     uint64_t steps = (uint64_t)RULE_STEPS;
@@ -223,6 +223,7 @@ static void add_edges(CpRouteBoard *work)
 static void add_pads(CpRouteBoard *work)
 {
     const CpDsnJob *job = &work->job;
+    work->pad_first = work->item_count;
     for (uint32_t i = 0U; i < job->pad_count; ++i) {
         const CpDsnPad *pad = &job->pads[i];
         CpRouteItem item = {0};
@@ -433,6 +434,9 @@ bool cp_route_board_open(CpRouteBoard *work, const CpRouteBoardSource *source,
     if (work->full || !distances_fit(work)) {
         return cp_route_refuse(error, "limit_exceeded",
             "The board has a clearance that is too large for the local router.");
+    }
+    if (!cp_route_mark_contacts(work, scratch, error)) {
+        return false;
     }
     work->old_items = work->item_count;
     work->board_items = work->item_count;

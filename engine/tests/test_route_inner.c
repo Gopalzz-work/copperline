@@ -452,15 +452,16 @@ static bool start_grid(uint64_t seed)
         /* The sides of this outline go through the window, and all corners are outside. In each
          * second board, the outline goes the other way around. */
         const int32_t low = (int32_t)(seed % 7U) * 100 * UM;
-        const CpBoardPoint corners[6] = {at(200 * UM, 5 * MM + low), at(11 * MM, 6 * MM + low),
+        const CpBoardPoint corners[7] = {at(200 * UM, 5 * MM + low), at(6500 * UM, MM),
+                                         at(11 * MM, 6 * MM + low),
                                          at(11 * MM, 7 * MM + low), at(6500 * UM, 11 * MM),
                                          at(5800 * UM, 9 * MM), at(5200 * UM, 11 * MM)};
-        CpBoardPoint turned[6];
-        for (uint32_t i = 0U; i < 6U; ++i) {
-            turned[i] = corners[seed % 2U == 0U ? i : 5U - i];
+        CpBoardPoint turned[7];
+        for (uint32_t i = 0U; i < 7U; ++i) {
+            turned[i] = corners[seed % 2U == 0U ? i : 6U - i];
         }
         (void)add_item(CP_ROUTE_COPPER, OTHER, 1U << seed % 3U % 2U,
-                       shape_of(turned, 6U, 0, true));
+                       shape_of(turned, 7U, 0, true));
     }
     run = (CpRouteRun){0};
     result = (CpRouteResult){.detail = "", .work_limit = UINT64_MAX};

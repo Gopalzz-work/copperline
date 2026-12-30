@@ -4,6 +4,7 @@ copperline_part(route
     engine/src/route.c
     engine/src/route_board.c
     engine/src/route_board_check.c
+    engine/src/route_board_contact.c
     engine/src/route_board_mask.c
     engine/src/route_board_net.c
     engine/src/route_board_object.c

@@ -584,6 +584,88 @@ static void test_board_short(void)
           && !work.job.drop_outside && board.job.drop_outside, "short: all new copper counts");
 }
 
+/* Copper of the net A that touches other copper by less than 20 um, or that is up to 20 um away.
+ * The check does not refuse such a board, but KiCad can report a short circuit after the route. */
+static void test_contacts(void)
+{
+#define CONTACT(more) PART("20 15", SMD("1", "-10 0", "1 1", "A") SMD("2", "10 0", "1 1", "A") \
+                                    SMD("3", "0 10", "1 1", "B") SMD("4", "10 10", "1 1", "B")) \
+        PART("10 5", SMD("1", "0 0", "1 1", "C") SMD("2", "8 0", "1 1", "C")) more
+    static const struct {
+        const char *body;
+        const char *first;
+        const char *second;
+        const char *label;
+    } cases[] = {
+        {CONTACT(""), "", "", "contact: none"},
+        /* The pad 3 has its left side at x = 19.5. */
+        {CONTACT(TRACK("15 25", "19.419 25", "0.2", "F.Cu", "A", UUID("01"))), "A", "B",
+         "contact: an overlap of 19 um"},
+        {CONTACT(TRACK("15 25", "19.381 25", "0.2", "F.Cu", "A", UUID("01"))), "A", "B",
+         "contact: 19 um away"},
+        {CONTACT(TRACK("15 24.381", "25 24.381", "0.2", "F.Cu", "A", UUID("01"))), "A", "B",
+         "contact: 19 um above"},
+        {CONTACT(TRACK("15 25.619", "25 25.619", "0.2", "F.Cu", "A", UUID("01"))), "A", "B",
+         "contact: 19 um below"},
+        {CONTACT("(gr_line (start 5 5) (end 10 5) (stroke (width 0.2) (type solid)) (layer \"F.Cu\")"
+                 " (net \"C\") (uuid \"" UUID("a4") "\"))"), "", "", "contact: a drawing of the net"},
+        {CONTACT(TRACK("15 25", "19.379 25", "0.2", "F.Cu", "A", UUID("01"))), "", "",
+         "contact: 21 um away"},
+        {CONTACT(TRACK("15 25", "19.419 25", "0.2", "B.Cu", "A", UUID("01"))), "", "",
+         "contact: another layer"},
+        {CONTACT(TRACK("19.419 25", "15 25", "0.2", "F.Cu", "X", UUID("01"))), "B", "",
+         "contact: with a net that has no pads"},
+        {CONTACT(TRACK("15 25", "19.419 25", "0.2", "F.Cu", "B", UUID("01"))), "", "",
+         "contact: copper of one net"},
+        {CONTACT(PART("29.5 5", SMD("1", "0 0", "1 1", "A"))
+                 PART("30.49 5", SMD("1", "0 0", "1 1", "C"))), "A", "C", "contact: two pads"},
+        /* A drawing without a net, and the hole of a pad without copper on this layer. */
+        {CONTACT("(gr_line (start 5 28) (end 9.4 28) (stroke (width 0.2) (type solid))"
+                 " (layer \"F.Cu\") (uuid \"" UUID("a4") "\"))"
+                 TRACK("9.6 28", "15 28", "0.2", "F.Cu", "B", UUID("01"))), "B", "",
+         "contact: a drawing"},
+        {CONTACT("(gr_text \"TTT\" (at 20 20) (layer \"In1.Cu\") (uuid \"" UUID("04") "\")"
+                 " (effects (font (size 1 1) (thickness 0.2))))"
+                 TRACK("15 20", "25 20", "0.2", "In1.Cu", "A", UUID("01"))), "", "",
+         "contact: a text"},
+        {CONTACT(PART("20 20", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8)"
+                               " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes)"
+                               " (net \"C\"))")
+                 TRACK("20.51 20", "25 20", "0.2", "In1.Cu", "A", UUID("01"))), "A", "C",
+         "contact: a hole"},
+        {CONTACT(PART("20 20", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8)"
+                               " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes)"
+                               " (net \"C\"))")
+                 TRACK("20.8 20", "25 20", "0.2", "In1.Cu", "A", UUID("01"))), "", "",
+         "contact: copper that KiCad removed"},
+        {CONTACT(FILLED("B", "In1.Cu", "") TRACK("15 15", "25 15", "0.2", "In1.Cu", "A", UUID("01"))),
+         "", "", "contact: KiCad fills a zone again"},
+        {CONTACT(FILLED("B", "In1.Cu", "(attr (teardrop (type padvia))) ")
+                 TRACK("15 15", "18.01 15", "0.02", "In1.Cu", "A", UUID("01"))), "A", "B",
+         "contact: a teardrop"}};
+    static const char *const names[3] = {"A", "B", "C"};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const char *label = cases[i].label;
+        if (!open_board(cases[i].body)) {
+            check(false, label);
+            continue;
+        }
+        for (uint32_t k = 0U; k < 3U; ++k) {
+            const uint32_t net = cp_board_net_find(&board_index, names[k]);
+            const bool expected = (bool)(strcmp(names[k], cases[i].first) == 0
+                                         || strcmp(names[k], cases[i].second) == 0);
+            check(work.nets[net].contact == expected, label);
+        }
+    }
+    if (open_board(cases[1].body)) {
+        check(run_net("A") == CP_ROUTE_COMPLETE && run_net("C") == CP_ROUTE_COMPLETE && check_all()
+              && is_answer(answer_of("A"), CP_ROUTE_NOT_CHECKED, CP_ROUTE_DOUBT_CONTACT, 0U)
+              && is_answer(answer_of("B"), CP_ROUTE_NET_OPEN, CP_ROUTE_DOUBT_CONTACT, 1U)
+              && is_complete("C"), "contact: the answers");
+    }
+#undef CONTACT
+}
+
 /* The check looks at the board without its unlocked tracks, so the job must keep all. */
 static void test_unlocked_job(void)
 {
@@ -856,6 +938,7 @@ void test_answers(void)
     test_track_in_plane();
     test_complete_with_doubt();
     test_board_short();
+    test_contacts();
     test_unlocked_job();
     test_custom_rules();
     test_narrow_tracks();

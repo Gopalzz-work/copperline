@@ -10,6 +10,7 @@
 /* Internal: shared by the route_board files.
  *
  *   route_board.c         read the board, and add new copper
+ *   route_board_contact.c copper of two nets that touches before the route
  *   route_board_net.c     the connected parts of one net, and its scene
  *   route_board_ring.c    the unused copper that KiCad brings back
  *   route_board_mask.c    the openings of the solder mask
@@ -62,6 +63,10 @@ void cp_route_close_openings(CpRouteBoard *work);
 /* Close the places where new copper of the net would bring back unused copper that has no
  * space. */
 void cp_route_close_rings(CpRouteBoard *work);
+
+/* Find the nets whose copper touches copper of another net on the board before a route. Return
+ * false when there is not sufficient memory. */
+bool cp_route_mark_contacts(CpRouteBoard *work, const CpRouteMemory *scratch, CpError *error);
 
 /* Look for a short circuit on the board before a route (cp_ses_trial). */
 bool cp_route_board_trial(const CpRouteBoard *work, const CpRouteMemory *scratch, CpError *error);

@@ -124,6 +124,8 @@ typedef struct {
      * is narrow around its hole. Here, the hole is an item. */
     int32_t clearance;
     uint32_t pads;
+    /* Before the route, copper of the net touches copper or a hole of another net. */
+    bool contact;
 } CpRouteNetFacts;
 
 /* scene and rule are those of the last cp_route_board_run. facts is the result of the last
@@ -149,6 +151,8 @@ typedef struct {
     uint32_t mask_first;
     uint32_t mask_count;
     uint32_t item_count;
+    /* The first item of the pads. They have the order of the pads and their copper in the job. */
+    uint32_t pad_first;
     /* The items of the board without the new copper. */
     uint32_t old_items;
     /* The items with the new copper, but without the areas for one net at the end. */
@@ -228,7 +232,9 @@ typedef enum {
     /* The project has custom rules, or the caller did not look for them. */
     CP_ROUTE_DOUBT_RULES = 5,
     /* Only a zone makes the connection. KiCad must fill the zones first. */
-    CP_ROUTE_DOUBT_ZONES = 6
+    CP_ROUTE_DOUBT_ZONES = 6,
+    /* Before the route, copper of the net possibly touches copper of another net. */
+    CP_ROUTE_DOUBT_CONTACT = 7
 } CpRouteDoubt;
 
 /* missing is the number of missing connections of the net, or CP_BOARD_NONE when it is not known.

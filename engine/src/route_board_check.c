@@ -161,9 +161,12 @@ static bool are_joined(const CpRouteBoard *work, const CpRouteBoardNet *net)
     return joined;
 }
 
-/* What the check could not decide for the complete board. */
-static CpRouteDoubt find_doubt(const CpSesResult *facts)
+/* What the check could not decide for the net, or for the complete board. */
+static CpRouteDoubt find_doubt(const CpSesResult *facts, bool contact)
 {
+    if (contact) {
+        return CP_ROUTE_DOUBT_CONTACT;
+    }
     if (facts->near_vias > 0U) {
         return CP_ROUTE_DOUBT_HOLES;
     }
@@ -189,7 +192,7 @@ CpRouteBoardAnswer cp_route_board_answer(const CpRouteBoard *work, const CpRoute
     const bool joined = are_joined(work, net);
     answer.missing = facts->open;
     answer.by_zones = facts->alone - facts->open;
-    answer.doubt = find_doubt(&work->facts);
+    answer.doubt = find_doubt(&work->facts, facts->contact);
     if (facts->open > 0U && !joined) {
         answer.state = CP_ROUTE_NET_OPEN;
     } else if (facts->alone > 0U && !joined) {
