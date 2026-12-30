@@ -18,7 +18,12 @@ typedef struct {
     Ancestors ancestors;
     CpKlibTable table;
     char text[CP_MAX_TABLE_BYTES + 1];
-    char own[CP_PATH_CAP];
+    char share[CP_PATH_CAP];
+    char root[CP_PATH_CAP];
+    char part[CP_PATH_CAP];
+    char folder[CP_PATH_CAP];
+    char file[CP_PATH_CAP];
+    char sample[CP_PATH_CAP];
 } Guard;
 
 /* Too large for the stack. One process runs one command. */
@@ -107,33 +112,29 @@ static bool in_library(const char *folder, const char *file, bool symbols) // NO
                   || has_ancestor(&guard.ancestors, real));
 }
 
-/* An installation can have no table. A table that is there but cannot be read
- * completely can name a library behind any directory. */
+/* A table only adds the libraries that are behind a link. A table that cannot be
+ * read, such as one of KiCad 9, adds nothing, and the directory is protected
+ * without it. */
 static bool in_table(const char *share, bool symbols)
 {
-    char table[CP_PATH_CAP];
-    char sample[CP_PATH_CAP];
-    char folder[CP_PATH_CAP];
     size_t length = 0U;
-    if (!cp_path_join(folder, share, symbols ? "symbols" : "footprints")
-        || has_ancestor(&guard.ancestors, folder)
-        || !(symbols ? cp_adapter_symbol_paths(share, table, sample)
-                     : cp_adapter_footprint_paths(share, table, sample))) {
+    if (!cp_path_join(guard.folder, share, symbols ? "symbols" : "footprints")
+        || has_ancestor(&guard.ancestors, guard.folder)
+        || !(symbols ? cp_adapter_symbol_paths(share, guard.file, guard.sample)
+                     : cp_adapter_footprint_paths(share, guard.file,
+                                                  guard.sample))) {
         return true;
     }
-    if (cp_platform_entry_kind(table) == CP_ENTRY_NONE) {
-        return false;
-    }
-    if (cp_project_read_bounded(NULL, table, guard.text,
+    if (cp_project_read_bounded(NULL, guard.file, guard.text,
                                 (size_t)CP_MAX_TABLE_BYTES, &length)
             != CP_READ_OK
         || cp_klib_table_parse(guard.text, length, symbols, &guard.table)
             != CP_KLIB_OK) {
-        return true;
+        return false;
     }
     for (size_t i = 0U; i < guard.table.count; ++i) {
         const CpKlibRow *row = &guard.table.rows[i];
-        if (row->supported && in_library(folder, row->file, symbols)) {
+        if (row->supported && in_library(guard.folder, row->file, symbols)) {
             return true;
         }
     }
@@ -142,16 +143,39 @@ static bool in_table(const char *share, bool symbols)
 
 static bool in_share(const char *share)
 {
-    char path[CP_PATH_CAP];
     if (share[0] == '\0') {
         return false;
     }
     return (bool)(has_ancestor(&guard.ancestors, share)
-                  || !cp_path_join(path, share, "template")
-                  || has_ancestor(&guard.ancestors, path)
-                  || !cp_path_join(path, share, "3dmodels")
-                  || has_ancestor(&guard.ancestors, path)
+                  || !cp_path_join(guard.part, share, "template")
+                  || has_ancestor(&guard.ancestors, guard.part)
+                  || !cp_path_join(guard.part, share, "3dmodels")
+                  || has_ancestor(&guard.ancestors, guard.part)
                   || in_table(share, true) || in_table(share, false));
+}
+
+/* Remove the last name of a path. PATH and KICAD_CLI can have each separator of
+ * the platform, and "/." at the end is no name. False for the top directory. */
+static bool cut_name(char *path)
+{
+    size_t end = 0U;
+    while (path[end] != '\0') {
+        end++;
+    }
+    while (end > 0U
+           && (cp_platform_is_path_separator(path[end - 1U])
+               || (end > 1U && path[end - 1U] == '.'
+                   && cp_platform_is_path_separator(path[end - 2U])))) {
+        end--;
+    }
+    while (end > 0U && !cp_platform_is_path_separator(path[end - 1U])) {
+        end--;
+    }
+    if (end == 0U) {
+        return false;
+    }
+    path[end] = '\0';
+    return true;
 }
 
 /* KICAD_SHARE replaces only the libraries that a command reads. A program has
@@ -162,17 +186,17 @@ static bool beside_program(const CpCandidate *item, bool link)
     static const char *const places[] = {
         "share/kicad", "SharedSupport", "Resources/kicad"
     };
-    char root[CP_PATH_CAP];
-    if (!cp_copy(root, sizeof root, link ? item->launch_path : item->path)
-        || !parent_of(root)) {
+    if (!cp_copy(guard.root, sizeof guard.root,
+                 link ? item->launch_path : item->path)
+        || !cut_name(guard.root)) {
         return false;
     }
     /* The parent of the top directory is the top directory. */
-    (void)parent_of(root);
+    (void)cut_name(guard.root);
     for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
-        if (!cp_path_join(guard.own, root, places[i])
-            || (!cp_text_is(guard.own, item->library_root)
-                && in_share(guard.own))) {
+        if (!cp_path_join(guard.share, guard.root, places[i])
+            || (!cp_text_is(guard.share, item->library_root)
+                && in_share(guard.share))) {
             return true;
         }
     }

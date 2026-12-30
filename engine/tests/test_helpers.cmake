@@ -232,6 +232,56 @@ function(cp_refuse_search label path cli)
     "${label}: recovery" "error" "recovery")
 endfunction()
 
+# KiCad 7, 8 and 9 beside the KiCad that a command uses. Their official tables
+# have no version, and the footprint tables have names and paths without quotes.
+# OLD_PATH is a PATH with all three, and OLD_SHARES has their libraries.
+function(cp_old_kicads directory)
+  set(path "")
+  set(shares "")
+  foreach(version 7 8 9)
+    set(old "${directory}/old-kicad-${version}")
+    cp_install_stub("${old}" "${version}.0.1"
+      "0123456789abcdef0123456789abcdef01234567")
+    file(WRITE "${old}/share/kicad/template/sym-lib-table" "(sym_lib_table
+  (lib (name \"Device\")(type \"KiCad\")(uri \"\${KICAD${version}_SYMBOL_DIR}/Device.kicad_sym\")(options \"\")(descr \"Some devices\"))
+)
+")
+    file(WRITE "${old}/share/kicad/template/fp-lib-table" "(fp_lib_table
+  (lib (name Resistor_SMD)(type KiCad)(uri \${KICAD${version}_FOOTPRINT_DIR}/Resistor_SMD.pretty)(options \"\")(descr \"Some resistors\"))
+)
+")
+    string(APPEND path "${old}/bin${CP_PATH_SEP}")
+    list(APPEND shares "${old}/share/kicad")
+  endforeach()
+  set(OLD_PATH "${path}" PARENT_SCOPE)
+  set(OLD_SHARES "${shares}" PARENT_SCOPE)
+endfunction()
+
+# A command that makes a private copy works beside them, and it refuses their
+# libraries as the place of the copy. The other arguments are the command, with
+# OUTPUT for a new file or directory. The caller sets base.
+function(cp_beside_old label status)
+  cp_old_kicads("${base}")
+  cp_stub_cli(cli "${base}/stub")
+  set(workdir "${base}/cwd")
+  string(REPLACE "OUTPUT" "${base}/beside-old" command "${ARGN}")
+  foreach(search_share "" "${base}/stub/share/kicad")
+    set(temporary "${base}/tmp")
+    cp_run_search("${OLD_PATH}" "${cli}" ${command})
+    cp_assert_eq("${result}" "${status}"
+      "${label} beside old versions, KICAD_SHARE '${search_share}' (${err}) ${out}")
+    file(REMOVE_RECURSE "${base}/beside-old")
+    foreach(temporary IN LISTS OLD_SHARES)
+      cp_run_search("${OLD_PATH}" "${cli}" ${command})
+      cp_json_assert_eq("${out}" "invalid_destination"
+        "${label}: a copy in ${temporary}" error reason)
+      file(GLOB left "${temporary}/copperline*")
+      cp_assert_eq("${left}" "" "${label}: a copy in ${temporary}")
+      cp_assert_absent("${base}/beside-old" "${label}")
+    endforeach()
+  endforeach()
+endfunction()
+
 # KICAD_SHARE names the libraries that the command reads. It must not remove the
 # protection of the libraries of an installation. first is the installation that
 # KICAD_CLI selects. The other arguments are the command, with OUTPUT for the
@@ -306,6 +356,26 @@ function(cp_protect_installations directory first reason)
   string(REPLACE "OUTPUT" "${directory}/share-free-3" command "${ARGN}")
   cp_run_search("${other}/tools" "${tool}" ${command})
   cp_assert_eq("${result}" "0" "libraries of KICAD_SHARE: exit (${out})")
+  # An older KiCad beside it stops nothing, and its libraries are protected.
+  cp_old_kicads("${directory}")
+  set(free "${directory}/share-old")
+  foreach(search_share "" "${first}/share/kicad")
+    string(APPEND free "-1")
+    foreach(output "${free}" ${OLD_SHARES})
+      string(REPLACE "OUTPUT" "${output}/new" command "${ARGN}")
+      set(label "older versions, KICAD_SHARE '${search_share}', ${output}")
+      if(output STREQUAL free)
+        file(MAKE_DIRECTORY "${free}")
+        cp_run_search("${OLD_PATH}" "${cli}" ${command})
+        cp_assert_eq("${result}" "0" "${label}: exit (${out})")
+        continue()
+      endif()
+      cp_run_search("${OLD_PATH}" "${cli}" ${command})
+      cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+        "${label}")
+      cp_assert_absent("${output}/new" "${label}")
+    endforeach()
+  endforeach()
 endfunction()
 
 function(cp_make_empty directory)

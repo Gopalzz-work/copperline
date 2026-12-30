@@ -398,8 +398,13 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   endforeach()
 
   # Each table is read for the toolchain and later for the check of the
-  # destination. A table that cannot be read then protects each directory.
-  foreach(name IN ITEMS sym-lib-table fp-lib-table)
+  # destination. A table that cannot be read then adds no directory, and the
+  # libraries stay protected without it.
+  foreach(item IN ITEMS "sym-lib-table|${base}" "fp-lib-table|${base}"
+      "sym-lib-table|${fault_share}" "fp-lib-table|${fault_share}")
+    string(REPLACE "|" ";" item "${item}")
+    list(GET item 0 name)
+    list(GET item 1 place)
     set(reasons "")
     foreach(number RANGE 1 12)
       cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
@@ -408,13 +413,16 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
         "COPPERLINE_KICAD_TIMEOUT_MS="
         "COPPERLINE_TEST_FAIL_CLOSE=source:${name}:${number}"
         "${FAULT_CLI}" generate schematic "${plan}"
-        --output "${base}/${name}-${number}")
+        --output "${place}/${name}-${number}")
       string(JSON reason ERROR_VARIABLE none GET "${out}" error reason)
       list(APPEND reasons "${reason}")
+      if(place STREQUAL fault_share)
+        cp_assert_absent("${place}/${name}-${number}" "${name}: ${reasons}")
+      endif()
     endforeach()
     message(STATUS "${name}: ${reasons}")
-    if(NOT "invalid_destination" IN_LIST reasons)
-      cp_fail("${name}: the check of the destination ignores a read failure: ${reasons}")
+    if(place STREQUAL base AND "invalid_destination" IN_LIST reasons)
+      cp_fail("${name}: a read failure refuses each destination: ${reasons}")
     endif()
   endforeach()
 

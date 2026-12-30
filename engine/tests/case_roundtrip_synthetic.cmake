@@ -363,6 +363,28 @@ foreach(install IN LISTS spellings)
     cp_assert_absent("${spelled}/share/kicad/new" "output ${output}")
   endforeach()
 endforeach()
+# The libraries beside a link to the directory of the program, with each form
+# that an entry of PATH can have.
+set(beside "${base}/beside")
+file(MAKE_DIRECTORY "${beside}/share/kicad")
+if(CMAKE_HOST_WIN32)
+  file(TO_NATIVE_PATH "${beside}" native_link)
+  file(TO_NATIVE_PATH "${spelled}/bin" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}\\bin"
+    "${native_target}" RESULT_VARIABLE link_result OUTPUT_QUIET ERROR_QUIET)
+  cp_assert_eq("${link_result}" "0" "junction of the programs")
+  set(entries "${native_link}\\bin" "${native_link}\\bin\\."
+    "${native_link}\\\\bin\\\\")
+else()
+  file(CREATE_LINK "${spelled}/bin" "${beside}/bin" SYMBOLIC)
+endif()
+foreach(entry "${beside}/bin" "${beside}/bin/." "${beside}//bin/./" ${entries})
+  cp_run_search("${entry}" "${unread_cli}" roundtrip "${base}/project-noop"
+    --copy "${beside}/share/kicad/new")
+  cp_expect_error("${result}" "${out}" "2" "invalid_input"
+    "invalid_destination" "PATH entry ${entry}")
+  cp_assert_absent("${beside}/share/kicad/new" "PATH entry ${entry}")
+endforeach()
 # The 3D models can be behind a link too.
 file(MAKE_DIRECTORY "${base}/models")
 if(CMAKE_HOST_WIN32)

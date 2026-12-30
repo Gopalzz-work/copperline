@@ -352,7 +352,7 @@ endif()
 cp_hide_host_kicad()
 
 # --- The PATH budget ---
-# The search reads 1024 entries and 32767 bytes. A PATH above one of these
+# The search reads 1024 entries and 32766 bytes. A PATH above one of these
 # limits stops the command, because an entry that is not read can have another
 # KiCad. A valid KICAD_CLI selects the KiCad, so no PATH stops the command then.
 set(path_most 1024)
@@ -415,7 +415,7 @@ function(cp_path_refuse label path)
   cp_expect_error("${result}" "${out}" "2" "invalid_input" "limit_exceeded"
     "${label}")
   cp_json_assert_match("${out}" "PATH" "${label}: message" "error" "message")
-  cp_json_assert_match("${out}" "^Set KICAD_CLI .*1024 .*32767 "
+  cp_json_assert_match("${out}" "^Set KICAD_CLI .*1024 .*32766 "
     "${label}: recovery" "error" "recovery")
 endfunction()
 
@@ -460,7 +460,7 @@ cp_expect_error("${result}" "${out}" "7" "environment" "missing_cli"
 cp_path_run("${path}" "${path_cli}" upgrade "${base}/path-recorded")
 cp_expect_error("${result}" "${out}" "2" "invalid_input" "limit_exceeded"
   "upgrade above the PATH limit")
-cp_json_assert_match("${out}" "^Keep PATH .*1024 .*32767 "
+cp_json_assert_match("${out}" "^Keep PATH .*1024 .*32766 "
   "upgrade above the PATH limit: recovery" "error" "recovery")
 cp_assert_absent("${base}/path-recorded.copperline-upgrade"
   "upgrade above the PATH limit")
@@ -491,7 +491,7 @@ cp_path_refuse("${path_over} equal PATH entries" "${path}")
 
 # The length of PATH. The command line of Windows has a limit too, so a test there
 # gives a longer PATH in another way, below.
-set(path_lengths 8191 8192 32767 32768)
+set(path_lengths 8191 8192 32766 32767)
 if(WIN32)
   set(path_lengths 8191 8192 30000)
 endif()
@@ -505,7 +505,7 @@ foreach(length IN LISTS path_lengths)
   string(APPEND path "${tail}")
   string(LENGTH "${path}" observed_len)
   cp_assert_eq("${observed_len}" "${length}" "PATH length")
-  if(length GREATER 32767)
+  if(length GREATER 32766)
     cp_path_refuse("PATH of ${length} bytes" "${path}")
   else()
     cp_path_accept("PATH of ${length} bytes" "${path}" "" "recorded_profile"

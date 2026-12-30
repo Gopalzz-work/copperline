@@ -88,7 +88,7 @@ static bool destination_ok(const Stage *s, bool searched)
         || (searched && cp_guard_in_libraries(&run->check.toolchain,
                                               s->parent_path))) {
         return cp_schem_refuse(&run->error, "invalid_destination", s->base,
-            "The output must be outside the previous revision and outside the KiCad libraries. A library directory or table that cannot be read gives the same result.");
+            "The output must be outside the previous revision and outside the KiCad libraries. A library directory that cannot be examined gives the same result.");
     }
     return true;
 }

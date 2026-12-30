@@ -1538,6 +1538,15 @@ static void test_guard_share(TestState *state)
                    && cp_guard_in_libraries(&tools, here), "share: link");
         item->launch_path[0] = '\0';
     }
+    /* An entry of PATH can have another form. */
+    check_cond(state, cp_copy(item->launch_path, CP_PATH_CAP,
+                              "fixtures/synthetic-kicad//bin/.//kicad-cli")
+               && cp_guard_in_libraries(&tools, here), "share: form of a path");
+    /* A program in the top directory has no libraries here. */
+    check_cond(state, cp_copy(item->launch_path, CP_PATH_CAP, "/kicad-cli")
+               && !cp_guard_in_libraries(&tools, here)
+               && cp_copy(item->launch_path, CP_PATH_CAP, "kicad-cli")
+               && !cp_guard_in_libraries(&tools, here), "share: top directory");
 }
 
 /* The report never states that a reviewer is a known person. */

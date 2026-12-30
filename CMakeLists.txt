@@ -1450,7 +1450,7 @@ if(BUILD_TESTING)
       "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_upgrade.cmake")
   set_tests_properties(installed_upgrade PROPERTIES
-    FIXTURES_REQUIRED installed_cli TIMEOUT 240
+    FIXTURES_REQUIRED installed_cli TIMEOUT 300
     LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_review case_review.cmake)
   copperline_add_installed_case(installed_handoff case_handoff.cmake)
@@ -1489,7 +1489,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_constraints case_constraints.cmake)
   copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
   copperline_add_installed_case(installed_simulate_variation case_simulate_variation.cmake)
-  set_tests_properties(installed_simulate_variation PROPERTIES TIMEOUT 300)
+  set_tests_properties(installed_simulate_circuit installed_simulate_variation
+    PROPERTIES TIMEOUT 300)
   copperline_add_installed_case(installed_stress_check case_stress_check.cmake)
   copperline_add_installed_case(installed_drawings case_drawings.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)

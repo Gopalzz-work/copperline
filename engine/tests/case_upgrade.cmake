@@ -233,6 +233,21 @@ foreach(text IN ITEMS ten 10.0 10.0.3. 10.0.30+x 10.0.30+ab +abcd)
   refuse_upgrade("target ${text}" 2 invalid_target --to "${text}")
 endforeach()
 
+# Older versions beside them stop nothing, and their libraries are protected.
+fresh_all()
+cp_old_kicads("${base}")
+set(tools "new;old;old-kicad-7;old-kicad-8;old-kicad-9")
+foreach(share "" "${base}/new/share/kicad")
+  make_preview("older versions, KICAD_SHARE '${share}'")
+  foreach(library IN LISTS OLD_SHARES)
+    refuse_upgrade("preview in ${library}" 2 invalid_destination
+      --preview "${library}/new")
+    cp_assert_absent("${library}/new" "preview in ${library}")
+  endforeach()
+endforeach()
+set(tools "new;old")
+set(share "")
+
 # KICAD_SHARE can name the libraries of programs in a directory of another name.
 fresh_all()
 file(RENAME "${base}/old/bin" "${base}/old/shims")
