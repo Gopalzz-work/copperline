@@ -388,6 +388,77 @@ cp_expect_error("${result}" "${out}" "2" "invalid_input"
 cp_snapshot("${base}/hidden-kicad" unread_after)
 cp_assert_unchanged("${unread_before}" "${unread_after}"
   "libraries with other spellings")
+
+# Usual setups. A copy to another directory works in each one, and the libraries
+# stay protected. The other arguments are the directories of the libraries.
+function(cp_setup label path cli share)
+  set(search_share "${share}")
+  file(REMOVE_RECURSE "${base}/setup-free")
+  cp_run_search("${path}" "${cli}" roundtrip "${base}/project-setup" --copy
+    "${base}/setup-free")
+  cp_assert_eq("${result}" "0" "${label}: exit (${out})")
+  foreach(library IN LISTS ARGN)
+    cp_run_search("${path}" "${cli}" roundtrip "${base}/project-setup" --copy
+      "${library}/new")
+    cp_expect_error("${result}" "${out}" "2" "invalid_input"
+      "invalid_destination" "${label}: ${library}")
+    cp_assert_absent("${library}/new" "${label}: ${library}")
+  endforeach()
+endfunction()
+# The host can have a KiCad too, so the project records the build.
+file(COPY "${base}/project-noop/" DESTINATION "${base}/project-setup")
+file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+  "${base}/project-setup/copperline-toolchain.json")
+set(commit "e432beac2668303194ba2040274f9e5efe773fc0")
+set(setups "${base}/setups")
+
+# Scoop has a small program for each program in one directory with another name.
+set(shims "${setups}/scoop/shims")
+set(real "${setups}/scoop/apps/kicad/current")
+cp_install_stub("${setups}/scoop/shim" "10.0.8" "${commit}")
+file(RENAME "${setups}/scoop/shim/bin" "${shims}")
+cp_install_stub("${real}" "10.0.8" "${commit}")
+cp_stub_cli(real_cli "${real}")
+set(shim_cli "${shims}/kicad-cli${EXE_SUFFIX}")
+set(real_share "${real}/share/kicad")
+cp_setup("Scoop with KICAD_CLI" "${shims}" "${real_cli}" "" "${real_share}")
+cp_setup("Scoop with both settings" "${shims}" "${real_cli}" "${real_share}"
+  "${real_share}")
+cp_setup("Scoop without settings" "${shims}${CP_PATH_SEP}${real}/bin" "" ""
+  "${real_share}")
+cp_setup("Scoop with KICAD_SHARE" "${shims}" "" "${real_share}" "${real_share}")
+cp_setup("Scoop with the small program" "${shims}" "${shim_cli}" "${real_share}"
+  "${real_share}")
+
+# Debian, and a script of the user beside it.
+cp_install_stub("${setups}/debian/usr" "10.0.8" "${commit}")
+set(usr "${setups}/debian/usr")
+file(COPY "${shims}/" DESTINATION "${setups}/home/scripts")
+cp_setup("Debian" "${usr}/bin" "" "" "${usr}/share/kicad")
+cp_setup("script and Debian" "${setups}/home/scripts${CP_PATH_SEP}${usr}/bin" ""
+  "" "${usr}/share/kicad")
+
+# The application bundle of macOS, and the link to it from Homebrew.
+set(bundle "${setups}/KiCad.app/Contents")
+cp_install_stub("${bundle}" "10.0.8" "${commit}")
+file(RENAME "${bundle}/bin" "${bundle}/MacOS")
+file(RENAME "${bundle}/share/kicad" "${bundle}/SharedSupport")
+cp_setup("macOS" "${bundle}/MacOS" "" "" "${bundle}/SharedSupport")
+cp_setup("macOS with KICAD_SHARE" "${bundle}/MacOS" "${real_cli}" "${real_share}"
+  "${bundle}/SharedSupport" "${real_share}")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "usr/bin" "${setups}/debian/bin" SYMBOLIC)
+  cp_setup("Debian with /bin" "${setups}/debian/bin${CP_PATH_SEP}${usr}/bin" ""
+    "" "${usr}/share/kicad")
+  # The libraries beside the link and beside the real program.
+  file(MAKE_DIRECTORY "${setups}/brew/bin" "${setups}/brew/share/kicad")
+  file(COPY "${shims}/" DESTINATION "${setups}/brew/bin")
+  file(REMOVE "${setups}/brew/bin/kicad-cli")
+  file(CREATE_LINK "${bundle}/MacOS/kicad-cli" "${setups}/brew/bin/kicad-cli"
+    SYMBOLIC)
+  cp_setup("Homebrew" "${setups}/brew/bin" "" "" "${bundle}/SharedSupport"
+    "${setups}/brew/share/kicad")
+endif()
 set(search_share "")
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")

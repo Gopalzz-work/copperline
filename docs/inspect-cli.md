@@ -58,26 +58,28 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 
 The search of `PATH` has these rules:
 
-- It reads at most 32,767 bytes and 1,024 entries. Windows permits 32,767 characters in a variable, so an entry can have 32 bytes on average. Windows itself can refuse to start a program with a `PATH` near this length: on a Windows 11 computer, no program started above about 32,630 characters, and Copperline cannot give a message then. The Windows PC that showed the need has 85 entries with 42 characters on average.
+- It reads at most 1,024 entries and 32,767 bytes. On Windows, the limit is 32,766 characters, because Windows does not give a program a longer value. Another program can start Copperline with a longer `PATH`, and this is above the limit. Near this length, Windows does not start a program that needs a library from `PATH`, for example a debug build of Copperline. The Windows program of a release needs none. The Windows PC that showed the need has 85 entries with 42 characters on average.
 - Above a limit, the command stops with `limit_exceeded`, because an entry that was not read can have another KiCad. Set `KICAD_CLI`, or remove entries from `PATH`.
-- With a valid `KICAD_CLI`, the limits of the search do not stop a command that only reads KiCad, for example `inspect`, `lookup` or `check part`. [Other commands](#commands-that-need-the-complete-search) stop.
+- With a valid `KICAD_CLI`, only [some commands](#commands-that-need-the-complete-search) stop above a limit.
 - An empty entry does not count. A relative entry, an entry that does not exist and an entry of 1,024 bytes or more count, but the search ignores them. Equal entries also count, and they give one candidate. On Windows, the search removes spaces and double quotes at both ends of an entry.
 - Each entry is one request to the file system. On a Windows 11 computer, 1,024 local entries need about 30 ms. The first request to a server that does not answer needed 21 seconds there, and Windows then remembered the result for the other entries of that server. If the search is slow, remove such an entry from `PATH`. `KICAD_CLI` does not prevent this search.
 
 ### Commands that need the complete search
 
-These commands do not write into the libraries of an installed KiCad, also not into those of an installation that they do not use. For this, they must know each installation. If the search reached a limit, they stop with `limit_exceeded` before they write, also with a valid `KICAD_CLI` and for each destination:
+These commands stop with `limit_exceeded` above a limit, also with a valid `KICAD_CLI`, because they protect the libraries of each installation:
 
-- `roundtrip` and `generate schematic`
-- `eval`, also with `--apply`
-- `upgrade`
-- `check schematic`, `check upgrade`, `generate expectation` and `generate review`, and each other command that makes a private copy of the project for KiCad
+- `roundtrip`, `generate schematic`, `eval` for a preview, and `upgrade` do not write into these libraries.
+- `check schematic`, `check upgrade`, `generate expectation` with `--project` or `--findings-from`, `generate review`, `generate bom`, `simulate circuit` and `simulate variation` make a private copy of the project, and do not write this copy into these libraries.
 
-The protected directories are the own library directory of each installation and the one of `KICAD_SHARE`. An installation without a library directory protects nothing and stops nothing. If `kicad-cli` of an installation is not in a directory with the name `bin` (`MacOS` in the application bundle), Copperline does not know its libraries, and the commands stop with `unreadable_directory`. Remove such an entry from `PATH`. If it is the `kicad-cli` that the command uses, `KICAD_SHARE` names its libraries, and the command continues.
+Use a shorter `PATH`, or remove installations from it. On Windows, a standard KiCad directory that cannot be read also stops them, with `unreadable_directory`. With `KICAD_CLI`, all other commands continue, for example `inspect`, `eval --apply`, `generate expectation <plan.json>` and `relayout`. `eval --apply` writes only into the project.
 
-The search ignores a relative entry of `PATH` and a directory that the user cannot open, so an installation there is not protected. The same is true for the directory `%ProgramFiles%/KiCad` if the variable `ProgramFiles` is not set or names another directory. The other commands with `--output`, for example `generate review` and `generate bom`, do not examine if the new directory is in the libraries of KiCad.
+The protected libraries are the directory of `KICAD_SHARE`, and for each `kicad-cli` that the search found the directories `../share/kicad`, `../SharedSupport` and `../Resources/kicad` beside its directory. For a link, these are the directories beside the link and beside the real program. The name of the directory of the program does not matter. A program without such a directory, for example a script or a shim of Scoop, protects nothing and stops nothing.
 
-Above a limit, use a shorter `PATH`, or remove installations from it. `KICAD_CLI` is not sufficient here. On Windows, a standard KiCad directory that cannot be read stops these commands too, with `unreadable_directory`.
+These libraries are not protected:
+
+- Libraries of a KiCad that the search does not find: it ignores a relative entry of `PATH` and a directory that the user cannot open, and it uses the variable `ProgramFiles`.
+- Libraries of the real program behind a script or a shim, if neither `PATH` nor a setting names that program or its libraries.
+- The place of `--output` for `generate review`, `generate bom`, `generate expectation`, `generate constraints`, `generate handoff`, `relayout`, `simulate circuit`, `simulate system`, `simulate variation` and `import part`. These commands can only make a new file or directory there. An existing one stays as it is, and the reason is `destination_exists` (`output_exists` for `import part`).
 
 When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation for the libraries that Copperline reads.
 

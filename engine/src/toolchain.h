@@ -50,17 +50,10 @@ bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
 bool cp_toolchain_list(CpToolchain *toolchain, const char *project_root,
                        CpError *error);
 
-/* True when the search found each installation and its libraries. A valid KICAD_CLI selects its
+/* True when the search found each installation. A valid KICAD_CLI selects its
  * installation also without that, so a command that compares or protects the
  * other installations must ask first. False sets the error. */
 bool cp_toolchain_is_complete(const CpToolchain *toolchain, CpError *error);
-
-/* The own library directory of the installation at this index of the list.
- * KICAD_SHARE replaces library_root of each candidate, but not this directory.
- * The directory can be absent. out is empty if only KICAD_SHARE names the
- * libraries of the selected installation. False if they are not known. */
-bool cp_toolchain_own_library(const CpToolchain *toolchain, size_t index,
-                              char out[CP_PATH_CAP]);
 
 /* Use this installation for each selection until a call with NULL. path is the
  * path of a candidate of cp_toolchain_list. The recorded profile and KICAD_CLI

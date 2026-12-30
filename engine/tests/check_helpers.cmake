@@ -39,10 +39,9 @@ endfunction()
 
 set(timeout "")
 set(temporary "${base}/tmp")
-set(path_entry "${base}/empty")
 function(copperline label status)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
-    "PATH=${path_entry}" "ProgramFiles=${base}/empty" "TMPDIR=${temporary}"
+    "PATH=${base}/empty" "ProgramFiles=${base}/empty" "TMPDIR=${temporary}"
     "TMP=${temporary}" "TEMP=${temporary}" "LANG=de_DE.UTF-8"
     "LANGUAGE=de" "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
     "KICAD_SHARE=${base}/stub/share/kicad"

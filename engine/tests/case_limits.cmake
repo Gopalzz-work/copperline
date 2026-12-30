@@ -489,8 +489,8 @@ cp_path_accept("200 equal PATH entries" "${path}" "" "recorded_profile" "stub")
 string(REPEAT "/a${CP_PATH_SEP}" ${path_over} path)
 cp_path_refuse("${path_over} equal PATH entries" "${path}")
 
-# The length of PATH. 32767 is the greatest length on Windows, and its command
-# line has the same limit, so a test there cannot give a longer PATH.
+# The length of PATH. The command line of Windows has a limit too, so a test there
+# gives a longer PATH in another way, below.
 set(path_lengths 8191 8192 32767 32768)
 if(WIN32)
   set(path_lengths 8191 8192 30000)
@@ -514,6 +514,47 @@ foreach(length IN LISTS path_lengths)
   cp_path_accept("PATH of ${length} bytes with KICAD_CLI" "${path}"
     "${path_cli}" "machine_setting" "stub-explicit")
 endforeach()
+# A program can start another one with a longer PATH than the 32766 characters
+# that Windows can read. A program that needs a runtime library from PATH does not
+# start then (0xc0000017), so only a build with a static runtime can do this test.
+set(long_path "${WIN32}")
+if(WIN32)
+  file(STRINGS "${CLI}" runtime LIMIT_COUNT 1
+    REGEX "([Vv][Cc][Rr][Uu][Nn][Tt][Ii][Mm][Ee]140|ucrtbase)[Dd]?[.]dll")
+  if(NOT runtime STREQUAL "")
+    message(STATUS "No test of a long PATH: the runtime is not static")
+    set(long_path OFF)
+  endif()
+endif()
+if(long_path)
+  file(MAKE_DIRECTORY "${base}/long-path")
+  foreach(length 32766 32767 32768 65536)
+    foreach(cli "" "${path_cli}")
+      set(label "PATH of ${length} characters, KICAD_CLI '${cli}'")
+      set(start "${CMAKE_COMMAND}" -E env "ProgramFiles=${base}/empty"
+        "KICAD_CLI=${cli}" "KICAD_SHARE=" "COPPERLINE_KICAD_TIMEOUT_MS="
+        "${STUB_EXE}" --with-path ${length} "${base}/stub/bin" "${CLI}")
+      set(output "${base}/stub/share/kicad/new")
+      cp_run("${base}/cwd" out err result ${start} inspect
+        "${base}/path-recorded")
+      if(length GREATER 32766 AND cli STREQUAL "")
+        cp_expect_error("${result}" "${out}" "2" "invalid_input"
+          "limit_exceeded" "${label}")
+      else()
+        cp_assert_eq("${result}" "0" "${label}: exit (${err}) ${out}")
+      endif()
+      set(reason invalid_destination)
+      if(length GREATER 32766)
+        set(reason limit_exceeded)
+      endif()
+      cp_run("${base}/cwd" out err result ${start} roundtrip
+        "${base}/path-recorded" --copy "${output}")
+      cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+        "${label}: copy")
+      cp_assert_absent("${output}" "${label}")
+    endforeach()
+  endforeach()
+endif()
 cp_snapshot("${base}/path-recorded" path_after)
 cp_assert_unchanged("${path_before}" "${path_after}" "PATH budget preservation")
 

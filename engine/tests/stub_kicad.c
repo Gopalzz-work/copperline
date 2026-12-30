@@ -1308,6 +1308,68 @@ static int export_svg(const char *directory, char **argv)
     return text.failed ? 2 : write_stub_text(path, drawing);
 }
 
+#ifdef COPPERLINE_TEST_WINDOWS
+/* The PATH of the program in argv[4] has argv[3] and then text up to the length
+ * in argv[2]. Only an own environment block can have more than a variable. */
+static int run_with_path(int argc, char **argv)
+{
+    static wchar_t block[262144];
+    static wchar_t line[32768];
+    const size_t most = sizeof block / sizeof block[0];
+    const size_t length = (size_t)strtoul(argv[2], NULL, 10);
+    const size_t first = strlen(argv[3]);
+    wchar_t *old = GetEnvironmentStringsW();
+    size_t used = 0U;
+    if (old == NULL || length < first || length > 131072U) {
+        return 2;
+    }
+    for (const wchar_t *item = old; *item != L'\0'; item += wcslen(item) + 1U) {
+        const size_t size = wcslen(item) + 1U;
+        if (_wcsnicmp(item, L"PATH=", 5U) == 0) {
+            continue;
+        }
+        if (used + size + length + 8U > most) {
+            return 2;
+        }
+        (void)memcpy(block + used, item, size * sizeof *item);
+        used += size;
+    }
+    (void)FreeEnvironmentStringsW(old);
+    (void)memcpy(block + used, L"PATH=", 5U * sizeof *block);
+    used += 5U;
+    for (size_t i = 0U; i < length; ++i) {
+        const bool end = (bool)((i - first) % 500U == 0U);
+        block[used + i] = i < first ? (wchar_t)argv[3][i] : end ? L';' : L'p';
+    }
+    block[used + length] = L'\0';
+    block[used + length + 1U] = L'\0';
+    used = 0U;
+    for (int i = 4; i < argc; ++i) {
+        const int wrote = swprintf(line + used, 32768U - used, L"\"%hs\" ",
+                                   argv[i]);
+        if (wrote < 0) {
+            return 2;
+        }
+        used += (size_t)wrote;
+    }
+    STARTUPINFOW start = {0};
+    PROCESS_INFORMATION child = {0};
+    DWORD status = 2U;
+    start.cb = (DWORD)sizeof start;
+    if (CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT,
+                       block, NULL, &start, &child) == 0) {
+        return 2;
+    }
+    if (WaitForSingleObject(child.hProcess, 60000U) != WAIT_OBJECT_0
+        || GetExitCodeProcess(child.hProcess, &status) == 0) {
+        status = 2U;
+    }
+    (void)CloseHandle(child.hThread);
+    (void)CloseHandle(child.hProcess);
+    return (int)status;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc < 1 || argv == NULL || argv[0] == NULL) {
@@ -1320,7 +1382,11 @@ int main(int argc, char **argv)
         cp_platform_sleep_ms(30000U);
         return 0;
     }
-#ifndef COPPERLINE_TEST_WINDOWS
+#ifdef COPPERLINE_TEST_WINDOWS
+    if (argc >= 5 && cp_text_is(argv[1], "--with-path")) {
+        return run_with_path(argc, argv);
+    }
+#else
     if (argc >= 4 && cp_text_is(argv[1], "--readerless-pipe")) {
         return run_readerless(argv[2], argv + 3);
     }

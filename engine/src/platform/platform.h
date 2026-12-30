@@ -83,6 +83,7 @@ typedef struct {
 typedef enum {
     CP_ENV_ABSENT = 0,
     CP_ENV_OK = 1,
+    /* Also a value that is there but cannot be read. */
     CP_ENV_OVER_LIMIT = 2
 } CpEnvResult;
 

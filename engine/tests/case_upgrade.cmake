@@ -14,6 +14,8 @@ set(copy "${amp}-kicad-10.0.30")
 set(cli "${UPGRADE_CLI}")
 set(tools "new;old")
 set(stop "")
+set(folder bin)
+set(share "")
 
 # A KiCad with answers for its own version.
 function(install name version build)
@@ -44,12 +46,12 @@ endfunction()
 function(run label status)
   set(paths "${base}/empty")
   foreach(name IN LISTS tools)
-    string(APPEND paths "${CP_PATH_SEP}${base}/${name}/bin")
+    string(APPEND paths "${CP_PATH_SEP}${base}/${name}/${folder}")
   endforeach()
   string(REPLACE ";" "\\;" path_env "PATH=${paths}")
   cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
     "${path_env}" "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp"
-    "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=" "KICAD_SHARE="
+    "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=" "KICAD_SHARE=${share}"
     "COPPERLINE_KICAD_TIMEOUT_MS=" "COPPERLINE_TEST_UPGRADE_STOP=${stop}"
     "${cli}" upgrade ${ARGN})
   cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
@@ -230,6 +232,16 @@ refuse_upgrade("broken libraries" 7 target_libraries --to 10.0.30)
 foreach(text IN ITEMS ten 10.0 10.0.3. 10.0.30+x 10.0.30+ab +abcd)
   refuse_upgrade("target ${text}" 2 invalid_target --to "${text}")
 endforeach()
+
+# KICAD_SHARE can name the libraries of programs in a directory of another name.
+fresh_all()
+file(RENAME "${base}/old/bin" "${base}/old/shims")
+file(RENAME "${base}/new/bin" "${base}/new/shims")
+set(folder shims)
+set(share "${base}/new/share/kicad")
+make_preview("programs outside bin")
+set(folder bin)
+set(share "")
 
 # 6. The old KiCad is gone. Its stored evidence is enough, but only for the same
 # files. Without evidence the preview is an inspection.

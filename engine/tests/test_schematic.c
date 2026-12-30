@@ -1466,7 +1466,6 @@ static void test_guard(TestState *state)
 /* A list of installations without all of them protects nothing for sure. */
 static void test_guard_search(TestState *state)
 {
-    const char *const known = "fixtures/synthetic-kicad/bin/kicad-cli";
     static CpToolchain tools;
     char here[CP_PATH_CAP];
     CpError error;
@@ -1475,7 +1474,6 @@ static void test_guard_search(TestState *state)
     check_cond(state, cp_platform_canonical(here, "engine/src")
                && cp_platform_canonical(tools.candidates[0].library_root,
                                         "fixtures")
-               && cp_copy(tools.candidates[0].path, CP_PATH_CAP, known)
                && cp_toolchain_is_complete(&tools, &error)
                && error.status == CP_STATUS_OK
                && !cp_guard_in_libraries(&tools, here),
@@ -1505,51 +1503,41 @@ static void test_guard_search(TestState *state)
                "guard: no search");
 }
 
-/* KICAD_SHARE adds a protected directory and removes none. */
+/* KICAD_SHARE adds a protected directory and removes none. The name of the
+ * directory of the program makes no difference. */
 static void test_guard_share(TestState *state)
 {
+    static const char *const programs[] = {
+        "fixtures/synthetic-kicad/bin/kicad-cli",
+        "fixtures/synthetic-kicad/tools/kicad-cli"
+    };
     static CpToolchain tools;
     char here[CP_PATH_CAP];
-    char own[CP_PATH_CAP];
     CpCandidate *item = &tools.candidates[0];
-    CpError error;
-    cp_error_clear(&error);
     tools.candidate_count = 1U;
     tools.has_explicit_share = true;
     check_cond(state, cp_platform_canonical(here, "engine/src")
                && cp_copy(item->library_root, CP_PATH_CAP, "engine/src")
-               && cp_copy(item->path, CP_PATH_CAP, "engine/none/bin/kicad-cli")
+               && cp_copy(item->path, CP_PATH_CAP, "engine/none/kicad-cli")
                && cp_guard_in_libraries(&tools, here)
                && cp_copy(item->library_root, CP_PATH_CAP, "engine/tests")
                && !cp_guard_in_libraries(&tools, here), "share: setting");
     check_cond(state, cp_platform_canonical(here,
                    "fixtures/synthetic-kicad/share/kicad/symbols")
-               && !cp_guard_in_libraries(&tools, here)
-               && cp_copy(item->path, CP_PATH_CAP,
-                          "fixtures/synthetic-kicad/bin/kicad-cli")
-               && cp_guard_in_libraries(&tools, here), "share: installation");
-    check_cond(state, cp_copy(item->path, CP_PATH_CAP, "engine/tools/kicad-cli")
-               && cp_guard_in_libraries(&tools, here)
-               && !cp_toolchain_is_complete(&tools, &error)
-               && error.status == CP_STATUS_ENV
-               && strcmp(error.reason, "unreadable_directory") == 0
-               && strstr(error.message, "engine/tools/kicad-cli") != NULL,
-               "share: unknown libraries");
-    item->explicit_setting = true;
-    check_cond(state, !cp_guard_in_libraries(&tools, here)
-               && cp_toolchain_is_complete(&tools, &error)
-               && cp_toolchain_own_library(&tools, 0U, own) && own[0] == '\0',
-               "share: libraries of KICAD_CLI");
-    item->explicit_setting = false;
-    item->selected = true;
-    check_cond(state, cp_toolchain_is_complete(&tools, &error),
-               "share: libraries of the selection");
-    tools.has_explicit_share = false;
-    check_cond(state, !cp_toolchain_is_complete(&tools, &error)
-               && !cp_toolchain_own_library(&tools, 1U, own)
-               && !cp_toolchain_own_library(NULL, 0U, own)
-               && !cp_toolchain_own_library(&tools, 0U, NULL),
-               "share: no setting");
+               && !cp_guard_in_libraries(&tools, here), "share: no directory");
+    for (size_t i = 0U; i < sizeof programs / sizeof programs[0]; ++i) {
+        CpError error;
+        cp_error_clear(&error);
+        check_cond(state, cp_copy(item->path, CP_PATH_CAP, programs[i])
+                   && cp_guard_in_libraries(&tools, here)
+                   && cp_toolchain_is_complete(&tools, &error), programs[i]);
+        /* A link has its own directory. */
+        check_cond(state, cp_copy(item->path, CP_PATH_CAP, "engine/none/kicad-cli")
+                   && !cp_guard_in_libraries(&tools, here)
+                   && cp_copy(item->launch_path, CP_PATH_CAP, programs[i])
+                   && cp_guard_in_libraries(&tools, here), "share: link");
+        item->launch_path[0] = '\0';
+    }
 }
 
 /* The report never states that a reviewer is a known person. */

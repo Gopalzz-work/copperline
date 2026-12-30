@@ -290,24 +290,22 @@ function(cp_protect_installations directory first reason)
   cp_assert_unchanged("${first_before}" "${first_after}" "first installation")
   cp_assert_unchanged("${other_before}" "${other_after}" "other installation")
   cp_assert_unchanged("${third_before}" "${third_after}" "third directory")
-  file(REMOVE_RECURSE "${other}/share")
-  string(REPLACE "OUTPUT" "${directory}/share-free-2" command "${ARGN}")
-  cp_run_search("${other}/bin" "${cli}" ${command})
-  cp_assert_eq("${result}" "0" "no share directory: exit (${out})")
-  # The libraries of a program in a directory of another name are not known.
-  file(RENAME "${other}/bin" "${other}/tools")
-  string(REPLACE "OUTPUT" "${directory}/share-free-3" command "${ARGN}")
-  cp_run_search("${other}/tools" "${cli}" ${command})
-  cp_expect_error("${result}" "${out}" "7" "environment" "unreadable_directory"
-    "unknown libraries")
-  cp_json_assert_match("${out}" "share-other/tools/kicad-cli"
-    "unknown libraries" "error" "message")
-  cp_assert_absent("${directory}/share-free-3" "unknown libraries")
-  # KICAD_SHARE gives the libraries of the installation of KICAD_CLI.
+  # The name of the directory of the program does not matter.
   cp_stub_cli(tool "${other}")
   string(REPLACE "/bin/" "/tools/" tool "${tool}")
-  cp_run_search("${directory}/no-share" "${tool}" ${command})
-  cp_assert_eq("${result}" "0" "named libraries: exit (${out})")
+  file(RENAME "${other}/bin" "${other}/tools")
+  string(REPLACE "OUTPUT" "${other}/share/kicad/new" command "${ARGN}")
+  cp_run_search("${other}/tools" "${cli}" ${command})
+  cp_expect_error("${result}" "${out}" "2" "invalid_input" "${reason}"
+    "program outside bin")
+  cp_assert_absent("${other}/share/kicad/new" "program outside bin")
+  file(REMOVE_RECURSE "${other}/share")
+  string(REPLACE "OUTPUT" "${directory}/share-free-2" command "${ARGN}")
+  cp_run_search("${other}/tools" "${cli}" ${command})
+  cp_assert_eq("${result}" "0" "no share directory: exit (${out})")
+  string(REPLACE "OUTPUT" "${directory}/share-free-3" command "${ARGN}")
+  cp_run_search("${other}/tools" "${tool}" ${command})
+  cp_assert_eq("${result}" "0" "libraries of KICAD_SHARE: exit (${out})")
 endfunction()
 
 function(cp_make_empty directory)

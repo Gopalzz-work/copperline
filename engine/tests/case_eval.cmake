@@ -463,5 +463,14 @@ cp_json_assert_eq("${out}" "preview_exists" "named place" error reason)
 no_apply("default place" 2 missing_preview "${digest}")
 copperline("named place" 0 eval "${project}" --apply "${digest}"
   --preview "${base}/place")
+# An apply writes only into the project, so it does not need each installation.
+start()
+merged_value(22k)
+evaluate("preview" 0 ready_for_confirmation ${edit})
+string(JSON digest GET "${out}" digest)
+cp_run_search("${UNREAD_entry_1025}" "${unread_cli}" eval "${project}"
+  --apply "${digest}")
+cp_assert_eq("${result}" "0" "apply with an incomplete search (${out})")
+cp_json_assert_eq("${out}" "applied" "apply with an incomplete search" state)
 
 message(STATUS "PASS installed_eval")

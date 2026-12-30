@@ -673,10 +673,15 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
     if (key == NULL || out == NULL || cap == 0U || cap > 65535U) {
         return CP_ENV_ABSENT;
     }
+    SetLastError(ERROR_SUCCESS);
     DWORD count = GetEnvironmentVariableA(key, out, (DWORD)cap);
     if (count == 0U) {
+        const DWORD error = GetLastError();
         out[0] = '\0';
-        return CP_ENV_ABSENT;
+        /* An empty value has no error. Windows cannot read a value of 32767 or
+         * more characters, and it then gives another error. */
+        return error == ERROR_SUCCESS || error == ERROR_ENVVAR_NOT_FOUND
+            ? CP_ENV_ABSENT : CP_ENV_OVER_LIMIT;
     }
     if (count >= (DWORD)cap) {
         out[0] = '\0';

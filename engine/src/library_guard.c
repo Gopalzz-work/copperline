@@ -154,24 +154,29 @@ static bool in_share(const char *share)
                   || in_table(share, true) || in_table(share, false));
 }
 
-/* KICAD_SHARE names the libraries that the command reads. The installation
- * still has its own ones, so both directories are protected. */
-static bool in_installation(const CpToolchain *toolchain, size_t index)
+/* KICAD_SHARE replaces only the libraries that a command reads. A program has
+ * its own ones beside its directory, and the name of the directory does not
+ * matter. A program without such a directory protects nothing. */
+static bool beside_program(const CpCandidate *item, bool link)
 {
-    const char *share = toolchain->candidates[index].library_root;
-    if (!cp_toolchain_own_library(toolchain, index, guard.own)
-        || in_share(guard.own)) {
-        return true;
-    }
-    if (cp_text_is(guard.own, share)) {
+    static const char *const places[] = {
+        "share/kicad", "SharedSupport", "Resources/kicad"
+    };
+    char root[CP_PATH_CAP];
+    if (!cp_copy(root, sizeof root, link ? item->launch_path : item->path)
+        || !parent_of(root)) {
         return false;
     }
-    for (size_t i = 0U; i < index; ++i) {
-        if (cp_text_is(toolchain->candidates[i].library_root, share)) {
-            return false;
+    /* The parent of the top directory is the top directory. */
+    (void)parent_of(root);
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        if (!cp_path_join(guard.own, root, places[i])
+            || (!cp_text_is(guard.own, item->library_root)
+                && in_share(guard.own))) {
+            return true;
         }
     }
-    return in_share(share);
+    return false;
 }
 
 bool cp_guard_opened(const CpDirRef *directory)
@@ -198,7 +203,16 @@ bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory)
         return true;
     }
     for (size_t i = 0U; i < toolchain->candidate_count; ++i) {
-        if (in_installation(toolchain, i)) {
+        const CpCandidate *item = &toolchain->candidates[i];
+        const char *share = item->library_root;
+        bool seen = false;
+        for (size_t k = 0U; k < i && !seen; ++k) {
+            seen = cp_text_is(toolchain->candidates[k].library_root, share);
+        }
+        /* A link and the real program can be in different directories. */
+        if ((!seen && in_share(share)) || beside_program(item, false)
+            || (!cp_text_is(item->path, item->launch_path)
+                && beside_program(item, true))) {
             return true;
         }
     }
