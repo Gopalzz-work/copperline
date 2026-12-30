@@ -28,7 +28,7 @@ The first version of the schematic program (Phase 1). The [release notes](docs/r
 - The [release notes](docs/release-notes-1.0.0.md#known-limits) have all known limits.
 - The live lookup of stock is off, and nobody did the live check with datasheets.md.
 - No engineer has reviewed the LM317 reference circuit.
-- The [coding-rule exceptions](docs/release-exceptions-1.0.0.md) wait for the acceptance of a person.
+- The maintainer accepted the [coding-rule exceptions](docs/release-exceptions-1.0.0.md) on 30 December 2026. No person with knowledge of C has reviewed the code.
 
 ### Added
 
