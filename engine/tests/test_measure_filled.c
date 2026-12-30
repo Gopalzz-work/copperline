@@ -411,6 +411,25 @@ static void test_gaps(void)
     mt_filled(MT_FILLED_ALL);
 }
 
+/* A mistake in the table is not always visible on the boards above. So a rule that does not depend on fills is also in this
+ * list. Add a rule only with a proof that no fill can change its value. */
+static void test_rules_without_fills(void)
+{
+    static const CpOblRuleId list[] = {
+        CP_OBL_DECOUPLING_PIN_DISTANCE, CP_OBL_DECOUPLING_VALUE_RATIO, CP_OBL_DECOUPLING_VALUE_ORDER,
+        CP_OBL_OSCILLATOR_CHIP_DISTANCE, CP_OBL_OSCILLATOR_OTHER_SIDE, CP_OBL_CURRENT_TEMPERATURE,
+        CP_OBL_HEAT_SENSITIVE_DISTANCE, CP_OBL_HEAT_TEMPERATURE, CP_OBL_MECHANICS_LOCK_OFFSET,
+        CP_OBL_MECHANICS_HEIGHT, CP_OBL_MECHANICS_COURTYARD_OVERLAPS, CP_OBL_MECHANICS_POLARITY};
+    for (int id = 0; id < (int)CP_OBL_RULE_COUNT; ++id) {
+        const CpOblRuleId rule = (CpOblRuleId)id;
+        bool listed = false;
+        for (size_t i = 0U; i < sizeof list / sizeof list[0]; ++i) {
+            listed = (bool)(listed || list[i] == rule);
+        }
+        CHECK(!cp_measure_has_checker(rule) || (cp_measure_no_fills(rule) != NULL) == listed, cp_obl_rule(rule)->name);
+    }
+}
+
 /* ---- When the statement is necessary -------------------------------------------------------------------- */
 
 static void area(const char *layer, const char *pour)
@@ -488,6 +507,7 @@ void test_measure_filled(unsigned part)
     if (part == 0U) {
         test_partial_fills();
         test_gaps();
+        test_rules_without_fills();
         test_need();
         test_pad_without_ring();
     }
