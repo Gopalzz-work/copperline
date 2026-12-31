@@ -981,6 +981,41 @@ static void test_not_connected(void)
     expect_all(items, 0U, 1800 * UM, 0U, __LINE__);
 }
 
+/* The pin has one resistor to its end of the shunt. If another one goes to the other end, nobody can say which copper is
+ * the line. A way with more resistors to the other end is no line, and a pad without a net leads to no copper. */
+static void test_ways_to_both_ends(void)
+{
+    const Pad line[] = {{"1", 22.8, 23.6, 0.4, 0.4, "SP"}, {"2", 22.8, 24.4, 0.4, 0.4, "SF"}};
+    const Pad other[] = {{"1", 21.0, 26.0, 0.4, 0.4, "SF"}, {"2", 28.0, 26.0, 0.4, 0.4, "SN"}};
+    const Pad first[] = {{"1", 21.0, 26.0, 0.4, 0.4, "SF"}, {"2", 20.0, 26.0, 0.4, 0.4, "MID"}};
+    const Pad last[] = {{"1", 20.0, 28.0, 0.4, 0.4, "MID"}, {"2", 28.0, 26.0, 0.4, 0.4, "SN"}};
+    const Pad open[] = {{"1", 21.0, 29.0, 0.4, 0.4, "SF"}, {"2", 20.0, 29.0, 0.4, 0.4, ""}};
+    const Corner plus[] = {{20.0, 20.0}, {22.8, 20.0}, {22.8, 23.6}};
+    const Corner filtered[] = {{22.8, 24.4}, {22.8, 30.5}};
+    const Corner side[] = {{26.0, 20.0}, {28.0, 26.0}};
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        const bool both = (bool)(i == 0);
+        mt_again();
+        shunt();
+        amplifier("SF", "SN");
+        part("R10", line, 2U);
+        part("R11", both ? other : first, 2U);
+        if (!both) {
+            part("R12", last, 2U);
+            part("R13", open, 2U);
+        }
+        path("SP", "F.Cu", plus, 3U);
+        path("SF", "F.Cu", filtered, 2U);
+        path("SN", "F.Cu", side, 2U);
+        line_minus();
+        CHECK(mt_open(), "resistors to both ends of the shunt");
+        const uint32_t item = mt_obligation(CP_OBL_SENSE_OFF_PAD_STARTS, PINS, -1, 0);
+        CHECK(mt_judge(item)->state == (both ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), "one way or two ways");
+        CHECK(!both || mt_note_has(item, "is not the only way through resistors"), "the note");
+    }
+}
+
 /* Without its trace, nobody knows where the load current of J1.1 joins the net: on the pad or on the line. */
 static void test_load_without_trace(void)
 {
@@ -1141,5 +1176,6 @@ void test_measure_sense(void)
     test_many_pins();
     test_not_connected();
     test_load_without_trace();
+    test_ways_to_both_ends();
     test_objects();
 }
