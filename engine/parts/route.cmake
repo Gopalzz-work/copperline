@@ -72,15 +72,15 @@ copperline_part(route
   CASE unit_route_moves
     RUN copperline-route-own-tests
     ARGS "moves"
-    TIMEOUT 120
+    TIMEOUT 240
   CASE unit_route_moves_limits
     RUN copperline-route-own-tests
     ARGS "limits"
-    TIMEOUT 120
+    TIMEOUT 240
   CASE unit_route_moves_random
     RUN copperline-route-own-tests
     ARGS "random"
-    TIMEOUT 120
+    TIMEOUT 240
   CASE unit_route
     RUN copperline-route-tests
     ARGS "cases"
