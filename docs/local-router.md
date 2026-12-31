@@ -224,13 +224,15 @@ The router reads the file strictly. A member that is unknown, missing, doubled o
 | Reason | Meaning |
 | --- | --- |
 | `no_record` | There is no file. This is usual for a new board. |
-| `record_unreadable` | The file cannot be read. |
+| `record_unreadable` | The file cannot be read now, or its name is a link or a directory. |
 | `record_other_schema`, `record_other_router` | Another version of Copperline made the file. |
 | `record_other_board` | The file has the name of another board, for example after a person renamed both files. |
 | `record_invalid` | The content is wrong. |
 | `record_too_large` | The file is above a limit. |
 
-Only a good record, or no record, can get a new content. In each other case the file stays as it is, and the router does not record its new tracks. They are then the work of a person. Delete the file to start again.
+Only a good record, or no record, can get a new content. With `record_unreadable`, `cp_route_plan_run` refuses the call, because another program can have the file open for a moment. Close that program, and try again. In each other case the file stays as it is, and the router does not record its new tracks. They are then the work of a person. Delete the file to start again.
+
+The UUID of a new track comes from the text of the board and the number of the track, with a label that only the router uses. When a person puts an old board back and keeps the new record, an edit of that person never gets the UUID of an own track.
 
 Copy a board without its record. The tracks in the copy are then the work of a person. If you copy both files and keep the name of the board, the tracks in the copy are own, because all values agree.
 
@@ -251,18 +253,22 @@ If a person changes, locks, groups or copies an own track, it is the work of tha
 `cp_route_plan_run` gets a list of nets, and routes them in their order:
 
 1. It searches for a way with all copper in its place. When it finds one, nothing moves.
-2. If own copper closes the way, and nothing else does, it removes all own copper of these nets. It reads the board again without this copper.
+2. It looks for the objects in the way. If all of them are own copper that can move, it removes all own copper of these nets. It reads the board again without this copper. This search uses only the smallest region around the two nearest ends. When the only way is a detour outside of this region, the router can name a track of a person, although a move of own copper would give a way. The net then stays open, and that answer is correct.
 3. It routes the requested net, and then each removed net with its requests from the record. A removed net can move more own nets. Each net moves at most one time in a change.
 4. It checks all copper with `cp_route_board_check`, as for a new net.
 5. It keeps the change only when the requested net has fewer missing connections, and no other net is worse. If not, all is as before.
 
-"Not worse" has these parts. No net has more missing connections, with and without the zones. Two pads that were connected are still connected. There is no new doubt about holes or unused copper. At the end, the plan compares the board one more time with the board before the call. If that comparison fails, there are no edits (`not_checked`). A new track can still cut the zone of another net, with `through_zones` or when the zone has no filling in the file. A net that only this zone connects is then open in KiCad, and its answer is "not checked".
+"Not worse" has these parts. No net has more missing connections, with and without the zones. Two pads that were connected are still connected. There is no new doubt about holes or unused copper. At the end, the plan compares the board one more time with the board before the call. If that comparison fails, there are no edits (`not_checked`).
+
+A new track can still cut the zone of another net, with `through_zones` or when the zone has no filling in the file. A net that only this zone connects is then open in KiCad, and its answer is "not checked". `CpRoutePlan.cut` names each net whose zone can be cut: new copper is on the layer of the zone, in its outline or nearer to it than the clearance. Most of these zones stay in one part. A zone that is not in the list can only get more copper, when a zone with a higher priority was cut beside it. The new copper can be a small area without a connection. Fill the zones in KiCad and look at these nets, also for the warning `isolated_copper`. `cp_route_board_answer(&plan.work, &net)` gives the answer of the check for each of them.
 
 The router never moves these objects: the tracks and vias of a person, locked objects, zones, drawings and footprints. The own copper of a net also stays in these cases:
 
 - The net is not completely connected before the call. The check does not see each connection that KiCad makes. For example, KiCad connects a net through a track without a net. So a move could break a connection, and no answer would show it.
 - A name in one of its requests is not on the board, or two pads of the net have this name.
 - The net has a teardrop. KiCad makes it from the old track.
+- Own copper is at a zone of the same net, on one of its layers. The zone can need this copper for its connection, and the check does not count zones. KiCad would report a zone without a connection only as the warning `isolated_copper`. The complete outline counts, also its holes and the places without filled copper, because the filling can be old. So a net with a plane over its own tracks does not move.
+- Copper of the net touches copper without a net, for example a drawing or a track. KiCad connects it with the net, and the check does not count that. The same is true for copper of another net.
 - No router can connect the net, for example because it has a net tie.
 
 New copper of the same call can move too. So the order of the nets is less important.
@@ -271,15 +277,22 @@ New copper of the same call can move too. So the order of the nets is less impor
 
 The same board, record and requests give the same edits. A UUID comes from the batch and depends only on the content too.
 
-| Limit | Value | At the limit |
-| --- | --- | --- |
-| Nets that one change removes | 24 | The change is not kept |
-| Changes for one net | 8 | The net keeps its last good state |
-| Times that a call reads the board again | 512 | The next changes are not kept |
-| Work for one net with all its changes | 4 times [the limit of a search](#limit-of-the-work), or `work_limit` | The change is not kept |
-| Size of the record | 16 MiB | `limit_exceeded`, and nothing is written |
+| Limit | Value | At the limit | `CpRouteTask.limit` |
+| --- | --- | --- | --- |
+| Nets that one change removes | 24 | The change is not kept | `CP_ROUTE_LIMIT_NETS` |
+| Changes for one net | 8 | The net keeps its last good state | `CP_ROUTE_LIMIT_ROUNDS` |
+| Times that a call reads the board | 512, or `open_limit` | The next changes are not kept | `CP_ROUTE_LIMIT_OPENS` |
+| Work for one net with all its changes | 4 times [the limit of a search](#limit-of-the-work), or `work_limit` | The change is not kept | `CP_ROUTE_LIMIT_SEARCH` |
+| Corners of zones that a call compares with copper | 67,108,864 | The nets of the other zones stay, and `cut` can name more nets | |
+| Size of the record | 16 MiB, 4,096 routes, 65,536 objects and 65,536 names | `limit_exceeded`, and nothing is written | |
+
+An open net with a `limit` can have a way. Call the router again for this net, or give it more work. The limit of 512 is for the complete call, so each later net that needs a change has the same reason. Then use one more call for these nets.
 
 When a net has no way, the answer is "open", and `blockers` has the objects in the way. An old track of a person is then an object of the board, and the router does not touch it.
+
+A move needs more time than a search, because each change reads the board again. A reviewer measured it with 500 parts, 2,000 pads and 200 own nets, on one layer without vias, in WSL while other programs used the computer. A net that moves others needed 0.48 s in the median and 1.1 s at most (13 nets). So a move is above the limit of 100 ms in the [specification](specs/2026-12-22-phase-2-pcb.md). A call with 60 nets needed 51 s, and a call with 240 nets needed 119 s and reached the limit of 512.
+
+A command that uses this part must stop when a person interrupts it. The functions of the router do not look at `cp_platform_interrupted` yet, and one call can need about two minutes. So the command needs a stop request in the plan, or it must route a few nets in each call.
 
 ## A net without a way
 
@@ -350,6 +363,8 @@ With more load on the computer, an earlier run needed up to two times as long: 8
 ## Limits
 
 - It never moves the work of a person. It moves its own tracks only by the rules in [Own tracks](#own-tracks).
+- An outline of a zone that crosses itself can have a place that counts as outside of it. When such a zone also has no filling, a net with own copper at this place can move. KiCad reports such an outline before the route.
+- The record is one more file of the project. A project with 256 files has no space for it, and the preview is refused with `limit_exceeded`. The name of the record must have the letter cases of the board name: on Windows, the program reads `P.routes.json` for the board `p.kicad_pcb`, but each save gives `record_changed`.
 - It routes one net at a time, and does not know pairs, lengths or impedance. [Issue #67](https://github.com/Gopalzz-work/copperline/issues/67) has these.
 - An opening near the limit of the finest grid can stay unused. It is then reported as closed. A grid starts at one end of the connection, so the two ends have different lines. A straight opening with 0.025 mm more space than the smallest track needs has a line of each finest grid. The router finds such an opening, or says that its memory or its region is too small. With less space, the grid of one end can have a line there while the grid of the other end has none, and the router can use the second one as its proof.
 - The order of the ends, the items and the points of a shape can change the outcome near this limit. The same input in the same order always gives the same result.
@@ -464,4 +479,13 @@ A script made random boards and called the router two times on each board. Betwe
 
 After each fifth board, the script repeated the second call. The board and the record were the same each time. In the first test runs, the script found two boards where a move made a net worse in KiCad. The net had a track without a net, which the check does not see as a connection. Since then, a net moves only when all its connections are certain.
 
-We also put 417 faults into the new code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. We read the other 75. They change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. No test reaches the limit of 512 readings of the board.
+A second script put zones of a person on own tracks and vias: on each copper layer, with and without a filling, with areas that touch pads and areas that do not, for the own net and for other nets. It calculated the pads, tracks and vias that are connected to each zone in KiCad, before and after the call, and also read the warning `isolated_copper`.
+
+| Program | Boards | Moved nets | Zones with a lost connection |
+| --- | --- | --- | --- |
+| The version before the rule for zones | 80 | 32 | 9 zones of moved nets, each with the answer "complete" |
+| This version | 1,040, of which 240 are of the fourth kind | 139 | None of a moved net. 22 zones and 3 nets were cut by a track of another net, and `cut` named each of them |
+
+In 4 zones that `cut` does not name, KiCad reported one more area without a connection. Each of them had all its old copper and got more, because a zone with a higher priority was cut. `cut` had 825 nets on these boards, and 113 of them were really worse.
+
+We also put 417 faults into the first version of this code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. A reviewer found four of the others that a test must find, and these have a test now. The rest change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. We put 76 more faults into the rule for zones, the list `cut`, the limits and the UUIDs, and a test fails for 69. The other 7 change only the work or a reason, or need more than 512 readings or 8 changes. No test reaches these two numbers. A smaller `open_limit` tests the first one.
