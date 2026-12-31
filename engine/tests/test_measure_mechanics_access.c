@@ -204,6 +204,23 @@ static void test_not_drawn(void)
     }
 }
 
+/* A pad of a plated hole can have no copper on the bottom. It is then no target. */
+static void test_pad_without_copper(void)
+{
+    static const char *const nets[3] = {"A1", "B1", "C1"};
+    mt_board();
+    for (int i = 0; i < 3; ++i) {
+        mt_add("(footprint \"T:C\" (layer \"F.Cu\") (uuid J%d) (at %d 20)\n(property \"Reference\" \"J%d\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(fp_rect (start -3 -3) (end 3 3) (stroke (width 0.05) (type solid)) (fill no) (layer \"F.CrtYd\") (uuid J%d_y))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\" \"*.Mask\") %s"
+               " (net \"%s\") (uuid J%d_1)))\n", i + 1, 20 + 10 * i, i + 1, i + 1, i == 1 ? "" : " (remove_unused_layers yes) (keep_end_layers no)", nets[i], i + 1);
+    }
+    CHECK(mt_open(), "three pins with holes");
+    const uint32_t item = access_rule("S:=A1 S:=B1 S:=C1");
+    mt_expect(item, CP_OBL_FAIL, 2 * MM, 0);
+    CHECK(mt_note_has(item, "No target for A1, C1."), "the nodes without a target");
+}
+
 /* The pins of a part with holes are free on its other side. */
 static void test_holes(void)
 {
@@ -270,6 +287,7 @@ void test_measure_mechanics_access(void)
     test_vias();
     test_beneath();
     test_not_drawn();
+    test_pad_without_copper();
     test_holes();
     test_many_nodes();
 }

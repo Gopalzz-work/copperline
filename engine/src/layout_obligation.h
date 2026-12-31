@@ -1157,6 +1157,7 @@ typedef enum {
     CP_OBL_REASON_BELOW_MIN,
     CP_OBL_REASON_KICAD_VIOLATION,
     CP_OBL_REASON_NOT_APPLICABLE,
+    CP_OBL_REASON_OLD_FILLS,
     CP_OBL_REASON_COUNT
 } CpOblReason;
 
@@ -1248,7 +1249,10 @@ typedef struct {
     int64_t low;
     int64_t high;
     int64_t error;
-    CpOblEstimate old_fills; /* Only without has_value. */
+    bool needs_fill;       /* Nobody said that KiCad filled the zones of this
+                            * board. Then no other value is there, only
+                            * old_fills. */
+    CpOblEstimate old_fills;
     CpOblProof kicad;
     const CpOblPlace *places;
     size_t place_count;

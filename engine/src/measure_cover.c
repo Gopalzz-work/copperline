@@ -21,11 +21,17 @@ enum {
      * of the pad and its angle have no effect. */
     HOLE_MAX = 4000000,
     /* More objects than this are never one via or one pair. */
-    OBJECTS_MAX = 3
+    OBJECTS_MAX = 3,
+    /* The most objects of the plane net at one part of a relief: its pad, and vias beside the pad. */
+    OWN_MAX = 8
 };
 
 /* The edge has at least this part of its largest distance everywhere. */
 static const double even_part = 0.6;
+
+/* A part of a thermal relief is not farther from its pad than this many times the gap. This is more than the corner of a
+ * square gap. */
+static const double relief_part = 1.5;
 
 /* The values of CpMeasureHoles.known. */
 enum {
@@ -184,6 +190,8 @@ typedef struct {
     bool strange; /* Copper that is not a pad or a via. */
     bool hatched;
     bool own;     /* An object of the net of the plane. */
+    bool foreign; /* An object of another net, or one without copper on the layer. */
+    bool relief;  /* All of the hole is in the gap of the thermal relief of one pad. */
 } Look;
 
 static bool is_in_hole(const Look *look, CpBoardPoint at)
@@ -295,7 +303,11 @@ static void look_at_drill(CpMeasure *m, Look *look, CpBoardRef ref, uint32_t net
                             && cp_board_copper_state(m->index, ref, look->cover->layer)
                                    != CP_BOARD_COPPER_NONE);
     if (belongs && own) {
-        belongs = rim_of(m, look, mark.shape_count).touched;
+        const Rim rim = rim_of(m, look, mark.shape_count);
+        const int32_t gap = rim.touched && ref.kind == CP_BOARD_KIND_PAD
+            ? cp_measure_relief_gap(m, ref, look->cover->layer) : 0;
+        belongs = rim.touched;
+        look->relief = (bool)(look->relief || (gap > 0 && rim.high <= relief_part * (double)gap));
     } else if (belongs) {
         belongs = is_in_hole(look, m->others.shapes[mark.shape_count].points[0]);
     }
@@ -305,9 +317,10 @@ static void look_at_drill(CpMeasure *m, Look *look, CpBoardRef ref, uint32_t net
     }
     if (look->objects < (uint32_t)OBJECTS_MAX) {
         look->nets[look->objects] = net;
-        look->objects++;
     }
+    look->objects++;
     look->own = (bool)(look->own || own);
+    look->foreign = (bool)(look->foreign || !own);
 }
 
 /* A fill of another zone, for example an island in the hole. */
@@ -432,14 +445,15 @@ static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     cp_measure_reads_area(m, all, search.area);
     cp_geom_shapes_clear(&m->others);
-    while (!look.strange && look.objects < (uint32_t)OBJECTS_MAX
+    while (!look.strange && look.objects < (uint32_t)(look.foreign ? OBJECTS_MAX : OWN_MAX)
            && cp_board_search_next(m->index, &search, &ref)) {
         look_at(m, &look, ref);
     }
     m->holes.known[hole] = look.hatched ? (uint8_t)HATCHED : (uint8_t)KNOWN;
-    /* The relief of a pad of the plane itself is no gap, also around a large pad. */
-    m->holes.closed[hole] = is_single(&look) && (look.own || is_small(m, cover->mesh, hole))
-            && is_even(&look, rim_of(m, &look, 0U)) ? 1U : 0U;
+    /* The relief of a pad of the plane itself is no gap, also around a large pad, and also with a via beside the pad. */
+    const bool relief = (bool)(look.relief && !look.foreign && !look.strange && look.objects < (uint32_t)OWN_MAX);
+    m->holes.closed[hole] = relief || (is_single(&look) && (look.own || is_small(m, cover->mesh, hole))
+                                       && is_even(&look, rim_of(m, &look, 0U))) ? 1U : 0U;
     m->holes.owner[hole] = look.own ? cover->net : look.nets[0];
 }
 

@@ -177,6 +177,7 @@ static bool line_ways(CpMeasure *m, const CpProtectPins *pins, uint32_t pin, Nar
 {
     CpProtectRoute route;
     cp_protect_route(m, pins, pin, &route);
+    cp_protect_one_way(m, pins, &route);
     for (uint32_t i = 0U; i < route.hop_count; ++i) {
         const CpProtectPads groups[2] = {{{route.hops[i].from}, 1U}, {{route.hops[i].to}, 1U}};
         Narrow narrow = {.copper = {.found = false}, .pads = route.hops[i]};

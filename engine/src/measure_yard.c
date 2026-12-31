@@ -495,22 +495,28 @@ static CpYardState add_yard(CpMeasure *m, CpMeasureYard *yard, bool holes)
     return CP_YARD_FOUND;
 }
 
-CpYardState cp_yard_read(CpMeasure *m, CpYardSide side)
+bool cp_yard_is_drawn(const CpMeasure *m, uint32_t part)
 {
     const CpBoardLayer front = cp_board_layer_find(m->index, "F.CrtYd");
     const CpBoardLayer back = cp_board_layer_find(m->index, "B.CrtYd");
+    const CpBoardFootprint *record = &m->index->footprints[part];
+    bool drawn = false;
+    for (uint32_t i = 0U; !drawn && i < record->shape_count; ++i) {
+        const CpBoardLayer layer = m->index->shapes[record->first_shape + i].layer;
+        drawn = (bool)(layer != (CpBoardLayer)CP_BOARD_NO_LAYER && (layer == front || layer == back));
+    }
+    return drawn;
+}
+
+CpYardState cp_yard_read(CpMeasure *m, CpYardSide side)
+{
     const CpBoardFootprint *part = &m->index->footprints[side.part];
+    const CpBoardLayer layer = cp_board_layer_find(m->index, side.bottom ? "B.CrtYd" : "F.CrtYd");
     CpGeomShapes *list = &m->counted[0].list;
     const CpGeomShapes mark = *list;
     CpMeasureYard yard = {.part = side.part, .first = list->shape_count, .bottom = side.bottom};
-    bool has_yard = false;
-    for (uint32_t i = 0U; i < part->shape_count; ++i) {
-        const CpBoardLayer layer = m->index->shapes[part->first_shape + i].layer;
-        has_yard = (bool)(has_yard || (layer != (CpBoardLayer)CP_BOARD_NO_LAYER
-                                       && (layer == front || layer == back)));
-    }
-    const CpYardState state = has_yard ? read_courtyard(m, part, side.bottom ? back : front)
-                                       : read_body(m, side);
+    const bool has_yard = cp_yard_is_drawn(m, side.part);
+    const CpYardState state = has_yard ? read_courtyard(m, part, layer) : read_body(m, side);
     if (state != CP_YARD_FOUND && state != CP_YARD_PADS) {
         *list = mark;
         return state;

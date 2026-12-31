@@ -92,11 +92,24 @@ static void read_layers(CpMeasure *measure, const CpBoardIndex *index)
     }
 }
 
+/* The file says that a zone gives this via or pad its copper on a layer. KiCad changes this only when it fills the zones,
+ * also after somebody deleted the zone. */
+static bool has_ring_of_zone(CpBoardUnused unused, CpBoardLayerSet zones)
+{
+    return (bool)(unused != CP_BOARD_UNUSED_ALWAYS && (zones.bits[0] | zones.bits[1]) != 0U);
+}
+
 /* KiCad can put copper into a zone, and a rule area without copper pour changes it. Without one of them on a copper layer,
- * no fill can be old. */
+ * and without the ring of an earlier zone, no fill can be old. */
 static bool needs_fill(const CpBoardIndex *index)
 {
     bool found = false;
+    for (uint32_t i = 0U; !found && i < index->counts.vias; ++i) {
+        found = has_ring_of_zone(index->vias[i].unused, index->vias[i].zone_layers);
+    }
+    for (uint32_t i = 0U; !found && i < index->counts.pads; ++i) {
+        found = has_ring_of_zone(index->pads[i].unused, index->pads[i].zone_layers);
+    }
     for (uint32_t i = 0U; !found && i < index->counts.zones; ++i) {
         const CpBoardZone *zone = &index->zones[i];
         const bool counts = (bool)(!zone->rule_area || (zone->keepout & (unsigned)CP_BOARD_KEEPOUT_COPPER) != 0U);
@@ -267,6 +280,9 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     measure->answer->value.ran = true;
     read_facts(measure);
     cp_measure_load_objects(measure);
+    measure->before.value = measure->answer->value;
+    measure->before.facts = measure->answer->facts;
+    measure->before.note = measure->note.len;
     cp_measure_account_start(measure);
     if (cp_measure_leave_unfitted(measure)) {
         run_family(measure, rule);
@@ -312,22 +328,21 @@ static void end_note(CpMeasure *measure)
 }
 
 /* The only place for a result with fills that are not current. The rule used the copper in the file, so its value is an
- * estimate. The answer then has nothing that can pass or fail. */
+ * estimate. All else that the rule wrote goes away: the answer is that of before the rule, with the estimate. So nothing
+ * from an old fill has the name of a fact, also not the height of a plane, a place or a sentence of the note. */
 static void keep_estimate(CpMeasure *measure)
 {
-    CpOblMeasurement *value = &measure->answer->value;
-    if (value->has_value) {
-        const CpOblEstimate estimate = {true, value->low, value->high};
-        value->old_fills = estimate;
-    }
-    value->has_value = false;
-    value->low = 0;
-    value->high = 0;
-    value->error = 0;
-    value->absent = false;
-    value->none_found = false;
-    value->not_applicable = false;
-    value->incomplete = true;
+    CpMeasureAnswer *answer = measure->answer;
+    const CpOblEstimate estimate = {answer->value.has_value, answer->value.has_value ? answer->value.low : 0,
+                                    answer->value.has_value ? answer->value.high : 0};
+    answer->value = measure->before.value;
+    answer->facts = measure->before.facts;
+    answer->value.old_fills = estimate;
+    answer->value.needs_fill = true;
+    answer->value.incomplete = true;
+    measure->note.len = measure->before.note;
+    measure->note.data[measure->note.len] = '\0';
+    measure->note.failed = false;
 }
 
 static void finish_answer(CpMeasure *measure)

@@ -624,7 +624,7 @@ static void test_layers_of_zones(void)
     mt_plane("NRST", "In1.Cu", fill, NULL, 0U);
     mt_filled(MT_FILLED_NOT);
     CHECK(mt_open(), "the fills are old");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     mt_filled(MT_FILLED_EMPTY);
     mt_again();
     reset_at(5.0);

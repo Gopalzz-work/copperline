@@ -37,6 +37,10 @@ uint32_t cp_measure_via_count(CpMeasure *m, uint32_t net);
 /* The traces of a net, and other copper that is no pad and no via. One bit for each layer. */
 uint32_t cp_measure_used_layers(CpMeasure *m, uint32_t net);
 
+/* A limit can be a number of times the distance to the reference plane. Give the largest distance of these layers. Without
+ * a stackup in the file or a plane layer, or if the plane layers are not known, the distance is not known. */
+void cp_measure_find_plane_height(CpMeasure *m, uint32_t layers);
+
 /* The first pad of a net, or else its first object, as a place for the reply. */
 void cp_measure_net_place(CpMeasure *m, uint32_t net);
 

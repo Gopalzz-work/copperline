@@ -212,6 +212,7 @@ copperline_part(measure
       engine/tests/test_measure_switching.c
       engine/tests/test_measure_trial.c
       engine/tests/test_measure_unknown.c
+      engine/tests/test_measure_usual.c
       engine/tests/test_measure_valid.c
       engine/tests/test_measure_value.c
       engine/tests/test_measure_voltage_drop.c
@@ -465,6 +466,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "filled_3" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_usual
+    RUN copperline-measure-tests
+    ARGS "usual" "@WORK@/board.kicad_pcb"
+    TIMEOUT 60
   CASE unit_measure_zones
     RUN copperline-measure-tests
     ARGS "zones" "@WORK@/board.kicad_pcb"

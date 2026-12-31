@@ -35,12 +35,13 @@ enum {
     CP_MEASURE_SENSE_NETS = 8
 };
 typedef struct {
+    bool unclear; /* The pin has more than one way through resistors. The answer then says so. */
     uint32_t count;
     uint32_t nets[CP_MEASURE_SENSE_NETS];
     uint32_t from[CP_MEASURE_SENSE_NETS]; /* The pad where the line comes, or CP_BOARD_NONE. */
     uint32_t to[CP_MEASURE_SENSE_NETS];   /* The pad where it goes on, or CP_BOARD_NONE. */
 } CpMeasureSenseNets;
-/* Return false if the pads of the object do not lead to a net of a subject. */
+/* Return false if the pads of the object do not lead to a net of a subject, or lead there on more than one way. */
 bool cp_measure_sense_nets(CpMeasure *m, const CpMeasureObject *pin, CpMeasureSenseNets *nets);
 /* The pad belongs to a pin with CP_OBL_ROLE_SERVES, or to a resistor that leads to one. */
 bool cp_measure_sense_allows(CpMeasure *m, uint32_t pad);

@@ -38,7 +38,7 @@ static void open_with(const char *name, int kind)
 
 /* ---- Parts that are not fitted ----------------------------------------------------------------------- */
 
-/* R2 is in series on a sense line, and R3 is a second place for it. C9 is between the two lines. */
+/* R2 is in series on a sense line, and R3 is a second place for it. With both, nobody can say which copper is the line. C9 is between the two lines. */
 static void test_sense_places(void)
 {
     static const char *const names[] = {"R3", "C9"};
@@ -62,9 +62,9 @@ static void test_sense_places(void)
                         "IN", i < (int)KINDS ? "FILT" : "OUT");
         }
         open_with(name, kind);
-        const bool load = (bool)(i >= (int)KINDS && kind == (int)THERE);
+        const CpOblState there = i < (int)KINDS ? CP_OBL_NOT_CHECKED : CP_OBL_FAIL;
         expect(mt_obligation(CP_OBL_SENSE_OFF_PAD_STARTS, "S:R1.1 S:R1.2 V:U1.1 V:U1.2", -1, 0),
-               load ? CP_OBL_FAIL : CP_OBL_PASS, name, kind);
+               kind == (int)THERE ? there : CP_OBL_PASS, name, kind);
     }
 }
 

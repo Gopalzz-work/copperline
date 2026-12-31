@@ -1,4 +1,5 @@
 #include "measure_heat.h"
+#include <math.h>
 
 /* The largest area of filled copper that the vias of a thermal pad reach. */
 
@@ -86,6 +87,27 @@ static bool count_vias(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasur
     return true;
 }
 
+/* The ring of a via can touch a plane that its center does not reach. This is the only area at the ring, or CP_BOARD_NONE. */
+static uint32_t area_at_ring(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVia *via)
+{
+    enum { PLACES = 16 };
+    static const double turn = 6.283185307179586;
+    const CpBoardCopper *ring = via->ref.kind == CP_BOARD_KIND_NONE ? NULL
+        : cp_board_copper_at(m->index, via->ref, areas->layer);
+    uint32_t found = CP_BOARD_NONE;
+    for (int i = 0; ring != NULL && i < (int)PLACES; ++i) {
+        const double angle = turn * (double)i / (double)PLACES;
+        const double radius = 0.5 * (double)(ring->size.x < ring->size.y ? ring->size.x : ring->size.y);
+        const CpBoardPoint by = {(int32_t)lround(radius * cos(angle)), (int32_t)lround(radius * sin(angle))};
+        const uint32_t next = cp_measure_area_at(m, areas, cp_measure_moved(via->at, by));
+        if (next != CP_BOARD_NONE && found != CP_BOARD_NONE && next != found) {
+            return CP_BOARD_NONE;
+        }
+        found = next != CP_BOARD_NONE ? next : found;
+    }
+    return found;
+}
+
 /* The area at each via on this layer. */
 static void find_areas(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVias *vias,
                        uint32_t *found, int64_t *narrow)
@@ -96,6 +118,7 @@ static void find_areas(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasur
             continue;
         }
         found[i] = cp_measure_area_at(m, areas, vias->list[i].at);
+        found[i] = found[i] == CP_BOARD_NONE ? area_at_ring(m, areas, &vias->list[i]) : found[i];
         if (found[i] == CP_BOARD_NONE) {
             const int64_t area = cp_measure_narrow_area(m, areas, vias->list[i].at);
             *narrow = area > *narrow ? area : *narrow;

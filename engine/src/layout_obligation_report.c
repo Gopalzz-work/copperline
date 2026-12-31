@@ -266,7 +266,7 @@ static void write_measurement(CpJsonWriter *w, const CpOblRule *rule,
     bool old = (bool)(m->ran && (m->board_hash != result->board_hash
                                  || m->basis != basis));
     write_value(w, rule, result);
-    if (m->ran && !old) {
+    if (m->ran && !old && !m->needs_fill) {
         cp_json_write_uint(w, "examined", (unsigned long long)m->examined);
         cp_json_write_uint(w, "skipped", (unsigned long long)m->skipped);
     }

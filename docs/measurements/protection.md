@@ -2,7 +2,11 @@
 
 The subjects are the pins of one protection part, such as a TVS diode or a varistor. The pins of the connector have the role "serves". "The line" is the net of such a pin and of the protection part. If the obligation names no pin of the connector, the check uses all pins of each connector on these nets.
 
-**Route.** It goes along the copper from the pin of the connector to the pad of the protection part. If they have different nets, the check looks for parts in series between them: up to three parts, each with only two nets. If there is more than one such chain, the shortest route counts, also if it has more parts. It adds the straight way across each part. If a via is in the pad of such a part, the way across starts at the via and not at the edge of the pad.
+**Route.** It goes along the copper from the pin of the connector to the pad of the protection part. If they have different nets, the check looks for parts in series between them: up to three parts, each with only two nets. If there is more than one such chain, the shortest route counts, also if it has more parts. It adds the straight way across each part, with the way across its two pads.
+
+A part with more than two nets can carry two lines, such as a common-mode choke, a resistor pack or a filter. The board file does not show which pins belong together. So if such a part has a net of the protection part, the way through it is not known: the four rules with a route are not checked and have no value. Name the pins behind this part as the pins of the connector. A chip, a transistor, a diode or a connector with a pin on each side of a fuse is no such part: it is beside the line.
+
+**Parts in parallel.** If another part, or two parts in series, go from one net of the route to another one, the current has more than one way. The distance to the connector is then still that of the shortest route. The order of the path, the side branch and the width are not checked and have no value. This is also true if the copper of the route is not complete. If a via is in the pad of such a part, the way across starts at the via and not at the edge of the pad.
 
 **Ground of the protection part.** It is the net with the role "reference". Without this role, it is the net of the part that the obligation does not name, with a zone or with the most pads.
 
@@ -26,7 +30,7 @@ The subjects are the pins of one protection part, such as a TVS diode or a varis
 | Rule | The value is proven if |
 |---|---|
 | Distance to the connector, width of the copper | Known copper connects each pin of the connector to the protection part, also through parts in series with two nets. For the distance, no unknown copper is near the route. For the width, the line has no unknown copper on the complete board. |
-| Order of the path, side branch | The line is completely routed, and all of its copper is known. |
+| Order of the path, side branch | The line is completely routed, all of its copper is known, and no part is in parallel with a part of the route. |
 | Distance to the ground via | The ground net is known, and the board has an edge. |
 | Coupling in a filter | The pins of the two sides are in two halves of the part and on different nets. All copper in the area is known and fits into the memory of the check: if not, there is no count and no `fail`. |
 
@@ -34,7 +38,7 @@ The subjects are the pins of one protection part, such as a TVS diode or a varis
 
 - A pin that reaches the circuit before the branch to the protection part fails two rules: the side branch is then long too.
 - The branch starts at the middle line of the trace, not at its edge. The pad of the connector is a part of the path.
-- A part with more than two nets, such as a common-mode choke, is not in series for the route. Then no route is found, and the checks are incomplete. Name the pins behind the choke as the pins of the connector.
+- A capacitor across a part in series, such as one beside a fuse, also counts as a part in parallel.
 - Width: the smallest spoke of a thermal relief counts as one way. The copper of a via around its hole counts too: a via cannot carry more than its own ring.
 - Coupling: two planes on different layers without a via in the area are two pieces, also if a via connects them at another place.
 - Coupling: a trace of a pin without a side can go out of the area to its nearest edge, if no track of it turns more than 45 degrees away from the shortest way. Each other copper of this net counts.

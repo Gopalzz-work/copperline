@@ -28,6 +28,7 @@ These cases never give `pass`:
 - The checker needs a value that nobody gave, such as the current (`no_input`).
 - The measurement is for another board (`other_board`) or for other objects or inputs (`other_basis`).
 - The checker compared nothing (`nothing_examined`) or skipped something (`incomplete`).
+- Nobody said that KiCad filled the zones of this board, and the rule depends on the fills (`old_fills`). The reply then has only an `estimate`.
 - The value is an estimate (`estimate_only`), is outside the model (`outside_model`), or is too near to the limit for its error (`undecided`).
 
 KiCad and the native checks stay apart. A KiCad violation always fails, except if an object of the obligation is not on the board (`object_missing`): then the state is `not_checked`. A clean KiCad check does not repair a native failure. It belongs to one exact board and one exact limit, so it ends with each edit. The hash of the board also covers the KiCad project settings, the custom rules, the KiCad build and each other file that a checker reads (`cp_obl_board_hash`), because they change what KiCad measures.

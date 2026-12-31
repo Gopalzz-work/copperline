@@ -25,6 +25,8 @@ typedef struct {
     bool bottom;
 } CpYardSide;
 CpYardState cp_yard_read(CpMeasure *m, CpYardSide side);
+/* The part has a courtyard on one of the two sides. Without one, cp_yard_read uses its pads and shapes. */
+bool cp_yard_is_drawn(const CpMeasure *m, uint32_t part);
 /* Join the lines in CpMeasure.others to closed lines at the end of CpMeasure.counted[0], with the
  * same points as KiCad: where two lines do not meet exactly, the end of the line before the gap
  * stays, and the line after it starts there. A line with filled is an arc of three points. With

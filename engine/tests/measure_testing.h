@@ -153,6 +153,8 @@ void mt_measure_once(void);
 void mt_compare_with_new(void);
 /* After mt_open and before the first mt_judge: the answer from before the edit is still valid. */
 bool mt_is_kept(uint32_t number);
+/* The complete reply as JSON. It is valid until the next call. */
+const char *mt_reply(uint32_t number);
 /* A number that changes with each part of the result, and with its note. */
 uint64_t mt_verdict(uint32_t number);
 /* The harness keeps the calculated impedances of the cross-sections from one board to the next.
@@ -242,6 +244,7 @@ void test_measure_planes(void);
 void test_measure_small_planes(void);
 void test_measure_sequence(void);
 void test_measure_zones(void);
+void test_measure_usual(void);
 void test_measure_filled(unsigned part);
 void test_measure_series(void);
 void test_measure_exact(void);

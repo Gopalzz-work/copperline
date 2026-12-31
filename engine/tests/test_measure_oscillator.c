@@ -794,7 +794,7 @@ static void test_plane_not_known(void)
     empty_zone("GND", "In1.Cu");
     CHECK(mt_open(), "open the board with a filled zone and a zone without a fill");
     mt_expect_reason(mt_obligation(rules[1], WITH_GROUND, -1, 0), CP_OBL_NOT_CHECKED,
-                     CP_OBL_REASON_NO_VALUE);
+                     CP_OBL_REASON_OLD_FILLS);
     good_board("In2.Cu");
     empty_zone("GND", "In1.Cu");
     CHECK(mt_open(), "open the board with a zone without a fill");
@@ -802,14 +802,13 @@ static void test_plane_not_known(void)
         const bool count = (bool)(i == 1U || i == 2U);
         const uint32_t item = mt_obligation(rules[i], WITH_GROUND, count ? -1 : 1 * MM,
                                             count ? 0 : -1);
-        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
         CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note");
         /* Only nets, and no part. */
         const uint32_t nets = mt_obligation(rules[i], "S:=XI S:=XO R:=GND", count ? -1 : 1 * MM,
                                             count ? 0 : -1);
-        mt_expect_reason(nets, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-        CHECK(mt_note_has(nets, "The obligation does not name a part of the oscillator."),
-              "the note");
+        mt_expect_reason(nets, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
+        CHECK(mt_note_has(nets, "Fill all zones in KiCad"), "the note without a part");
         const uint32_t gone = mt_obligation(rules[i], "S:Y1 S:=XI R:=GNDA", count ? -1 : 1 * MM,
                                             count ? 0 : -1);
         mt_expect_reason(gone, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OBJECT_MISSING);
@@ -1259,7 +1258,7 @@ static void test_plane_layer_not_known(void)
         CHECK(mt_open(), "open the board");
         item = i == 0 ? mt_obligation(CP_OBL_OSCILLATOR_GROUND_GAPS, WITH_GROUND, -1, 0) : item;
         if (i < 2) {
-            mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+            mt_expect_reason(item, CP_OBL_NOT_CHECKED, i == 0 ? CP_OBL_REASON_NO_VALUE : CP_OBL_REASON_OLD_FILLS);
         } else {
             mt_expect(item, CP_OBL_PASS, 0, 0);
         }
@@ -1281,13 +1280,13 @@ static void test_signal_zone(void)
     mt_plane("GND", "In2.Cu", whole, NULL, 0U);
     empty_zone("SCL", "In1.Cu");
     CHECK(mt_open(), "open the board with a signal zone without a fill");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     mt_filled(MT_FILLED_NOT);
     mt_again();
     circuit();
     mt_plane("GND", "In2.Cu", whole, NULL, 0U);
     CHECK(mt_open(), "the fills are old");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
 }
 
 /* ---- The distance to other signals --------------------------------------------------- */

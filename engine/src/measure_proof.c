@@ -227,12 +227,13 @@ typedef enum {
     ANY = UP | DOWN
 } Change;
 
-/* Why the filled copper of a zone never has an effect on a rule. A zone, a fill of it or the ring of a via that comes with
- * the fill cannot change what the rule reads. */
+/* Why the filled copper of a zone never has an effect on a rule. */
 static const char values[] = "The rule uses only the values and the nets of parts.";
 static const char inputs[] = "The rule uses only the inputs of the obligation.";
+/* A pad can lose its copper on a layer, and a fill gives it back. A body can have the copper of its pads. So a board with
+ * such a pad also needs the statement for these two reasons. */
 static const char bodies[] = "The rule uses only the outlines, the sides, the heights and the marks of parts.";
-static const char pads[] = "The rule uses only the pads of parts. A pad that can lose its copper on a layer depends on fills.";
+static const char pads[] = "The rule uses only the pads of parts.";
 /* The rule depends on filled copper, planes, connections through copper or the rings of vias. It needs the statement that
  * KiCad filled all zones of this board. */
 #define FILLS NULL
@@ -361,7 +362,8 @@ const char *cp_measure_no_fills(CpOblRuleId rule)
 bool cp_measure_fills_known(const CpMeasure *m, CpOblRuleId rule)
 {
     const char *reason = condition_of(rule).no_fills;
-    return (bool)(m->fills_known || (reason != NULL && (reason != pads || !m->pads_change)));
+    return (bool)(m->fills_known
+                  || (reason != NULL && ((reason != pads && reason != bodies) || !m->pads_change)));
 }
 
 /* ---- The comparison ---------------------------------------------------------------------------- */

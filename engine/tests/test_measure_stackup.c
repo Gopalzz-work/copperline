@@ -157,6 +157,36 @@ static void test_quarter(void)
     mt_expect(item, CP_OBL_PASS, 200 * UM, 0);
 }
 
+/* KiCad reports two zones of one net with equal priorities that overlap, but the board can have them. The common copper is one
+ * area. So the layer is a plane layer only if the copper is sufficient without it. */
+static void test_common_copper(void)
+{
+    static const struct {
+        CpBoardBox small;
+        unsigned priority;
+        CpOblState state;
+    } rows[] = {
+        {{{20 * MM, 20 * MM}, {40 * MM, 40 * MM}}, 0U, CP_OBL_NOT_CHECKED},
+        {{{20 * MM, 20 * MM}, {40 * MM, 40 * MM}}, 1U, CP_OBL_PASS},
+        {{{60 * MM, 10 * MM}, {71 * MM, 30 * MM}}, 0U, CP_OBL_PASS}};
+    const CpBoardBox large = {{10 * MM, 10 * MM}, {60 * MM, 46 * MM}};
+    mt_board();
+    for (size_t i = 0U; i < 2U * sizeof rows / sizeof rows[0]; ++i) {
+        const bool first = (bool)(i % 2U == 0U);
+        const CpBoardBox boxes[2] = {first ? large : rows[i / 2U].small, first ? rows[i / 2U].small : large};
+        mt_again();
+        mt_track("F.Cu", at_mm(10, 20), at_mm(30, 20), 200 * UM, "SIG");
+        mt_priority(first ? 0U : rows[i / 2U].priority);
+        mt_plane("GND", "In1.Cu", boxes[0], NULL, 0U);
+        mt_priority(first ? rows[i / 2U].priority : 0U);
+        mt_plane("GND", "In1.Cu", boxes[1], NULL, 0U);
+        CHECK(mt_open(), "two zones of one net");
+        const uint32_t item = distance_rule();
+        CHECK(mt_judge(item)->state == rows[i / 2U].state, "the common copper counts one time");
+        CHECK(i > 1U || mt_note_has(item, "Give them different priorities."), "the note");
+    }
+}
+
 static void add_empty_zone(int size)
 {
     mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid empty) (hatch edge 0.5)\n"
@@ -175,8 +205,8 @@ static void test_unfilled(void)
     CHECK(mt_open(), "open");
     const uint32_t item = distance_rule();
     const uint32_t other = symmetry_rule();
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
-    mt_expect_reason(other, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
+    mt_expect_reason(other, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note");
     mt_filled(MT_FILLED_EMPTY);
     mt_again();
@@ -330,6 +360,7 @@ void test_measure_stackup(void)
     test_worst_layer();
     test_no_signal();
     test_quarter();
+    test_common_copper();
     test_unfilled();
     test_no_edge();
     test_no_stackup();

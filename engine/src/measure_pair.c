@@ -470,30 +470,6 @@ static void unpaired_vias(CpMeasure *m)
 
 /* ---- The distance to other signals ----------------------------------------------------------- */
 
-/* A limit can be a number of times the distance to the reference plane. Without a stackup in
- * the file or a plane layer, or if the plane layers are not known, the distance is not known. */
-static void find_plane_height(CpMeasure *m, uint32_t layers)
-{
-    uint32_t planes = 0U;
-    int64_t largest = 0;
-    cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ZONES | (unsigned)CP_MEASURE_READ_EDGE);
-    bool known = (bool)(m->stack.stated && cp_measure_planes_certain(m) && cp_measure_plane_layers(m, &planes));
-    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        int64_t height = INT64_MAX;
-        for (uint32_t k = 0U; k < m->index->copper_count; ++k) {
-            const int64_t next = k != i && ((planes >> k) & 1U) != 0U
-                ? cp_measure_stack_between(&m->stack, i, k) : INT64_MAX;
-            height = next < height ? next : height;
-        }
-        if (((layers >> i) & 1U) != 0U) {
-            known = (bool)(known && height < INT64_MAX);
-            largest = height > largest ? height : largest;
-        }
-    }
-    m->answer->facts.has_plane_height = known;
-    m->answer->facts.plane_height = known ? largest : 0;
-}
-
 /* The nets of the first line, and then those of the second one. */
 static uint32_t net_at(const CpMeasureLineNets lines[2], uint32_t place)
 {
@@ -523,7 +499,7 @@ static void pair_spacing(CpMeasure *m)
                                            1U << CP_MEASURE_NET_SIGNAL};
         cp_measure_nearest_net_end(m, &search, &gap);
     }
-    find_plane_height(m, layers);
+    cp_measure_find_plane_height(m, layers);
     /* Not the objects that the search compared: their number depends on copper that is too far away
      * to change the answer, so the answer of an older revision would have another count. */
     cp_measure_examined(m, searched);

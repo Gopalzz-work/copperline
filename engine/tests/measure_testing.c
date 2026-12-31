@@ -5,6 +5,8 @@
 #include <string.h>
 #include <time.h>
 #include "../src/board.h"
+#include "../src/json_write.h"
+#include "../src/layout_obligation_file.h"
 #include "../src/measure_work.h"
 #include "../src/text.h"
 #include "board_index_helpers.h"
@@ -859,6 +861,19 @@ bool mt_is_kept(uint32_t number)
 {
     const size_t place = cp_obl_find(&set, number);
     return (bool)(place < set.count && cp_measure_is_current(&measure, &set, &set.items[place]));
+}
+
+const char *mt_reply(uint32_t number)
+{
+    static char reply[65536];
+    CpSink sink;
+    CpJsonWriter w;
+    memset(reply, 0, sizeof reply);
+    cp_sink_buffer(&sink, reply, sizeof reply - 1U);
+    cp_json_write_init_sink(&w, &sink);
+    cp_obl_result_write(&w, NULL, &set, mt_judge_only(number));
+    CHECK(cp_json_write_finish(&w) && !cp_sink_overflowed(&sink), "write the reply");
+    return reply;
 }
 
 uint64_t mt_verdict(uint32_t number)

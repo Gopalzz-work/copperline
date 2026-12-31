@@ -194,6 +194,7 @@ static size_t check_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
     CpMeasureWay way = {.found = false};
     size_t examined = 0U;
     cp_protect_route(m, pins, pin, &route);
+    cp_protect_one_way(m, pins, &route);
     for (uint32_t i = 0U; i < route.hop_count; ++i) {
         const CpProtectHop hop = route.hops[i];
         (void)cp_measure_routed(m, m->index->pads[hop.from].net);

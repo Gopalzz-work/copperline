@@ -236,8 +236,7 @@ static void test_pad_on_plane(void)
     mt_expect(width, CP_OBL_PASS, 300 * UM, 0);
 }
 
-/* Copper that is not known is not a missing via. */
-static void test_ground_not_known(void)
+static void bad_ground(void)
 {
     mt_board();
     d1_board();
@@ -246,15 +245,27 @@ static void test_ground_not_known(void)
            " (thermal_bridge_width 0.3))\n(polygon (pts (xy 5 41) (xy 45 41) (xy 45 60)"
            " (xy 5 60))))\n");
     tp_ground_plane();
+}
+
+/* Copper that is not known is not a missing via. */
+static void test_ground_not_known(void)
+{
+    bad_ground();
     CHECK(mt_open(), "open the board");
     const uint32_t item = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, ground_objects,
                                         -1, 2 * MM);
-    const uint32_t line = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
-                                        "S:D1.1 R:=GND", -1, 2 * MM);
+    uint32_t line = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
+                                  "S:D1.1 R:=GND", -1, 2 * MM);
     CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "a zone without a fill");
     CHECK(!mt_judge(item)->measured.absent, "the via is not absent");
+    mt_expect_reason(line, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
+    bad_ground();
+    mt_filled(MT_FILLED_EMPTY);
+    CHECK(mt_open(), "KiCad filled the zones");
+    line = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:D1.1 R:=GND", -1, 2 * MM);
     mt_expect_reason(line, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
     CHECK(mt_note_has(line, "D1.1 has no pad on the ground net."), "the wrong pin");
+    mt_filled(MT_FILLED_ALL);
 }
 
 /* The blind via beside the pad comes to a plane without a fill. Another via is farther: it is the

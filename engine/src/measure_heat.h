@@ -35,7 +35,8 @@ int64_t cp_measure_from_pad(const CpGeomShapes *pad, CpBoardPoint at);
 
 /* The areas of a net on one layer. Traces do not belong to them. Two places are in one area if
  * the copper between them has nowhere less than width. A clearance hole or a thermal relief of
- * one via or pin does not make the copper narrower, and those of the subject pin neither. */
+ * one via or pin does not make the copper narrower, and the reliefs of the subject pin neither, also if they join other
+ * openings. */
 typedef struct {
     uint32_t net;
     CpBoardLayer layer;
@@ -96,6 +97,9 @@ CpBoardLayer cp_measure_pad_side(const CpMeasure *m, uint32_t pad);
 bool cp_measure_same_pin(const CpMeasure *m, uint32_t one, uint32_t two);
 /* Step through all pads of the pin with this pad. Start with *pad = 0, and add 1. */
 bool cp_measure_pin_next(const CpMeasure *m, uint32_t pin, uint32_t *pad);
+/* The same, and also the plated holes of the part with their center in the thermal pad. Its vias in the footprint can
+ * have another number. It uses CpMeasure.others. */
+bool cp_measure_own_next(CpMeasure *m, uint32_t pin, uint32_t *pad);
 
 /* The largest pad of a subject. single is false if a pad of another pin is as large. */
 typedef struct {

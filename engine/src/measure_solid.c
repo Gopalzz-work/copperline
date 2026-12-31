@@ -9,16 +9,20 @@
  * Heat goes through a plane in all directions, so a trace and a narrow connection do not help
  * much. This file makes a mesh of the filled copper with the pads and vias in it, but without
  * traces. The clearance hole and the thermal relief of one via or pin do not count as a neck,
- * so the mesh is filled there. Then two triangles belong to one area if the side between them
- * is not shorter than the width. The area of the holes is not copper, and it is subtracted
- * again. */
+ * so the mesh is filled there. A relief of the subject pin can join another opening, such as the
+ * clearance of the next pin. So the gap around each pad of this pin is filled too, and nothing else
+ * of the opening. Then two triangles belong to one area if the side between them is not shorter than
+ * the width. The filled places without copper are subtracted again. */
 
 enum {
     SIDES = 3,
     /* Widths that are nearer than their error are equal. */
     SAME = 2 * CP_GEOM_ROUND_ERROR_NM + 2 * CP_GEOM_GRID_ERROR_NM,
     /* The filled holes go this far into the copper, so that no gap stays open. */
-    OVERLAP = 3 * CP_GEOM_ROUND_ERROR_NM
+    OVERLAP = 3 * CP_GEOM_ROUND_ERROR_NM,
+    /* KiCad makes a round relief and the copper around it with straight sides, each up to 5 um away from the circle. The filled
+     * gap of a pad must touch all of this copper, and not only a spoke. */
+    ROUND_GAP = 20000
 };
 
 /* ---- The shapes ---------------------------------------------------------------------- */
@@ -146,58 +150,40 @@ static CpGeomStatus fill_rim(CpMeasure *m, const CpGeomMesh *from, CpGeomEdge st
     return add_list(m, &solid->mesh, 0);
 }
 
-/* What happens with a hole of the plane. */
-enum {
-    STAYS = 0,
-    POSSIBLE = 1, /* Not farther from the own pads than a relief, but not directly at them. */
-    FILLED = 2
-};
-
-/* Read all pads of the pin into CpMeasure.shapes. */
-static bool read_pin(CpMeasure *m, const CpMeasureAreas *areas)
+/* Read the pads of the subject pin that have a relief into CpMeasure.shapes. Return the largest gap, or a number below 0. */
+static int64_t read_reliefs(CpMeasure *m, const CpMeasureAreas *areas)
 {
+    int64_t most = 0;
     cp_geom_shapes_clear(&m->shapes);
-    for (uint32_t pad = 0U; cp_measure_pin_next(m, areas->pin, &pad); ++pad) {
+    for (uint32_t pad = 0U; cp_measure_own_next(m, areas->pin, &pad); ++pad) {
         const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
-        if (!cp_measure_shapes(m, ref, areas->layer, &m->shapes)) {
-            return false;
+        const int64_t gap = cp_measure_relief_gap(m, ref, areas->layer);
+        if (gap > 0 && !cp_measure_shapes(m, ref, areas->layer, &m->shapes)) {
+            return -1;
         }
+        most = gap > most ? gap : most;
     }
-    return true;
+    return most;
 }
 
-/* The reliefs of the own pads can overlap. Then the hole between them has more than one pad,
- * and it is no closed hole of measure_cover.c. */
-static uint32_t look_at_own(const CpMeasure *m, CpBoardPoint at, uint32_t known)
-{
-    const int64_t far = cp_measure_from_pad(&m->shapes, at);
-    if (known == (uint32_t)STAYS || far > (int64_t)CP_MEASURE_RELIEF_MAX) {
-        return (uint32_t)STAYS;
-    }
-    return far <= (int64_t)CP_MEASURE_RELIEF_NEAR ? (uint32_t)FILLED : known;
-}
-
-/* Decide for each hole. CpMeasurePassages.root has the results. */
-static bool choose_holes(CpMeasure *m, const CpMeasureAreas *areas, const CpGeomMesh *from,
-                         bool own)
+/* Which holes are filled completely, in CpMeasurePassages.root: the closed ones, and those that are only between the
+ * reliefs of the subject pin. There, a place can be farther than the gap from each pad. */
+static bool choose_holes(CpMeasure *m, const CpMeasureAreas *areas, const CpGeomMesh *from, bool own)
 {
     uint32_t *chosen = m->passages.root;
+    const int64_t gap = own ? read_reliefs(m, areas) : 0;
     for (uint32_t i = 0U; i < from->hole_count; ++i) {
-        chosen[i] = m->holes.closed[i] != 0U ? (uint32_t)FILLED : (uint32_t)STAYS;
-        chosen[i] = own && m->holes.closed[i] == 0U ? (uint32_t)POSSIBLE : chosen[i];
+        chosen[i] = m->holes.closed[i] != 0U || gap > 0 ? 1U : 0U;
     }
-    if (own && !read_pin(m, areas)) {
-        return false;
-    }
-    for (uint32_t i = 0U; own && i < (uint32_t)SIDES * from->triangle_count; ++i) {
+    for (uint32_t i = 0U; gap > 0 && i < (uint32_t)SIDES * from->triangle_count; ++i) {
         const CpGeomEdge edge = {(int32_t)(i / (uint32_t)SIDES), (int32_t)(i % (uint32_t)SIDES)};
         const int32_t part = from->triangles[edge.triangle].part;
-        if (part < 0 && m->holes.closed[-part - 1] == 0U && is_rim(from, edge)) {
-            chosen[-part - 1] = look_at_own(m, cp_geom_tri_side(from, edge).from,
-                                            chosen[-part - 1]);
+        if (part < 0 && chosen[-part - 1] != 0U && m->holes.closed[-part - 1] == 0U && is_rim(from, edge)
+            && cp_measure_from_pad(&m->shapes, cp_geom_tri_side(from, edge).from) > 2 * gap) {
+            chosen[-part - 1] = 0U;
         }
     }
-    return true;
+    return (bool)(gap >= 0);
 }
 
 static CpGeomStatus fill_holes(CpMeasure *m, const CpGeomMesh *from, CpMeasureSolid *solid)
@@ -210,7 +196,7 @@ static CpGeomStatus fill_holes(CpMeasure *m, const CpGeomMesh *from, CpMeasureSo
          ++i) {
         const CpGeomEdge edge = {(int32_t)(i / (uint32_t)SIDES), (int32_t)(i % (uint32_t)SIDES)};
         const int32_t part = from->triangles[edge.triangle].part;
-        if (part < 0 && m->passages.root[-part - 1] == (uint32_t)FILLED && is_rim(from, edge)
+        if (part < 0 && m->passages.root[-part - 1] != 0U && is_rim(from, edge)
             && (*mark_of(m, edge) & (1U << edge.side)) == 0U) {
             status = fill_rim(m, from, edge, solid);
         }
@@ -220,21 +206,41 @@ static CpGeomStatus fill_holes(CpMeasure *m, const CpGeomMesh *from, CpMeasureSo
 
 /* ---- The mesh ---------------------------------------------------------------------------- */
 
-/* The subject pin has a relief that is no closed hole, because it overlaps another one. */
+/* The subject pin has a relief that is no closed hole, because it joins another opening. */
 static bool has_overlap(CpMeasure *m, const CpMeasureAreas *areas)
 {
-    for (uint32_t pad = 0U; areas->pin != CP_BOARD_NONE
-         && cp_measure_pin_next(m, areas->pin, &pad); ++pad) {
+    for (uint32_t pad = 0U; areas->pin != CP_BOARD_NONE && cp_measure_own_next(m, areas->pin, &pad); ++pad) {
         const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
         CpMeasureRelief relief;
-        if (!cp_measure_relief(m, ref, areas->layer, &relief)) {
-            return false;
+        if (cp_measure_relief_gap(m, ref, areas->layer) == 0) {
+            continue;
         }
-        if (!relief.closed) {
+        if (!cp_measure_relief(m, ref, areas->layer, &relief) || !relief.closed) {
             return true;
         }
     }
     return false;
+}
+
+/* Fill the gaps around the pads of the subject pin. */
+static CpGeomStatus fill_gaps(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureSolid *solid)
+{
+    CpGeomStatus status = CP_GEOM_OK;
+    for (uint32_t pad = 0U; status == CP_GEOM_OK && solid->pin != CP_BOARD_NONE
+         && cp_measure_own_next(m, solid->pin, &pad); ++pad) {
+        const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+        const int64_t gap = cp_measure_relief_gap(m, ref, areas->layer);
+        if (gap == 0) {
+            continue;
+        }
+        const CpBoardBox box = cp_measure_larger_box(m->index->pads[pad].box, gap + (int64_t)ROUND_GAP);
+        cp_geom_shapes_clear(&m->others);
+        status = cp_measure_shapes(m, ref, areas->layer, &m->others)
+            ? add_list(m, &solid->mesh, gap + (int64_t)ROUND_GAP) : CP_GEOM_FULL;
+        solid->gaps = solid->has_gaps ? cp_measure_both_boxes(solid->gaps, box) : box;
+        solid->has_gaps = true;
+    }
+    return status;
 }
 
 static CpGeomStatus fill_mesh(CpMeasure *m, const CpMeasureAreas *areas, const CpGeomMesh *from,
@@ -249,6 +255,9 @@ static CpGeomStatus fill_mesh(CpMeasure *m, const CpMeasureAreas *areas, const C
     if (status == CP_GEOM_OK) {
         status = choose_holes(m, areas, from, (bool)(solid->pin != CP_BOARD_NONE))
             ? fill_holes(m, from, solid) : CP_GEOM_FULL;
+    }
+    if (status == CP_GEOM_OK) {
+        status = fill_gaps(m, areas, solid);
     }
     const CpGeomStatus last = cp_geom_mesh_finish(&solid->mesh);
     status = status == CP_GEOM_OK ? last : status;

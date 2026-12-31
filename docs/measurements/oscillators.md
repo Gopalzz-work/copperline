@@ -34,5 +34,6 @@ The subjects are the crystal or the oscillator module, its load capacitors and s
 
 - A signal beneath the oscillator gives two findings at the same place: "signals beneath", and "distance to other signals" with 0 mm. The definitions require both, and both stay. The maintainer decided this on 2026-12-27.
 - "The chip" for the fan-out is each other part on a net of the oscillator, because the obligation does not always name the chip.
+- The fan-out is followed for each net of the oscillator on its own, and also for the ground net if the obligation names it. A trace that starts at a pin of the chip beside a ground pad of the oscillator has a fan-out that ends where its distance to the ground copper on its layer does not grow. The definition does not say which copper of the oscillator the trace must go away from.
 - The fan-out is followed in steps of 0.025 mm. A shorter part of a trace where the distance does not grow does not end the fan-out.
 - A move does not move the traces. The prediction is exact for the moved pads and for all copper that stays.

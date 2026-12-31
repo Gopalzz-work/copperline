@@ -343,16 +343,101 @@ static void test_long_relief(void)
         CHECK(mt_open(), "open the board");
         const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:J1", 100 * MM, -1);
         /* 4.6 mm x 4.6 mm without the four gaps of 0.27 mm2 and 1.5 mm of the channel. */
-        mt_expect(item, CP_OBL_FAIL, 21160 * 1000 - 1080 * 1000 - 300 * 1000, 0);
+        mt_expect(item, CP_OBL_FAIL, 21160 * 1000 - 1080 * 1000 - 300 * 1000, 10);
     }
 }
 
 /* ---- A relief that is only partly at the area ---------------------------------------------- */
 
+/* A zone of GND with one outline, which is also its fill. gap is that of its reliefs. */
+static void outline_zone(const char *layer, double gap, const char *points)
+{
+    mt_add("(zone (net \"GND\") (layer \"%s\") (uuid outline_%s) (hatch edge 0.5) (connect_pads (clearance 0.5))\n"
+           "(min_thickness 0.25) (fill yes (thermal_gap %.3f) (thermal_bridge_width 0.5)) (polygon (pts %s))\n"
+           "(filled_polygon (layer \"%s\") (pts %s)))\n", layer, layer, gap, points, layer, points);
+}
+
+/* The thermal pad of 5 mm is in a corner of the zone. The gap of its relief goes out of the zone on two sides, so it is no
+ * closed hole. The two spokes are no necks: 25 x 20 mm without the corner of 5.8 mm, the pad and two spokes. */
+static void test_relief_at_corner(void)
+{
+    static const char points[] = "(xy 10.8 5) (xy 30 5) (xy 30 25) (xy 5 25) (xy 5 10.8) (xy 7.55 10.8) (xy 7.55 10.2)"
+                                 " (xy 8.05 10.2) (xy 8.05 10.8) (xy 10.8 10.8) (xy 10.8 8.05) (xy 10.2 8.05) (xy 10.2 7.55)"
+                                 " (xy 10.8 7.55)";
+    mt_board();
+    part("U1", ct_at(7.8, 7.8), "(pad \"1\" smd rect (at 0 0) (size 5 5) (layers \"F.Cu\") (net \"GND\") (uuid U1_1))\n");
+    outline_zone("F.Cu", 0.5, points);
+    CHECK(mt_open(), "open a pad in the corner of a zone");
+    mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 300 * MM, -1), CP_OBL_PASS, 491860 * 1000, 1000);
+}
+
+/* An SO-8 with a thermal pad of 2.41 mm x 3.1 mm in a zone with the defaults of KiCad. The gap of the relief goes into the
+ * clearance of the pins on both sides. The spokes are at the top and at the bottom, and the way between the pins is
+ * 2.85 mm wide. */
+static void test_relief_at_pins(void)
+{
+    static char pads[2048];
+    size_t len = 0U;
+    for (int i = 0; i < 8; ++i) {
+        const double x = i < 4 ? -2.7 : 2.7;
+        const double y = 1.27 * (double)(i % 4) - 1.905;
+        len += (size_t)snprintf(&pads[len], sizeof pads - len, "(pad \"%d\" smd rect (at %.3f %.3f) (size 1.55 0.6)"
+                                " (layers \"F.Cu\") (net \"S%d\"))\n", i + 1, x, y, i);
+    }
+    (void)snprintf(&pads[len], sizeof pads - len, "(pad \"9\" smd rect (at 0 0) (size 2.41 3.1) (layers \"F.Cu\") (net \"GND\"))\n");
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        const double top = i == 0 ? 12.95 : 12.945; /* KiCad makes a round relief up to 5 um larger. */
+        const double down = i == 0 ? 17.05 : 17.055;
+        mt_again();
+        part("U1", ct_at(20.0, 15.0), pads);
+        mt_add("(zone (net \"GND\") (layer \"F.Cu\") (uuid pour) (hatch edge 0.5) (connect_pads (clearance 0.5))\n"
+               "(min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 5 5) (xy 35 5)"
+               " (xy 35 25) (xy 5 25)))\n(filled_polygon (layer \"F.Cu\") (pts (xy 5 5) (xy 20 5) (xy 20 25) (xy 5 25)"
+               " (xy 5 15) (xy 15.5 15) (xy 15.5 17.9) (xy 18.575 17.9) (xy 18.575 %.3f) (xy 19.75 %.3f) (xy 19.75 16.55)"
+               " (xy 18.795 16.55) (xy 18.795 13.45) (xy 19.75 13.45) (xy 19.75 %.3f) (xy 18.575 %.3f) (xy 18.575 12.1)"
+               " (xy 15.5 12.1) (xy 15.5 15) (xy 5 15)))\n", down, down, top, top);
+        mt_add("(filled_polygon (layer \"F.Cu\") (pts (xy 20 5) (xy 35 5) (xy 35 25) (xy 20 25)"
+               " (xy 20.25 25) (xy 20.25 %.3f) (xy 21.425 %.3f) (xy 21.425 17.9) (xy 24.5 17.9) (xy 24.5 12.1) (xy 21.425 12.1)"
+               " (xy 21.425 %.3f) (xy 20.25 %.3f) (xy 20.25 13.45) (xy 21.205 13.45) (xy 21.205 16.55) (xy 20.25 16.55)"
+               " (xy 20.25 25) (xy 20 25))))\n", down, down, top, top);
+        CHECK(mt_open(), "open a part with pins beside its thermal pad");
+        /* 600 mm2 without two openings of 19.692 mm2. */
+        mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1", 300 * MM, -1), CP_OBL_PASS, 560616 * 1000, 30000);
+    }
+}
+
+/* A pad of the net without a connection has its own clearance hole in the plane. It is no copper of the plane. */
+static void test_island_in_area(void)
+{
+    static const CpBoardBox gap = {{60 * MM, 40 * MM}, {71 * MM, 49 * MM}};
+    mt_board();
+    thermal("(pad \"10\" thru_hole circle (at 0 0) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (net \"GND\"))\n");
+    part("U2", ct_at(65.5, 44.5), "(pad \"1\" thru_hole rect (at 0 0) (size 10 8) (drill 1) (layers \"*.Cu\") (net \"GND\")"
+                                  " (zone_connect 0))\n");
+    mt_plane("GND", "F.Cu", full, &gap, 1U);
+    mt_plane("GND", "In1.Cu", full, &gap, 1U);
+    CHECK(mt_open(), "open a plane with a pad that does not connect");
+    mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", (int64_t)7600 * MM, -1), CP_OBL_FAIL, full_area - (int64_t)99 * MM, 1000);
+    mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.9", (int64_t)7600 * MM, -1), CP_OBL_FAIL, full_area - (int64_t)99 * MM, 1000);
+    mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U2.1", 100 * MM, -1), CP_OBL_FAIL, 80 * MM, 1000);
+}
+
+/* The center of the via is outside of the plane, but its ring is on it. */
+static void test_via_at_edge(void)
+{
+    static const CpBoardBox plane = {{30100 * UM, 20 * MM}, {60 * MM, 40 * MM}};
+    mt_board();
+    thermal("");
+    mt_via("V1", middle, "GND");
+    mt_plane("GND", "In1.Cu", plane, NULL, 0U);
+    CHECK(mt_open(), "open a via at the edge of a plane");
+    mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 500 * MM, -1), CP_OBL_PASS, 598 * MM, MM / 2);
+    mt_expect(via_item(), CP_OBL_PASS, MM, 0);
+}
+
 /* The zone ends beside the pad, so two of the four gaps of the relief are open. The closed one is between the spokes on
- * the right and at the bottom. The copper behind them has a neck that is narrower than the pad, so the area is that of the
- * pad and of a part of the gap. The gap is no copper, and its other part is not in the area. So the area is never smaller
- * than the pad. */
+ * the right and at the bottom. The spokes are no necks, so the strips behind them count where they are beside the pad. */
 static void test_part_of_relief(void)
 {
     const double left = 16.4;
@@ -366,23 +451,24 @@ static void test_part_of_relief(void)
         static char pads[256];
         mt_board();
         (void)snprintf(pads, sizeof pads, "(pad \"1\" smd rect (at 0 0) (size %.3f %.3f) (layers \"F.Cu\")"
-                       " (net \"GND\") (uuid U1_1))\n", wide, high);
+                       " (net \"GND\") (thermal_gap %.3f) (uuid U1_1))\n", wide, high, gap);
         part("U1", ct_at(20.0, 20.0), pads);
         mt_plane("GND", "F.Cu", ct_box(left, down + gap, right + gap + 1.0, down + gap + 2.0), NULL, 0U);
         mt_plane("GND", "F.Cu", ct_box(right + gap, top, right + gap + 1.0, down + gap + 2.0), NULL, 0U);
         mt_plane("GND", "F.Cu", ct_box(19.6, down - 0.1, 20.4, down + gap + 0.1), NULL, 0U);
         mt_plane("GND", "F.Cu", ct_box(right - 0.1, 19.6, right + gap + 0.1, 20.4), NULL, 0U);
         CHECK(mt_open(), "open the board");
-        const int64_t pad = llround(wide * high * 1e6);
-        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", pad - 2 * MM, -1);
+        const double strips = 2.0 * (right + gap + 1.0 - left) + down + gap - top + 1.6 * gap;
+        const int64_t all = llround((wide * high + strips) * 1e6);
+        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", all - 6 * MM, -1);
         const CpOblResult *judged = mt_judge(item);
         const CpOblMeasurement *value = &judged->measured;
-        const bool good = (bool)(judged->state == CP_OBL_PASS && value->low + value->error >= pad
-                                 && value->low - value->error <= pad + 2 * MM);
-        CHECK(good, "the area is not smaller than the pad");
+        const bool good = (bool)(judged->state == CP_OBL_PASS && value->low + value->error >= all - 3 * MM
+                                 && value->low - value->error <= all);
+        CHECK(good, "the area of the pad and the strips");
         if (!good) {
-            printf("     board %d: %.4f mm2, error %.4f, pad %.4f: %s\n", i, (double)value->low / 1e6,
-                   (double)value->error / 1e6, (double)pad / 1e6, value->note);
+            printf("     board %d: %.4f mm2, error %.4f, all copper %.4f: %s\n", i, (double)value->low / 1e6,
+                   (double)value->error / 1e6, (double)all / 1e6, value->note);
         }
     }
 }
@@ -394,15 +480,19 @@ static void test_hole_on_neck(void)
     static const char outline[] = "(xy 20 20) (xy 34 20) (xy 34 28.5) (xy 34.2 28.5) (xy 34.2 29.5) (xy 33.5 29.5) (xy 33.5 30.5)"
                                   " (xy 34.5 30.5) (xy 34.5 29.5) (xy 34.2 29.5) (xy 34.2 28.5) (xy 38 28.5) (xy 38 20) (xy 52 20)"
                                   " (xy 52 40) (xy 38 40) (xy 38 31.5) (xy 34 31.5) (xy 34 40) (xy 20 40)";
+    static const char *const nets[2] = {"SIG", "GND"}; /* The second via has no connection to the copper around the hole. */
     mt_board();
-    thermal("");
-    mt_add("(via (at 34 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"SIG\") (uuid V1))\n"
-           "(zone (net \"GND\") (layer \"F.Cu\") (uuid neck) (hatch edge 0.5) (connect_pads yes (clearance 0.2))\n"
-           "(min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts %s))\n"
-           "(filled_polygon (layer \"F.Cu\") (pts %s)))\n", outline, outline);
-    CHECK(mt_open(), "open the board");
-    const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.9", 100 * MM, -1);
-    mt_expect(item, CP_OBL_PASS, 280 * MM - MM / 2, 100);
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        thermal("");
+        mt_add("(via (at 34 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"%s\") (uuid V1))\n"
+               "(zone (net \"GND\") (layer \"F.Cu\") (uuid neck) (hatch edge 0.5) (connect_pads yes (clearance 0.2))\n"
+               "(min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts %s))\n"
+               "(filled_polygon (layer \"F.Cu\") (pts %s)))\n", nets[i], outline, outline);
+        CHECK(mt_open(), "open the board");
+        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.9", 100 * MM, -1);
+        mt_expect(item, CP_OBL_PASS, 280 * MM - MM / 2, 100);
+    }
 }
 
 /* ---- One mesh for several answers -------------------------------------------------------- */
@@ -486,6 +576,10 @@ void test_heat_special(void)
     test_round_reliefs();
     test_open_relief();
     test_long_relief();
+    test_relief_at_corner();
+    test_relief_at_pins();
+    test_island_in_area();
+    test_via_at_edge();
     test_part_of_relief();
     test_hole_on_neck();
     test_change_in_hole();

@@ -127,6 +127,8 @@ static bool run_boards(const char *group)
         test_measure_series();
     } else if (strcmp(group, "zones") == 0) {
         test_measure_zones();
+    } else if (strcmp(group, "usual") == 0) {
+        test_measure_usual();
     } else if (strcmp(group, "sequence") == 0) {
         test_measure_sequence();
     } else if (strcmp(group, "dropped") == 0) {

@@ -128,7 +128,7 @@ static void test_unfilled(void)
            "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79))))\n");
     CHECK(mt_open(), "open");
     const uint32_t item = loose_rule();
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note says what to do");
 }
 
@@ -160,7 +160,7 @@ static void test_loose_unfilled(void)
     unfilled_board(true, false);
     mt_expect(loose_rule(), CP_OBL_PASS, 0, 0);
     unfilled_board(false, false);
-    mt_expect_reason(loose_rule(), CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(loose_rule(), CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     unfilled_board(true, true);
     const uint32_t item = loose_rule();
     mt_expect(item, CP_OBL_FAIL, 1 * ONE, 0);

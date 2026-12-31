@@ -215,7 +215,8 @@ unit_board_workspace 1 1 2 7 1 1 1 1 1 1
 unit_calc 1 1 1 1 1 1 1 1 1 1
 unit_calc_copper 6 3 83 59 23 4 12 3 16 3
 unit_calc_copper_arms 5 2 41 33 6 3 6 3 9 3
-unit_calc_copper_bridges 13 4 102 97 10 6 15 7 21 5
+unit_calc_copper_bridges 7 2 58 55 6 3 9 4 12 3
+unit_calc_copper_bridges_slits 6 2 44 42 4 3 6 3 9 2
 unit_calc_copper_density 9 3 60 51 10 4 12 4 15 4
 unit_calc_copper_gaps 3 1 31 19 6 2 4 2 5 2
 unit_calc_copper_ladders 9 4 70 54 15 4 12 6 17 5
@@ -343,6 +344,7 @@ unit_measure_speed_nets 9 4 62 46 11 7 9 4 27 7
 unit_measure_stackup 1 1 1 1 1 1 1 1 1 1
 unit_measure_switching 1 1 1 1 1 1 1 1 1 1
 unit_measure_unknown 5 1 32 28 6 2 5 1 10 2
+unit_measure_usual 2 1 12 9 2 2 2 1 12 2
 unit_measure_valid 8 3 23 20 10 4 6 2 22 4
 unit_measure_valid_drop 45 14 58 47 74 20 33 11 66 15
 unit_measure_valid_more 16 8 41 37 17 9 18 8 41 8

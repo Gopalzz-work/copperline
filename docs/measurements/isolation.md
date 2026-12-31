@@ -23,7 +23,7 @@ The three checks give no value if a part that is no subject connects the two sid
 |---|---|
 | Clearance | Each net of the subjects has a side, and no other part connects the two sides. All copper of the two sides near the result has a known shape. A text, a hatched drawing or a counterbore only counts if it can change the result: if it is nearer to the other side than the result, or if it can cut the copper of the result. |
 | Creepage | The same. The lines of the edge and of the cutouts are closed and do not cross, no copper goes over them, and the project gives the groove width if the way goes around a slot. |
-| Copper without a side | The same as for the clearance. All pieces of copper between the sides fit into the memory of the check, and no text is between the sides. |
+| Copper without a side | The same as for the clearance. All pieces of copper between the sides fit into the memory of the check, and no text is between the sides. A text can have more than one piece of copper at each place in its box, so the number is also not known if this box touches copper that already counts. |
 
 **Known limits**
 

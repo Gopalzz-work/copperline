@@ -2,13 +2,15 @@
 #include <stdio.h>
 #include <string.h>
 #include "measure_truth.h"
+#include "../src/text.h"
 
 /* The statement that KiCad filled all zones of the board: see CpMeasureRevision.
  *
  * The table in measure_proof.c says for each rule if filled copper has an effect. The random boards here have a zone with
  * another fill, without a fill, with copper at random places, or not at all. A rule without an effect must have the same
  * answer on each of them, with and without the statement. A rule with an effect has no result without the statement. Its
- * estimate is then the value that the same copper gives with the statement. */
+ * estimate is then the value that the same copper gives with the statement, and the rest of the reply is the same for each
+ * form of the zones: no other part of it comes from a fill. */
 
 enum {
 #if defined(MT_SANITIZER)
@@ -27,6 +29,7 @@ enum {
 typedef struct {
     CpOblMeasurement value;
     CpOblState state;
+    uint64_t reply; /* See reply_of. */
     bool used;
 } Answer;
 
@@ -62,6 +65,22 @@ static bool is_used(CpOblRuleId rule, uint32_t number)
     return (bool)(rule != CP_OBL_IMPEDANCE_DIFFERENTIAL || number % 7U == 0U);
 }
 
+/* A number for the complete JSON reply without its estimate. */
+static uint64_t reply_of(uint32_t item)
+{
+    static const char name[] = "\"estimate\":";
+    uint64_t hash = 14695981039346656037ULL;
+    const char *reply = mt_reply(item);
+    const char *found = strstr(reply, name);
+    size_t len = found == NULL ? strlen(reply) : (size_t)(found - reply);
+    cp_hash_fnv1a_update(&hash, (const unsigned char *)reply, len);
+    if (found != NULL) {
+        found = strchr(found, '}');
+        cp_hash_fnv1a_text(&hash, found == NULL ? "" : &found[2]);
+    }
+    return hash;
+}
+
 static bool read_answers(Answers *answers, uint32_t number)
 {
     const bool good = mt_open();
@@ -76,6 +95,7 @@ static bool read_answers(Answers *answers, uint32_t number)
             const CpOblResult *result = mt_judge_only(tr_item((CpOblRuleId)id));
             answer->value = result->measured;
             answer->state = result->state;
+            answer->reply = reply_of(tr_item((CpOblRuleId)id));
         }
     }
     return good;
@@ -152,8 +172,16 @@ typedef struct {
     bool pads;  /* It has a pad that can lose its copper on a layer, with another shape than on the outer layers. */
 } Case;
 
-/* The answers with the statement and without it, for one form of the zones. first has the answers for the first form. */
-static void compare(const Case *item, const Answers *stated, const Answers *open, const Answers *first)
+/* The rule reads pads, or bodies that can have the copper of pads. */
+static bool reads_pads(CpOblRuleId rule)
+{
+    return (bool)(cp_measure_no_fills(rule) != NULL && rule != CP_OBL_DECOUPLING_VALUE_RATIO
+                  && rule != CP_OBL_CURRENT_TEMPERATURE && rule != CP_OBL_HEAT_TEMPERATURE);
+}
+
+/* The answers with the statement and without it, for one form of the zones. first has the answers for the first form, first
+ * with the statement and then without it. */
+static void compare(const Case *item, const Answers *stated, const Answers *open, const Answers *const first[2])
 {
     const bool zones = (bool)(item->form < 3 || item->areas);
     const char *form = forms[item->form];
@@ -165,18 +193,19 @@ static void compare(const Case *item, const Answers *stated, const Answers *open
             continue;
         }
         CHECK(!one->value.old_fills.found, "no estimate with the statement");
-        const bool pads = (bool)(rule == CP_OBL_DECOUPLING_PIN_DISTANCE || rule == CP_OBL_DECOUPLING_VALUE_ORDER
-                                  || rule == CP_OBL_OSCILLATOR_CHIP_DISTANCE);
-        if (zones && (cp_measure_no_fills(rule) == NULL || (pads && item->pads))) {
+        if (zones && (cp_measure_no_fills(rule) == NULL || (reads_pads(rule) && item->pads))) {
             estimates[id] += two->value.old_fills.found ? 1U : 0U;
             if (!is_only_estimate(two, one)) {
                 report(item->number, rule, form, "a result without the statement, or another estimate");
             }
+            /* One of the rules has a rule area as its object, and only the first two forms have it. */
+            if (item->form < 3 && !one->value.object_missing && two->reply != first[1]->rules[id].reply) {
+                report(item->number, rule, form, "another part of the reply comes from a fill");
+            }
         } else if (one->state != two->state || !mt_same_value(&one->value, &two->value)) {
             report(item->number, rule, form, "the statement has an effect");
         }
-        const Answer *base = &first->rules[id];
-        /* One of the rules has a rule area as its object, and only the first two forms have it. */
+        const Answer *base = &first[0]->rules[id];
         if (cp_measure_no_fills(rule) != NULL && !one->value.object_missing) {
             values[id] += base->value.has_value || base->state != CP_OBL_NOT_CHECKED ? 1U : 0U;
             if (base->state != one->state || !mt_same_value(&base->value, &one->value)) {
@@ -189,7 +218,8 @@ static void compare(const Case *item, const Answers *stated, const Answers *open
 static void run(uint32_t number)
 {
     static Answers stated[FORMS];
-    static Answers open;
+    static Answers open[FORMS];
+    const Answers *const first[2] = {&stated[0], &open[0]};
     uint32_t seed = number * 7919U + 23U;
     MaBoard board;
     tr_board(&seed, &board);
@@ -203,11 +233,11 @@ static void run(uint32_t number)
         write_form(board, form);
         /* An edit after the fill, or no fill at all. */
         mt_filled(number % 2U == 0U ? MT_FILLED_NOT : MT_FILLED_BEFORE);
-        good = (bool)(read_answers(&open, number) && good);
+        good = (bool)(read_answers(&open[form], number) && good);
         if (good) {
             compare(&(Case){number, form, (bool)((board.features & (unsigned)MA_RULE_AREAS) != 0U),
                             (bool)((board.features & (unsigned)MA_CUSTOM_PADS) != 0U)},
-                    &stated[form], &open, &stated[0]);
+                    &stated[form], &open[form], first);
         }
     }
     mt_filled(MT_FILLED_ALL);
@@ -446,13 +476,19 @@ static void test_need(void)
         const char *label;
         const char *layer; /* Of a rule area. */
         const char *pour;
+        const char *ring; /* The layers where a zone gave a via or a pin its ring, before somebody deleted the zone. */
+        bool pin;
         bool zone;
         bool needs;
-    } rows[] = {{"no zone", NULL, "", false, false},
-                {"a zone", NULL, "", true, true},
-                {"a rule area without copper pour", "F.Cu", "not_allowed", false, true},
-                {"a rule area without traces", "F.Cu", "allowed", false, false},
-                {"a rule area on another layer", "F.SilkS", "not_allowed", false, false}};
+    } rows[] = {{"no zone", NULL, "", NULL, false, false, false},
+                {"a zone", NULL, "", NULL, false, true, true},
+                {"a rule area without copper pour", "F.Cu", "not_allowed", NULL, false, false, true},
+                {"a rule area without traces", "F.Cu", "allowed", NULL, false, false, false},
+                {"a rule area on another layer", "F.SilkS", "not_allowed", NULL, false, false, false},
+                {"a via without a ring", NULL, "", "", false, false, false},
+                {"a via with the ring of an old zone", NULL, "", " (zone_layer_connections \"In1.Cu\")", false, false, true},
+                {"a pin without a ring", NULL, "", "", true, false, false},
+                {"a pin with the ring of an old zone", NULL, "", " (zone_layer_connections \"In1.Cu\")", true, false, true}};
     mt_board();
     mt_filled(MT_FILLED_NOT);
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
@@ -465,6 +501,14 @@ static void test_need(void)
             mt_plane("GND", "B.Cu", box(60, 60, 70, 70), NULL, 0U);
         } else if (rows[i].layer != NULL) {
             area(rows[i].layer, rows[i].pour);
+        } else if (rows[i].pin) {
+            mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid J1) (at 40 40)\n"
+                   "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.Fab\"))\n"
+                   "(pad \"1\" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.9) (layers \"*.Cu\")"
+                   " (remove_unused_layers yes) (keep_end_layers yes)%s (net \"GND\") (uuid J1_1)))\n", rows[i].ring);
+        } else if (rows[i].ring != NULL) {
+            mt_add("(via (at 40 40) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes)"
+                   " (keep_end_layers yes)%s (net \"GND\") (uuid V1))\n", rows[i].ring);
         }
         CHECK(mt_open(), rows[i].label);
         const uint32_t item = mt_obligation(CP_OBL_CRITICAL_SPACING, "S:=CLK", MM, -1);
@@ -500,6 +544,89 @@ static void test_pad_without_ring(void)
     mt_filled(MT_FILLED_ALL);
 }
 
+/* The area of a part without a courtyard has the copper of its pads, and the largest pad of J1 has copper only after a fill. */
+static void test_body_without_ring(void)
+{
+    static const char *const modes[2] = {"", " (remove_unused_layers yes) (keep_end_layers no)"};
+    mt_board();
+    mt_filled(MT_FILLED_NOT);
+    for (int i = 0; i < 4; ++i) {
+        const bool zone = (bool)(i >= 2);
+        const bool unknown = (bool)(i == 3);
+        mt_again();
+        mt_add("(footprint \"T:J\" (layer \"F.Cu\") (uuid J1) (at 20 20)\n"
+               "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(property \"Height\" \"9\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(fp_line (start -0.8 -0.4) (end -0.8 0.4) (stroke (width 0.12) (type solid)) (layer \"F.SilkS\") (uuid J1_s))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 4 4) (drill 1) (layers \"*.Cu\" \"*.Mask\")%s (net \"GND\")"
+               " (uuid J1_1)))\n", modes[i % 2]);
+        mt_add("(footprint \"T:Q\" (layer \"F.Cu\") (uuid Q1) (at 21.9 20)\n"
+               "(property \"Reference\" \"Q1\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(property \"Height\" \"3\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(fp_rect (start -0.6 -0.6) (end 0.6 0.6) (stroke (width 0.05) (type solid)) (fill no) (layer \"F.CrtYd\")"
+               " (uuid Q1_c))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 0.3 0.3) (layers \"F.Cu\" \"F.Mask\") (net \"D\") (uuid Q1_1)))\n");
+        mt_add("(zone (net \"\") (layers \"F.Cu\") (uuid low) (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.2)\n"
+               "(keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints not_allowed))\n"
+               "(polygon (pts (xy 21.7 15) (xy 24 15) (xy 24 25) (xy 21.7 25))))\n");
+        if (zone) {
+            mt_plane("GND", "B.Cu", box(60, 60, 70, 70), NULL, 0U);
+        }
+        CHECK(mt_open(), "a pad that can get its copper from a zone");
+        const uint32_t items[3] = {mt_obligation(CP_OBL_MECHANICS_COURTYARD_OVERLAPS, "", -1, 0),
+                                   mt_obligation(CP_OBL_MECHANICS_HEIGHT, "S:#low", -1, 5 * MM),
+                                   mt_obligation(CP_OBL_HEAT_SENSITIVE_DISTANCE, "S:Q1 A:J1", 500 * UM, -1)};
+        for (size_t k = 0U; k < 3U; ++k) {
+            const CpOblResult *result = mt_judge(items[k]);
+            CHECK((result->state == CP_OBL_NOT_CHECKED) == unknown, modes[i % 2]);
+            CHECK(result->measured.old_fills.found == unknown, "an estimate of the bodies");
+            CHECK(unknown || result->state == (i == 1 ? CP_OBL_PASS : CP_OBL_FAIL), "the copper of the pad counts");
+        }
+    }
+    mt_filled(MT_FILLED_ALL);
+}
+
+/* ---- Only an estimate comes from a fill ------------------------------------------------------------------------ */
+
+/* A limit in plane heights, and the place that is free for a larger distance, need the planes too. Without the statement, no part
+ * of the reply has a value from the copper in the file. */
+static void test_reply_with_heights(void)
+{
+    static const struct {
+        CpOblRuleId rule;
+        const char *objects;
+        CpOblLimit limit;
+    } rows[] = {
+        {CP_OBL_PAIR_SPACING, "S:=P S:=N R:=GND", {.scale = CP_OBL_PLANE_HEIGHTS, .has_min = true, .min = 3 * MM}},
+        {CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "S:=P", {.scale = CP_OBL_PLANE_HEIGHTS, .has_min = true, .min = 20 * MM}},
+        {CP_OBL_CRITICAL_SPACING, "S:=P", {.scale = CP_OBL_PLANE_HEIGHTS, .has_min = true, .min = 3 * MM}},
+        {CP_OBL_STACKUP_PLANE_DISTANCE, "S:=P R:=GND", {.scale = CP_OBL_ABSOLUTE, .has_max = true, .max = 300 * UM}}};
+    static uint64_t replies[4][sizeof rows / sizeof rows[0]];
+    const CpBoardBox most = box(1, 1, 99, 79);
+    CpOblObject objects[CP_OBL_OBJECTS_EACH];
+    mt_board();
+    for (int form = 0; form < 4; ++form) {
+        mt_again();
+        mt_filled(MT_FILLED_NOT);
+        mt_track("F.Cu", at(20, 30), at(60, 30), 200 * UM, "P");
+        mt_track("F.Cu", at(20, 30.4), at(60, 30.4), 200 * UM, "N");
+        mt_track("F.Cu", at(20, 32.4), at(60, 32.4), 200 * UM, "CLK");
+        mt_zone("GND", "B.Cu", most, form % 2 == 1 ? &most : NULL, NULL, 0U);
+        mt_zone("GND", "In1.Cu", most, form >= 2 ? &most : NULL, NULL, 0U);
+        CHECK(mt_open(), "a pair above two zones");
+        for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+            const size_t count = mt_read_objects(rows[i].objects, objects);
+            const uint32_t item = mt_obligation_of(rows[i].rule, objects, count, &rows[i].limit);
+            const char *name = cp_obl_rule(rows[i].rule)->name;
+            CHECK(item != 0U, name);
+            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED && mt_judge(item)->reason == CP_OBL_REASON_OLD_FILLS, name);
+            replies[form][i] = reply_of(item);
+            CHECK(replies[form][i] == replies[0][i], name);
+        }
+    }
+    mt_filled(MT_FILLED_ALL);
+}
+
 /* ---- The tests ------------------------------------------------------------------------------------------ */
 
 void test_measure_filled(unsigned part)
@@ -510,6 +637,8 @@ void test_measure_filled(unsigned part)
         test_rules_without_fills();
         test_need();
         test_pad_without_ring();
+        test_body_without_ring();
+        test_reply_with_heights();
     }
     mt_board();
     ma_board(&(MaBoard){.layers = 4U});

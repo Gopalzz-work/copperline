@@ -343,7 +343,7 @@ typedef struct {
 
 /* The areas of one net on one layer, without traces and with the closed holes filled: see
  * measure_solid.c. It is valid for one round of the history. pin is the first pad of the pin
- * whose own thermal reliefs are filled too, or CP_BOARD_NONE. */
+ * whose own thermal reliefs are filled too, or CP_BOARD_NONE. gaps is the box around these reliefs. */
 typedef struct {
     uint64_t name;
     uint64_t text;
@@ -353,6 +353,8 @@ typedef struct {
     uint32_t first_hole;
     uint32_t hole_count;
     bool hatched; /* The shape of a pad in one of the holes is not known. */
+    bool has_gaps;
+    CpBoardBox gaps;
     CpGeomMesh mesh;
 } CpMeasureSolid;
 
@@ -580,6 +582,7 @@ typedef struct {
     char layer_names[CP_GEOM_MAX_LAYERS][CP_MEASURE_LAYER_CAP];
     uint32_t part_table[CP_MEASURE_PART_SLOTS]; /* By UUID: the part + 1, or 0. */
     double filled[CP_GEOM_MAX_LAYERS]; /* The area of the zone fills. */
+    double twice[CP_GEOM_MAX_LAYERS];  /* The largest area of it that two zones of one net can both have. */
 
     /* The current obligation. */
     const CpOblSet *set;
@@ -671,6 +674,13 @@ typedef struct {
     struct CpMeasureFlow *flow;
 
     CpMeasureAnswer answers[CP_MEASURE_ANSWERS]; /* By the place in the set. */
+
+    /* The answer before its rule ran. No fill has an effect on it. */
+    struct {
+        CpOblMeasurement value;
+        CpOblBoardFacts facts;
+        size_t note; /* The length of the note. */
+    } before;
 
     /* The search of a fix. */
     CpMeasureAnswer trial;

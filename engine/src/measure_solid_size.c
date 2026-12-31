@@ -282,8 +282,75 @@ static bool add_pad(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize
     return true;
 }
 
-/* The filled holes are no copper. part is the piece of copper with the area. If the area ends in a hole, only the part of
- * the hole in the area counts. */
+/* The area of one piece of copper of the plane in the triangles with a mark. */
+static double piece_inside(CpMeasure *m, const Near *near, const CpMeasureCover *cover, int32_t part)
+{
+    double area = 0.0;
+    for (uint32_t i = 0U; i < cover->mesh->triangle_count; ++i) {
+        area += cover->mesh->triangles[i].part == part ? part_inside(m, near, cover->mesh, i) : 0.0;
+    }
+    return area;
+}
+
+/* The same for the copper in a hole. It does not connect to the copper around the hole. */
+static double islands_inside(CpMeasure *m, const CpMeasureCover *cover, const CpMeasureSolid *solid, uint32_t number)
+{
+    const Near near = find_near(m, &solid->mesh, m->holes.boxes[number]);
+    double area = 0.0;
+    for (uint32_t i = 0U; i < solid->hole_count; ++i) {
+        const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
+        area += hole->number == number && hole->island > 0 ? piece_inside(m, &near, cover, hole->island) : 0.0;
+    }
+    return area;
+}
+
+/* The place is in a closed hole, or in copper in such a hole. subtract_holes has this place already. */
+static bool is_in_hole(const CpMeasure *m, const CpMeasureSolid *solid, int32_t part)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < solid->hole_count; ++i) {
+        const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
+        found = part > 0 ? (bool)(hole->island == part) : (bool)(part < 0 && hole->number == (uint32_t)-(part + 1));
+    }
+    return found;
+}
+
+/* The piece of copper that has a pad of the subject pin with a relief, or 0. */
+static int32_t own_part(CpMeasure *m, const CpMeasureAreas *areas, const CpGeomMesh *mesh)
+{
+    int32_t part = 0;
+    for (uint32_t pad = 0U; part <= 0 && cp_measure_own_next(m, areas->solid->pin, &pad); ++pad) {
+        const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+        const CpBoardCopper *copper = cp_board_copper_at(m->index, ref, areas->layer);
+        part = copper != NULL && cp_measure_relief_gap(m, ref, areas->layer) > 0 ? part_at(mesh, copper->center) : 0;
+    }
+    return part;
+}
+
+/* The filled gaps of the reliefs of the subject pin have places without copper, and copper that does not connect. */
+static void subtract_gaps(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize *size)
+{
+    const CpMeasureSolid *solid = areas->solid;
+    const CpBoardBox box = solid->gaps;
+    CpMeasureCover cover;
+    if (!solid->has_gaps || !cp_measure_cover(m, areas->net, areas->layer, NULL, &cover)) {
+        return;
+    }
+    const int32_t own = own_part(m, areas, cover.mesh);
+    const Near near = find_near(m, &solid->mesh, box);
+    double area = 0.0;
+    for (uint32_t i = 0U; i < cover.mesh->triangle_count; ++i) {
+        const int32_t part = cover.mesh->triangles[i].part;
+        area += part != own && touches(cover.mesh, i, box) && !is_in_hole(m, solid, part)
+            ? part_inside(m, &near, cover.mesh, i) : 0.0;
+    }
+    const double around = 2.0 * ((double)box.max.x - (double)box.min.x + (double)box.max.y - (double)box.min.y);
+    size->area -= cp_geom_round(area);
+    size->error += (int64_t)ceil(around * (double)CP_GEOM_ROUND_ERROR_NM);
+}
+
+/* The filled holes are no copper, and copper in them does not connect. part is the piece of copper with the area. If the
+ * area ends in a hole, only the part of the hole in the area counts. */
 static void subtract_holes(CpMeasure *m, const CpMeasureAreas *areas, int32_t part,
                            CpMeasureAreaSize *size)
 {
@@ -293,10 +360,12 @@ static void subtract_holes(CpMeasure *m, const CpMeasureAreas *areas, int32_t pa
     const bool known = (bool)(ends > 0U && cp_measure_cover(m, areas->net, areas->layer, NULL, &cover));
     for (uint32_t i = 0U; i < solid->hole_count; ++i) {
         const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
+        if (hole->area <= 0) {
+            continue; /* The outline of copper in a hole. */
+        }
         if (known && is_cut(m, &solid->mesh, ends, m->holes.boxes[hole->number])) {
-            /* The triangles of the hole do not have the copper in it, so an outline of this copper changes nothing. */
-            const int64_t inside = hole->area > 0
-                ? cp_geom_round(hole_inside(m, &cover, &solid->mesh, hole->number)) : 0;
+            const int64_t inside = cp_geom_round(hole_inside(m, &cover, &solid->mesh, hole->number)
+                                                 + islands_inside(m, &cover, solid, hole->number));
             size->area -= inside;
             size->error += hole->error;
             size->behind -= solid->mesh.triangles[hole->triangle].part == part ? hole->area - inside : 0;
@@ -357,6 +426,7 @@ bool cp_measure_area_size(CpMeasure *m, const CpMeasureAreas *areas, uint32_t ar
      * curve. A tip can count or not. */
     size->error = (int64_t)ceil(sum.edge) + sum.tips / 2;
     subtract_holes(m, areas, sum.part, size);
+    subtract_gaps(m, areas, size);
     if (areas->pad.kind != CP_BOARD_KIND_NONE && !add_pad(m, areas, size)) {
         return false;
     }

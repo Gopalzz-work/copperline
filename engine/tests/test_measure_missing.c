@@ -137,7 +137,7 @@ static void test_half_plane(void)
     CHECK(mt_open(), "open a layer with one filled zone");
     for (int i = 0; i < 2; ++i) {
         const uint32_t item = mt_obligation(rules[i], "S:C1.2 R:=GND", -1, 5 * MM);
-        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
         CHECK(mt_judge(item)->measured.incomplete, "the answer is incomplete");
         CHECK(mt_note_has(item, "Fill all zones in KiCad"), "the note says what to do");
     }

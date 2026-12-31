@@ -390,6 +390,7 @@ static void find_branches(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
 {
     CpProtectRoute route;
     cp_protect_route(m, pins, pin, &route);
+    cp_protect_one_way(m, pins, &route);
     bool good = route.found;
     for (uint32_t i = 0U; good && i < route.hop_count; ++i) {
         good = find_on_net(m, pins, &route, i, branches);

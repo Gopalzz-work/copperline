@@ -1,4 +1,5 @@
 #include "measure_critical.h"
+#include "measure_line.h"
 
 /* Clocks, resets and other sensitive traces: CP_OBL_FAMILY_CRITICAL.
  *
@@ -85,6 +86,7 @@ static void edge_distance(CpMeasure *m)
 {
     CpMeasureGap trace = no_gap;
     CpMeasureGap pad = no_gap;
+    uint32_t layers = 0U;
     if (!cp_measure_edge_known(m)) {
         return;
     }
@@ -93,6 +95,7 @@ static void edge_distance(CpMeasure *m)
         (void)cp_measure_routed(m, net);
         const size_t compared = items_edge(m, net, false, &trace);
         (void)items_edge(m, net, true, &pad);
+        layers |= cp_measure_used_layers(m, net);
         cp_measure_examined(m, compared);
         if (compared == 0U) {
             say_no_trace(m, net);
@@ -100,6 +103,7 @@ static void edge_distance(CpMeasure *m)
             cp_measure_compared_net(m, net);
         }
     }
+    cp_measure_find_plane_height(m, layers);
     if (!trace.found) {
         return;
     }
@@ -188,12 +192,14 @@ static void spacing(CpMeasure *m)
     const CpBoardLayerSet layers = cp_measure_layer_set(cp_measure_all_layers(m));
     CpMeasureGap gap = no_gap;
     size_t searched = 0U;
+    uint32_t used = 0U;
     for (uint32_t i = 0U; net_next(m, &i); ++i) {
         const CpMeasureNetSearch search = {m->objects[i].net, layers, layers, true,
                                            (unsigned)SIGNAL};
         (void)cp_measure_routed(m, search.net);
         (void)cp_measure_nearest_net(m, &search, &gap);
         searched += m->index->nets[search.net].item_count;
+        used |= cp_measure_used_layers(m, search.net);
         cp_measure_compared_net(m, search.net);
     }
     for (uint32_t i = 0U; net_next(m, &i); ++i) {
@@ -201,6 +207,7 @@ static void spacing(CpMeasure *m)
                                            (unsigned)SIGNAL};
         cp_measure_nearest_net_end(m, &search, &gap);
     }
+    cp_measure_find_plane_height(m, used);
     cp_measure_examined(m, searched);
     if (cp_measure_ground(m) == CP_BOARD_NONE) {
         cp_measure_say(m, "The obligation has no ground net, so supply nets also count.");

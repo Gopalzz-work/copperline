@@ -152,7 +152,7 @@ static void test_planes(void)
     saw("GND", "z1", 40.0, 4.0);
     saw("GND_ISO", "z2", 60.0, -4.0);
     open_again("old fills");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     mt_filled(MT_FILLED_ALL);
 }
 
@@ -671,6 +671,24 @@ static void test_far_counterbores(void)
     }
 }
 
+/* A counterbore can cut the copper of a side that is the nearest to a loose piece. Then it is not known if this piece is
+ * between the sides. */
+static void test_cut_at_bridge(void)
+{
+    mt_board();
+    for (int cut = 0; cut < 2; ++cut) {
+        mt_again();
+        ti_parts();
+        two_planes();
+        mt_track("B.Cu", ti_at(50.0, 20.0), ti_at(50.0, 22.0), 200 * UM, "LOOSE");
+        mt_track("F.Cu", ti_at(40.0, 20.0), ti_at(48.0, 20.0), 200 * UM, "GND");
+        mt_add("(via (at 48 20) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")%s (net \"GND\") (uuid bore0))\n",
+               cut == 0 ? "" : " (front_post_machining counterbore (size 1) (depth 0.2))");
+        open_again("a loose piece near a via of a side");
+        CHECK(mt_judge(bridge_rule())->state == (cut == 0 ? CP_OBL_FAIL : CP_OBL_NOT_CHECKED), "the counterbore");
+    }
+}
+
 /* The sides are 7 mm apart. A counterbore at one of the two ends can take the copper there away, so a FAIL is not sure. A
  * hatched shape of one side has copper at a place that is not known. So a PASS is not sure if it can be nearer. */
 static void test_unknown_copper_near(void)
@@ -753,6 +771,7 @@ void test_measure_isolation(void)
     test_bridge_of_hole();
     test_bridge_kinds();
     test_far_counterbores();
+    test_cut_at_bridge();
     test_unknown_copper_near();
     test_measure_isolation_creepage();
 }

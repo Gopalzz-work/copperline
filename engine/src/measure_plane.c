@@ -39,13 +39,58 @@ static void add_fills(CpMeasure *m, const CpBoardZone *zone)
     }
 }
 
+typedef struct {
+    const CpBoardZone *one;
+    const CpBoardZone *two;
+} ZonePair;
+
+/* The filled copper of a zone on one layer. */
+static double zone_area(const CpMeasure *m, const CpBoardZone *zone, CpBoardLayer layer)
+{
+    const uint32_t first = zone->first_polygon + zone->outline_count;
+    double area = 0.0;
+    for (uint32_t i = 0U; i < zone->fill_count; ++i) {
+        const CpBoardPolygon *polygon = &m->index->polygons[first + i];
+        area += polygon->layer == layer ? polygon_area(m->index, polygon) : 0.0;
+    }
+    return area;
+}
+
+/* The two zones have not more common copper than this. */
+static double common_area(const CpMeasure *m, const ZonePair *pair, CpBoardLayer layer)
+{
+    const CpBoardBox one = pair->one->box;
+    const CpBoardBox two = pair->two->box;
+    const double width = fmin((double)one.max.x, (double)two.max.x) - fmax((double)one.min.x, (double)two.min.x);
+    const double height = fmin((double)one.max.y, (double)two.max.y) - fmax((double)one.min.y, (double)two.min.y);
+    return width > 0.0 && height > 0.0
+        ? fmin(width * height, fmin(zone_area(m, pair->one, layer), zone_area(m, pair->two, layer))) : 0.0;
+}
+
+/* KiCad cuts a zone out of each other one with a smaller priority. With equal priorities, two
+ * zones of one net can have the same copper. KiCad reports this, but the board can have it. */
+static void add_twice(CpMeasure *m, uint32_t zone)
+{
+    const CpBoardZone *one = &m->index->zones[zone];
+    for (uint32_t i = 0U; i < zone; ++i) {
+        const ZonePair pair = {one, &m->index->zones[i]};
+        const bool shared = (bool)(!pair.two->rule_area && pair.two->fill_count > 0U
+                                   && pair.two->net == one->net && pair.two->priority == one->priority);
+        for (uint32_t k = 0U; shared && k < m->index->copper_count; ++k) {
+            m->twice[k] += common_area(m, &pair, (CpBoardLayer)k);
+        }
+    }
+}
+
 void cp_measure_read_fills(CpMeasure *m)
 {
     cp_measure_zero(m->filled, sizeof m->filled);
+    cp_measure_zero(m->twice, sizeof m->twice);
     for (uint32_t i = 0U; i < m->index->counts.zones; ++i) {
         const CpBoardZone *zone = &m->index->zones[i];
-        if (!zone->rule_area) {
+        if (!zone->rule_area && zone->fill_count > 0U) {
             add_fills(m, zone);
+            add_twice(m, i);
         }
     }
 }
@@ -91,7 +136,8 @@ typedef enum {
     DOUBT_NONE = 0,
     DOUBT_EDGE,    /* The board has no edge, or the edge is open, so the size of the board is not known. */
     DOUBT_OUTSIDE, /* The lines are only those of a cutout, or the parts are not on the board yet. */
-    DOUBT_CUT
+    DOUBT_CUT,
+    DOUBT_TWICE
 } Doubt;
 
 static Doubt doubt_of(const CpMeasure *m, CpBoardLayer layer)
@@ -102,6 +148,9 @@ static Doubt doubt_of(const CpMeasure *m, CpBoardLayer layer)
     }
     if (!m->outline.around) {
         return DOUBT_OUTSIDE;
+    }
+    if (plane && !is_plane(m, m->filled[layer] - m->twice[layer])) {
+        return DOUBT_TWICE;
     }
     return plane && !is_plane(m, m->filled[layer] - cut_area(m, layer)) ? DOUBT_CUT : DOUBT_NONE;
 }
@@ -116,6 +165,9 @@ static void say_doubt(CpMeasure *m, CpBoardLayer layer)
     } else if (doubt == DOUBT_OUTSIDE) {
         cp_measure_incomplete(m, "Most of the pads are outside of the lines on Edge.Cuts, so the plane layers are not "
                                  "known.");
+    } else if (doubt == DOUBT_TWICE) {
+        cp_measure_incomplete(m, "Two zones of one net with the same priority possibly overlap, so the plane layers are not "
+                                 "known. Give them different priorities.");
     } else {
         cp_measure_unknown(m, CP_MEASURE_STRANGE_CUT, "Counterbores can cut so much copper that the plane layers are "
                                                       "not known.");

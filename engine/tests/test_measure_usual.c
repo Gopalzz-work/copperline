@@ -1,0 +1,397 @@
+#include <stdio.h>
+#include "measure_testing.h"
+
+/* Usual boards that no random board of the other tests has: parts with more than two nets beside a line, resistors in parallel,
+ * texts on copper, and a part without a courtyard. The expected values come from the design of each board. */
+
+typedef struct {
+    const char *number;
+    double x;
+    double y;
+    double width;
+    double height;
+    const char *net;
+} Pad;
+
+static CpBoardPoint at(double x, double y)
+{
+    const CpBoardPoint point = {(int32_t)(x * 1e6 + 0.5), (int32_t)(y * 1e6 + 0.5)};
+    return point;
+}
+
+static CpBoardBox box(double left, double top, double right, double bottom)
+{
+    const CpBoardBox result = {at(left, top), at(right, bottom)};
+    return result;
+}
+
+/* A part on the top side, without a courtyard. The positions of its pads are on the board. */
+static void part(const char *name, const Pad *pads, size_t count, bool holes)
+{
+    mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid %s) (at 0 0)\n"
+           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.Fab\"))\n", name, name);
+    for (size_t i = 0U; i < count; ++i) {
+        mt_add("(pad \"%s\" %s (at %.6f %.6f) (size %.6f %.6f)%s (net \"%s\") (uuid %s_%u))\n", pads[i].number,
+               holes ? "thru_hole circle" : "smd rect", pads[i].x, pads[i].y, pads[i].width, pads[i].height,
+               holes ? " (drill 1) (layers \"*.Cu\" \"*.Mask\")" : " (layers \"F.Cu\" \"F.Mask\")",
+               pads[i].net, name, (unsigned)i);
+    }
+    mt_add(")\n");
+}
+
+typedef struct {
+    double x;
+    double y;
+} Corner;
+
+static void line(const char *net, int32_t width, const Corner *corners, size_t count)
+{
+    for (size_t i = 0U; i + 1U < count; ++i) {
+        mt_track("F.Cu", at(corners[i].x, corners[i].y), at(corners[i + 1U].x, corners[i + 1U].y), width, net);
+    }
+}
+
+/* ---- Parts with more than two nets in a line --------------------------------------------------------- */
+
+/* A connector, a fuse in the line, and a protection diode behind the fuse. A charger has a pin on each side of the fuse. The
+ * way from the connector to the diode is through the fuse and not through the charger. */
+static void charger_board(bool first)
+{
+    static const Pad connector[] = {{"1", 5, 10, 2, 2, "VBUS"}, {"2", 5, 15, 2, 2, "GND"}};
+    static const Pad fuse[] = {{"1", 28.3, 34, 1.2, 1.8, "VBUS"}, {"2", 31.7, 34, 1.2, 1.8, "VBUS_F"}};
+    static const Pad charger[] = {{"1", 15.3, 10.095, 1.5, 0.6, "VBUS"}, {"2", 15.3, 11.365, 1.5, 0.6, "EN"},
+                                  {"3", 15.3, 12.635, 1.5, 0.6, "STAT"}, {"4", 15.3, 13.905, 1.5, 0.6, "GND"},
+                                  {"5", 20.7, 13.905, 1.5, 0.6, "PG"}, {"6", 20.7, 12.635, 1.5, 0.6, "BAT"},
+                                  {"7", 20.7, 11.365, 1.5, 0.6, "SW"}, {"8", 20.7, 10.095, 1.5, 0.6, "VBUS_F"}};
+    static const Pad diode[] = {{"1", 28, 10, 1.4, 1.4, "VBUS_F"}, {"2", 28, 14, 1.4, 1.4, "GND"}};
+    static const Corner input[] = {{5, 10}, {5, 34}, {28.3, 34}};
+    static const Corner output[] = {{31.7, 34}, {40, 34}, {40, 10}, {28, 10}};
+    static const Corner sense_in[] = {{5, 10}, {15.3, 10.095}};
+    static const Corner sense_out[] = {{28, 10}, {20.7, 10.095}};
+    static const Corner ground[] = {{28, 14}, {28, 16}};
+    part("J1", connector, 2U, true);
+    if (first) {
+        part("U3", charger, 8U, false);
+    }
+    part("F1", fuse, 2U, false);
+    if (!first) {
+        part("U3", charger, 8U, false);
+    }
+    part("D1", diode, 2U, false);
+    line("VBUS", MM, input, 3U);
+    line("VBUS_F", MM, output, 4U);
+    line("VBUS", 300 * UM, sense_in, 2U);
+    line("VBUS_F", 300 * UM, sense_out, 2U);
+    line("GND", 800 * UM, ground, 2U);
+    mt_via("V1", at(28, 16), "GND");
+    mt_plane("GND", "B.Cu", box(1, 1, 59, 39), NULL, 0U);
+}
+
+static void test_charger_beside_fuse(void)
+{
+    mt_board();
+    for (int first = 0; first < 2; ++first) {
+        mt_again();
+        charger_board(first != 0);
+        CHECK(mt_open(), "a charger with a pin on each side of a fuse");
+        const uint32_t distance = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.1", -1, 40 * MM);
+        const uint32_t width = mt_obligation(CP_OBL_PROTECTION_TRACE_WIDTH, "S:D1.1 V:J1.1", 800 * UM, -1);
+        const uint32_t branch = mt_obligation(CP_OBL_PROTECTION_SIDE_BRANCH, "S:D1.1 V:J1.1", -1, 30 * MM);
+        mt_expect(distance, CP_OBL_FAIL, 90302 * UM, 10 * UM);
+        mt_expect(width, CP_OBL_PASS, 800 * UM, UM);
+        CHECK(mt_judge(branch)->state != CP_OBL_PASS, "the way of the current is not through the charger");
+    }
+}
+
+/* Two lines through one part with four pins. The board does not say which pins of the part belong together. */
+static void pack_board(const char *name, bool turned)
+{
+    static const Pad connector[] = {{"1", 5, 20, 1.6, 1.6, "A1"}, {"2", 5, 22.5, 1.6, 1.6, "A2"}, {"3", 5, 27, 1.6, 1.6, "GND"}};
+    const Pad pack[] = {{"1", 19, 20.75, 0.9, 0.5, "A1"}, {"2", 19, 21.75, 0.9, 0.5, "A2"},
+                        {"3", 21, 21.75, 0.9, 0.5, turned ? "B1" : "B2"}, {"4", 21, 20.75, 0.9, 0.5, turned ? "B2" : "B1"}};
+    static const Pad diode[] = {{"1", 40, 20.75, 0.6, 0.6, "B1"}, {"2", 40, 35.25, 0.6, 0.6, "B2"}, {"3", 42, 21.25, 0.6, 0.6, "GND"}};
+    static const Corner lines[4][2] = {{{5, 20}, {19, 20.75}}, {{5, 22.5}, {19, 21.75}},
+                                       {{21, 20.75}, {40, 20.75}}, {{21, 21.75}, {40, 35.25}}};
+    part("J1", connector, 3U, true);
+    part(name, pack, 4U, false);
+    part("D1", diode, 3U, false);
+    line("A1", 200 * UM, lines[0], 2U);
+    line("A2", 200 * UM, lines[1], 2U);
+    line(turned ? "B2" : "B1", 200 * UM, lines[2], 2U);
+    line(turned ? "B1" : "B2", 200 * UM, lines[3], 2U);
+    mt_via("V1", at(42, 23), "GND");
+    line("GND", 200 * UM, (const Corner[]){{42, 21.25}, {42, 23}}, 2U);
+    mt_plane("GND", "B.Cu", box(1, 1, 59, 39), NULL, 0U);
+}
+
+static void test_two_lines_in_a_part(void)
+{
+    static const char *const names[3] = {"RN1", "L1", "FL1"};
+    static const CpOblRuleId rules[3] = {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, CP_OBL_PROTECTION_SIDE_BRANCH,
+                                         CP_OBL_PROTECTION_TRACE_WIDTH};
+    for (size_t i = 0U; i < 3U; ++i) {
+        mt_board();
+        pack_board(names[i], false);
+        CHECK(mt_open(), "a part with two lines");
+        for (size_t k = 0U; k < 3U; ++k) {
+            const bool width = (bool)(k == 2U);
+            const uint32_t item = mt_obligation(rules[k], "S:D1.1 S:D1.2 V:J1.1 V:J1.2", width ? 100 * UM : -1,
+                                                width ? -1 : 500 * MM);
+            const CpOblResult *result = mt_judge(item);
+            CHECK(result->state == CP_OBL_NOT_CHECKED && !result->measured.has_value, names[i]);
+            CHECK(mt_note_has(item, names[i]), "the note names the part");
+        }
+    }
+}
+
+/* Two fuses in parallel. The current can go through each of them, and the order in the file does not choose one. */
+static void test_fuses_in_parallel(void)
+{
+    static const Pad connector[] = {{"1", 5, 10, 2, 2, "VRAW"}, {"2", 5, 15, 2, 2, "GND"}};
+    static const Pad fuses[3][2] = {{{"1", 14, 10, 1.2, 1.8, "VRAW"}, {"2", 17, 10, 1.2, 1.8, "VIN"}},
+                                    {{"1", 14, 13, 1.2, 1.8, "VRAW"}, {"2", 17, 13, 1.2, 1.8, "VIN"}},
+                                    {{"1", 14, 13, 1.2, 1.8, "VRAW"}, {"2", 17, 13, 1.2, 1.8, "MID"}}};
+    static const Pad last[] = {{"1", 19, 13, 0.8, 0.8, "MID"}, {"2", 21, 13, 0.8, 0.8, "VIN"}};
+    static const Pad diode[] = {{"1", 28, 10, 1.4, 1.4, "VIN"}, {"2", 28, 14, 1.4, 1.4, "GND"}};
+    static const Pad load[] = {{"1", 40, 10, 1.4, 1.4, "VIN"}, {"2", 40, 14, 1.4, 1.4, "GND"}, {"3", 44, 14, 1.4, 1.4, "OUT"}};
+    static const CpOblRuleId rules[4] = {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, CP_OBL_PROTECTION_SIDE_BRANCH,
+                                         CP_OBL_PROTECTION_TRACE_WIDTH, CP_OBL_PROTECTION_PATH_ORDER};
+    mt_board();
+    for (int i = 0; i < 5; ++i) {
+        const bool alone = (bool)(i == 3);
+        const bool open = (bool)(i == 4); /* The trace behind the fuses is missing. */
+        mt_again();
+        part("J1", connector, 2U, true);
+        part(i == 1 ? "F2" : "F1", fuses[i == 1 ? 1 : 0], 2U, false);
+        if (!alone) {
+            part(i == 1 ? "F1" : "F2", fuses[i == 0 || open ? 1 : (i == 1 ? 0 : 2)], 2U, false);
+        }
+        if (i == 2) {
+            part("R1", last, 2U, false);
+            line("MID", 500 * UM, (const Corner[]){{17, 13}, {19, 13}}, 2U);
+        }
+        part("D1", diode, 2U, false);
+        part("U1", load, 3U, false);
+        line("VRAW", MM, (const Corner[]){{5, 10}, {14, 10}, {14, 13}}, 3U);
+        line("VIN", MM, (const Corner[]){{open ? 22 : 17, 10}, {40, 10}}, 2U);
+        line("VIN", 500 * UM, i == 2 ? (const Corner[]){{21, 13}, {21, 10}} : (const Corner[]){{17, 13}, {17, 10}}, 2U);
+        line("GND", MM, (const Corner[]){{28, 14}, {28, 16}}, 2U);
+        mt_via("V1", at(28, 16), "GND");
+        mt_plane("GND", "B.Cu", box(1, 1, 59, 39), NULL, 0U);
+        CHECK(mt_open(), "fuses in parallel");
+        for (size_t k = 0U; k < 4U; ++k) {
+            const uint32_t item = mt_obligation(rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 60 * MM));
+            CHECK(mt_judge(item)->state == (alone || (k == 0U && !open) ? CP_OBL_PASS : CP_OBL_NOT_CHECKED),
+                  cp_obl_rule(rules[k])->name);
+            CHECK(!open || k != 3U || !mt_judge(item)->measured.has_value, "a fuse is no circuit before the protection part");
+        }
+    }
+}
+
+/* ---- A thermal pad on both sides ----------------------------------------------------------------------------- */
+
+/* The library has parts with an equal copper area on the other side of the board, and plated holes between the two. The part is
+ * on one side only: the vias must go to another layer, and the copper on each side cools the pad. */
+static void test_pad_on_both_sides(void)
+{
+    static const struct {
+        const char *side;    /* Of the part. */
+        const char *plane;   /* The only layer with a zone. */
+        CpOblState contact;
+    } rows[] = {{"F.Cu", "F.Cu", CP_OBL_FAIL}, {"F.Cu", "B.Cu", CP_OBL_PASS}, {"B.Cu", "B.Cu", CP_OBL_FAIL},
+                {"B.Cu", "F.Cu", CP_OBL_PASS}, {"F.Cu", "In1.Cu", CP_OBL_PASS}};
+    const CpBoardBox pour = box(10, 10, 50, 50);
+    mt_board();
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        mt_again();
+        mt_add("(footprint \"T:EP\" (layer \"%s\") (uuid U1) (at 30 30)\n"
+               "(property \"Reference\" \"U1\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(pad \"9\" smd rect (at 0 0) (size 3 3) (layers \"F.Cu\") (net \"GND\") (zone_connect 2) (uuid U1_f))\n"
+               "(pad \"9\" smd rect (at 0 0) (size 3 3) (layers \"B.Cu\") (net \"GND\") (zone_connect 2) (uuid U1_b))\n", rows[i].side);
+        for (int k = 0; k < 4; ++k) {
+            mt_add("(pad \"9\" thru_hole circle (at %d %d) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (net \"GND\")"
+                   " (zone_connect 2) (uuid U1_%d))\n", k % 2 * 2 - 1, k / 2 * 2 - 1, k);
+        }
+        mt_add(")\n");
+        mt_plane("GND", rows[i].plane, pour, NULL, 0U);
+        CHECK(mt_open(), "a thermal pad on both sides");
+        const uint32_t contact = mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 1500 * MM, -1);
+        const uint32_t vias = mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1.9", 4 * MM, -1);
+        const uint32_t area = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.9", 1500 * MM, -1);
+        CHECK(mt_judge(contact)->state == rows[i].contact && mt_judge(vias)->state == rows[i].contact, "the other layers");
+        CHECK(mt_judge(area)->state == (i == 4U ? CP_OBL_FAIL : CP_OBL_PASS), "the copper on the two sides");
+    }
+}
+
+/* ---- A via beside a pad with a thermal relief -------------------------------------------------------------- */
+
+/* The relief of a diode is between two strips of the plane that are narrower than the thermal pad. A relief is no neck, also if
+ * the ring of a via beside the pad goes into the gap. A via of another net in the gap makes it an opening. */
+static void test_via_at_relief(void)
+{
+    static const Pad thermal[] = {{"1", 10, 5, 3, 3, "GND"}, {"2", 10, 20, 1, 1, "OUT"}};
+    static const Pad diode[] = {{"2", 30, 5, 2, 2, "GND"}};
+    const CpBoardBox gaps[4] = {box(29.2, 3.7, 30.8, 4), box(29.2, 6, 30.8, 6.3), box(28.7, 4.2, 29, 5.8), box(31, 4.2, 31.3, 5.8)};
+    static const char *const nets[3] = {NULL, "GND", "SIG"};
+    mt_board();
+    for (int i = 0; i < 3; ++i) {
+        mt_again();
+        part("U1", thermal, 2U, false);
+        part("D1", diode, 1U, false);
+        mt_plane("GND", "F.Cu", box(1, 1, 59, 9), gaps, 4U);
+        if (nets[i] != NULL) {
+            mt_via("V1", at(30, i == 1 ? 3.5 : 3.8), nets[i]);
+            mt_via("V2", at(30, i == 1 ? 6.5 : 6.2), nets[i]);
+        }
+        CHECK(mt_open(), "a via beside a pad with a relief");
+        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 450 * MM, -1);
+        CHECK(mt_judge(item)->state == (i == 2 ? CP_OBL_FAIL : CP_OBL_PASS), i == 2 ? "an opening" : "a relief is no neck");
+    }
+}
+
+/* ---- Resistors in parallel in a sense line --------------------------------------------------------------- */
+
+/* The trace to R10 starts on the pad of the shunt and is beside the other line. The trace to R11 starts on the load trace. */
+static void sense_board(int order)
+{
+    static const Pad shunt[] = {{"1", 20, 22, 3, 1.6, "ISP"}, {"2", 20, 18, 3, 1.6, "ISN"}};
+    static const Pad load[] = {{"1", 8, 22, 2, 2, "ISP"}, {"2", 8, 18, 2, 2, "ISN"}};
+    static const Pad amplifier[] = {{"1", 50, 20.5, 1, 0.4, "SF"}, {"2", 50, 19.5, 1, 0.4, "ISN"}};
+    static const Pad near[] = {{"1", 44, 20.55, 0.5, 0.5, "ISP"}, {"2", 45, 20.55, 0.5, 0.5, "SF"}};
+    static const Pad far[] = {{"1", 29.5, 30, 0.5, 0.5, "ISP"}, {"2", 30.5, 30, 0.5, 0.5, "SF"}};
+    static const Corner good_in[] = {{20, 22}, {24, 20.35}, {44, 20.35}};
+    static const Corner good_out[] = {{45, 20.35}, {48, 20.35}, {50, 20.5}};
+    static const Corner other[] = {{20, 18}, {24, 19.65}, {48, 19.65}, {50, 19.5}};
+    static const Corner bad_in[] = {{14, 22}, {14, 30}, {29.5, 30}};
+    static const Corner bad_out[] = {{30.5, 30}, {52, 30}, {52, 20.5}, {50, 20.5}};
+    part("R1", shunt, 2U, false);
+    part("J5", load, 2U, false);
+    part("U5", amplifier, 2U, false);
+    mt_track("F.Cu", at(8, 22), at(20, 22), 1200 * UM, "ISP");
+    mt_track("F.Cu", at(8, 18), at(20, 18), 1200 * UM, "ISN");
+    line("ISP", 200 * UM, good_in, 3U);
+    line("SF", 200 * UM, good_out, 3U);
+    line("ISN", 200 * UM, other, 4U);
+    if (order != 0) {
+        line("ISP", 200 * UM, bad_in, 3U);
+        line("SF", 200 * UM, bad_out, 4U);
+        part(order == 1 ? "R10" : "R11", order == 1 ? near : far, 2U, false);
+    }
+    part(order == 1 ? "R11" : "R10", order == 1 ? far : near, 2U, false);
+}
+
+static void test_parallel_sense_resistors(void)
+{
+    static const CpOblRuleId rules[3] = {CP_OBL_SENSE_OFF_PAD_STARTS, CP_OBL_SENSE_UNPAIRED_LENGTH, CP_OBL_SENSE_PARTS_BETWEEN};
+    mt_board();
+    for (int order = 0; order < 3; ++order) {
+        mt_again();
+        sense_board(order);
+        CHECK(mt_open(), "resistors in parallel in a sense line");
+        for (size_t i = 0U; i < 3U; ++i) {
+            const uint32_t item = mt_obligation(rules[i], "S:R1.1 S:R1.2 V:U5.1 V:U5.2", -1, i == 0U ? 0 : 200 * MM);
+            const CpOblResult *result = mt_judge(item);
+            CHECK(result->state == (order == 0 ? CP_OBL_PASS : CP_OBL_NOT_CHECKED), "one way or two ways");
+            CHECK(result->measured.has_value == (order == 0), "a value only for one way");
+        }
+    }
+}
+
+/* ---- Texts on copper between two sides -------------------------------------------------------------------- */
+
+/* A loose rectangle and a text are in the barrier. Each letter of the text can be a piece of copper of its own. */
+static void test_text_in_barrier(void)
+{
+    static const struct {
+        const char *text;
+        double x;
+        double y;
+        bool known;
+    } rows[] = {
+        {NULL, 0, 0, true},
+        {"A", 25, 17.6, false},
+        {"A", 25, 10, false},
+        {"ISOLATION", 28, 20, false},
+        {"A", 10, 45, true}
+    };
+    mt_board();
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        static const Pad coupler[] = {{"1", 19, 33, 1, 1, "GNDA"}, {"2", 31, 33, 1, 1, "GNDB"}};
+        mt_again();
+        part("U1", coupler, 2U, false);
+        mt_plane("GNDA", "F.Cu", box(1, 1, 19, 39), NULL, 0U);
+        mt_plane("GNDB", "F.Cu", box(31, 1, 49, 39), NULL, 0U);
+        mt_add("(gr_rect (start 24 19) (end 26 21) (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\") (uuid loose))\n");
+        if (rows[i].text != NULL) {
+            mt_add("(gr_text \"%s\" (at %.6f %.6f 0) (layer \"F.Cu\") (uuid text)"
+                   " (effects (font (size 1 1) (thickness 0.15))))\n", rows[i].text, rows[i].x, rows[i].y);
+        }
+        CHECK(mt_open(), "a text in the barrier");
+        const uint32_t item = mt_obligation(CP_OBL_ISOLATION_BRIDGES, "S:U1 R:=GNDA R:=GNDB", -1, MM);
+        CHECK(mt_judge(item)->state == (rows[i].known ? CP_OBL_PASS : CP_OBL_NOT_CHECKED), "the number of pieces");
+    }
+}
+
+/* ---- A part without a courtyard ---------------------------------------------------------------------------- */
+
+/* The pins of a header have solder on the bottom, so the test can reach them there. A part on the bottom hides them, and also a
+ * part on the top with a courtyard on the bottom, such as a clip that goes around the board. */
+static void test_pins_of_header(void)
+{
+    static const Pad header[] = {{"1", 20, 20, 1.7, 1.7, "N1"}, {"2", 22.54, 20, 1.7, 1.7, "N2"}};
+    static const Pad load[] = {{"1", 34, 20, 0.8, 0.8, "N1"}, {"2", 36, 20, 0.8, 0.8, "N2"}};
+    mt_board();
+    for (int hidden = 0; hidden < 3; ++hidden) {
+        mt_again();
+        part("J1", header, 2U, true);
+        part("R1", load, 2U, false);
+        if (hidden != 0) {
+            mt_add("(footprint \"T:B\" (layer \"%s\") (uuid U2) (at 21 20)\n"
+                   "(property \"Reference\" \"U2\" (at 0 0) (layer \"B.Fab\"))\n"
+                   "(fp_rect (start -4 -3) (end 4 3) (stroke (width 0.05) (type solid)) (fill no) (layer \"B.CrtYd\") (uuid U2_c))\n"
+                   "(pad \"1\" smd rect (at 0 2.5) (size 0.5 0.5) (layers \"B.Cu\") (net \"N1\") (uuid U2_1)))\n",
+                   hidden == 1 ? "B.Cu" : "F.Cu");
+        }
+        CHECK(mt_open(), "a pin header without a courtyard");
+        const uint32_t item = mt_obligation(CP_OBL_MECHANICS_TEST_ACCESS, "S:=N1 S:=N2", -1, 0);
+        mt_expect(item, hidden != 0 ? CP_OBL_FAIL : CP_OBL_PASS, hidden != 0 ? 2 * MM : 0, 0);
+    }
+}
+
+/* ---- A limit in plane heights --------------------------------------------------------------------------------- */
+
+/* The starter rules give the clock edge a limit in heights above the plane. */
+static void test_heights_of_clock(void)
+{
+    static const CpOblLimit limit = {.scale = CP_OBL_PLANE_HEIGHTS, .has_min = true, .min = 20 * MM};
+    static const CpOblRuleId rules[2] = {CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, CP_OBL_CRITICAL_SPACING};
+    CpOblObject objects[CP_OBL_OBJECTS_EACH];
+    mt_board();
+    for (int near = 0; near < 2; ++near) {
+        const double y = near != 0 ? 1.0 : 20.0;
+        mt_again();
+        mt_track("F.Cu", at(20, y), at(60, y), 200 * UM, "CLK");
+        mt_track("F.Cu", at(20, y + (near != 0 ? 0.5 : 12.0)), at(60, y + (near != 0 ? 0.5 : 12.0)), 200 * UM, "SIG");
+        mt_plane("GND", "In1.Cu", box(0.5, 0.5, 99.5, 79.5), NULL, 0U);
+        CHECK(mt_open(), "a clock above a plane");
+        for (size_t i = 0U; i < 2U; ++i) {
+            const size_t count = mt_read_objects("S:=CLK", objects);
+            const uint32_t item = mt_obligation_of(rules[i], objects, count, &limit);
+            CHECK(item != 0U, "a limit in plane heights");
+            CHECK(mt_judge(item)->state == (near != 0 ? CP_OBL_FAIL : CP_OBL_PASS), cp_obl_rule(rules[i])->name);
+        }
+    }
+}
+
+void test_measure_usual(void)
+{
+    test_charger_beside_fuse();
+    test_two_lines_in_a_part();
+    test_fuses_in_parallel();
+    test_pad_on_both_sides();
+    test_via_at_relief();
+    test_parallel_sense_resistors();
+    test_text_in_barrier();
+    test_pins_of_header();
+    test_heights_of_clock();
+}

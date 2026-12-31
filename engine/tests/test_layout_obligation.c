@@ -458,15 +458,16 @@ static void test_no_false_pass(void)
     CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, false, MM(2),
                                "Data sheet X, page 12");
     uint32_t number = add(CP_OBL_DECOUPLING_PIN_DISTANCE, "VDD", &limit, 1U);
-    CpOblMeasurement bad[8];
-    static const CpOblReason reasons[8] = {
+    CpOblMeasurement bad[10];
+    static const CpOblReason reasons[10] = {
         CP_OBL_REASON_NOTHING_EXAMINED, CP_OBL_REASON_OTHER_BOARD,
         CP_OBL_REASON_INCOMPLETE, CP_OBL_REASON_INCOMPLETE,
         CP_OBL_REASON_ESTIMATE_ONLY, CP_OBL_REASON_OBJECT_MISSING,
-        CP_OBL_REASON_NO_VALUE, CP_OBL_REASON_NO_MEASUREMENT
+        CP_OBL_REASON_NO_VALUE, CP_OBL_REASON_NO_MEASUREMENT,
+        CP_OBL_REASON_OLD_FILLS, CP_OBL_REASON_OLD_FILLS
     };
-    for (size_t i = 0U; i < 8U; ++i) {
-        bad[i] = measured(MM(1));
+    for (size_t i = 0U; i < 10U; ++i) {
+        bad[i] = measured(i == 9U ? MM(3) : MM(1));
     }
     bad[0].examined = 0U;
     bad[1].board_hash = BOARD + 1U;
@@ -476,7 +477,9 @@ static void test_no_false_pass(void)
     bad[5].object_missing = true;
     bad[6].has_value = false;
     bad[7].ran = false;
-    for (size_t i = 0U; i < 8U; ++i) {
+    bad[8].needs_fill = true;
+    bad[9].needs_fill = true;
+    for (size_t i = 0U; i < 10U; ++i) {
         CpOblResult r = judge(number, NULL, NULL, &bad[i]);
         check((bool)(r.state == CP_OBL_NOT_CHECKED && r.reason == reasons[i]),
               cp_obl_reason_name(reasons[i]));

@@ -1,8 +1,12 @@
 #include "measure_heat.h"
 #include <math.h>
 
-/* The thermal relief around a pad or via. The index has no relief, so it is measured in the
+/* The thermal relief around a pad or via. The index has only its gap, so the relief is measured in the
  * filled copper. */
+
+enum {
+    NM_PER_UM = 1000
+};
 
 /* A look from the middle of a pad in all directions. */
 typedef struct {
@@ -15,6 +19,30 @@ typedef struct {
     uint32_t closed;  /* Those with a closed hole. */
     uint32_t quarters; /* One bit for each quarter of the circle with an opening. */
 } Look;
+
+int32_t cp_measure_relief_gap(const CpMeasure *m, CpBoardRef pad, CpBoardLayer layer)
+{
+    const CpBoardPad *record = &m->index->pads[pad.index];
+    int32_t gap = 0;
+    for (uint32_t i = 0U; i < m->index->counts.zones; ++i) {
+        const CpBoardZone *zone = &m->index->zones[i];
+        CpBoardConnect connect = record->connect;
+        if (zone->rule_area || zone->net != record->net || record->net == CP_BOARD_NONE || zone->fill_count == 0U
+            || !cp_board_layer_has(zone->layers, layer)) {
+            continue;
+        }
+        if (connect == CP_BOARD_CONNECT_DEFAULT && record->footprint != CP_BOARD_NONE) {
+            connect = m->index->footprints[record->footprint].connect;
+        }
+        connect = connect == CP_BOARD_CONNECT_DEFAULT ? zone->connect : connect;
+        const int32_t own = record->thermal_gap > 0 ? record->thermal_gap : (int32_t)zone->thermal_gap * NM_PER_UM;
+        const bool relief = (bool)((connect == CP_BOARD_CONNECT_RELIEF
+                                    || (connect == CP_BOARD_CONNECT_HOLES && record->type == CP_BOARD_PAD_THRU_HOLE))
+                                   && cp_measure_boxes_touch(cp_measure_larger_box(record->box, own), zone->box));
+        gap = relief && own > gap ? own : gap;
+    }
+    return gap;
+}
 
 int64_t cp_measure_from_pad(const CpGeomShapes *pad, CpBoardPoint at)
 {

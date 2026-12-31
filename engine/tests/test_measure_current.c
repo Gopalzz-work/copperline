@@ -265,7 +265,7 @@ static void test_no_fill(bool empty)
     const uint32_t item = mt_obligation(CP_OBL_CURRENT_COPPER_WIDTH, "S:=VIN", 3 * MM, -1);
     const uint32_t vias = mt_obligation(CP_OBL_CURRENT_VIA_COUNT, "S:=VIN", 1 * MM, -1);
     CHECK(mt_judge(item)->measured.has_value == empty && (empty || mt_judge(item)->state == CP_OBL_NOT_CHECKED), "the width");
-    mt_expect_reason(vias, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(vias, CP_OBL_NOT_CHECKED, empty ? CP_OBL_REASON_NO_VALUE : CP_OBL_REASON_OLD_FILLS);
     CHECK(mt_note_has(item, "Fill all zones in KiCad") == !empty, "the note says why");
 }
 
@@ -309,7 +309,7 @@ static void test_other_edit(void)
     small_load();
     mt_plane("VIN", "F.Cu", ct_box(5.0, 5.0, 45.0, 30.0), NULL, 0U);
     CHECK(mt_open(), "an edit after the fill");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
     mt_filled(MT_FILLED_ALL);
 }
 

@@ -155,11 +155,41 @@ bool cp_measure_pin_next(const CpMeasure *m, uint32_t pin, uint32_t *pad)
     return false;
 }
 
+static bool is_own_hole(CpMeasure *m, uint32_t pin, const CpBoardPad *hole)
+{
+    CpMeasurePad own;
+    return (bool)(hole->type == CP_BOARD_PAD_THRU_HOLE && hole->net == m->index->pads[pin].net
+                  && cp_measure_read_pad(m, pin, cp_measure_pad_side(m, pin), &own)
+                  && cp_measure_in_pad(m, &own, hole->position));
+}
+
+bool cp_measure_own_next(CpMeasure *m, uint32_t pin, uint32_t *pad)
+{
+    const uint32_t part = m->index->pads[pin].footprint;
+    const uint32_t first = part == CP_BOARD_NONE ? pin : m->index->footprints[part].first_pad;
+    const uint32_t end = part == CP_BOARD_NONE ? pin + 1U : first + m->index->footprints[part].pad_count;
+    for (*pad = *pad < first ? first : *pad; *pad < end; ++*pad) {
+        if (cp_measure_same_pin(m, *pad, pin) || is_own_hole(m, pin, &m->index->pads[*pad])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool is_equal(double one, double two)
 {
     return (bool)(fabs(one - two) <= 1e-6 * two);
 }
 
+/* The pad is on the side of the board where its part is. */
+static bool is_beside_part(const CpMeasure *m, uint32_t pad)
+{
+    const uint32_t part = m->index->pads[pad].footprint;
+    const bool bottom = (bool)(part != CP_BOARD_NONE && m->index->footprints[part].bottom);
+    return (bool)(cp_measure_pad_side(m, pad) == (CpBoardLayer)(bottom ? m->index->copper_count - 1U : 0U));
+}
+
+/* Two pads with the same area are possibly the two sides of one plated pin. The part is on its own side only. */
 void cp_measure_largest_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasureLargest *best)
 {
     const CpMeasureLargest none = {.found = false};
@@ -175,6 +205,7 @@ void cp_measure_largest_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasu
             *best = next;
         } else if (is_equal(pad.area, best->pad.area)) {
             best->single = (bool)(best->single && cp_measure_same_pin(m, i, best->pad.ref.index));
+            best->pad = is_beside_part(m, i) && !is_beside_part(m, best->pad.ref.index) ? pad : best->pad;
         } else {
             /* A smaller pad. */
         }

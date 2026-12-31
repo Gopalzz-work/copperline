@@ -555,7 +555,7 @@ static void test_not_measured(void)
                                          CP_OBL_HEAT_COPPER_AREA};
     for (int i = 0; i < 3; ++i) {
         const uint32_t item = mt_obligation(rules[i], "S:U1", 1 * MM, -1);
-        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NO_VALUE);
+        mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OLD_FILLS);
         CHECK(mt_judge(item)->measured.incomplete, "a zone without a fill");
         const uint32_t missing = mt_obligation(rules[i], "S:U7", 1 * MM, -1);
         mt_expect_reason(missing, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OBJECT_MISSING);

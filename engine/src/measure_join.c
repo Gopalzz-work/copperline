@@ -10,7 +10,8 @@ enum {
     /* More objects than this use the meshes also without a zone. */
     PAIRS_MAX = 3000,
     /* A corner can be on the edge of the copper, so look at some of them. */
-    CORNERS = 16
+    CORNERS = 16,
+    SUBJECT_PADS = 32
 };
 
 /* ---- Groups ------------------------------------------------------------------------- */
@@ -377,18 +378,69 @@ bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
     return done;
 }
 
+static void say_not_routed(CpMeasure *m, uint32_t net)
+{
+    cp_measure_incomplete(m, "");
+    cp_measure_say_net(m, net);
+    cp_measure_say(m, " is not completely routed.");
+}
+
 bool cp_measure_routed(CpMeasure *m, uint32_t net)
 {
     CpMeasureJoined joined = {.routed = false};
     const bool read = (bool)(net < m->index->net_count && cp_measure_joined(m, net, &joined));
     cp_measure_step(m, CP_MEASURE_STEP_ROUTED, (bool)(read && joined.routed));
-    if (!read) {
-        return false;
+    if (read && !joined.routed) {
+        say_not_routed(m, net);
     }
-    if (!joined.routed) {
-        cp_measure_incomplete(m, "");
-        cp_measure_say_net(m, net);
-        cp_measure_say(m, " is not completely routed.");
+    return (bool)(read && joined.routed);
+}
+
+/* The connected copper of the last net at the pads of the subject parts. */
+typedef struct {
+    uint32_t groups[SUBJECT_PADS];
+    uint32_t count;
+} Subjects;
+
+static Subjects subject_groups(CpMeasure *m)
+{
+    Subjects found = {.count = 0U};
+    for (uint32_t i = 0U; i < m->join.count; ++i) {
+        const CpBoardRef ref = m->join.nodes[i].ref;
+        if (ref.kind == CP_BOARD_KIND_PAD && found.count < (uint32_t)SUBJECT_PADS
+            && cp_measure_is_subject_part(m, m->index->pads[ref.index].footprint)) {
+            found.groups[found.count] = root_of(&m->join, i);
+            found.count++;
+        }
     }
-    return joined.routed;
+    return found;
+}
+
+static bool has_group(const Subjects *subjects, uint32_t group)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < subjects->count; ++i) {
+        found = (bool)(found || subjects->groups[i] == group);
+    }
+    return found;
+}
+
+bool cp_measure_routed_to_subject(CpMeasure *m, uint32_t net)
+{
+    CpMeasureJoined joined = {.routed = false};
+    if (!cp_measure_joined(m, net, &joined) || joined.routed) {
+        return joined.routed;
+    }
+    /* The nodes can be those of another net, so read them again. */
+    bool routed = cp_measure_join_net(m, net, &joined);
+    const Subjects subjects = subject_groups(m);
+    for (uint32_t i = 0U; routed && i < m->join.count; ++i) {
+        const CpBoardRef ref = m->join.nodes[i].ref;
+        routed = (bool)(ref.kind != CP_BOARD_KIND_PAD || !cp_measure_is_pin(m, ref.index)
+                        || has_group(&subjects, root_of(&m->join, i)));
+    }
+    if (!routed) {
+        say_not_routed(m, net);
+    }
+    return routed;
 }

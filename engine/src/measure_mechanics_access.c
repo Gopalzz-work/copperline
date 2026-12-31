@@ -133,12 +133,10 @@ typedef struct {
     int32_t smallest;   /* The size of the smallest target that the equipment needs. */
 } Access;
 
-/* One node. size is the largest target of each side. unsure is true if the shape of a target is not known, so
- * it is also not known if a part is above it. */
+/* One node. size is the largest target of each side. */
 typedef struct {
     uint32_t net;
     int32_t size[2];
-    bool unsure;
 } Node;
 
 static CpBoardLayer outer(const CpMeasure *m, bool bottom)
@@ -171,13 +169,13 @@ static bool is_open(const CpMeasure *m, const Access *access, CpBoardRef ref, bo
     return (bool)((find_tents(m->index, source, access->tents).closed & side) == 0U);
 }
 
-/* A part is above the target. The yards have only the parts with a body. */
-static bool is_beneath(CpMeasure *m, CpBoardRef ref, bool bottom, bool *unsure)
+/* A part is above the target, or there is no copper: a pad without its ring is no target. The yards have only the parts with a
+ * body. */
+static bool is_beneath(CpMeasure *m, CpBoardRef ref, bool bottom)
 {
     CpMeasureYard target;
     bool beneath = false;
     if (!cp_yard_copper(m, ref, bottom, &target)) {
-        *unsure = true;
         return true;
     }
     for (uint32_t i = 0U; !beneath && i < m->yard_count; ++i) {
@@ -200,7 +198,7 @@ static void look_at(CpMeasure *m, const Access *access, Node *node, CpBoardRef r
         const bool bottom = (bool)(side == 1U);
         const int32_t size = size_of(m, ref, outer(m, bottom));
         if (size > node->size[side] && is_open(m, access, ref, bottom)
-            && !is_beneath(m, ref, bottom, &node->unsure)) {
+            && !is_beneath(m, ref, bottom)) {
             node->size[side] = size;
         }
     }
@@ -209,7 +207,7 @@ static void look_at(CpMeasure *m, const Access *access, Node *node, CpBoardRef r
 static Node read_node(CpMeasure *m, const Access *access, uint32_t net)
 {
     const CpBoardNet *record = &m->index->nets[net];
-    Node node = {net, {0, 0}, false};
+    Node node = {net, {0, 0}};
     for (uint32_t i = 0U; i < record->item_count; ++i) {
         look_at(m, access, &node, m->index->net_items[record->first_item + i]);
     }
@@ -266,6 +264,14 @@ static bool has_body(const CpMeasure *m, uint32_t part)
 }
 
 
+/* The body of a part on one side. Without a courtyard, the pads and shapes of a part are its body, but only on its own
+ * side: the pins that go through the board are targets on the other side. */
+static CpYardState read_body(CpMeasure *m, CpYardSide side)
+{
+    const bool body = (bool)(m->index->footprints[side.part].bottom == side.bottom || cp_yard_is_drawn(m, side.part));
+    return body ? cp_yard_read(m, side) : CP_YARD_EMPTY;
+}
+
 static bool read_bodies(CpMeasure *m)
 {
     bool good = true;
@@ -277,8 +283,8 @@ static bool read_bodies(CpMeasure *m)
         if (!has_body(m, i)) {
             continue;
         }
-        const CpYardState one = cp_yard_read(m, front);
-        const CpYardState two = cp_yard_read(m, back);
+        const CpYardState one = read_body(m, front);
+        const CpYardState two = read_body(m, back);
         good = (bool)(one != CP_YARD_FULL && two != CP_YARD_FULL);
         if (one == CP_YARD_UNKNOWN || two == CP_YARD_UNKNOWN) {
             const bool drawn = (bool)(part->pad_count + part->shape_count > 0U);
@@ -336,13 +342,6 @@ static void add_node(CpMeasure *m, Access *access, const Node *node)
 {
     const int32_t best = node->size[0] > node->size[1] ? node->size[0] : node->size[1];
     access->nodes++;
-    if (best == 0 && node->unsure) {
-        cp_measure_skipped(m, 1U);
-        cp_measure_say(m, "The shape of a target is not known for ");
-        cp_measure_say_net(m, node->net);
-        cp_measure_say(m, ".");
-        return;
-    }
     if (best == 0) {
         if (access->missing < (size_t)NAMES_MAX) {
             cp_measure_say(m, access->missing == 0U ? "No target for " : ", ");

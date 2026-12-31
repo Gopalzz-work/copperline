@@ -371,6 +371,9 @@ bool cp_measure_is_subject_part(const CpMeasure *m, uint32_t part);
 /* Copper connects all pads of the net. If not, the answer is incomplete. A pad of a part that is not fitted needs no
  * connection. Reads the net (measure_join.c). */
 bool cp_measure_routed(CpMeasure *m, uint32_t net);
+/* Copper connects each pad of the net to a pad of a subject part. Two pads of this part need no copper between them, as in a
+ * sense resistor with four pads. If not, the answer is incomplete. */
+bool cp_measure_routed_to_subject(CpMeasure *m, uint32_t net);
 
 /* ---- Copper (measure_copper.c) ----------------------------------------------- */
 
@@ -730,6 +733,8 @@ bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint
                       CpMeasureCover *cover);
 /* The part is a closed hole. part is that of cp_geom_part_at or of an opening. */
 bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t part);
+/* The gap of the thermal relief that the zones of this net give this pad on one layer, or 0 without a relief. */
+int32_t cp_measure_relief_gap(const CpMeasure *m, CpBoardRef pad, CpBoardLayer layer);
 /* After cp_measure_is_closed: the hole has a pad with a hatched shape, so the look at it is not
  * certain. Each answer that uses the hole says so. cp_measure_is_closed does this. */
 bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole);

@@ -68,6 +68,8 @@ void cp_protect_same_pads(CpMeasure *m, uint32_t pad, CpProtectPads *pads);
 /* The shortest route from this pin, with at most CP_PROTECT_HOPS - 1 parts in series. */
 void cp_protect_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
                       CpProtectRoute *route);
+/* Give up if another part is in parallel with a part of the route. The path of the current is then not known. */
+void cp_protect_one_way(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route);
 /* The shortest way between two groups of pads of one net. hop gets the best two pads. */
 bool cp_protect_way(CpMeasure *m, const CpProtectPads groups[2], CpProtectHop *hop,
                     CpMeasureWay *way);

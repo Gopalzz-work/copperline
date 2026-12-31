@@ -250,6 +250,15 @@ void cp_board_field_count(CpBoardBuilder *builder, uint32_t *number)
     }
 }
 
+void cp_board_field_connect(CpBoardBuilder *builder, CpBoardConnect *connect)
+{
+    static const CpBoardConnect kinds[] = {CP_BOARD_CONNECT_NONE, CP_BOARD_CONNECT_RELIEF, CP_BOARD_CONNECT_SOLID,
+                                           CP_BOARD_CONNECT_HOLES};
+    uint32_t number = UINT32_MAX;
+    cp_board_field_count(builder, &number);
+    *connect = number < sizeof kinds / sizeof kinds[0] ? kinds[number] : (CpBoardConnect)CP_BOARD_CONNECT_DEFAULT;
+}
+
 void cp_board_field_text(CpBoardBuilder *builder, CpBoardText *text)
 {
     if (cp_board_next_value(builder)) {

@@ -981,6 +981,32 @@ static void test_not_connected(void)
     expect_all(items, 0U, 1800 * UM, 0U, __LINE__);
 }
 
+/* Without its trace, nobody knows where the load current of J1.1 joins the net: on the pad or on the line. */
+static void test_load_without_trace(void)
+{
+    static const CpOblState states[3] = {CP_OBL_NOT_CHECKED, CP_OBL_PASS, CP_OBL_FAIL};
+    const Pad resistor[] = {{"1", 20.0, 20.0, 2.0, 4.0, "SP"}, {"2", 26.0, 20.0, 2.0, 4.0, "SN"}};
+    const Pad load[] = {{"1", 20.0, 40.0, 2.0, 2.0, "SP"}};
+    mt_board();
+    for (int i = 0; i < 3; ++i) {
+        mt_again();
+        part("R1", resistor, 2U);
+        part("J1", load, 1U);
+        amplifier("SP", "SN");
+        good_lines();
+        if (i > 0) {
+            mt_track("F.Cu", mm(i == 1 ? 20.0 : 22.8, 24.0), mm(20.0, 40.0), 200 * UM, "SP");
+        }
+        if (i == 1) {
+            mt_track("F.Cu", mm(20.0, 20.0), mm(20.0, 24.0), 200 * UM, "SP");
+        }
+        CHECK(mt_open(), "a load with and without its trace");
+        const uint32_t item = mt_obligation(CP_OBL_SENSE_OFF_PAD_STARTS, PINS, -1, 0);
+        CHECK(mt_judge(item)->state == states[i], "the start of the line");
+        CHECK(i != 0 || mt_note_has(item, "SP is not completely routed."), "the note");
+    }
+}
+
 /* The pad of a test point is near the pad of the shunt: 10 um with a trace between them, or
  * without a gap and without a trace. */
 static void test_beside_pad(bool touches)
@@ -988,7 +1014,7 @@ static void test_beside_pad(bool touches)
     const Pad pad[] = {{"1", 20.0, touches ? 17.5 : 17.49, 1.0, 1.0, "SP"}};
     mt_board();
     shunt();
-    amplifier("SP", "SN");
+    amplifier("REF", "SN");
     line_minus();
     part("TP1", pad, 1U);
     if (!touches) {
@@ -1114,5 +1140,6 @@ void test_measure_sense(void)
     test_near_pad();
     test_many_pins();
     test_not_connected();
+    test_load_without_trace();
     test_objects();
 }

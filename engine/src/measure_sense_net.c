@@ -19,9 +19,11 @@ typedef struct {
     uint32_t depth;
 } Visit;
 
+/* The search does not go through the part without. */
 typedef struct {
     Visit visits[WALK_NETS];
     uint32_t count;
+    uint32_t without;
 } Walk;
 
 /* The pad belongs to a pin or part with this role. */
@@ -88,7 +90,7 @@ static void go_on(CpMeasure *m, Walk *walk, uint32_t at)
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[record->first_item + i].index;
         const uint32_t other = across(m, pad);
-        if (other != CP_BOARD_NONE) {
+        if (other != CP_BOARD_NONE && m->index->pads[pad].footprint != walk->without) {
             const Visit next = {m->index->pads[other].net, other, pad, at, from.depth + 1U};
             visit(m, walk, &next);
         }
@@ -100,6 +102,7 @@ static void go_on(CpMeasure *m, Walk *walk, uint32_t at)
 static uint32_t walk_to(CpMeasure *m, Walk *walk, const Visit *start, CpOblRole role)
 {
     walk->count = 0U;
+    walk->without = CP_BOARD_NONE;
     visit(m, walk, start);
     for (uint32_t i = 0U; i < walk->count; ++i) {
         const CpBoardNet *net = &m->index->nets[walk->visits[i].net];
@@ -116,12 +119,47 @@ static uint32_t walk_to(CpMeasure *m, Walk *walk, const Visit *start, CpOblRole 
     return CP_BOARD_NONE;
 }
 
+/* Without one resistor of the line, the pin still has a way to the same end of the sense resistor, or to its other
+ * end with as few resistors. Then nobody can say which copper is the line. */
+static bool has_other_way(CpMeasure *m, const Visit *start, const Visit *end, uint32_t without)
+{
+    Walk walk = {.count = 0U, .without = without};
+    bool found = false;
+    visit(m, &walk, start);
+    for (uint32_t i = 0U; !found && i < walk.count; ++i) {
+        const Visit *at = &walk.visits[i];
+        const bool subject = has_role(m, &m->index->nets[at->net], (unsigned)CP_OBL_ROLE_SUBJECT);
+        cp_measure_reads_pins(m, at->net);
+        found = (bool)(subject && (at->net == end->net || at->depth <= end->depth));
+        if (!subject) {
+            go_on(m, &walk, i);
+        }
+    }
+    return found;
+}
+
+/* No resistor of the line has another one in parallel. */
+static bool is_only_way(CpMeasure *m, const Walk *walk, uint32_t end)
+{
+    bool only = true;
+    for (uint32_t at = end; only && walk->visits[at].back != CP_BOARD_NONE; at = walk->visits[at].back) {
+        const uint32_t part = m->index->pads[walk->visits[at].from].footprint;
+        only = (bool)!has_other_way(m, &walk->visits[0], &walk->visits[end], part);
+        if (!only) {
+            cp_measure_say_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, part});
+            cp_measure_give_up(m, " is not the only way through resistors, so the sense line is not clear.");
+        }
+    }
+    return only;
+}
+
 bool cp_measure_sense_nets(CpMeasure *m, const CpMeasureObject *pin, CpMeasureSenseNets *nets)
 {
     const Visit start = {pin->net, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, 0U};
     Walk walk;
     uint32_t to = CP_BOARD_NONE;
     uint32_t at = walk_to(m, &walk, &start, CP_OBL_ROLE_SUBJECT);
+    const bool only = (bool)(at == CP_BOARD_NONE || is_only_way(m, &walk, at));
     nets->count = at == CP_BOARD_NONE ? 0U : walk.visits[at].depth + 1U;
     for (uint32_t i = nets->count; i > 0U; --i) {
         const Visit *step = &walk.visits[at];
@@ -131,7 +169,8 @@ bool cp_measure_sense_nets(CpMeasure *m, const CpMeasureObject *pin, CpMeasureSe
         to = step->to;
         at = step->back;
     }
-    return (bool)(nets->count > 0U);
+    nets->unclear = (bool)!only;
+    return (bool)(only && nets->count > 0U);
 }
 
 bool cp_measure_sense_allows(CpMeasure *m, uint32_t pad)

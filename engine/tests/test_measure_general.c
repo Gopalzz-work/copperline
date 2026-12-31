@@ -718,8 +718,6 @@ static void test_distance_open(void)
     CHECK(mt_open(), "open the objects");
     const uint32_t hole = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:H1", -1, 5 * MM);
     CHECK(mt_judge(hole)->state == CP_OBL_NOT_CHECKED, "a hole has no copper");
-    CHECK(mt_judge(hole)->measured.skipped == 1U, "nothing was compared");
-    CHECK(mt_note_has(hole, "A1 and H1 could not be compared."), "the note");
     /* Nobody says that KiCad filled the zone. */
     const uint32_t zone = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:#u", -1, 5 * MM);
     CHECK(mt_judge(zone)->state == CP_OBL_NOT_CHECKED, "a zone without a fill");
@@ -737,6 +735,8 @@ static void test_distance_open(void)
     distances(20 * MM);
     CHECK(mt_open(), "open the board after a fill");
     CHECK(mt_judge(zone)->state == CP_OBL_NOT_CHECKED, "a zone without copper has no distance");
+    CHECK(mt_judge(hole)->measured.skipped == 1U, "nothing was compared");
+    CHECK(mt_note_has(hole, "A1 and H1 could not be compared."), "the note");
     const uint32_t some = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:H1 A:R1", -1, 5 * MM);
     CHECK(mt_judge(some)->state == CP_OBL_FAIL, "a violation is there without the hole");
     const uint32_t missing = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:A1 A:R9", -1, 5 * MM);

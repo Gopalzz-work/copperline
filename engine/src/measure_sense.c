@@ -37,6 +37,17 @@ static void say_compared(CpMeasure *m, const CpMeasureSenseLine *line)
     }
 }
 
+/* If the pin has more than one line, the answer already says so. */
+static void say_no_line(CpMeasure *m, const CpMeasureSenseLine *line)
+{
+    if (!line->nets.unclear) {
+        cp_measure_incomplete(m, "");
+        cp_measure_say_object(m, line->pin->ref);
+        cp_measure_say(m, " has no line to a pad of the sense resistor in the netlist.");
+    }
+    cp_measure_skipped(m, 1U);
+}
+
 bool cp_measure_sense_lines(CpMeasure *m, CpMeasureSenseLines *lines)
 {
     bool good = true;
@@ -48,10 +59,7 @@ bool cp_measure_sense_lines(CpMeasure *m, CpMeasureSenseLines *lines)
             cp_measure_incomplete(m, "The check needs the pins that measure.");
             good = false;
         } else if (!cp_measure_sense_nets(m, line->pin, &line->nets)) {
-            cp_measure_incomplete(m, "");
-            cp_measure_say_object(m, line->pin->ref);
-            cp_measure_say(m, " has no line to a pad of the sense resistor in the netlist.");
-            cp_measure_skipped(m, 1U);
+            say_no_line(m, line);
             good = false;
         } else if (lines->count + 1U >= (uint32_t)CP_MEASURE_SENSE_LINES) {
             cp_measure_give_up(m, "There are too many pins for this check.");
@@ -221,6 +229,9 @@ static void off_pad_starts(CpMeasure *m)
         if (m->sense.other != CP_BOARD_NONE) {
             starts++;
             say_start(m, &lines.lines[i], m->sense.other);
+        } else if (!m->answer->value.incomplete) {
+            /* The missing trace of the load can start on the line. */
+            (void)cp_measure_routed_to_subject(m, cp_measure_sense_net(&lines.lines[i]));
         }
     }
     cp_measure_examined(m, measured);

@@ -310,13 +310,18 @@ static void check_cuts(CpMeasure *m, const Barrier *barrier)
     }
 }
 
-/* A text or a hatched drawing can have copper anywhere in its box. If the number of
- * pieces is then different, it is not known. */
+/* A text or a hatched drawing can have copper anywhere in its box, in more than one piece. If this copper joins others and
+ * the number of pieces is then different, it is not known. A part of the copper can also be a piece of its own. */
 static void check_strange(CpMeasure *m, const Barrier *barrier, size_t pieces)
 {
     bool full = false;
+    const uint32_t first = m->counted[0].list.shape_count;
     const unsigned kinds = cp_iso_add_strange(m, &full);
-    if (kinds != 0U && (full || count_pieces(m, barrier, false) != pieces)) {
+    bool changes = (bool)(kinds != 0U && (full || count_pieces(m, barrier, false) != pieces));
+    for (uint32_t i = first; !changes && i < m->counted[0].list.shape_count; ++i) {
+        changes = (bool)((unsigned)m->counted[0].from[i] == (unsigned)CP_ISO_BOTH);
+    }
+    if (changes) {
         cp_measure_unknown(m, kinds, "A text or a hatched drawing is possibly between the two sides.");
     }
 }

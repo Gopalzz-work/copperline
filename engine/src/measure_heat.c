@@ -277,6 +277,41 @@ static bool measure_pad(CpMeasure *m, uint32_t pad, Copper *best)
     return best->found;
 }
 
+static bool is_plated(CpMeasure *m, uint32_t pad)
+{
+    bool plated = false;
+    for (uint32_t i = 0U; !plated && cp_measure_pin_next(m, pad, &i); ++i) {
+        plated = (bool)(m->index->pads[i].type == CP_BOARD_PAD_THRU_HOLE);
+    }
+    return plated;
+}
+
+/* A thermal pad with vias in the footprint can have an equal pad on the other side of the board. The two are one plated pin, so
+ * take the side with the largest area. */
+static bool measure_sides(CpMeasure *m, uint32_t pad, const CpMeasureLargest *largest, Copper *best)
+{
+    const bool plated = is_plated(m, pad);
+    const Copper none = {.found = false};
+    CpMeasureSpread sides = {.found = false};
+    *best = none;
+    for (uint32_t i = 0U; cp_measure_pin_next(m, pad, &i); ++i) {
+        Copper next;
+        if (i != pad && (!plated || cp_measure_pad_side(m, i) == cp_measure_pad_side(m, pad)
+                         || !cp_measure_is_largest(m, i, largest))) {
+            continue;
+        }
+        if (!measure_pad(m, i, &next)) {
+            return false;
+        }
+        cp_measure_spread_range(&sides, next.range);
+        if (!best->found || next.size.area > best->size.area) {
+            *best = next;
+        }
+    }
+    best->range = cp_measure_spread_largest(&sides);
+    return best->found;
+}
+
 /* The smallest area of the largest pads. */
 static bool measure_subject(CpMeasure *m, const CpMeasureObject *object, Copper *least)
 {
@@ -298,7 +333,7 @@ static bool measure_subject(CpMeasure *m, const CpMeasureObject *object, Copper 
         if (!cp_measure_is_largest(m, i, &largest)) {
             continue;
         }
-        if (!measure_pad(m, i, &next)) {
+        if (!measure_sides(m, i, &largest, &next)) {
             return false;
         }
         cp_measure_spread_range(&pads, next.range);
