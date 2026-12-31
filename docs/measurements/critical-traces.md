@@ -23,6 +23,7 @@ The subject is a net, or a pin or a piece of copper on it. "The trace" is all tr
 **Known limits**
 
 - Spacing: without a ground net in the obligation, no net is a supply net, so supply nets count as signals. The note says so.
+- Spacing: "the other net" for the fan-out is its copper without the pads of the shared part. This makes a difference only if no trace, via or area of the other net starts at this part.
 - Spacing: the fan-out is followed in steps of 0.025 mm. A shorter part of a trace where the distance does not grow does not end the fan-out. A teardrop at such a pad belongs to the fan-out.
 - Guard ring: a pad with a hole and a via have copper on all layers, so they need a ring on each layer.
 - Guard ring: with two or more gaps that together take more than half of the view from the input, there is no ring, and the value is one gap for this layer. The view starts at the middle of all lines of the input on this layer, so the order in the file and the angle of the board have no effect.
