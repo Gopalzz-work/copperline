@@ -79,6 +79,10 @@ copperline_part(route
     RUN copperline-route-own-tests
     ARGS "chains"
     TIMEOUT 240
+  CASE unit_route_moves_counts
+    RUN copperline-route-own-tests
+    ARGS "counts"
+    TIMEOUT 240
   CASE unit_route_moves_cuts
     RUN copperline-route-own-tests
     ARGS "cuts"

@@ -194,12 +194,6 @@ static void run_zones_through(void)
     test_move_zones(true);
 }
 
-static void run_cuts(void)
-{
-    test_move_cuts();
-    test_move_counts();
-}
-
 static void run_random(void)
 {
     test_random_moves(1U);
@@ -218,7 +212,7 @@ int main(int argc, char **argv)
         void (*run)(void);
     } groups[] = {
         {"own", run_own}, {"moves", test_moves}, {"requests", test_move_requests}, {"chains", test_move_chains},
-        {"limits", test_move_limits}, {"cuts", run_cuts}, {"zones", run_zones},
+        {"limits", test_move_limits}, {"cuts", test_move_cuts}, {"counts", test_move_counts}, {"zones", run_zones},
         {"zones_through", run_zones_through}, {"random", run_random}, {"random_more", run_random_more}
     };
     read_project();
