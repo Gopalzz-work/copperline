@@ -5,16 +5,16 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 in WSL as a normal user (not a hosted runner)",
   "measured_utc": "2026-12-31",
   "provenance": {
-   "measured_revision": "6c5f6dafbaacd1db7d521298b49d3a2a17e86aef",
-   "measured_tree": "574a431411e4529613930af72f4707bb1e2586d4",
+   "measured_revision": "5a6d02aa3d2103ea36ff6b484c7f6c9e15971233",
+   "measured_tree": "318981b51c3f7902d4483f7cf02dd85c609c2b56",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "2d6ad816fe6bf3a6203b1ac5ddb2c86363a08b6a7902cd2a467003c8e9413d63",
-   "profile_files": 7145,
+   "export_sha256": "d6ba548299ff33d8a13c949bdf863bd4ed45c0ae68db40bd78b727924f276373",
+   "profile_files": 7207,
    "test_count": 264,
    "source_sha256": {
     "engine/src/main.c": "840b49441ecbe405f7bcc93b1c599338515b12551be0539500f5ee3d2b0363d8",
@@ -357,12 +357,12 @@
    }
   },
   "total": {
-   "lines_count": 124661,
-   "lines_covered": 116931,
+   "lines_count": 124757,
+   "lines_covered": 117022,
    "lines_percent": 93.8,
-   "branches_count": 75514,
-   "branches_covered": 63309,
-   "branches_percent": 83.84
+   "branches_count": 75572,
+   "branches_covered": 63365,
+   "branches_percent": 83.85
   },
   "files": {
    "engine/src/main.c": {
@@ -390,12 +390,12 @@
     "branches_percent": 73.24
    },
    "engine/src/toolchain.c": {
-    "lines_count": 954,
-    "lines_covered": 819,
-    "lines_percent": 85.85,
-    "branches_count": 456,
-    "branches_covered": 360,
-    "branches_percent": 78.95
+    "lines_count": 968,
+    "lines_covered": 827,
+    "lines_percent": 85.43,
+    "branches_count": 458,
+    "branches_covered": 361,
+    "branches_percent": 78.82
    },
    "engine/src/kicad_adapter.c": {
     "lines_count": 753,
@@ -894,12 +894,12 @@
     "branches_percent": 96.43
    },
    "engine/src/library_guard.c": {
-    "lines_count": 190,
-    "lines_covered": 180,
-    "lines_percent": 94.74,
-    "branches_count": 172,
-    "branches_covered": 145,
-    "branches_percent": 84.3
+    "lines_count": 252,
+    "lines_covered": 239,
+    "lines_percent": 94.84,
+    "branches_count": 216,
+    "branches_covered": 187,
+    "branches_percent": 86.57
    },
    "engine/src/library_convert.c": {
     "lines_count": 299,
@@ -2198,12 +2198,12 @@
     "branches_percent": 95.45
    },
    "engine/src/sim_tool.c": {
-    "lines_count": 346,
-    "lines_covered": 311,
-    "lines_percent": 89.88,
-    "branches_count": 236,
-    "branches_covered": 156,
-    "branches_percent": 66.1
+    "lines_count": 363,
+    "lines_covered": 328,
+    "lines_percent": 90.36,
+    "branches_count": 246,
+    "branches_covered": 165,
+    "branches_percent": 67.07
    },
    "engine/src/sim_decimal.c": {
     "lines_count": 220,
@@ -2282,8 +2282,8 @@
     "lines_covered": 698,
     "lines_percent": 96.01,
     "branches_count": 530,
-    "branches_covered": 441,
-    "branches_percent": 83.21
+    "branches_covered": 442,
+    "branches_percent": 83.4
    },
    "engine/src/system_report.c": {
     "lines_count": 462,
@@ -2302,9 +2302,9 @@
     "branches_percent": 74.19
    },
    "engine/src/system_operation.c": {
-    "lines_count": 307,
-    "lines_covered": 263,
-    "lines_percent": 85.67,
+    "lines_count": 308,
+    "lines_covered": 264,
+    "lines_percent": 85.71,
     "branches_count": 172,
     "branches_covered": 122,
     "branches_percent": 70.93
@@ -2430,9 +2430,9 @@
     "branches_percent": 79.69
    },
    "engine/src/simulate.c": {
-    "lines_count": 308,
-    "lines_covered": 264,
-    "lines_percent": 85.71,
+    "lines_count": 309,
+    "lines_covered": 265,
+    "lines_percent": 85.76,
     "branches_count": 206,
     "branches_covered": 126,
     "branches_percent": 61.17
@@ -3014,12 +3014,12 @@
     "branches_percent": 63.77
    },
    "engine/src/drawings_run.c": {
-    "lines_count": 467,
-    "lines_covered": 407,
-    "lines_percent": 87.15,
-    "branches_count": 264,
-    "branches_covered": 199,
-    "branches_percent": 75.38
+    "lines_count": 468,
+    "lines_covered": 412,
+    "lines_percent": 88.03,
+    "branches_count": 266,
+    "branches_covered": 202,
+    "branches_percent": 75.94
    },
    "engine/src/drawings_cli.c": {
     "lines_count": 59,
