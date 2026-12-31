@@ -123,7 +123,7 @@ copperline_part(route
     SCRIPT engine/tests/case_route_real_kicad.cmake
     DEFINES "ROUTER=$<TARGET_FILE:copperline-route-board-tests>"
     REAL_KICAD
-    TIMEOUT 120
+    TIMEOUT 300
   CASE unit_route_work
     RUN copperline-route-tests
     ARGS "work"

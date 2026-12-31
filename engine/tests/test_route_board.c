@@ -782,6 +782,40 @@ static void test_refusals(void)
     expect_refusal(&net, "invalid_route_layers", "refusal: a layer without new tracks");
 }
 
+/* The early refusal counts areas, sides of the edge, drawings, tracks and vias. It starts exactly above the
+ * limit. Below it, the trial of the check has too much work, and its message is different. */
+static void test_early_refusal(void)
+{
+    static CpDsnKeepout areas[CP_ROUTE_MAX_ITEMS];
+    static const char body[] = PAIR TRACK("2 2", "4 2", "0.25", "F.Cu", "B", UUID("01"))
+        TRACK("2 4", "4 4", "0.25", "F.Cu", "B", UUID("02")) TRACK("2 6", "4 6", "0.25", "F.Cu", "B", UUID("03"))
+        "(via (at 6 2) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"B\") (uuid \"" UUID("04") "\"))"
+        "(via (at 6 5) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"B\") (uuid \"" UUID("05") "\"))"
+        "(gr_rect (start 30 20) (end 32 22) (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\") (uuid \""
+        UUID("06") "\"))";
+    const CpRouteBoardOptions options = usual_options();
+    if (!open_board(body) || board.job.keepout_count == 0U) {
+        check(false, "early refusal: the board");
+        return;
+    }
+    /* The board edge has 4 sides. There are 2 pads, 3 tracks and 2 vias. The drawing is an area. */
+    const uint32_t others = 4U + 2U + 3U + 2U;
+    const CpDsnKeepout *const kept = board.job.keepouts;
+    const uint32_t count = board.job.keepout_count;
+    for (uint32_t i = 0U; i < (uint32_t)CP_ROUTE_MAX_ITEMS; ++i) {
+        areas[i] = kept[0];
+    }
+    board.job.keepouts = areas;
+    for (uint32_t above = 0U; above < 2U; ++above) {
+        board.job.keepout_count = (uint32_t)CP_ROUTE_MAX_ITEMS - others + above;
+        cp_error_clear(&error);
+        check(!open_again(&options, work_space) && cp_text_is(error.reason, "limit_exceeded")
+              && (strstr(error.message, "too many objects") != NULL) == (above == 1U), "early refusal: the limit");
+    }
+    board.job.keepouts = kept;
+    board.job.keepout_count = count;
+}
+
 static void test_limits(void)
 {
     const CpRouteMemory small = {work_space.bytes, 4096U};
@@ -1104,6 +1138,7 @@ int main(int argc, char **argv)
     test_vague_pad();
     test_refusals();
     test_limits();
+    test_early_refusal();
     test_far_clearance();
     test_new_copper();
     test_new_via();
