@@ -310,6 +310,11 @@ static const Pair pairs[] = {
      NEW_TRACK, 20.0, 0.5, LOW, LOW, EDGE, 1U, 15.0, 0.004},
     {"an arc with a net from a pad that is a circle", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "F.Cu",
      "") PART("19.3 15", SMD("1", "0 0", "0.65 0.2", "B")), NEW_TRACK, 20.0, 0.3, LOW, LOW, EDGE, 0U, 15.0, 0.004},
+    {"such an arc on a board with more objects", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "F.Cu", "")
+     "(gr_line (start 30 5) (end 31 5) (stroke (width 0.1) (type solid)) (layer \"F.Cu\"))(gr_line (start 30 7)"
+     " (end 31 7) (stroke (width 0.1) (type solid)) (layer \"F.Cu\"))" PART("19.3 15", SMD("1", "0 0", "0.65 0.2", "B")
+     SMD("2", "10 -5", "0.5 0.5", "C") SMD("3", "10 -7", "0.5 0.5", "C")) TRACK("30 20", "31 20", "0.2", "F.Cu", "C",
+     UUID("01")), NEW_TRACK, 20.0, 0.3, LOW, LOW, EDGE, 0U, 15.0, 0.004},
     {"an arc on an inner layer that is a circle", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "In1.Cu",
      "(net \"B\")"), NEW_TRACK, 20.0, 0.3, LOW, LOW, EDGE, 1U, 15.0, 0.004},
     {"an arc on another layer", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "In1.Cu", "(net \"B\")"),
