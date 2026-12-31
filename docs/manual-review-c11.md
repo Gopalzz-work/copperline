@@ -643,6 +643,16 @@ This section records a correction for version 1.0.0 (ticket #140). It does not c
   | Linux | `generate schematic`, the layout of the sheets | 33,720 | 33,720 |
   | Windows | MCP server, `check_schematic` | 42,784 | 46,344 |
   | Windows | `upgrade` | 41,216 | 44,776 |
+
+### The search for KiCad in Phase 2
+
+The join of version 1.0.0 into Phase 2 examined each use of the search in the board sources.
+
+- **New callers of the guard:** `cp_board_save_start` (`eval` of a board and the tool `edit_board`) now asks `cp_toolchain_is_complete` before the guard. `prepare` in `board_proof_run.c` (`check board`, the tool `prove_board` and the board steps of `upgrade`) asks both after it selected KiCad and before it writes the first file. The private directory and its empty directories are there at that time, as for the other checks, and the command removes them. Before this, `check board` wrote its private copies into the libraries of another KiCad if `TMPDIR` named them.
+- **Users of the list:** the other board sources read only the selected installation. `upgrade_newer.c`, `upgrade_tools.c` and `upgrade_report.c` compare the installations. They get the list from `cp_toolchain_list`, which needs the complete search.
+- **Texts of errors:** `board_batch_cli.c` and `board_proof_answer.c` select a row by the text of a limit error. They have the text of version 1.0.0 now. Tests compare the check that the report names, because a compiler cannot find such a difference.
+- **Accepted risk:** `inspect view --output`, `export placement --output` and `roundtrip` of a board with `--copy` do not ask the guard. They need no KiCad and make only new files.
+- **Stack:** on Linux, no path is above 32,768 bytes. The deepest one has 31,480 bytes and the largest frame 13,312 bytes (`stack-use.sh`, GCC 13.3.0, `-O3`). Phase 2 made the path of the layout of the sheets shorter before this join. Windows was not measured again.
   | Windows | `generate bom` | 39,408 | 43,368 |
   | Windows | `generate review` | 37,712 | 41,672 |
   | Windows | `check schematic` | 37,296 | 41,608 |
