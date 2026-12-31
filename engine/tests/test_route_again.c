@@ -222,6 +222,12 @@ static void test_near_track(void)
     (void)pad_on(3U, at(14 * MM, 250 * MM), 1U);
     route_board();
     CHECK(is_open(CP_ROUTE_REGION) && board.result.missing == 1U, "a new track near a closed ring");
+    /* Without the work for the last pair, the way outside of the region is not the only reason. */
+    work_limit = board.result.work / 4U * 3U;
+    route_board();
+    CHECK(is_open(CP_ROUTE_WORK_LIMIT) && board.result.missing == 2U && board.result.step == 0
+              && board.result.work >= work_limit, "a pair that nobody tried");
+    work_limit = 0U;
 }
 
 /* Each pad has its nearest partner behind a long wall. The two pads between the walls are far

@@ -55,6 +55,8 @@ typedef struct {
     int32_t hole_to_hole;
     int32_t hole_clearance;
     int32_t edge_clearance;
+    /* The largest distance between a curve and the lines that KiCad uses for it. */
+    int32_t max_error;
 } CpDsnMinimums;
 
 /* This is a large object: keep it in static storage. */

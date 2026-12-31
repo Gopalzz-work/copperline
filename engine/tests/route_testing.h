@@ -73,6 +73,8 @@ extern TestTurn board_turn;
 
 /* Route the board with memory_size bytes of memory. */
 extern size_t memory_size;
+/* The limit of the work, or 0 for the usual one. */
+extern uint64_t work_limit;
 void route_board(void);
 void route_board_with(uint32_t tracks, uint32_t vias);
 /* Fill the memory of the router with a pattern, and look if it is still there. */
@@ -114,6 +116,7 @@ void test_measured_copper(void);
 void test_inner_parts(void);
 void test_narrow_ways(void);
 void test_sizes(void);
+void test_work(void);
 void test_speed(void);
 void test_other_connections(void);
 void test_object_lists(uint64_t first, uint64_t last);

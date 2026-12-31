@@ -10,7 +10,9 @@
 enum {
     /* The places are measured up to this cost behind the first start. The corners of a way
      * cost less in most cases. If not, the search is only slower. */
-    EXTRA = 600
+    EXTRA = 600,
+    /* The work for one place. */
+    STEPS_PER_PLACE = 32
 };
 
 /* Use a way to a place if it is the cheapest one. */
@@ -73,9 +75,12 @@ static void begin(CpRouteRun *run, uint32_t mark, uint32_t first, uint32_t last)
     }
 }
 
-/* Take the place with the lowest cost. Return false when there is none. */
-static bool next_place(CpRouteSearch *search, uint32_t *place)
+/* Take the place with the lowest cost. Return false when there is none. Without work that is left,
+ * the costs are not complete. */
+static bool next_place(const CpRouteRun *run, CpRouteSearch *search, uint32_t *place)
 {
+    search->full = (bool)(search->full || !cp_route_has_work(run));
+    cp_route_spend(run, (uint64_t)STEPS_PER_PLACE);
     bool found = cp_route_pop(search, place);
     /* An entry is old when a cheaper way to its place came first. */
     while (found && search->around[*place] != search->current) {
@@ -96,7 +101,7 @@ bool cp_route_measure(CpRouteRun *run)
     } else {
         visit(search, search->target, 0U);
     }
-    while (next_place(search, &place)) {
+    while (next_place(run, search, &place)) {
         if (!found && (run->grid.goal[place] & starts) != 0U) {
             found = true;
             search->stop = search->current + (uint32_t)EXTRA;
@@ -117,7 +122,7 @@ uint32_t cp_route_reach_all(CpRouteRun *run)
     clear(run);
     search->edge_reached = false;
     begin(run, (uint32_t)CP_ROUTE_START_HERE, 0U, search->goal_links);
-    while (next_place(search, &place)) {
+    while (next_place(run, search, &place)) {
         const uint32_t distance = cp_route_straight(run, place % run->grid.points);
         nearest = distance < least ? place : nearest;
         least = distance < least ? distance : least;

@@ -4,6 +4,7 @@ TestBoard board;
 int failures;
 
 size_t memory_size = CP_ROUTE_MEMORY;
+uint64_t work_limit;
 static uint64_t memory[CP_ROUTE_MEMORY / sizeof(uint64_t)];
 static uint64_t random_state = 1U;
 
@@ -194,7 +195,8 @@ void route_board_with(uint32_t tracks, uint32_t vias)
     board.result = (CpRouteResult){.tracks = tracks + vias > 0U ? board.tracks : NULL,
                                    .track_capacity = tracks,
                                    .vias = tracks + vias > 0U ? board.vias : NULL,
-                                   .via_capacity = vias};
+                                   .via_capacity = vias,
+                                   .work_limit = work_limit};
     /* The router must not write after the end of its arrays. */
     const CpRouteTrack track = {{-7, -7}, {-7, -7}, -7, 7U};
     const CpRouteVia via = {{-7, -7}};

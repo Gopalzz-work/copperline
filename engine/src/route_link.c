@@ -282,7 +282,7 @@ static void link_exit(const Exit *from)
     for (uint8_t out = 0U; out < (uint8_t)CP_ROUTE_DIRECTIONS; ++out) {
         Ray ray = {out, 0, {WAY_CLOSED, WAY_CLOSED}};
         bool open = true;
-        while (ray.step < from->steps && open) {
+        while (ray.step < from->steps && open && cp_route_has_work(from->run)) {
             open = out % 2U == 0U ? straight_link(from, &ray) : diagonal_link(from, &ray);
             ray.step++;
         }
@@ -406,4 +406,6 @@ void cp_route_links(CpRouteRun *run, uint64_t groups)
             link_layers(&from, &run->ends[i]);
         }
     }
+    /* Without work that is left, some links are missing. */
+    run->search.full = (bool)(run->search.full || !cp_route_has_work(run));
 }

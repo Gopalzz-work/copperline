@@ -516,6 +516,8 @@ static bool add_pad(CpDsnBuild *build, uint32_t index)
                                                       ? pad->unused : CP_BOARD_UNUSED_ALWAYS, ends);
     CpBoardLayerSet bare = cp_dsn_all_layers(build);
     PadText text = read_pad_text(build, pad);
+    build->source = ref;
+    build->pad_clearances[index] = text.clearance;
     bare.bits[0] &= ~layers.present.bits[0];
     return add_body(build, pad, &layers, bare, &text);
 }
@@ -683,16 +685,6 @@ static void count_track(CpDsnBuild *build, CpDsnListKind kind)
     build->lists[CP_DSN_LIST_POINTS].count += 2U;
 }
 
-/* Remember the object of the index for the next record of the job. */
-static void put_source(const CpDsnBuild *build, CpDsnListKind kind, uint32_t *sources,
-                       uint32_t index)
-{
-    const CpDsnList *list = &build->lists[kind];
-    if (cp_dsn_points(build) != NULL && list->count < list->capacity) {
-        sources[list->count] = index;
-    }
-}
-
 /* A locked track beyond the outline is an area for the router, and an unlocked
  * one is not in the job. */
 static void put_wire(CpDsnBuild *build, const CpDsnWire *wire)
@@ -749,6 +741,8 @@ static void add_track(CpDsnBuild *build, uint32_t index)
                              || !is_routed(build, net)), false,
                       track->arc ? opening_of(track, ALMOST_HALF) : 0, false};
     CpDsnField margin = {"solder_mask_margin", {0U, 0U}};
+    build->source.kind = CP_BOARD_KIND_TRACK;
+    build->source.index = index;
     build->kept_tracks[index] = (bool)(track->arc || wire.locked
                                        || track->layer >= build->index->copper_count);
     if (track->layer >= build->index->copper_count) {
@@ -759,7 +753,6 @@ static void add_track(CpDsnBuild *build, uint32_t index)
     if (track->arc) {
         add_arc(build, arc, wire);
     } else {
-        put_source(build, CP_DSN_LIST_WIRES, build->wire_tracks, index);
         put_wire(build, &wire);
     }
 }
@@ -775,7 +768,6 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
     if (cp_dsn_points(build) == NULL) {
         count_track(build, CP_DSN_LIST_VIAS);
     } else if (!is_far(build, via->position)) {
-        put_source(build, CP_DSN_LIST_VIAS, build->job_vias, index);
         cp_dsn_put(build, CP_DSN_LIST_VIAS, &record);
     } else if (record.locked) {
         build->target = CP_DSN_TARGET_KEEPOUT;
@@ -804,6 +796,7 @@ static bool add_via(CpDsnBuild *build, uint32_t index)
     const CpBoardRef ref = {CP_BOARD_KIND_VIA, index};
     const Layers layers = find_layers(build, ref, via->unused, via_ends(via));
     const CpDsnViaType type = {via->size, layers.present, via->drill};
+    build->source = ref;
     /* The others are pads. */
     build->kept_vias[index] = true;
     if (is_plain(build, via, &layers) && layers.present.bits[0] != 0U) {
@@ -825,6 +818,7 @@ static bool add_via_pad(CpDsnBuild *build, uint32_t index)
     if (is_plain(build, via, &layers) && !via->drills.machined) {
         return true;
     }
+    build->source = ref;
     pad.net = via->net;
     pad.position = via->position;
     pad.drill.x = via->drill;

@@ -1,0 +1,7 @@
+through=1
+width=0
+min=0
+via_in_pad=0
+no_vias=0
+layers=1
+net=X_P

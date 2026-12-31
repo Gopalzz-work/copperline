@@ -25,9 +25,12 @@ enum {
     /* Sum of the errors of two outlines of pads or arcs. Each one is at most half of this
      * value from the outline in KiCad. */
     CP_DSN_OUTLINE_ERROR_NM = 20000,
-    /* The largest distance between an arc and its short straight parts. The parts of an arc are
-     * wider by two times this value. */
+    /* The largest distance between an arc or a curve and its short straight parts. The parts of an
+     * arc are wider by two times this value. */
     CP_DSN_ARC_ERROR_NM = 500,
+    /* KiCad makes lines from the arc of a polygon. They are up to 0.8 um outside the arc, and those
+     * of the job are inside it. A drawing has this margin. A rule area does not have it. */
+    CP_DSN_POLYGON_ARC_ERROR_NM = 1500,
     /* Copper of the same net that is farther from a pad cannot bring back its unused copper. The
      * largest error of KiCad that we know is 0.083 mm, at a very small arc. */
     CP_DSN_CONTACT_NM = 100000,

@@ -83,6 +83,20 @@ typedef struct {
      * not run (CP_ROUTER_NOTHING), remove nothing. */
     const bool *kept_tracks;
     const bool *kept_vias;
+    /* The clearance that each pad of the index, or its footprint, has in the file, or 0. The
+     * clearances of the job are for a router that does not know holes. When the copper around a
+     * hole is narrow, the job has a larger value for a net class, a pad or an area, and it does not
+     * have a smaller value of the file at all. */
+    const int32_t *pad_clearances;
+    /* The largest distance between a curve and the lines that KiCad uses for it: 0.005 mm, or
+     * more when the board has a larger value. The shapes of the job have this margin. */
+    int32_t curve_error;
+    /* The object of the index for each pad, wire, via and area of the job. A via that is a pad
+     * in the job has its via. */
+    const CpBoardRef *pad_sources;
+    const CpBoardRef *wire_sources;
+    const CpBoardRef *via_sources;
+    const CpBoardRef *area_sources;
     uint32_t routed_nets;
     /* Copper zones that are not in the job, such as a zone that does not connect its
      * pads. The router then connects them with tracks. */

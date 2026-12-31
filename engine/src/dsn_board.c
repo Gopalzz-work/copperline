@@ -4,7 +4,11 @@
 
 enum {
     NAME_CAP = 4096,
-    ALIGNMENT = 8
+    ALIGNMENT = 8,
+    /* The value of KiCad for a board without another one. */
+    CURVE_ERROR_NM = 5000,
+    /* No board has more. */
+    CURVE_ERROR_MAX_NM = 100000000
 };
 
 /* The memory of the caller. */
@@ -48,6 +52,26 @@ static void widen(const CpDsnBuild *build, CpDsnNetRule *rule, int32_t size, // 
     }
 }
 
+/* The largest distance between a curve and the lines of KiCad. A board of an old KiCad has the value
+ * in its setup. */
+static void find_curve_error(CpDsnBuild *build)
+{
+    const CpBoardIndex *index = build->index;
+    build->curve_error = build->minimums.max_error > (int32_t)CURVE_ERROR_NM
+        ? build->minimums.max_error : (int32_t)CURVE_ERROR_NM;
+    for (uint32_t i = 0U; i < index->counts.others; ++i) {
+        CpDsnField field = {"max_error", {0U, 0U}};
+        int32_t value = 0;
+        if (index->others[i].footprint == CP_BOARD_NONE
+            && cp_board_text_is(index, index->others[i].type, "setup")) {
+            cp_dsn_fields(build, &index->others[i].source, &field, 1U);
+            (void)cp_dsn_field_length(build, &field, &value);
+            value = value < (int32_t)CURVE_ERROR_MAX_NM ? value : (int32_t)CURVE_ERROR_MAX_NM;
+            build->curve_error = value > build->curve_error ? value : build->curve_error;
+        }
+    }
+}
+
 static bool net_rules(CpDsnBuild *build, const CpDsnRules *rules)
 {
     const CpBoardIndex *index = build->index;
@@ -59,6 +83,7 @@ static bool net_rules(CpDsnBuild *build, const CpDsnRules *rules)
     if (build->minimums.edge_clearance == (int32_t)CP_DSN_NO_VALUE) {
         build->minimums.edge_clearance = build->default_rule.clearance;
     }
+    find_curve_error(build);
     build->rules[index->net_count] = build->default_rule;
     for (uint32_t i = 0U; i < index->net_count; ++i) {
         if (!cp_board_text_copy(index, index->nets[i].name, name, sizeof name)) {
@@ -181,7 +206,7 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     for (size_t i = 0U; i < (size_t)CP_DSN_LIST_COUNT; ++i) {
         build->lists[i].count = 0U;
     }
-    build->has_arcs = false;
+    build->path_error = 0;
     build->class_count = 0U;
     build->via_type_count = 0U;
     build->left_out_zones = 0U;
@@ -192,9 +217,8 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     }
     measure_outline(build);
     cp_dsn_far_tracks(build);
-    /* A line on the edge can be nearer than an arc of the edge. */
-    build->minimums.edge_clearance += build->has_arcs && build->lists[0].bytes != NULL
-        ? (int32_t)CP_DSN_ARC_ERROR_NM : 0;
+    /* A line on the edge can be nearer than an arc or a curve of the edge. */
+    build->minimums.edge_clearance += build->lists[0].bytes != NULL ? build->path_error : 0;
     if (!cp_dsn_pads(build) || !cp_dsn_via_pads(build) || !cp_dsn_areas(build)) {
         return false;
     }
@@ -206,7 +230,11 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     if (build->steps == 0U) {
         return cp_dsn_too_complex(build);
     }
-    return cp_dsn_tracks(build);
+    if (!cp_dsn_tracks(build)) {
+        return false;
+    }
+    cp_dsn_touching_drawings(build);
+    return true;
 }
 
 static bool reserve_fixed(CpDsnBuild *build, Arena *arena)
@@ -222,6 +250,7 @@ static bool reserve_fixed(CpDsnBuild *build, Arena *arena)
     build->drills = reserve(arena, vias, sizeof *build->drills);
     build->kept_tracks = reserve(arena, index->counts.tracks, sizeof *build->kept_tracks);
     build->kept_vias = reserve(arena, index->counts.vias, sizeof *build->kept_vias);
+    build->pad_clearances = reserve(arena, index->counts.pads, sizeof *build->pad_clearances);
     build->edges = reserve(arena, index->counts.shapes + 1U, sizeof *build->edges);
     return (bool)!arena->full;
 }
@@ -240,16 +269,18 @@ static bool find_locked(CpDsnBuild *build, Arena *arena)
 
 static bool reserve_lists(CpDsnBuild *build, Arena *arena)
 {
+    static const CpDsnListKind named[] = {CP_DSN_LIST_PADS, CP_DSN_LIST_WIRES, CP_DSN_LIST_VIAS,
+                                          CP_DSN_LIST_KEEPOUTS};
     for (size_t i = 0U; i < (size_t)CP_DSN_LIST_COUNT; ++i) {
         CpDsnList *list = &build->lists[i];
         /* One more record, so that an empty list is not NULL in the second pass. */
         list->bytes = reserve(arena, list->count + 1U, cp_dsn_record_size((CpDsnListKind)i));
         list->capacity = list->count;
     }
-    build->wire_tracks = reserve(arena, build->lists[CP_DSN_LIST_WIRES].count,
-                                 sizeof *build->wire_tracks);
-    build->job_vias = reserve(arena, build->lists[CP_DSN_LIST_VIAS].count,
-                              sizeof *build->job_vias);
+    for (size_t i = 0U; i < sizeof named / sizeof named[0]; ++i) {
+        build->sources[named[i]] = reserve(arena, build->lists[named[i]].capacity,
+                                           sizeof *build->sources[named[i]]);
+    }
     return (bool)!arena->full;
 }
 
@@ -421,6 +452,12 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     board->drills = build.drills;
     board->kept_tracks = build.kept_tracks;
     board->kept_vias = build.kept_vias;
+    board->pad_clearances = build.pad_clearances;
+    board->curve_error = build.curve_error;
+    board->pad_sources = build.sources[CP_DSN_LIST_PADS];
+    board->wire_sources = build.sources[CP_DSN_LIST_WIRES];
+    board->via_sources = build.sources[CP_DSN_LIST_VIAS];
+    board->area_sources = build.sources[CP_DSN_LIST_KEEPOUTS];
     board->left_out_zones = build.left_out_zones;
     board->memory_used = arena.used;
     for (uint32_t i = 0U; i < index->net_count; ++i) {
