@@ -319,6 +319,8 @@ static const Pair pairs[] = {
      "(net \"B\")"), NEW_TRACK, 20.0, 0.3, LOW, LOW, EDGE, 1U, 15.0, 0.004},
     {"an arc on another layer", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "In1.Cu", "(net \"B\")"),
      NEW_TRACK, 20.0, NONE, LOW, LOW, EDGE, 0U, 15.0, 0.0},
+    {"an arc that is no copper", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "F.SilkS", ""), NEW_TRACK,
+     20.0, NONE, LOW, LOW, EDGE, 0U, 15.0, 0.0},
     {"an arc in a pad on another layer", ARC_PAD("B"), NEW_TRACK, 20.0, NONE, LOW, LOW, EDGE, 0U, 15.0, 0.0},
     {"an arc in a pad of the same net", ARC_PAD("A"), NEW_TRACK, 20.0, NONE, LOW, LOW, EDGE, 3U, 15.0, 0.0},
     /* A flat opening: the missing part of the circle is only 0.011 mm high. */

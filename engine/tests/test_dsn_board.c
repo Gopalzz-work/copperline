@@ -1172,6 +1172,19 @@ static void test_long_curves(void)
     }
 }
 
+/* An arc that is almost straight, and one that is much larger than a board. */
+static void test_large_arcs(void)
+{
+    /* The middle is 1 nm beside the line, so the radius is about 20 km. */
+    check((bool)(make(OUTLINE "(gr_arc (start -180 15) (mid 20 14.999999) (end 220 15) (stroke (width 0.2)"
+                      " (type solid)) (layer \"F.Cu\"))")
+                 && area_clearance_at(0U, 100.0, 15.0) > 0 && area_clearance_at(0U, 100.0, 15.2) == -1),
+          "arc: almost a straight line");
+    /* The top of this arc is at 3,030 mm. That is beyond the range of the coordinates. */
+    expect_reason(OUTLINE "(gr_arc (start 2140 2145) (mid -2142.5 2142.5) (end 2140 -2145) (stroke (width 0.2)"
+                  " (type solid)) (layer \"F.Cu\"))", "limit_exceeded", "arc: too large");
+}
+
 #define COPPER_TEXT(words, at, effects) "(gr_text \"" words "\" (at " at ") (layer \"F.Cu\")" \
     " (effects (font (size 1 1) (thickness 0.2))" effects "))"
 
@@ -2678,6 +2691,7 @@ int main(void)
     test_touching_drawings();
     test_curve_error();
     test_long_curves();
+    test_large_arcs();
     test_texts();
     test_copper_on_pads();
     test_no_connection();
