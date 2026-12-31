@@ -171,6 +171,8 @@ static uint32_t read_words(const char *const *words, size_t count, CpRoutePlanOp
             options->board.through_zones = *value == '1';
         } else if (is_word(words[i], "limit=", &value)) {
             options->work_limit = (uint64_t)atol(value);
+        } else if (is_word(words[i], "opens=", &value)) {
+            options->open_limit = (uint32_t)atol(value);
         } else if (is_word(words[i], "width=", &value)) {
             next.width = (int32_t)atol(value);
         } else if (is_word(words[i], "min=", &value)) {
@@ -199,22 +201,28 @@ static uint32_t read_words(const char *const *words, size_t count, CpRoutePlanOp
     return tasks_found;
 }
 
+static void print_nets(const char *word, const bool *list)
+{
+    for (uint32_t i = 0U; i < board_index.net_count; ++i) {
+        if (list[i]) {
+            printf("%s %.*s\n", word, (int)board_index.nets[i].name.len,
+                   &board_index.text[board_index.nets[i].name.start]);
+        }
+    }
+}
+
 static void print_plan(uint32_t count)
 {
     for (uint32_t i = 0U; i < count; ++i) {
         const CpRouteTask *task = &requests[i];
-        printf("answer %s state %d doubt %d missing %d by_zones %u moved %u added %d blockers %u %s\n",
+        printf("answer %s state %d doubt %d missing %d by_zones %u moved %u added %d limit %d blockers %u %s\n",
                request_names[i], (int)task->answer.state, (int)task->answer.doubt,
                task->answer.missing == CP_BOARD_NONE ? -1 : (int)task->answer.missing,
-               task->answer.by_zones, task->moved, (int)task->added, task->blocker_count,
+               task->answer.by_zones, task->moved, (int)task->added, (int)task->limit, task->blocker_count,
                task->error.reason[0] == '\0' ? "-" : task->error.reason);
     }
-    for (uint32_t i = 0U; i < board_index.net_count; ++i) {
-        if (plan.moved[i]) {
-            printf("moved %.*s\n", (int)board_index.nets[i].name.len,
-                   &board_index.text[board_index.nets[i].name.start]);
-        }
-    }
+    print_nets("moved", plan.moved);
+    print_nets("cut", plan.cut);
     printf("plan new %u opens %u work %.0f\n", plan.work.copper_count, plan.opens, (double)plan.steps);
 }
 

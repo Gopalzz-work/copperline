@@ -25,7 +25,10 @@
  * The router deletes only tracks and vias that route_own.h accepts. It never changes another
  * object. An own net that is in the way of a requested net is removed as one unit and routed again
  * with its requests from the record. All its connections must be certain before: an own net that is
- * open here stays, because KiCad can see a connection in it that the check does not see. The change stays only when all of this is true:
+ * open here stays, because KiCad can see a connection in it that the check does not see. For the same
+ * reason, a net stays when own copper is at a zone of the net, or when its copper touches copper without
+ * a net or of another net. The outline of the zone counts, also without filled copper. An outline that
+ * crosses itself is only certain when it is filled. The change stays only when all of this is true:
  *   - the check of route_board.h accepts all new and moved copper together with the board,
  *   - for each net of the board, no more connections are missing than before, and two pads that
  *     were connected are still connected,
@@ -35,6 +38,11 @@
  *
  * With nothing own, this is the same as cp_route_board_run for each task, but copper that brings a
  * doubt is not kept.
+ *
+ * New copper can cut the zone of another net: with through_zones, or where the zone is not filled in the
+ * file. A net that only the zone connects can then lose a connection when KiCad fills the zone again, and the
+ * change is still kept. CpRoutePlan.cut names each net with such a zone. To see what the check knows of
+ * one of them, call cp_route_board_answer(&plan.work, &net).
  *
  * The same board, record and tasks give the same result. A step that is above a limit moves nothing.
  * As for route_board.h, fill the zones and run the DRC of KiCad after the edits. */
@@ -51,6 +59,20 @@ enum {
 /* The usual limit of the work for one task: some searches of CP_ROUTE_WORK. */
 #define CP_ROUTE_MOVE_WORK (4ULL * (uint64_t)CP_ROUTE_WORK)
 
+/* The limit that stopped a change. There can be a way for the net. */
+typedef enum {
+    CP_ROUTE_LIMIT_NONE = 0,
+    /* The change must remove more than CP_ROUTE_MOVE_NETS nets. */
+    CP_ROUTE_LIMIT_NETS = 1,
+    /* The net has CP_ROUTE_MOVE_ROUNDS changes, and it needs one more. */
+    CP_ROUTE_LIMIT_ROUNDS = 2,
+    /* The call read the board CP_ROUTE_MOVE_OPENS times. Each later net that needs a change has this
+     * limit too. Use one more call for these nets. */
+    CP_ROUTE_LIMIT_OPENS = 3,
+    /* A search had not sufficient work, memory or space for new copper. */
+    CP_ROUTE_LIMIT_SEARCH = 4
+} CpRouteMoveLimit;
+
 typedef struct {
     const CpBoardIndex *index;
     const CpDsnRules *rules;
@@ -66,6 +88,9 @@ typedef struct {
     CpBoardLayerSet routed_layers;
     /* The largest work for one task with all its changes, or 0 for CP_ROUTE_MOVE_WORK. */
     uint64_t work_limit;
+    /* The number of times that the call can read the board, or 0 for CP_ROUTE_MOVE_OPENS. A larger value
+     * has no effect. */
+    uint32_t open_limit;
 } CpRoutePlanOptions;
 
 /* All memory of a call. Each part must be aligned for a uint64_t. view needs about 150 bytes for each
@@ -89,6 +114,7 @@ typedef struct {
  *     connected.
  *   added: the plan has new copper for this request.
  *   moved: the number of other nets that were moved for it.
+ *   limit: why a change for it was not complete, when that was a limit. It is NONE for a complete net.
  *   blockers: the objects in the way in the last search. They were there at that moment. For
  *     CP_ROUTE_ON_NEW, ref.index is the net. The list is an answer only with blockers_known.
  *   error: why the net was refused. */
@@ -99,6 +125,7 @@ typedef struct {
     CpRouteBoardAnswer answer;
     bool added;
     uint32_t moved;
+    CpRouteMoveLimit limit;
     CpRouteObject blockers[CP_ROUTE_MAX_BLOCKERS];
     uint32_t blocker_count;
     bool blockers_known;
@@ -144,6 +171,11 @@ typedef struct {
     /* The nets that were moved: one entry for each net of the index. */
     bool *moved;
     uint32_t moved_count;
+    /* The nets with a zone that new copper of another net can cut: one entry for each net of the index. A
+     * zone is in the list when copper is on its layer, in its outline or nearer to it than the clearance.
+     * So a net can be here although its zone stays in one part. */
+    bool *cut;
+    uint32_t cut_count;
     uint64_t steps;
     uint64_t task_steps;
     uint32_t opens;
@@ -178,6 +210,10 @@ typedef struct {
     /* One entry for each object of the record: it is own on this board. */
     bool *own_objects;
     uint32_t removed;
+    /* The first limit that this change reached. */
+    CpRouteMoveLimit limit;
+    /* The corners of zones that were compared. */
+    uint64_t zone_steps;
     bool stale;
     /* The last good state could not be read again. The call then fails. */
     bool lost;
@@ -191,7 +227,8 @@ bool cp_route_plan_run(CpRoutePlan *plan, const CpRoutePlanSource *source,
                        CpRouteTask *tasks, uint32_t count, CpError *error);
 
 /* The edits: first the own tracks and vias that go away, and then the new ones. ops needs one entry for
- * each of them, and text also has the UUIDs. */
+ * each of them, and text also has the UUIDs. The UUID of a new object comes from the text of the board and
+ * the number of the object. No other edit of cp_board_batch_plan gets this UUID. */
 bool cp_route_plan_edits(const CpRoutePlan *plan, CpRouteBoardEdits *edits, CpError *error);
 
 /* The record after the edits. batch is the planned or applied batch of exactly these edits: it has the

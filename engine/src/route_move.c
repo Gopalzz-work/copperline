@@ -1,5 +1,7 @@
 #include "route_move_inner.h"
 
+#include <string.h>
+
 /* Route the tasks, and move own copper that is in the way.
  *
  * Each step starts from a good state and ends in a good state. A state is the list of the own tracks
@@ -56,6 +58,7 @@ static bool reserve_all(CpRoutePlan *plan, CpError *error)
     plan->kinds = cp_route_reserve(&arena, index->net_count, sizeof *plan->kinds);
     plan->places = cp_route_reserve(&arena, index->net_count, sizeof *plan->places);
     plan->moved = cp_route_reserve(&arena, index->net_count, sizeof *plan->moved);
+    plan->cut = cp_route_reserve(&arena, index->net_count, sizeof *plan->cut);
     plan->patches = cp_route_reserve(&arena, added, sizeof *plan->patches);
     reserve_stand(&arena, index, added, &plan->now);
     reserve_stand(&arena, index, added, &plan->good);
@@ -102,13 +105,26 @@ static void copy_stand(const CpRoutePlan *plan, const CpRouteStand *from, CpRout
     to->count = from->count;
 }
 
+/* Keep the first limit of a change. */
+static void note_limit(CpRoutePlan *plan, CpRouteMoveLimit limit)
+{
+    plan->limit = plan->limit == CP_ROUTE_LIMIT_NONE ? limit : plan->limit;
+}
+
+static uint32_t most_opens(const CpRoutePlan *plan)
+{
+    const uint32_t limit = plan->options.open_limit;
+    return limit == 0U || limit > (uint32_t)CP_ROUTE_MOVE_OPENS ? (uint32_t)CP_ROUTE_MOVE_OPENS : limit;
+}
+
 /* Read the board without the tracks and vias that are gone, and put the new copper on it. */
 static bool open_board(CpRoutePlan *plan, CpError *error)
 {
     const CpDsnBoardRequest request = {plan->options.reserved, plan->options.routed_layers, true};
     const CpRouteBoardSource source = {&plan->view.index, plan->source.rules, &plan->board};
     const CpRoutePlanMemory *memory = &plan->memory;
-    if (plan->opens >= (uint32_t)CP_ROUTE_MOVE_OPENS) {
+    if (plan->opens >= most_opens(plan)) {
+        note_limit(plan, CP_ROUTE_LIMIT_OPENS);
         return cp_route_refuse(error, "limit_exceeded", "The call needs too many changes.");
     }
     plan->opens++;
@@ -136,8 +152,8 @@ static void go_back(CpRoutePlan *plan)
     CpError ignored;
     cp_error_clear(&ignored);
     copy_stand(plan, &plan->good, &plan->now);
-    if (plan->opens >= (uint32_t)CP_ROUTE_MOVE_OPENS) {
-        plan->opens = (uint32_t)CP_ROUTE_MOVE_OPENS - 1U;
+    if (plan->opens >= most_opens(plan)) {
+        plan->opens = most_opens(plan) - 1U;
     }
     plan->lost = (bool)(plan->lost || !open_board(plan, &ignored));
 }
@@ -270,6 +286,7 @@ static bool make_room(CpRoutePlan *plan)
         }
     }
     if (plan->removed > (uint32_t)CP_ROUTE_MOVE_NETS) {
+        note_limit(plan, CP_ROUTE_LIMIT_NETS);
         return false;
     }
     remove_waiting(plan);
@@ -300,6 +317,7 @@ static CpRouteOutcome run_request(CpRoutePlan *plan, uint32_t request, CpError *
     plan->result.via_capacity = memory->via_capacity;
     plan->result.work_limit = steps_left(plan);
     if (plan->result.work_limit == 0U) {
+        note_limit(plan, CP_ROUTE_LIMIT_SEARCH);
         (void)cp_route_refuse(error, "limit_exceeded", "The task has no work left.");
         return CP_ROUTE_REFUSED;
     }
@@ -307,6 +325,10 @@ static CpRouteOutcome run_request(CpRoutePlan *plan, uint32_t request, CpError *
     const CpRouteOutcome outcome = cp_route_board_run(&plan->work, &plan->requests[request].net,
                                                       &memory->scratch, &plan->result, error);
     plan->steps += plan->result.work;
+    if (plan->result.reason == CP_ROUTE_WORK_LIMIT
+        || (outcome == CP_ROUTE_REFUSED && strcmp(error->reason, "limit_exceeded") == 0)) {
+        note_limit(plan, CP_ROUTE_LIMIT_SEARCH);
+    }
     for (uint32_t i = before; i < plan->work.copper_count; ++i) {
         const CpRoutePlanned piece = {plan->work.copper[i], request, plan->work.rule.min_width};
         plan->now.copper[plan->now.count] = piece;
@@ -420,6 +442,7 @@ static bool change(CpRoutePlan *plan, uint32_t number)
         }
         keep_stand(plan);
     } else {
+        task->limit = plan->limit;
         go_back(plan);
     }
     return good;
@@ -443,9 +466,11 @@ static bool search(CpRoutePlan *plan, uint32_t number)
     CpRouteTask *task = &plan->tasks[number];
     const uint32_t before = plan->now.count;
     start_change(plan, task->net.net);
+    plan->limit = CP_ROUTE_LIMIT_NONE;
     task->outcome = run_request(plan, plan->source.record->route_count + number, &task->error);
     task->reason = plan->result.reason;
     put_blockers(plan, task);
+    task->limit = plan->limit;
     if (task->outcome == CP_ROUTE_REFUSED) {
         return false;
     }
@@ -482,6 +507,9 @@ static void route_task(CpRoutePlan *plan, uint32_t number)
         /* After a good change, the last search was for another net. */
         more = can_move(plan) && change(plan, number) && search(plan, number);
     }
+    if (more && !plan->lost && can_move(plan)) {
+        task->limit = CP_ROUTE_LIMIT_ROUNDS;
+    }
     /* A change for a later task looks at this. */
     task->added = has_request(plan, plan->source.record->route_count + number);
 }
@@ -509,11 +537,13 @@ static bool finish(CpRoutePlan *plan, CpError *error)
         if (!is_double(plan, i)) {
             task->answer = cp_route_board_answer(&plan->work, &task->net);
             task->added = has_request(plan, plan->source.record->route_count + i);
+            task->limit = task->answer.state == CP_ROUTE_NET_COMPLETE ? CP_ROUTE_LIMIT_NONE : task->limit;
         }
     }
     for (uint32_t i = 0U; i < plan->source.index->net_count; ++i) {
         plan->moved_count += plan->moved[i] ? 1U : 0U;
     }
+    cp_route_plan_name_cuts(plan);
     plan->done = true;
     return true;
 }
@@ -544,6 +574,11 @@ bool cp_route_plan_run(CpRoutePlan *plan, const CpRoutePlanSource *source,
     plan->task_count = count;
     for (uint32_t i = 0U; i < count; ++i) {
         clear_task(&tasks[i]);
+    }
+    /* The new copper would stay without a record. A later call can perhaps read the file. */
+    if (source->record->state == CP_ROUTE_RECORD_UNREADABLE) {
+        return cp_route_refuse(error, "record_unreadable",
+            "The record of the routes cannot be read now. Close the programs that use it, and try again.");
     }
     if (!reserve_all(plan, error) || !cp_route_plan_requests(plan, error)) {
         return false;

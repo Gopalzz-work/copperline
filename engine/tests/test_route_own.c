@@ -43,6 +43,8 @@ static const Case board_cases[] = {
     {"(layer \"F.Cu\") (net \"A\") (uuid", "(layer \"F.Cu\") (locked yes) (net \"A\") (uuid", "a lock on the track", false, true, LOST_LOCKED},
     {"(layer \"F.Cu\") (net \"A\") (uuid", "(layers \"F.Cu\" \"F.Mask\") (solder_mask_margin 0.1) (net \"A\") (uuid",
      "an opening of the mask", false, true, LOST_CHANGED},
+    {"(layer \"F.Cu\") (net \"A\") (uuid", "(layer \"F.Cu\") (solder_mask_margin 0.1) (net \"A\") (uuid",
+     "a value that the router does not write", false, true, LOST_CHANGED},
     {"(segment (start 5 5)", "(arc (start 5 5) (mid 7 6)", "an arc", false, true, LOST_CHANGED},
     {"(at 9 5)", "(at 9.000001 5)", "the position in x", true, false, LOST_CHANGED},
     {"(at 9 5)", "(at 9 5.000001)", "the position in y", true, false, LOST_CHANGED},
@@ -175,34 +177,62 @@ static int finish(void)
     return failures == 0 ? 0 : 1;
 }
 
-/* "own": the record, the own objects and the index without them. "moves" and "limits": the moves.
- * "random": moves on random boards. */
+static void run_own(void)
+{
+    test_records();
+    test_own();
+    test_views();
+}
+
+static void run_zones(void)
+{
+    test_move_zones(false);
+}
+
+static void run_zones_through(void)
+{
+    test_move_zones(true);
+}
+
+static void run_cuts(void)
+{
+    test_move_cuts();
+    test_move_counts();
+}
+
+static void run_random(void)
+{
+    test_random_moves(1U);
+}
+
+static void run_random_more(void)
+{
+    test_random_moves(8U);
+}
+
+/* "own": the record, the own objects and the index without them. The others are moves. */
 int main(int argc, char **argv)
 {
+    static const struct {
+        const char *name;
+        void (*run)(void);
+    } groups[] = {
+        {"own", run_own}, {"moves", test_moves}, {"requests", test_move_requests}, {"chains", test_move_chains},
+        {"limits", test_move_limits}, {"cuts", run_cuts}, {"zones", run_zones},
+        {"zones_through", run_zones_through}, {"random", run_random}, {"random_more", run_random_more}
+    };
     read_project();
-    if (argc == 2 && strcmp(argv[1], "own") == 0) {
-        test_records();
-        test_own();
-        test_views();
-        return finish();
-    }
-    if (argc == 2 && strcmp(argv[1], "moves") == 0) {
-        test_moves();
-        return finish();
-    }
-    if (argc == 2 && strcmp(argv[1], "limits") == 0) {
-        test_move_limits();
-        return finish();
-    }
-    if (argc == 2 && strcmp(argv[1], "random") == 0) {
-        test_random_moves();
-        return finish();
+    for (size_t i = 0U; argc == 2 && i < sizeof groups / sizeof groups[0]; ++i) {
+        if (strcmp(argv[1], groups[i].name) == 0) {
+            groups[i].run();
+            return finish();
+        }
     }
     if (argc >= 4 && (strcmp(argv[1], "list") == 0 || strcmp(argv[1], "apply") == 0
                       || strcmp(argv[1], "preview") == 0)) {
         return route_project(argc, argv);
     }
-    (void)fprintf(stderr, "usage: copperline-route-own-tests own|moves|limits|random\n"
+    (void)fprintf(stderr, "usage: copperline-route-own-tests GROUP\n"
                           "       copperline-route-own-tests list|preview|apply DIRECTORY NAME [WORDS]\n");
     return 2;
 }

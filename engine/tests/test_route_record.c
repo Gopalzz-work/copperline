@@ -1,5 +1,7 @@
 #include "route_own_testing.h"
 
+#include <stdlib.h>
+
 /* The record of own tracks: the strict reading, and the same content after a write. */
 
 #define ID(end) "0a0b0c0d-1111-4222-8333-0000000000" end
@@ -240,6 +242,85 @@ static void test_sizes(void)
               == CP_ROUTE_RECORD_LIMIT, "record: a file above the limit");
 }
 
+/* Put a part of the text many times between two others. */
+static size_t repeat(char *out, size_t size, const char *part, uint32_t count)
+{
+    const size_t length = strlen(part);
+    size_t used = 0U;
+    for (uint32_t i = 0U; i < count && used + length + 2U < size; ++i) {
+        out[used] = ',';
+        used += i == 0U ? 0U : 1U;
+        (void)memcpy(&out[used], part, length);
+        used += length;
+    }
+    out[used] = '\0';
+    return used;
+}
+
+/* The largest numbers of layers, routes, objects and names, and one more of each. The memory is that of the
+ * comment in route_record.h. */
+static void test_counts(void)
+{
+    enum { FILE_BYTES = 6000000, MEMORY_BYTES = 6 * FILE_BYTES + 1024, LAYERS = 32, PADS_EACH = 63 };
+    static const char start[] = "{\"net\":\"n\",\"request\":{\"pads\":[";
+    static const char middle[] = "],\"width\":0,\"min_width\":0,\"layers\":[";
+    static const char last[] = "],\"no_vias\":true,\"via_in_pad\":true},\"tracks\":[],\"vias\":[";
+    static const char via[] = "{\"uuid\":\"" ID("02") "\",\"at\":[0,0],\"size\":2,\"drill\":1}";
+    static const struct {
+        const char *label;
+        uint32_t routes;
+        uint32_t names;
+        uint32_t layers;
+        uint32_t objects;
+        CpRouteRecordState state;
+    } cases[] = {
+        {"record: all layers", 1U, 0U, (uint32_t)LAYERS, 1U, CP_ROUTE_RECORD_GOOD},
+        {"record: one layer too many", 1U, 0U, (uint32_t)LAYERS + 1U, 1U, CP_ROUTE_RECORD_INVALID},
+        {"record: all routes", (uint32_t)CP_ROUTE_RECORD_MAX_ROUTES, 0U, 0U, 1U, CP_ROUTE_RECORD_GOOD},
+        {"record: one route too many", (uint32_t)CP_ROUTE_RECORD_MAX_ROUTES + 1U, 0U, 0U, 1U, CP_ROUTE_RECORD_LIMIT},
+        {"record: all objects", 1U, 0U, 0U, (uint32_t)CP_ROUTE_RECORD_MAX_OBJECTS, CP_ROUTE_RECORD_GOOD},
+        {"record: one object too many", 1U, 0U, 0U, (uint32_t)CP_ROUTE_RECORD_MAX_OBJECTS + 1U, CP_ROUTE_RECORD_LIMIT},
+        /* 1,024 routes with 64 names, and then one more route with one name. */
+        {"record: all names", 1024U, (uint32_t)PADS_EACH, 1U, 1U, CP_ROUTE_RECORD_GOOD},
+        {"record: one name too many", 1024U, (uint32_t)PADS_EACH, 1U, 1U, CP_ROUTE_RECORD_LIMIT}
+    };
+    const size_t last_case = sizeof cases / sizeof cases[0] - 1U;
+    char *const large = malloc((size_t)FILE_BYTES);
+    char *const list = malloc((size_t)FILE_BYTES);
+    const CpRouteMemory memory = {malloc((size_t)MEMORY_BYTES), (size_t)MEMORY_BYTES};
+    char pads[1024];
+    char layers[512];
+    char route[2048];
+    for (size_t i = 0U; large != NULL && list != NULL && memory.bytes != NULL
+             && i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)repeat(pads, sizeof pads, "\"P.1\"", cases[i].names);
+        (void)repeat(layers, sizeof layers, "\"F.Cu\"", cases[i].layers);
+        (void)repeat(list, (size_t)FILE_BYTES, via, cases[i].objects);
+        size_t used = (size_t)snprintf(large, (size_t)FILE_BYTES, "%s", HEAD);
+        (void)snprintf(route, sizeof route, "%s%s%s%s%s", start, pads, middle, layers, last);
+        for (uint32_t k = 0U; k < cases[i].routes; ++k) {
+            used += (size_t)snprintf(&large[used], (size_t)FILE_BYTES - used, "%s%s%s]}", k == 0U ? "" : ",", route, list);
+        }
+        if (i == last_case) {
+            used += (size_t)snprintf(&large[used], (size_t)FILE_BYTES - used, ",%s%s\"F.Cu\"%s%s]}", start, middle, last, via);
+        }
+        used += (size_t)snprintf(&large[used], (size_t)FILE_BYTES - used, "]}");
+        const CpRouteMemory exact = {memory.bytes, 6U * used + 1024U};
+        const CpRouteRecordState state = cp_route_record_parse(&record, large, used, "b.kicad_pcb", &exact);
+        check(state == cases[i].state && (state == CP_ROUTE_RECORD_GOOD || is_empty(state)), cases[i].label);
+        check(state != CP_ROUTE_RECORD_GOOD || (record.route_count == cases[i].routes
+              && record.object_count == cases[i].routes * cases[i].objects
+              && record.name_count == cases[i].routes * (cases[i].names + cases[i].layers)), cases[i].label);
+    }
+    check(large != NULL && list != NULL && memory.bytes != NULL, "record: no memory");
+    free(large);
+    free(list);
+    free(memory.bytes);
+    const CpRouteMemory small = {space.bytes, 6U * (sizeof GOOD - 1U) + 1024U};
+    check(cp_route_record_parse(&record, GOOD, sizeof GOOD - 1U, "b.kicad_pcb", &small) == CP_ROUTE_RECORD_GOOD,
+          "record: the memory for a small file");
+}
+
 /* The texts of a new record stay in its memory. */
 static void test_texts(void)
 {
@@ -287,6 +368,7 @@ void test_records(void)
     test_members();
     test_versions();
     test_sizes();
+    test_counts();
     test_texts();
     test_names();
 }

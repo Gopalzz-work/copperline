@@ -1,4 +1,5 @@
 #include "route_move_inner.h"
+#include "board_workspace.h"
 #include "text.h"
 
 /* The edits of a plan, and the record after them. */
@@ -41,24 +42,41 @@ static bool put_deletions(const CpRoutePlan *plan, CpRouteBoardEdits *edits, siz
     return good;
 }
 
+/* Give each new object its UUID. The batch would make the same one for an edit of a person with the same number
+ * on the same board. When that person puts an old board back beside the new record, the edit would then be own.
+ * So these UUIDs have another label. */
+static void put_uuids(const CpRoutePlan *plan, const CpRouteBoardEdits *created, char *text)
+{
+    static const CpObjectText label = {"route", 5U};
+    uint64_t seed = cp_board_hash_start();
+    cp_hash_fnv1a_update(&seed, (const unsigned char *)plan->source.index->text, plan->source.index->len);
+    for (uint32_t i = 0U; i < created->count; ++i) {
+        char *uuid = &text[(size_t)i * (size_t)CP_OBJECT_UUID_CAP];
+        cp_object_uuid_make(uuid, seed, label, i);
+        created->specs[i].uuid = uuid;
+    }
+}
+
 bool cp_route_plan_edits(const CpRoutePlan *plan, CpRouteBoardEdits *edits, CpError *error)
 {
     size_t used = 0U;
+    const size_t uuids = (size_t)plan->work.copper_count * (size_t)CP_OBJECT_UUID_CAP;
     edits->count = 0U;
     if (!plan->done) {
         return cp_route_refuse(error, "not_checked", "There is no plan with a successful check.");
     }
-    if (!put_deletions(plan, edits, &used)) {
+    if (!put_deletions(plan, edits, &used) || uuids > edits->text_capacity - used) {
         edits->count = 0U;
         return cp_route_refuse(error, "limit_exceeded", "There is no space for all edits.");
     }
     CpRouteBoardEdits created = {
         &edits->ops[edits->count], edits->specs, edits->capacity - edits->count,
-        &edits->text[used], edits->text_capacity - used, 0U};
+        &edits->text[used + uuids], edits->text_capacity - used - uuids, 0U};
     if (!cp_route_board_edits(&plan->work, &created, error)) {
         edits->count = 0U;
         return false;
     }
+    put_uuids(plan, &created, &edits->text[used]);
     edits->count += created.count;
     return true;
 }

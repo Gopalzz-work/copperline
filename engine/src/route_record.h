@@ -112,8 +112,9 @@ bool cp_route_record_init(CpRouteRecord *record, size_t length, const CpRouteMem
 const char *cp_route_record_text(CpRouteRecord *record, const char *text);
 
 /* Read a complete record. board is the name of the board file, for example "panel.kicad_pcb".
- * memory needs about two times the length of the text. After each state except
- * CP_ROUTE_RECORD_GOOD, the record has no route. The state is also in the record. */
+ * memory needs 6 times the length of the text and 1,024 bytes. The largest file needs about 23 MiB.
+ * After each state except CP_ROUTE_RECORD_GOOD, the record has no route. The state is also in the
+ * record. */
 CpRouteRecordState cp_route_record_parse(CpRouteRecord *record, const char *text, size_t length,
                                          const char *board, const CpRouteMemory *memory);
 

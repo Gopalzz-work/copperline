@@ -16,7 +16,7 @@
 enum {
     /* The shortest text of a route, of an object and of a name in the file. */
     ROUTE_BYTES = 128,
-    OBJECT_BYTES = 90,
+    OBJECT_BYTES = 77,
     NAME_BYTES = 3,
     NUMBER_CAP = 16,
     /* The largest number of digits of an int32_t. */

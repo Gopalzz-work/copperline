@@ -39,6 +39,8 @@ static CpBoardOp ops[EDITS];
 static CpObjectSpec specs[EDITS];
 static char edit_text[EDIT_TEXT];
 
+char kept_text[TEXT_CAP];
+size_t kept_len;
 CpBoardBatch plan_batch;
 size_t record_space = RECORD_BYTES;
 char record_text[RECORD_CAP];
@@ -204,4 +206,52 @@ CpRouteBoardAnswer state_of(const char *net)
         return unknown;
     }
     return cp_route_board_answer(&work, &one);
+}
+
+bool is_complete(const char *net)
+{
+    return state_of(net).state == CP_ROUTE_NET_COMPLETE;
+}
+
+void keep_text(void)
+{
+    (void)memcpy(kept_text, workspace.data, workspace.len);
+    kept_len = workspace.len;
+}
+
+bool is_unchanged(void)
+{
+    return apply_plan() && workspace.len == kept_len
+        && memcmp(kept_text, workspace.data, kept_len) == 0;
+}
+
+bool person(const char *from, const char *to)
+{
+    char *found = NULL;
+    workspace.data[workspace.len] = '\0';
+    found = strstr(workspace.data, from);
+    const size_t old = strlen(from);
+    const size_t new = strlen(to);
+    if (found == NULL || workspace.len + new >= (size_t)TEXT_CAP) {
+        check(false, from);
+        return false;
+    }
+    (void)memmove(&found[new], &found[old], workspace.len - (size_t)(found - workspace.data) - old);
+    (void)memcpy(found, to, new);
+    return index_text(workspace.len - old + new) && read_own();
+}
+
+bool add_text(const char *text)
+{
+    const size_t size = strlen(text);
+    size_t end = workspace.len;
+    while (end > 0U && workspace.data[end - 1U] != ')') {
+        end--;
+    }
+    if (end == 0U || end + size + 2U >= (size_t)TEXT_CAP) {
+        return false;
+    }
+    (void)memcpy(&workspace.data[end - 1U], text, size);
+    (void)memcpy(&workspace.data[end - 1U + size], ")\n", 2U);
+    return index_text(end + size + 1U) && read_own();
 }

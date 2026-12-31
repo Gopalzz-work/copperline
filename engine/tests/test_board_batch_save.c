@@ -372,10 +372,13 @@ static void test_record(void)
     start(board_text);
     check(four_edits(), "four edits with a record");
     hash_text("{1}\n", first);
-    check(store() && cp_copy(digest, sizeof digest, save.binding.request), "a preview without a record");
+    check(store() && cp_copy(digest, sizeof digest, save.binding.request)
+              && strstr(get("p.copperline-preview/report.json"), "\"record\"") == NULL, "a preview without a record");
     check(save_with("p.routes.json", "{1}\n", ""), "a new record");
     check(strcmp(get("p.copperline-preview/project/p.routes.json"), "{1}\n") == 0
               && save.merged.count == save.current.count + 1U, "the record is in the preview");
+    check(strstr(get("p.copperline-preview/report.json"), "\"record\":\"p.routes.json\"") != NULL,
+          "the report names the record");
     check(strcmp(digest, save.binding.request) != 0, "the record is in the digest of the request");
     check(cp_copy(digest, sizeof digest, save.binding.request) && save_with("p.routes.json", "{2}\n", "")
               && strcmp(digest, save.binding.request) != 0, "the digest has the text of the record");

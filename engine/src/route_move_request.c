@@ -157,9 +157,14 @@ static void keep_net(CpRoutePlan *plan, uint32_t net)
     }
 }
 
-/* A net with own copper can move when each of its requests can run again, a router can connect it, and
- * it has no teardrop: KiCad makes that from the old track. A net without own copper can move when it
- * got copper in this call. A route without own copper does not run again. */
+/* A net with own copper can move when:
+ *   - each of its requests can run again, and a router can connect it,
+ *   - it has no teardrop, because KiCad makes that from the old track,
+ *   - none of its own copper is at one of its zones,
+ *   - its copper does not touch copper without a net or of another net. KiCad gives a drawing or a track
+ *     without a net the net of the copper that touches it, and the check does not count its connections.
+ * A net without own copper can move when it got copper in this call. A route without own copper does
+ * not run again. */
 void cp_route_plan_movable(CpRoutePlan *plan)
 {
     const CpBoardIndex *index = plan->source.index;
@@ -179,12 +184,12 @@ void cp_route_plan_movable(CpRoutePlan *plan)
         }
     }
     for (uint32_t i = 0U; i < index->counts.zones; ++i) {
-        if (index->zones[i].teardrop) {
+        if (index->zones[i].teardrop || cp_route_plan_holds_zone(plan, &index->zones[i])) {
             keep_net(plan, index->zones[i].net);
         }
     }
     for (uint32_t i = 0U; i < index->net_count; ++i) {
-        if (plan->board.uses[i] != CP_DSN_NET_ROUTED) {
+        if (plan->board.uses[i] != CP_DSN_NET_ROUTED || plan->work.nets[i].contact) {
             keep_net(plan, i);
         }
     }

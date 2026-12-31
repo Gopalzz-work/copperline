@@ -1,0 +1,2 @@
+{"schema":"copperline.board-routes.v1","router":"1","board":"p.kicad_pcb","routes":[
+  {"net":"/a \"b\"","request":{"pads":["U3.7","L1.1"],"width":500000,"min_width":300000,"layers":["F.Cu"],"no_vias":false,"via_in_pad":true},"tracks":[{"uuid":"0a0b0c0d-1111-4222-8333-000000000001","layer":"F.Cu","from":[1,-2],"to":[3000000,4],"

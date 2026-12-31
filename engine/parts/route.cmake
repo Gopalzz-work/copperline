@@ -19,6 +19,7 @@ copperline_part(route
     engine/src/route_move_facts.c
     engine/src/route_move_out.c
     engine/src/route_move_request.c
+    engine/src/route_move_zone.c
     engine/src/route_own.c
     engine/src/route_pairs.c
     engine/src/route_path.c
@@ -59,6 +60,7 @@ copperline_part(route
     FILES
       engine/tests/test_route_own.c
       engine/tests/test_route_move.c
+      engine/tests/test_route_move_zone.c
       engine/tests/test_route_record.c
       engine/tests/test_route_view.c
       engine/tests/route_own_testing.c
@@ -73,6 +75,14 @@ copperline_part(route
     RUN copperline-route-own-tests
     ARGS "moves"
     TIMEOUT 240
+  CASE unit_route_moves_chains
+    RUN copperline-route-own-tests
+    ARGS "chains"
+    TIMEOUT 240
+  CASE unit_route_moves_cuts
+    RUN copperline-route-own-tests
+    ARGS "cuts"
+    TIMEOUT 240
   CASE unit_route_moves_limits
     RUN copperline-route-own-tests
     ARGS "limits"
@@ -80,6 +90,22 @@ copperline_part(route
   CASE unit_route_moves_random
     RUN copperline-route-own-tests
     ARGS "random"
+    TIMEOUT 240
+  CASE unit_route_moves_random_more
+    RUN copperline-route-own-tests
+    ARGS "random_more"
+    TIMEOUT 240
+  CASE unit_route_moves_requests
+    RUN copperline-route-own-tests
+    ARGS "requests"
+    TIMEOUT 240
+  CASE unit_route_moves_zones
+    RUN copperline-route-own-tests
+    ARGS "zones"
+    TIMEOUT 240
+  CASE unit_route_moves_zones_through
+    RUN copperline-route-own-tests
+    ARGS "zones_through"
     TIMEOUT 240
   CASE unit_route
     RUN copperline-route-tests
@@ -170,4 +196,7 @@ copperline_part(route
     RUN copperline-route-tests
     ARGS "work"
     TIMEOUT 120
+  FUZZ route-record
+    FILES engine/tests/fuzz_route_record.c
+    FUNCTION cp_fuzz_route_record
 )

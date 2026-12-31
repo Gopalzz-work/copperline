@@ -43,6 +43,25 @@ file(READ "${board}" text)
 cp_assert_match("${text}" "\n\t\\(segment\n" "the board has the form of KiCad")
 route("after KiCad" "^record good own 1 missing 0 changed 0 locked 0 grouped 0 doubled 0" list "${project}" p)
 
+# A person draws a zone of A over the own track. It touches no pad. KiCad would report a zone that is not
+# connected any more only as the warning isolated_copper. So A stays, and B is open.
+file(COPY "${project}/" DESTINATION "${base}/zone")
+set(zone_board "${base}/zone/p.kicad_pcb")
+string(REGEX REPLACE "\n\\)[ \n]*$" "\n (zone (net \"A\") (layer \"F.Cu\") (uuid \"00000000-0000-4000-8000-0000000000f1\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 7 7.5) (xy 9 7.5) (xy 9 8.5) (xy 7 8.5))))\n)\n" text "${text}")
+file(WRITE "${zone_board}" "${text}")
+cp_run("${base}" out err status "${CMAKE_COMMAND}" -E env "HOME=${base}/home"
+  "XDG_CONFIG_HOME=${base}/home" "KICAD_CONFIG_HOME=${base}/home" "LC_ALL=C"
+  "${REAL_KICAD_CLI}" pcb drc --refill-zones --save-board --severity-all --format json -o "${base}/zone.json" "${zone_board}")
+cp_assert_eq("${status}" "0" "KiCad fills the zone (${out}${err})")
+file(READ "${zone_board}" text)
+cp_assert_match("${text}" "\\(filled_polygon" "the zone is filled")
+route("the call with a zone" "answer B state 3 [^\n]* moved 0 added 0 .*no edit\ndone"
+  apply "${base}/zone" p layers=1 no_vias=1 net=B)
+file(READ "${base}/zone.json" text)
+if(text MATCHES "isolated_copper")
+  message(FATAL_ERROR "The zone is not connected: ${text}")
+endif()
+
 route("the second call" "answer B state 1 [^\n]* moved 1 added 1 .*moved A.*recorded 1\ndone"
   apply "${project}" p layers=1 no_vias=1 net=B)
 check_with_kicad("after the move" "${board}")

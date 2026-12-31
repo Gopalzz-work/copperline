@@ -2,38 +2,7 @@
 
 /* Moves of own tracks. */
 
-#define WALL(from, to, end) TRACK(from, to, "0.25", "F.Cu", "W", UUID(end))
-#define PADS(ref, net, first, second) "(footprint \"T:P\" (layer \"F.Cu\") (at 0 0)" \
-    " (property \"Reference\" \"" ref "\" (at 0 0) (layer \"F.SilkS\"))" \
-    SMD("1", first, "1 1", net) SMD("2", second, "1 1", net) ")"
-/* A connects two pads from left to right, and B two pads from top to bottom. With the walls beside
- * the pads of A, a straight track of A closes each way of B on the front. A can also go around B. */
-#define CROSS PADS("RA", "A", "5 8", "15 8") PADS("RB", "B", "10 3", "10 13") \
-    WALL("0.6 8", "3.9 8", "01") WALL("16.1 8", "19.4 8", "02")
-/* No way for A around B. */
-#define CLOSED CROSS WALL("10 0.6", "10 1.9", "03") WALL("10 14.1", "10 15.4", "04")
-
-static bool is_complete(const char *net)
-{
-    return state_of(net).state == CP_ROUTE_NET_COMPLETE;
-}
-
-static char before[TEXT_CAP];
 static char after[TEXT_CAP];
-static size_t before_len;
-
-static void keep_text(void)
-{
-    (void)memcpy(before, workspace.data, workspace.len);
-    before_len = workspace.len;
-}
-
-/* The plan has no edit. */
-static bool is_unchanged(void)
-{
-    return apply_plan() && workspace.len == before_len
-        && memcmp(before, workspace.data, before_len) == 0;
-}
 
 /* Copy the board without its own objects, so that two boards can be compared. */
 static size_t foreign_text(char *out)
@@ -71,7 +40,7 @@ static void test_move(void)
     }
     check(route_own("A") && own.count == 1U && own_of("A") == 1U, "move: the first net is own");
     check(record.state == CP_ROUTE_RECORD_GOOD && record.route_count == 1U, "move: the record");
-    (void)foreign_text(before);
+    (void)foreign_text(kept_text);
     tasks[0] = front_task("B");
     check(run_tasks(1U), "move: run");
     check(tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && tasks[0].moved == 1U && tasks[0].added,
@@ -80,7 +49,7 @@ static void test_move(void)
           "move: the first net moved");
     check(apply_plan(), "move: apply");
     (void)foreign_text(after);
-    check(strcmp(before, after) == 0, "move: no other object changed");
+    check(strcmp(kept_text, after) == 0, "move: no other object changed");
     check(is_complete("A") && is_complete("B") && own_of("A") >= 3U && own_of("B") >= 1U,
           "move: both nets are complete");
     check(own.lost.missing == 0U && own.lost.changed == 0U && record.route_count == 2U,
@@ -117,7 +86,7 @@ static void test_no_way_back(void)
     keep_text();
     tasks[0] = front_task("B");
     check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_OPEN && tasks[0].moved == 0U
-          && plan.moved_count == 0U, "no way back: the second net stays open");
+          && plan.moved_count == 0U && tasks[0].limit == CP_ROUTE_LIMIT_NONE, "no way back: the second net stays open");
     /* B has its place then, so A cannot remove it again. The board is read for the start, one change and the way back. */
     check(plan.opens == 3U, "no way back: a net moves one time");
     check(is_unchanged(), "no way back: no edit");
@@ -143,7 +112,6 @@ static void test_new_copper(void)
  * track before it is gone. */
 static void test_blockers(void)
 {
-    static const char last[] = WALL("15.5 3.5", "19.4 3.5", "09") ")";
     if (!start_board(CLOSED PADS("RD", "D", "13 2", "18 2"))) {
         return;
     }
@@ -157,12 +125,7 @@ static void test_blockers(void)
         check(false, "blockers: the first net");
         return;
     }
-    size_t end = workspace.len;
-    while (end > 0U && workspace.data[end - 1U] != ')') {
-        end--;
-    }
-    (void)memcpy(&workspace.data[end - 1U], last, sizeof last);
-    check(index_text(end - 1U + strlen(last)) && read_own() && own_of("A") == 1U, "blockers: one more track");
+    check(add_text(WALL("15.5 3.5", "19.4 3.5", "09")) && own_of("A") == 1U, "blockers: one more track");
     tasks[0] = front_task("B");
     tasks[1] = front_task("D");
     check(run_tasks(2U) && tasks[0].moved == 1U && tasks[1].answer.state == CP_ROUTE_NET_OPEN
@@ -185,28 +148,12 @@ static void test_two_changes(void)
     tasks[2] = front_task("D");
     check(run_tasks(3U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && tasks[0].moved == 1U && tasks[0].added
           && tasks[1].answer.state == CP_ROUTE_NET_OPEN && tasks[1].moved == 0U && !tasks[1].added
+          && tasks[1].limit == CP_ROUTE_LIMIT_NONE
           && tasks[2].answer.state == CP_ROUTE_NET_COMPLETE && tasks[2].moved == 0U && tasks[2].added
           && plan.moved_count == 1U && plan.opens > 3U, "two changes: the first one stays");
     check(apply_plan() && is_complete("A") && is_complete("B") && is_complete("D") && !is_complete("C")
           && record.route_count == 3U,
           "two changes: the new board");
-}
-
-/* A change of the text of the board by a person, and then the search for own objects. */
-static bool person(const char *from, const char *to)
-{
-    char *found = NULL;
-    workspace.data[workspace.len] = '\0';
-    found = strstr(workspace.data, from);
-    const size_t old = strlen(from);
-    const size_t new = strlen(to);
-    if (found == NULL || workspace.len + new >= (size_t)TEXT_CAP) {
-        check(false, from);
-        return false;
-    }
-    (void)memmove(&found[new], &found[old], workspace.len - (size_t)(found - workspace.data) - old);
-    (void)memcpy(found, to, new);
-    return index_text(workspace.len - old + new) && read_own();
 }
 
 /* Route a net with the names of its two pads in the request. */
@@ -346,6 +293,7 @@ static void test_names(void)
         {NULL, NULL, "\"F.Cu\"]", "\"B.Cu\",\"F.Cu\"]", "names: two layers", true},
         {NULL, NULL, "\"RA.2\"", "\"RA.3\"", "names: a pad that does not exist", false},
         {NULL, NULL, "\"RA.2\"", "\"RA2\"", "names: no point", false},
+        {NULL, NULL, "\"RA.2\"", "\"XA.2\"", "names: another first letter", false},
         {NULL, NULL, "\"RA.2\"", "\"R.2\"", "names: a part of the reference", false},
         {NULL, NULL, "\"routes\":[", "\"routes\":[{\"net\":\"A\",\"request\":{\"pads\":[\"X.1\",\"X.2\"],\"layers\":[],"
             "\"width\":0,\"min_width\":0,\"no_vias\":false,\"via_in_pad\":false},\"tracks\":[{\"uuid\":\"" UUID("90")
@@ -425,13 +373,13 @@ static void test_vias(void)
             check(person("(drill 0.4)", "(drill 0.45)"), "vias: a person changes the via");
         }
         const CpBoardPoint old = board_index.vias[0].position;
-        (void)foreign_text(before);
+        (void)foreign_text(kept_text);
         tasks[0] = front_task("B");
         check(run_tasks(1U) && apply_plan(), "vias: the second net");
         (void)foreign_text(after);
         const CpBoardPoint new = board_index.vias[0].position;
         /* The via of the person stays, and A gets one more via. */
-        check(strcmp(before, after) == 0 && board_index.counts.vias == 1U + kind && is_complete("A")
+        check(strcmp(kept_text, after) == 0 && board_index.counts.vias == 1U + kind && is_complete("A")
               && is_complete("B") && tasks[0].moved == 1U && (old.x != new.x || old.y != new.y) == (kind == 0U)
               && (own.vias[0] != CP_BOARD_NONE) == (kind == 0U), "vias: only an own via moves");
         const uint32_t count = own_of("A");
@@ -461,6 +409,7 @@ static void test_via_in_way(void)
     check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && tasks[0].moved == 1U && apply_plan()
           && is_complete("A") && is_complete("B") && board_index.counts.vias == 2U && own.vias[0] != CP_BOARD_NONE
           && own.vias[1] != CP_BOARD_NONE, "via in the way: it moves");
+    check(own.count == record.object_count && own.lost.missing == 0U, "via in the way: the record has no old via");
 }
 
 /* A state is worse when one net, one connection or one doubt is worse. */
@@ -528,7 +477,9 @@ static void test_many_nets(void)
         check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_OPEN && tasks[0].blockers_known
               && tasks[0].blocker_count == nets && tasks[0].moved == 0U && is_unchanged(), "many nets: B stays open");
         /* Above the limit, the board is only read at the start and to go back. */
-        check((plan.opens > 2U) == (nets == (uint32_t)CP_ROUTE_MOVE_NETS), "many nets: the limit");
+        const bool permitted = nets == (uint32_t)CP_ROUTE_MOVE_NETS;
+        check((plan.opens > 2U) == permitted
+              && tasks[0].limit == (permitted ? CP_ROUTE_LIMIT_NONE : CP_ROUTE_LIMIT_NETS), "many nets: the limit");
     }
 }
 
@@ -552,9 +503,13 @@ static void test_space(void)
         check(good == (count == wanted) && edits.count == (good ? wanted : 0U)
               && (good || strcmp(error.reason, "limit_exceeded") == 0), "space: the edits");
     }
-    for (size_t size = 0U; size < 200U; size += 20U) {
+    for (size_t size = 0U; size < 400U; size += 10U) {
         CpRouteBoardEdits edits = {few_ops, few_specs, 64U, names, size, 0U};
+        (void)memset(names, 0x5A, sizeof names);
         const bool good = cp_route_plan_edits(&plan, &edits, &error);
+        for (size_t i = size; i < sizeof names; ++i) {
+            check(names[i] == 0x5A, "space: a text after the end");
+        }
         check(good ? edits.count == wanted : edits.count == 0U && strcmp(error.reason, "limit_exceeded") == 0,
               "space: the names");
     }
@@ -609,6 +564,13 @@ static void test_no_new_record(void)
     tasks[0] = front_task("B");
     check(run_tasks(1U) && !make_record() && strcmp(error.reason, "invalid_route_batch") == 0,
           "no new record: the batch of another plan");
+    /* A file that cannot be read now can be good later. So nothing is routed without a record. */
+    record.state = CP_ROUTE_RECORD_UNREADABLE;
+    tasks[0] = front_task("B");
+    check(!run_tasks(1U) && strcmp(error.reason, "record_unreadable") == 0 && !plan.done, "no new record: not readable");
+    record.state = CP_ROUTE_RECORD_GOOD;
+    tasks[0] = front_task("B");
+    check(run_tasks(1U), "no new record: readable again");
     record.state = CP_ROUTE_RECORD_INVALID;
     check(!make_record() && strcmp(error.reason, "record_unusable") == 0, "no new record: not usable");
     plan.done = false;
@@ -618,7 +580,7 @@ static void test_no_new_record(void)
 /* ---- Random boards ------------------------------------------------------------------------- */
 
 enum {
-    RANDOM_BOARDS = 14,
+    RANDOM_BOARDS = 7,
     RANDOM_NETS = 7
 };
 
@@ -692,7 +654,7 @@ static bool read_nets(CpRouteBoardAnswer answers[RANDOM_NETS])
 
 /* After each call: no net is worse, no object of a person is different, and the record is that of the
  * new board. */
-void test_random_moves(void)
+void test_random_moves(uint32_t first_seed)
 {
     static const char *const nets[RANDOM_NETS] = {"A", "B", "C", "D", "E", "G", "H"};
     static char body[TEXT_CAP];
@@ -702,13 +664,13 @@ void test_random_moves(void)
     uint32_t stayed = 0U;
     uint32_t disturbed = 0U;
     outline_corner = "20 16";
-    for (uint32_t seed = 1U; seed <= (uint32_t)RANDOM_BOARDS; ++seed) {
+    for (uint32_t seed = first_seed; seed < first_seed + (uint32_t)RANDOM_BOARDS; ++seed) {
         make_random(body, sizeof body, seed);
         bool good = start_board(body) && read_nets(first);
         uint32_t calls = 0U;
         for (uint32_t i = 0U; good && i < (uint32_t)RANDOM_NETS; i += calls) {
             calls = 1U + draw((uint32_t)RANDOM_NETS - i < 3U ? (uint32_t)RANDOM_NETS - i : 3U);
-            (void)foreign_text(before);
+            (void)foreign_text(kept_text);
             for (uint32_t k = 0U; k < calls; ++k) {
                 tasks[k] = front_task(nets[i + k]);
             }
@@ -716,7 +678,7 @@ void test_random_moves(void)
             const uint32_t count = plan.moved_count;
             good = good && apply_plan() && read_nets(second);
             (void)foreign_text(after);
-            check(good && strcmp(before, after) == 0, "random: an object of a person is different");
+            check(good && strcmp(kept_text, after) == 0, "random: an object of a person is different");
             for (uint32_t k = 0U; good && k < calls; ++k) {
                 const CpRouteBoardAnswer *promised = &tasks[k].answer;
                 check(second[i + k].state == promised->state && second[i + k].missing == promised->missing,
@@ -740,7 +702,7 @@ void test_random_moves(void)
         check(good, "random: a board");
     }
     outline_corner = NULL;
-    check(moved >= 10U && stayed >= 5U && disturbed >= 10U, "random: too few cases");
+    check(moved >= 5U && stayed >= 2U && disturbed >= 5U, "random: too few cases");
     (void)printf("random moves %u open %u disturbed %u\n", moved, stayed, disturbed);
 }
 
@@ -753,12 +715,12 @@ static void test_chain(void)
         check(false, "chain: the first nets");
         return;
     }
-    (void)foreign_text(before);
+    (void)foreign_text(kept_text);
     tasks[0] = front_task("B");
     check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && tasks[0].moved >= 1U
           && plan.moved_count == tasks[0].moved && apply_plan(), "chain: the net has a way");
     (void)foreign_text(after);
-    check(strcmp(before, after) == 0 && is_complete("A") && is_complete("B") && is_complete("C")
+    check(strcmp(kept_text, after) == 0 && is_complete("A") && is_complete("B") && is_complete("C")
           && is_complete("D"), "chain: all nets are complete");
 }
 
@@ -782,8 +744,8 @@ static void test_same(void)
             (void)memcpy(results[0], record_text, record_len + 1U);
             keep_text();
         }
-        check(strcmp(results[0], record_text) == 0 && workspace.len == before_len
-              && memcmp(before, workspace.data, before_len) == 0, "same: the board and the record");
+        check(strcmp(results[0], record_text) == 0 && workspace.len == kept_len
+              && memcmp(kept_text, workspace.data, kept_len) == 0, "same: the board and the record");
     }
 }
 
@@ -810,15 +772,30 @@ static void test_limits(void)
             check(tasks[0].moved == 0U && plan.moved_count == 0U && is_unchanged(),
                   "limits: nothing moves without the complete change");
         }
+        check(!good || (tasks[0].limit == CP_ROUTE_LIMIT_NONE) == (tasks[0].answer.state == CP_ROUTE_NET_COMPLETE),
+              "limits: the reason");
         check(!good || plan.steps < limit + 200000000U, "limits: the work ends");
     }
     check(moved > 0U && open > 0U, "limits: both results");
+    plan_options = options;
+    /* The limit is for all searches of a net together. */
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && plan.steps > 0U && tasks[0].moved == 1U, "limits: all work");
+    const uint64_t steps = plan.steps;
+    plan_options.work_limit = steps + 1U;
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].moved == 1U, "limits: sufficient work");
+    plan_options.work_limit = steps - steps / 8U;
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].moved == 0U && tasks[0].limit == CP_ROUTE_LIMIT_SEARCH && is_unchanged(),
+          "limits: not sufficient work for all searches");
     plan_options = options;
     /* No space for the new copper of the change. */
     for (uint32_t space = 0U; space < 6U; space += 2U) {
         plan_options.board.new_capacity = space;
         tasks[0] = front_task("B");
-        check(run_tasks(1U) && (tasks[0].answer.state == CP_ROUTE_NET_COMPLETE || is_unchanged()),
+        check(run_tasks(1U) && (tasks[0].answer.state == CP_ROUTE_NET_COMPLETE
+                                || (tasks[0].limit == CP_ROUTE_LIMIT_SEARCH && is_unchanged())),
               "limits: little space for copper");
     }
     plan_options.board.new_capacity = (uint32_t)CP_ROUTE_MAX_ITEMS + 1U;
@@ -837,6 +814,90 @@ static void test_limits(void)
               "limits: no edits without a plan");
         plan_memory = memory;
     }
+}
+
+/* Two crosses with a wall between them. */
+static const char TWO_CROSSES[] = CROSS PADS("RC", "C", "25 8", "35 8") PADS("RD", "D", "30 3", "30 13")
+    WALL("20.6 8", "23.9 8", "03") WALL("36.1 8", "39.4 8", "04") WALL("20 0.6", "20 15.4", "05");
+
+/* Each change counts its own nets, and the call has one limit for all changes. */
+static void test_opens(void)
+{
+    static const struct {
+        uint32_t limit;
+        /* The number of the two tasks that get a way. */
+        uint32_t good;
+    } cases[] = {{1U, 0U}, {2U, 1U}, {3U, 2U}, {0U, 2U}, {1000000U, 2U}};
+    outline_corner = "40 16";
+    if (!start_board(TWO_CROSSES) || !route_own("A") || !route_own("C")) {
+        check(false, "opens: the first nets");
+        return;
+    }
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        plan_options.open_limit = cases[i].limit;
+        tasks[0] = front_task("B");
+        tasks[1] = front_task("D");
+        check(run_tasks(2U) && plan.moved_count == cases[i].good, "opens: the number of changes");
+        for (uint32_t k = 0U; k < 2U; ++k) {
+            const bool good = k < cases[i].good;
+            check((tasks[k].answer.state == CP_ROUTE_NET_COMPLETE) == good && tasks[k].moved == (good ? 1U : 0U)
+                  && tasks[k].limit == (good ? CP_ROUTE_LIMIT_NONE : CP_ROUTE_LIMIT_OPENS), "opens: the reason");
+        }
+    }
+    plan_options.open_limit = 0U;
+    check(apply_plan() && is_complete("A") && is_complete("B") && is_complete("C") && is_complete("D"),
+          "opens: the new board");
+    /* The work is for each net, and not for the call. */
+    const CpRoutePlanOptions options = plan_options;
+    check(start_board(TWO_CROSSES) && route_own("A") && route_own("C"), "opens: the first nets again");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].moved == 1U, "opens: the work of a net");
+    plan_options.work_limit = plan.steps + plan.steps / 2U;
+    tasks[0] = front_task("B");
+    tasks[1] = front_task("D");
+    check(run_tasks(2U) && tasks[0].moved == 1U && tasks[1].moved == 1U, "opens: the work of each net");
+    plan_options = options;
+    /* A wall of a person closes the way of D. The reason of B is not that of D. */
+    plan_options.open_limit = 1U;
+    tasks[0] = front_task("B");
+    tasks[1] = front_task("D");
+    check(add_text(WALL("20.6 10", "39.4 10", "09")) && run_tasks(2U) && tasks[0].limit == CP_ROUTE_LIMIT_OPENS
+          && tasks[1].answer.state == CP_ROUTE_NET_OPEN && tasks[1].limit == CP_ROUTE_LIMIT_NONE, "opens: another reason");
+    plan_options = options;
+    outline_corner = "20 16";
+}
+
+/* A person puts the old board back, and the new record stays. A new track of the person with the values of the
+ * own track is not own, also when it is the edit with the same number. */
+static void test_old_board(void)
+{
+    static CpBoardInfo info;
+    static CpBoardBatch batch;
+    static char memory[TEXT_CAP];
+    CpBatchRequest request = {0};
+    if (!start_board(CROSS)) {
+        return;
+    }
+    keep_text();
+    if (!route_own("A") || own.count != 1U || record.routes[0].object_count != 1U) {
+        check(false, "old board: the first net");
+        return;
+    }
+    const CpRouteRecordObject old = record.objects[0];
+    const CpObjectSpec spec = {.type = CP_NAME_SEGMENT, .points = old.points, .point_count = 2U, .layer = old.layer,
+                               .net = "A", .width = old.size};
+    const CpBoardOp op = {.kind = CP_EDIT_CREATE, .create = &spec};
+    (void)memcpy(workspace.data, kept_text, kept_len);
+    check(index_text(kept_len) && cp_board_read(workspace.data, workspace.len, NULL, &info, &error), "old board: read");
+    request.board = &workspace;
+    request.base = workspace.hash;
+    request.info = &info;
+    request.edits = &op;
+    request.edit_count = 1U;
+    cp_board_batch_init(&batch, memory, sizeof memory);
+    check(cp_board_batch_plan(&batch, &request, &error) && cp_board_batch_apply(&batch, &workspace, &info, &error)
+          && index_text(workspace.len) && read_own(), "old board: the track of the person");
+    check(own.count == 0U && own.lost.missing == 1U, "old board: it is not own");
 }
 
 /* A task that is refused changes nothing for the others. */
@@ -862,7 +923,7 @@ static void test_refused_tasks(void)
           "refused: a net without a pad");
 }
 
-/* Which copper moves, and for which request. */
+/* Which copper moves. */
 void test_moves(void)
 {
     outline_corner = "20 16";
@@ -870,16 +931,23 @@ void test_moves(void)
     test_no_record();
     test_no_way_back();
     test_new_copper();
-    test_person();
     test_uncertain();
-    test_request();
     test_blockers();
+    outline_corner = NULL;
+}
+
+/* Changes by a person, and the request of a net. */
+void test_move_requests(void)
+{
+    outline_corner = "20 16";
+    test_person();
+    test_request();
     test_names();
     outline_corner = NULL;
 }
 
-/* More than one net or change, the limits, and the new record. */
-void test_move_limits(void)
+/* More than one net or change, and vias. */
+void test_move_chains(void)
 {
     outline_corner = "20 16";
     test_two_changes();
@@ -887,13 +955,29 @@ void test_move_limits(void)
     test_narrow_task();
     test_vias();
     test_via_in_way();
-    test_worse();
-    test_space();
-    test_many_nets();
-    test_no_new_record();
     test_chain();
     test_same();
+    test_old_board();
+    outline_corner = NULL;
+}
+
+/* The limits, and the new record. */
+void test_move_limits(void)
+{
+    outline_corner = "20 16";
+    test_worse();
+    test_space();
+    test_no_new_record();
     test_limits();
     test_refused_tasks();
+    outline_corner = NULL;
+}
+
+/* The largest numbers of nets and changes. */
+void test_move_counts(void)
+{
+    outline_corner = "20 16";
+    test_many_nets();
+    test_opens();
     outline_corner = NULL;
 }
