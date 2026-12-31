@@ -7,6 +7,8 @@
 - The hole of a new via keeps its distance to drawings and texts, the clearance of a pad or footprint is never lost, and the hole of a blind or buried via is only on its layers. Shapes on the layer `Margin` are an edge. Curves, round corners and arcs have a margin for the lines that KiCad draws for them, also with a large `max_error` in the project. The [table of all pairs](../local-router.md#the-distance-to-each-object) has the rule for each case.
 - Added a limit of the work for one call of the local router. It is a fixed number of steps, so the result does not depend on the computer.
 - Added `cp_ses_check_permitted`, which accepts a smaller width for the nets that the caller names. `cp_ses_check` and the Freerouting route stay strict.
+- Added the move of own tracks. The router writes `<board>.routes.json` beside the board, with its tracks and requests, in the same transaction as the board. In a later call, it can remove these tracks to make a way for a new net, and routes their nets again. A track that a person changed, locked, grouped or copied is not own. A change stays only when no net is worse. [Own tracks](../local-router.md#own-tracks) has the rules.
+- `cp_board_save_preview` accepts one record beside the board, which changes in the same transaction. The rules check of a schematic ignores `<board>.routes.json`.
 
 ## Documents
 
@@ -29,8 +31,9 @@ This review is for `route.c`, `route_*.c` and their headers, and for the changes
 | Integer safety | Coordinates are at most 1 m, and each point is checked before use. Differences and products use 64 bits. The costs of a search use 24 bits, and a cost above this limit stops the search with a reason. |
 | Floating point | `double` gives distances and the marks on the grid. The search accepts a distance that is at most 0.01 nm too small, because that is within the error of the calculation. The last decision about each clearance is in `cp_geom_distance`. The tracks of 40 random boards are equal with GCC and Clang, on x64 and on emulated ARM64, with and without joined multiply and add instructions (version of 2026-12-23), and with GCC, Clang and MSVC on x64 (this version). |
 | Default answer | `CpRouteBoardAnswer` starts with `CP_ROUTE_NOT_CHECKED`. Only `cp_route_board_check` sets `checked`, as its last step, and each change of the new copper clears it. `cp_route_board_answer` and `cp_route_board_edits` look at it first. The state `CP_ROUTE_NET_COMPLETE` is at one place in the code, after each doubt. |
+| Own tracks | The state of a record starts with "not read", and only a complete read sets it to "good". `route_own.c` starts with "not own" for each object. A plan has edits only after the last check, which compares all nets with the board before the call. |
 | Indices | The numbers of points, states, layers, ends and items come from counts that the input check limits. CP_BOARD_NONE marks a missing one, and each use checks it. |
 | Output | The arrays of the caller have a capacity, and the router checks it before each write. A route that the second calculation refuses is removed from the result. |
 | Suppressions | Only `bugprone-easily-swappable-parameters`, for small functions with two numbers of one type. The tests find an exchange. |
 | Exceptions | Power of Ten rule 5 (assertions): the code has none. The checks of the input and `cp_route_check` take their place. |
-| Evidence | The `unit_route` cases, ASan and UBSan runs, clang-tidy and Cppcheck. [Evidence](../local-router.md#evidence) has the comparison with the separate calculations of the tests. |
+| Evidence | The `unit_route` cases, `installed_route_save`, ASan and UBSan runs, clang-tidy and Cppcheck. [Evidence](../local-router.md#evidence) has the comparison with the separate calculations of the tests. |

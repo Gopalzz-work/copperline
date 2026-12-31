@@ -271,6 +271,7 @@ KiCad never reads these records of Copperline, so a new, changed or removed one 
 | --- | --- |
 | `copperline-schematic.json`, `copperline-pins.json`, `copperline-toolchain.json`, `copperline-upgrade.json`, `copperline-constraints.json`, `copperline-review/*.svg` | The directory of the project |
 | [`<board>.obligations.jsonl` and `<board>.layout-profile.json`](layout-obligations.md#project-files) | Beside the board, in each directory |
+| [`<board>.routes.json`](local-router.md#the-record) | Beside the board, in each directory |
 | [`<board>.requests/<number>.json`](board-requests.md), and `<number>.new` of a stopped command | Beside the board, in each directory |
 | [`<name>.review.json`](review.md), and `<number>.json`, `<number>.json.sig` and `<number>.new-<digit>` in `<name>.decisions/` | Each directory |
 | `*.copperline-stage/copy` of a stopped copy of a board | Each directory |

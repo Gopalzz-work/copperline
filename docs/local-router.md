@@ -2,7 +2,7 @@
 
 Copperline has its own router for short connections that need care, such as decoupling, hot loops and thermal vias. Ordinary nets go to [Freerouting](freerouting.md). The router connects the copper of one net with new tracks and vias. It works in C and needs no other program.
 
-No command uses it yet. It has two layers. The lower one (`route.h`) finds a way in a scene of shapes. The upper one (`route_board.h`) makes that scene from a KiCad board, checks the new copper together with the board, and makes the edits. It does not move its own earlier tracks yet: see [issue #66](https://github.com/Gopalzz-work/copperline/issues/66).
+No command uses it yet. It has two layers. The lower one (`route.h`) finds a way in a scene of shapes. The upper one (`route_board.h`) makes that scene from a KiCad board, checks the new copper together with the board, and makes the edits. A third part (`route_move.h`) routes more than one net in one call and can move the tracks that the router made before.
 
 | Question | Section |
 | --- | --- |
@@ -12,6 +12,7 @@ No command uses it yet. It has two layers. The lower one (`route.h`) finds a way
 | Which copper can it make? | [New copper](#new-copper) |
 | What does it say when a net cannot be routed? | [A net without a way](#a-net-without-a-way) |
 | How does it find a way? | [How it works](#how-it-works) |
+| Which tracks does it move, and how does it know them? | [Own tracks](#own-tracks) |
 | How fast is it? | [Speed](#speed) |
 | What can it not do? | [Limits](#limits) |
 
@@ -193,11 +194,92 @@ The router changes nothing in the scene. The caller decides what to do with the 
 - A track has the preferred width. Where there is no space for it, it has the smallest width of the rule. It never has less.
 - A new via goes through all layers. The rule for holes counts for each net, also for two vias of the same connection.
 - The clearance to an item is measured from its real shape, also when that shape is a polygon. An item has a larger clearance when its own value is larger than that of the rule.
-- The router moves and removes nothing.
+- This part moves and removes nothing. [Own tracks](#own-tracks) has the part that does.
 
 The same input gives the same tracks, vias and explanation. There is no random number, so there is no seed.
 
 `cp_route_check` measures tracks and vias against a scene and gives the first violation, with the measured and the necessary distance. It uses the [exact distances](copper-geometry.md) and nothing from the search. A track below the preferred width but not below the smallest width is no violation. The function first checks the scene and the rule. When it does not accept them, or when there is no copper to measure, it returns false, and the fault is `CP_ROUTE_FAULT_NOT_CHECKED`. It does not look at the connections. The router measures each of its own routes with this function. A route that fails is never in the result.
+
+## Own tracks
+
+The router can remove tracks and vias that it made before, to make a way for a new net. It then routes the removed nets again. The comments in `engine/src/route_record.h`, `route_own.h` and `route_move.h` are the reference. No command uses this part yet.
+
+### The record
+
+KiCad has no place for the information "a router made this track". So the router writes a record beside the board. The maintainer decided this. For `panel.kicad_pcb` the file is `panel.routes.json`:
+
+```json
+{"schema":"copperline.board-routes.v1","router":"1","board":"panel.kicad_pcb","routes":[
+  {"net":"A","request":{"pads":["R1.1","U2.7"],"width":250000,"min_width":0,"layers":["F.Cu"],"no_vias":true,"via_in_pad":false},
+   "tracks":[{"uuid":"5a0c...","layer":"F.Cu","from":[5000000,8000000],"to":[15000000,8000000],"width":250000}],
+   "vias":[{"uuid":"77d1...","at":[9000000,8000000],"size":800000,"drill":400000}]}]}
+```
+
+All lengths are in nanometres. `request` is the request of the caller. Empty lists and the value 0 mean "not given". The router uses the request again when it moves the net.
+
+The board and its record change in one [transaction](transactions.md). `cp_board_save_preview` puts both files in one preview, and the digest of the preview has both. If a call stops between the two files, no track of a person becomes own: a track is own only when the two files agree about it.
+
+The router reads the file strictly. A member that is unknown, missing, doubled or wrong makes the complete file invalid. Then nothing is own, and `cp_route_record_reason` has the reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `no_record` | There is no file. This is usual for a new board. |
+| `record_unreadable` | The file cannot be read. |
+| `record_other_schema`, `record_other_router` | Another version of Copperline made the file. |
+| `record_other_board` | The file has the name of another board, for example after a person renamed both files. |
+| `record_invalid` | The content is wrong. |
+| `record_too_large` | The file is above a limit. |
+
+Only a good record, or no record, can get a new content. In each other case the file stays as it is, and the router does not record its new tracks. They are then the work of a person. Delete the file to start again.
+
+Copy a board without its record. The tracks in the copy are then the work of a person. If you copy both files and keep the name of the board, the tracks in the copy are own, because all values agree.
+
+### When a track is own
+
+A track or via is own only when all these rules apply:
+
+- Its UUID is in the record one time and on the board one time. All objects of the board count.
+- Its kind, net and all values are equal to those of the record.
+- It has no lock.
+- It has no property that the router does not write, for example an opening of the solder mask or a user setting for the via.
+- It is in no group.
+
+If a person changes, locks, groups or copies an own track, it is the work of that person. The next record does not have it any more. `CpRouteOwn.lost` has the number of these objects for each reason. KiCad 10.0.9 keeps the UUID and all values when it saves a board without a change, so the tracks stay own.
+
+### How a net moves
+
+`cp_route_plan_run` gets a list of nets, and routes them in their order:
+
+1. It searches for a way with all copper in its place. When it finds one, nothing moves.
+2. If own copper closes the way, and nothing else does, it removes all own copper of these nets. It reads the board again without this copper.
+3. It routes the requested net, and then each removed net with its requests from the record. A removed net can move more own nets. Each net moves at most one time in a change.
+4. It checks all copper with `cp_route_board_check`, as for a new net.
+5. It keeps the change only when the requested net has fewer missing connections, and no other net is worse. If not, all is as before.
+
+"Not worse" has these parts. No net has more missing connections, with and without the zones. Two pads that were connected are still connected. There is no new doubt about holes or unused copper. At the end, the plan compares the board one more time with the board before the call. If that comparison fails, there are no edits (`not_checked`). With `through_zones`, a new track can still cut the zone of another net. A net that only this zone connects is then open in KiCad, and its answer is "not checked".
+
+The router never moves these objects: the tracks and vias of a person, locked objects, zones, drawings and footprints. The own copper of a net also stays in these cases:
+
+- The net is not completely connected before the call. The check does not see each connection that KiCad makes. For example, KiCad connects a net through a track without a net. So a move could break a connection, and no answer would show it.
+- A name in one of its requests is not on the board, or two pads of the net have this name.
+- The net has a teardrop. KiCad makes it from the old track.
+- No router can connect the net, for example because it has a net tie.
+
+New copper of the same call can move too. So the order of the nets is less important.
+
+`cp_route_plan_edits` gives the edits: first the deletions, then the new objects. `cp_route_plan_record` gives the new record. It needs the batch, because the batch gives each new object its UUID.
+
+The same board, record and requests give the same edits. A UUID comes from the batch and depends only on the content too.
+
+| Limit | Value | At the limit |
+| --- | --- | --- |
+| Nets that one change removes | 24 | The change is not kept |
+| Changes for one net | 8 | The net keeps its last good state |
+| Times that a call reads the board again | 512 | The next changes are not kept |
+| Work for one net with all its changes | 4 times [the limit of a search](#limit-of-the-work), or `work_limit` | The change is not kept |
+| Size of the record | 16 MiB | `limit_exceeded`, and nothing is written |
+
+When a net has no way, the answer is "open", and `blockers` has the objects in the way. An old track of a person is then an object of the board, and the router does not touch it.
 
 ## A net without a way
 
@@ -245,7 +327,7 @@ Measured on 2026-12-28 on one core of an Intel Core i9-10850K with GCC 13.3.0 in
 
 The proof for the objects in the way needs time only when a net stays open. At 0.5 mm, 95 of 100 nets needed up to 22 ms without it, in the same three runs.
 
-The nets without a complete route are those that earlier nets have closed. The router does not move earlier nets yet. `unit_route_speed` measures the first 100 nets at 0.8 mm, and ten nets with a closed pad, in each test run. It uses 20 nets and a limit of 1,000 ms in a build without optimization.
+The nets without a complete route are those that earlier nets have closed. This table is for the search without the [move of own tracks](#own-tracks). `unit_route_speed` measures the first 100 nets at 0.8 mm, and ten nets with a closed pad, in each test run. It uses 20 nets and a limit of 1,000 ms in a build without optimization.
 
 ### Limit of the work
 
@@ -267,7 +349,7 @@ With more load on the computer, an earlier run needed up to two times as long: 8
 
 ## Limits
 
-- It does not move or remove existing tracks yet, also not its own.
+- It never moves the work of a person. It moves its own tracks only by the rules in [Own tracks](#own-tracks).
 - It routes one net at a time, and does not know pairs, lengths or impedance. [Issue #67](https://github.com/Gopalzz-work/copperline/issues/67) has these.
 - An opening near the limit of the finest grid can stay unused. It is then reported as closed. A grid starts at one end of the connection, so the two ends have different lines. A straight opening with 0.025 mm more space than the smallest track needs has a line of each finest grid. The router finds such an opening, or says that its memory or its region is too small. With less space, the grid of one end can have a line there while the grid of the other end has none, and the router can use the second one as its proof.
 - The order of the ends, the items and the points of a shape can change the outcome near this limit. The same input in the same order always gives the same result.
