@@ -2,6 +2,7 @@
  * are wide copper, so large squares close the slit and hide the bridge. */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "test_calc_copper_drawing.h"
 
 /* Lengths are in mm. A hairpin has two arms with a slit between them and wide copper at one
@@ -141,12 +142,21 @@ static void test_open_slit(void)
           "a slit without a bridge");
 }
 
-int main(void)
+/* Each group is a test of its own, because all of them together need too much time with the
+ * sanitizers. */
+int main(int argc, char **argv)
 {
-    test_bridges();
-    test_parallel_slit();
-    test_fine_edge();
-    test_open_slit();
+    const char *const group = argc == 2 ? argv[1] : "";
+    if (strcmp(group, "bridges") == 0) {
+        test_bridges();
+    } else if (strcmp(group, "slits") == 0) {
+        test_parallel_slit();
+        test_fine_edge();
+        test_open_slit();
+    } else {
+        (void)fprintf(stderr, "usage: copperline-calc-copper-bridges-tests bridges|slits\n");
+        return 2;
+    }
     if (failures > 0) {
         printf("%d calc_copper_bridges checks failed\n", failures);
         return 1;
