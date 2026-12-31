@@ -329,6 +329,9 @@ static const Pair pairs[] = {
     /* This opening is 0.52 mm wide. The ends have their right side at x = 19.76. */
     {"an arc with a wide opening", ARC("19.75 14.7401924", "19.3 15", "19.75 15.2598076", "F.Cu", "(net \"B\")"),
      NEW_TRACK, 19.76, 0.3, LOW, LOW, EDGE, 0U, 15.0, 0.002},
+    /* This opening is 0.45 mm wide. A track needs 0.4 mm from its middle line, and 0.5 mm from its far side. */
+    {"an arc with an opening that is sufficient", ARC("19.6984313 14.775", "19.2 15", "19.6984313 15.225", "F.Cu",
+     "(net \"B\")"), NEW_TRACK, 19.7084, 0.3, LOW, LOW, EDGE, 0U, 15.0, 0.002},
     {"an arc of half a circle", ARC("19.8 14.8", "19.6 15", "19.8 15.2", "F.Cu", "(net \"B\")"), NEW_TRACK, 19.81,
      0.3, LOW, LOW, EDGE, 0U, 15.0, 0.002},
     /* A filled polygon has no lines that are wider. KiCad draws the arc up to 0.8 um outside it. */
