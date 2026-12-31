@@ -326,6 +326,7 @@ function(cp_refuse_search label path cli)
     "reason")
   cp_json_assert_match("${out}" "^Keep PATH within 1024 .* also with KICAD_CLI"
     "${label}: recovery" "error" "recovery")
+  set(out "${out}" PARENT_SCOPE)
 endfunction()
 
 # KiCad 7, 8 and 9 beside the KiCad that a command uses. Their official tables

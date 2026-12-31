@@ -252,6 +252,9 @@ static bool make_preview(const Work *w)
     if (!cp_preview_path(&place, save->preview, w->error)) {
         return false;
     }
+    if (!cp_toolchain_is_complete(toolchain, w->error)) {
+        return false;
+    }
     if (!cp_path_dirname(parent, save->preview) || cp_guard_in_libraries(toolchain, parent)) {
         return refuse(w->error, "invalid_preview",
             "The preview is in the libraries of KiCad.", "Name another directory.");
