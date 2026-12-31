@@ -203,3 +203,17 @@ A person fills these tables, or an agent copies the words of the person with a l
 | Decision | Approved: parts, assumptions and schematic. [The exceptions](release-exceptions-1.0.0.md) are accepted | 2026-12-30 | Maintainer |
 | Yes to merge into `main` | Yes | 2026-12-30 | Maintainer |
 | Yes to publish the release | Yes | 2026-12-30 | Maintainer |
+| Yes to merge and publish after the correction of the long `PATH` | Yes | 2026-12-30 | Maintainer |
+| Yes to publish with one more documented limit: some commands with `--output` do not check if the place is in an installed library | Yes | 2026-12-31 | Maintainer |
+
+### Publication
+
+An agent did these steps after the yes of the maintainer, and wrote them in [a comment on #140](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8240608315).
+
+| Step | Result |
+| --- | --- |
+| Merge into `main` | [#190](https://github.com/Gopalzz-work/copperline/pull/190), merge commit `8d059df452fccaef6babc23fa47c0849b8306c0f`, 2026-12-31 |
+| Hosted run of the merge commit | [52875214502](https://github.com/Gopalzz-work/copperline/actions/runs/52875214502), green |
+| `copperline.exe` of this run | `copperline 1.0.0`, SHA-256 `172fa0bc4e27481f460d9eaf25cac3deba1dc6f30ff80dcbb47d8af796bd6b54` |
+| Signed package with this program | `check handoff --require approved` gives `approved` and no problems |
+| Release | [v1.0.0](https://github.com/Gopalzz-work/copperline/releases/tag/v1.0.0), 2026-12-31. The published files are identical to the tested files |

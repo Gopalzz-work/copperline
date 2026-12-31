@@ -45,11 +45,13 @@
 
 ## Next
 
-On 30 December 2026, the maintainer signed the package of version 1.0.0, accepted [the exceptions](release-exceptions-1.0.0.md), and gave a yes for the merge and a yes for the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). [The record](release-review.md#record) has the decisions, and [section 5](release-review.md#5-decide-and-release) has each command. These steps follow, in this order:
+Version 1.0.0 is [published](https://github.com/Gopalzz-work/copperline/releases/tag/v1.0.0) since 31 December 2026: [#190](https://github.com/Gopalzz-work/copperline/pull/190), merge commit `8d059df452fccaef6babc23fa47c0849b8306c0f`, hosted run [52875214502](https://github.com/Gopalzz-work/copperline/actions/runs/52875214502), SHA-256 of `copperline.exe` `172fa0bc4e27481f460d9eaf25cac3deba1dc6f30ff80dcbb47d8af796bd6b54`. [The record](release-review.md#record) has the decisions of the maintainer, and [a comment on #140](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8240608315) has the steps. This branch has version 1.0.0 too. The number of the first version with board work is a decision of the maintainer.
 
-1. Merge `integration/phase-1` into `main` through a pull request with green checks.
-2. Take `copperline.exe` from the green hosted run of the merge commit on `main`, and check it with the signed package.
-3. Publish version 1.0.0, and check the published files.
+These items stay open after the release:
+
+1. Some commands do not check if the place of `--output` is in an installed library: [the list](inspect-cli.md#commands-that-need-the-complete-search).
+2. No JSON member says that the list `available` is incomplete.
+3. [#176](https://github.com/Gopalzz-work/copperline/issues/176).
 
 Work on boards is in [Phase 2](specs/2026-12-22-phase-2-pcb.md). Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) for each ticket, and keep the experimental branch separate.
 
