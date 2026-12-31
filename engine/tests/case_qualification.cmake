@@ -1,5 +1,6 @@
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
+include("${SCRIPTS}/nested_build.cmake")
 
 # Qualification and K2 data-only tested build acceptance.
 # 1. A candidate engine built only with reviewed profile data accepts a new
@@ -105,7 +106,7 @@ execute_process(
     -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
     -DCOPPERLINE_REAL_KICAD_TESTS=OFF
     "-DCOPPERLINE_KICAD_BUILDS_FILE=${candidate_profile}"
-    ${sanitizer_options}
+    ${sanitizer_options} ${nested_options}
   RESULT_VARIABLE config_res
   OUTPUT_VARIABLE config_out
   ERROR_VARIABLE config_err
@@ -126,6 +127,7 @@ set(CANDIDATE_ENGINE "${candidate_build}/copperline${EXE_SUFFIX}")
 if(NOT EXISTS "${CANDIDATE_ENGINE}")
   message(FATAL_ERROR "Candidate engine executable is missing: ${CANDIDATE_ENGINE}")
 endif()
+cp_expect_few_objects("${candidate_build}")
 
 # The candidate engine used only profile data, not engine source changes.
 cp_snapshot("${SOURCE_DIR}/engine/src" source_after)

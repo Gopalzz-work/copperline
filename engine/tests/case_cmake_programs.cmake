@@ -56,5 +56,46 @@ if(UNIX)
     endif()
   endforeach()
 endif()
+
+# The other cases use the core library of their build. A library that is not the one that
+# the new build would compile must stop the configuration, or a wrong list of sources
+# passes. The first line is the control.
+if(nested_core)
+  set(facts_file "${OUTER_BUILD}/copperline-core-facts.txt")
+  file(READ "${facts_file}" facts)
+  string(REPLACE "engine/src/inspect.c;" "" fewer_sources "${facts}")
+  string(REPLACE "COMPILE_OPTIONS=-Wall" "COMPILE_OPTIONS=-Wall;-DOTHER" other_options "${facts}")
+  string(REPLACE "/copperline_parts_tools.h=" "/copperline_parts_tools.h=0" other_header "${facts}")
+  foreach(kind IN ITEMS fewer_sources other_options other_header)
+    if("${${kind}}" STREQUAL "${facts}")
+      message(FATAL_ERROR "The facts of the core library have no text for ${kind}: ${facts}")
+    endif()
+    file(WRITE "${work}/${kind}.txt" "${${kind}}")
+  endforeach()
+  set(old_core "${work}/old-core.a")
+  file(COPY_FILE "${OUTER_CORE}" "${old_core}")
+  execute_process(COMMAND touch -t 200001010000 "${old_core}" COMMAND_ERROR_IS_FATAL ANY)
+  foreach(proof IN ITEMS
+      "${OUTER_CORE}|${facts_file}|The core library comes from another build"
+      "${OUTER_CORE}|${work}/fewer_sources.txt|has other sources, options"
+      "${OUTER_CORE}|${work}/other_options.txt|has other sources, options"
+      "${OUTER_CORE}|${work}/other_header.txt|has other sources, options"
+      "${old_core}|${facts_file}|is older than"
+      "${work}/no-core.a|${facts_file}|do not exist")
+    string(REPLACE "|" ";" proof "${proof}")
+    list(GET proof 0 core)
+    list(GET proof 1 core_facts)
+    list(GET proof 2 expected)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/core"
+        -G Ninja -DBUILD_TESTING=OFF -DCOPPERLINE_REAL_KICAD_TESTS=OFF ${nested_options}
+        "-DCOPPERLINE_TEST_CORE=${core}" "-DCOPPERLINE_TEST_CORE_FACTS=${core_facts}"
+      RESULT_VARIABLE core_result OUTPUT_VARIABLE core_text ERROR_VARIABLE core_error)
+    string(REGEX REPLACE "[ \n]+" " " core_text "${core_text}${core_error}")
+    if(NOT core_text MATCHES "${expected}"
+       OR (core_result EQUAL 0 AND NOT expected MATCHES "^The core"))
+      message(FATAL_ERROR "${expected}: configure gave ${core_result}: ${core_text}")
+    endif()
+  endforeach()
+endif()
 file(REMOVE_RECURSE "${work}")
 message(STATUS "PASS unit_cmake_programs")
