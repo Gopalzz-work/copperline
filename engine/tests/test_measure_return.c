@@ -1394,6 +1394,30 @@ static void test_other_net(void)
     mt_expect(item, CP_OBL_FAIL, ONE, 0);
 }
 
+/* A track ends in an opening. The next track starts there, straight or as an arc, and goes over a strip of the plane that is
+ * narrower than the track, and then over a second opening. This is a second place. */
+static void test_strip_between_openings(void)
+{
+    mt_board();
+    const uint32_t item = crossing_rule("S:=SIG");
+    for (int i = 0; i < 4; ++i) {
+        const bool strip = (bool)(i % 2 == 0);
+        const CpBoardBox slots[2] = {{{29 * MM, 39900 * UM}, {41 * MM, 40050 * UM}},
+                                     {{38 * MM, (strip ? 40250 : 40040) * UM}, {45 * MM, 45 * MM}}};
+        mt_again();
+        mt_two_pads("R1", "10k", at_mm(10, 30), 0, "GND", "SIG");
+        mt_track("F.Cu", at_mm(30, 40), at_mm(40, 40), 300 * UM, "SIG");
+        if (i < 2) {
+            mt_track("F.Cu", at_mm(40, 40), at_mm(40, 60), 300 * UM, "SIG");
+        } else {
+            mt_add("(arc (start 40 40) (mid 50 50) (end 60 40) (width 0.3) (layer \"F.Cu\") (net \"SIG\") (uuid arc))\n");
+        }
+        mt_plane("GND", "In1.Cu", most, slots, 2U);
+        CHECK(mt_open(), "a strip of the plane between two openings");
+        CHECK(mt_judge(item)->measured.place_count == (strip ? 2U : 1U), strip ? "two places" : "one place");
+    }
+}
+
 /* More tracks that meet in one opening are one place. Two crossings are two places. */
 static void test_one_place(void)
 {
@@ -1715,6 +1739,7 @@ static void test_crossings(void)
     test_far_plane();
     test_trace_in_plane();
     test_arc();
+    test_strip_between_openings();
     test_via_place();
     test_vias_of_pair();
     test_names_of_pair();

@@ -356,6 +356,9 @@ typedef struct {
     bool has_gaps;
     CpBoardBox gaps;
     CpGeomMesh mesh;
+    /* The copper without traces, if a trace of the net is in the relief of a pad: the trace divides the hole there. */
+    bool divided;
+    CpGeomMesh bare;
 } CpMeasureSolid;
 
 /* One outline of a filled hole. The area is not copper. Copper in the hole has an outline with

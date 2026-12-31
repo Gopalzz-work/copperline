@@ -281,30 +281,103 @@ static void read_holes(CpMeasure *m, const CpMeasureCover *cover, bool hatched)
     }
 }
 
+bool cp_measure_solid_cover(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureSolid *solid, CpMeasureCover *cover)
+{
+    const CpMeasureCover start = {.net = areas->net, .layer = areas->layer, .pair = {CP_BOARD_NONE, CP_BOARD_NONE},
+                                  .every = CP_BOARD_NONE};
+    const CpGeomMesh *mesh = cp_measure_mesh(m, areas->net, areas->layer);
+    *cover = start;
+    return (bool)(mesh != NULL && cp_measure_cover_of(m, solid->divided ? &solid->bare : mesh, cover));
+}
+
+/* The trace is possibly in the relief of a pad of its net. */
+static bool is_in_relief(const CpMeasure *m, CpBoardRef trace, CpBoardLayer layer)
+{
+    CpBoardFacts facts;
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    bool found = false;
+    if (!cp_board_facts(m->index, trace, &facts) || !cp_board_layer_has(facts.layers, layer)) {
+        return false;
+    }
+    const CpBoardSearch search = {cp_measure_layer_set(1U << layer),
+                                  cp_measure_larger_box(facts.box, (int64_t)CP_MEASURE_RELIEF_MAX)};
+    while (!found && cp_board_search_next(m->index, &search, &ref)) {
+        found = (bool)(ref.kind == CP_BOARD_KIND_PAD && m->index->pads[ref.index].net == facts.net
+                       && cp_measure_relief_gap(m, ref, layer) > 0);
+    }
+    return found;
+}
+
+/* A trace does not count as copper for the heat. But it divides the relief of a pad, and then the place of the trace is no
+ * hole. So look for the holes in a mesh without traces. */
+static bool find_divided(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureSolid *solid)
+{
+    const CpBoardNet *record = &m->index->nets[areas->net];
+    for (uint32_t i = 0U; !solid->divided && i < record->item_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + i];
+        solid->divided = (bool)(cp_measure_is_trace(m, ref) && is_in_relief(m, ref, areas->layer));
+    }
+    if (!solid->divided) {
+        return true;
+    }
+    cp_measure_trial_keep(m);
+    CpGeomStatus status = cp_geom_mesh_begin(&solid->bare, &m->memory);
+    if (status == CP_GEOM_OK) {
+        status = add_copper(m, areas, &solid->bare);
+        const CpGeomStatus last = cp_geom_mesh_finish(&solid->bare);
+        status = status == CP_GEOM_OK ? last : status;
+    }
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
+    }
+    return (bool)(status == CP_GEOM_OK);
+}
+
+/* Look at each hole. Return false if there are too many triangles. */
+static bool look_at_holes(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureSolid *solid, CpMeasureCover *cover)
+{
+    if (!find_divided(m, areas, solid) || !cp_measure_solid_cover(m, areas, solid, cover)) {
+        return false;
+    }
+    if (cover->mesh->triangle_count > (uint32_t)CP_MEASURE_PASS_NODES) {
+        cp_measure_geom_failed(m, CP_GEOM_FULL);
+        return false;
+    }
+    for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
+        (void)cp_measure_is_closed(m, cover, -(int32_t)i - 1);
+        solid->hatched = (bool)(solid->hatched || cp_measure_hole_hatched(m, i));
+    }
+    return true;
+}
+
+/* A mesh from before, or NULL. */
+static const CpMeasureSolid *old_solid(const CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer layer, uint32_t pin)
+{
+    for (uint32_t i = 0U; i < m->solid_count; ++i) {
+        const CpMeasureSolid *old = &m->solids[i];
+        if (old->name == copper->name && old->text == copper->text
+            && old->round == m->history.round && old->layer == layer && old->pin == pin) {
+            return old;
+        }
+    }
+    return NULL;
+}
+
 /* A mesh from before, or a new one, or NULL. */
 static const CpMeasureSolid *find_solid(CpMeasure *m, const CpMeasureAreas *areas, uint32_t pin)
 {
     CpMeasureCover cover;
-    if (!cp_measure_cover(m, areas->net, areas->layer, NULL, &cover)) {
+    if (cp_measure_mesh(m, areas->net, areas->layer) == NULL) {
         return NULL;
     }
     const CpMeasureCopper *copper = &m->coppers[m->copper_of[areas->net] - 1U];
-    bool hatched = false;
-    for (uint32_t i = 0U; i < m->solid_count; ++i) {
-        const CpMeasureSolid *old = &m->solids[i];
-        if (old->name == copper->name && old->text == copper->text
-            && old->round == m->history.round && old->layer == areas->layer && old->pin == pin) {
-            read_holes(m, &cover, old->hatched);
-            return old;
+    const CpMeasureSolid *old = old_solid(m, copper, areas->layer, pin);
+    if (old != NULL) {
+        if (!cp_measure_solid_cover(m, areas, old, &cover)) {
+            return NULL;
         }
-    }
-    if (cover.mesh->triangle_count > (uint32_t)CP_MEASURE_PASS_NODES) {
-        cp_measure_geom_failed(m, CP_GEOM_FULL);
-        return NULL;
-    }
-    for (uint32_t i = 0U; i < cover.mesh->hole_count; ++i) {
-        (void)cp_measure_is_closed(m, &cover, -(int32_t)i - 1);
-        hatched = (bool)(hatched || cp_measure_hole_hatched(m, i));
+        read_holes(m, &cover, old->hatched);
+        return old;
     }
     if (m->solid_count >= (uint32_t)CP_MEASURE_SOLIDS
         || m->solid_hole_count > (uint32_t)CP_MEASURE_HOLES / 2U) {
@@ -314,8 +387,11 @@ static const CpMeasureSolid *find_solid(CpMeasure *m, const CpMeasureAreas *area
     CpMeasureSolid *solid = &m->solids[m->solid_count];
     const CpMeasureSolid start = {.name = copper->name, .text = copper->text,
                                   .round = m->history.round, .layer = areas->layer, .pin = pin,
-                                  .first_hole = m->solid_hole_count, .hatched = hatched};
+                                  .first_hole = m->solid_hole_count};
     *solid = start;
+    if (!look_at_holes(m, areas, solid, &cover)) {
+        return NULL;
+    }
     const CpGeomStatus status = fill_mesh(m, areas, cover.mesh, solid);
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status);

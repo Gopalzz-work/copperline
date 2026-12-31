@@ -160,20 +160,38 @@ static unsigned track_ends(const CpMeasure *m, const CpMeasureOpen *open)
     return from | to;
 }
 
-/* An end of the first track is on the second track, in the part without a plane. */
-static bool ends_on(const CpMeasure *m, const CpMeasureOpen *one, const CpMeasureOpen *two)
+/* The distance from a point to the middle line of a track, with or without a plane below it. */
+static double from_track(CpMeasure *m, uint32_t track, CpBoardPoint at)
 {
-    const unsigned ends = track_ends(m, one);
-    const CpGeomSide line = {two->from, two->to};
-    const double reach = 0.5 * ((double)m->index->tracks[one->track].width
-                                + (double)m->index->tracks[two->track].width);
-    return (bool)(((ends & 1U) != 0U
-                   && cp_measure_span(one->from, cp_geom_nearest(line, one->from)) <= reach)
-                  || ((ends & 2U) != 0U
-                      && cp_measure_span(one->to, cp_geom_nearest(line, one->to)) <= reach));
+    const uint32_t count = line_points(m, &m->index->tracks[track]);
+    double best = INFINITY;
+    for (uint32_t i = 1U; i < count; ++i) {
+        const CpGeomSide line = {m->point_store[i - 1U], m->point_store[i]};
+        best = fmin(best, cp_measure_span(at, cp_geom_nearest(line, at)));
+    }
+    return best;
 }
 
-static bool is_one_place(const CpMeasure *m, const CpMeasureOpen *one, const CpMeasureOpen *two)
+/* This end of a track is on the other track, in the part without a plane. If a strip of the plane is between the end and this
+ * part, the trace goes over the plane there, and these are two places. */
+static bool is_on(CpMeasure *m, CpBoardPoint end, const CpMeasureOpen *two, double reach)
+{
+    const CpGeomSide line = {two->from, two->to};
+    const double far = cp_measure_span(end, cp_geom_nearest(line, end));
+    return (bool)(far <= reach && far <= from_track(m, two->track, end) + (double)SHORT);
+}
+
+/* An end of the first track is on the second track, in the part without a plane. */
+static bool ends_on(CpMeasure *m, const CpMeasureOpen *one, const CpMeasureOpen *two)
+{
+    const unsigned ends = track_ends(m, one);
+    const double reach = 0.5 * ((double)m->index->tracks[one->track].width
+                                + (double)m->index->tracks[two->track].width);
+    return (bool)(((ends & 1U) != 0U && is_on(m, one->from, two, reach))
+                  || ((ends & 2U) != 0U && is_on(m, one->to, two, reach)));
+}
+
+static bool is_one_place(CpMeasure *m, const CpMeasureOpen *one, const CpMeasureOpen *two)
 {
     if (one->track == two->track) {
         return (bool)(one->begin <= two->end + (double)SAME

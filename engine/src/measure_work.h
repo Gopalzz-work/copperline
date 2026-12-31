@@ -731,6 +731,8 @@ typedef struct {
 } CpMeasureCover;
 bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
                       CpMeasureCover *cover);
+/* The same for a mesh with only a part of the copper of this net. First call cp_measure_mesh. */
+bool cp_measure_cover_of(CpMeasure *m, const CpGeomMesh *mesh, CpMeasureCover *cover);
 /* The part is a closed hole. part is that of cp_geom_part_at or of an opening. */
 bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t part);
 /* The gap of the thermal relief that the zones of this net give this pad on one layer, or 0 without a relief. */

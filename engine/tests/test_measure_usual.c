@@ -226,15 +226,18 @@ static void test_pad_on_both_sides(void)
 /* ---- A via beside a pad with a thermal relief -------------------------------------------------------------- */
 
 /* The relief of a diode is between two strips of the plane that are narrower than the thermal pad. A relief is no neck, also if
- * the ring of a via beside the pad goes into the gap. A via of another net in the gap makes it an opening. */
+ * the ring of a via beside the pad goes into the gap. Two traces from the pad divide the gap, and one part of it does not touch
+ * the pad. A via of another net in the gap makes it an opening. */
 static void test_via_at_relief(void)
 {
     static const Pad thermal[] = {{"1", 10, 5, 3, 3, "GND"}, {"2", 10, 20, 1, 1, "OUT"}};
     static const Pad diode[] = {{"2", 30, 5, 2, 2, "GND"}};
     const CpBoardBox gaps[4] = {box(29.2, 3.7, 30.8, 4), box(29.2, 6, 30.8, 6.3), box(28.7, 4.2, 29, 5.8), box(31, 4.2, 31.3, 5.8)};
-    static const char *const nets[3] = {NULL, "GND", "SIG"};
+    static const Corner forks[2][4] = {{{29.75, 3.5}, {30, 4.2}, {30.1, 3.92}, {30.25, 3.5}},
+                                       {{29.75, 6.5}, {30, 5.8}, {30.1, 6.08}, {30.25, 6.5}}};
+    static const char *const nets[4] = {NULL, "GND", "SIG", NULL};
     mt_board();
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         mt_again();
         part("U1", thermal, 2U, false);
         part("D1", diode, 1U, false);
@@ -243,9 +246,94 @@ static void test_via_at_relief(void)
             mt_via("V1", at(30, i == 1 ? 3.5 : 3.8), nets[i]);
             mt_via("V2", at(30, i == 1 ? 6.5 : 6.2), nets[i]);
         }
+        for (int k = 0; i == 3 && k < 2; ++k) {
+            line("GND", 200000, forks[k], 4U);
+        }
         CHECK(mt_open(), "a via beside a pad with a relief");
         const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 450 * MM, -1);
         CHECK(mt_judge(item)->state == (i == 2 ? CP_OBL_FAIL : CP_OBL_PASS), i == 2 ? "an opening" : "a relief is no neck");
+    }
+}
+
+/* A trace is no copper for the heat. So the copper area is the same with and without traces from D1 across its relief: around D1,
+ * around pads of more sizes with an area that ends at different places of the relief, and with a relief that joins a larger
+ * opening. */
+static void test_traces_across_relief(void)
+{
+    static const Pad diode[] = {{"2", 30, 5, 2, 2, "GND"}};
+    static const Corner forks[2][3] = {{{29.75, 3.5}, {30, 4.2}, {30.25, 3.5}}, {{29.75, 6.5}, {30, 5.8}, {30.25, 6.5}}};
+    static const char *const subjects[2] = {"S:U1.1", "S:D1.2"};
+    double areas[2] = {0.0, 0.0};
+    mt_board();
+    for (int i = 0; i < 48; ++i) {
+        const double size = 3.2 + 0.4 * (double)(i / 4);
+        const Pad thermal[] = {{"1", 10, 5, size, size, "GND"}};
+        const CpBoardBox gaps[4] = {box(29.2, i / 2 % 2 != 0 ? 2.5 : 3.7, 30.8, 4), box(29.2, 6, 30.8, 6.3), box(28.7, 4.2, 29, 5.8),
+                                    box(31, 4.2, 31.3, 5.8)};
+        mt_again();
+        part("U1", thermal, 1U, false);
+        part("D1", diode, 1U, false);
+        mt_plane("GND", "F.Cu", box(1, 1, 59, 9), gaps, 4U);
+        for (int k = 0; i % 2 != 0 && k < 2; ++k) {
+            line("GND", 200000, forks[k], 3U);
+        }
+        CHECK(mt_open(), "traces across a relief");
+        for (int k = 0; k < 2; ++k) {
+            const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, subjects[k], 1 * MM, -1);
+            CHECK(mt_judge(item)->state == CP_OBL_PASS, "the area is known");
+            const double area = (double)mt_answer(item)->value.low;
+            CHECK(i % 2 == 0 || fabs(areas[k] - area) <= 1000.0, "traces do not change the copper area");
+            areas[k] = area;
+        }
+    }
+}
+
+/* A trace beneath the relief of a pad goes along the gap. Two traces from the pad to the plane make a small opening there that
+ * does not touch the pad. The same opening far from a pad is a gap, and also an opening where the reliefs of two pads
+ * overlap, one without a trace, and one that goes farther than the gap. */
+static void test_gap_between_traces(void)
+{
+    static const Pad pads[] = {{"1", 40, 40, 2, 2, "GND"}, {"2", 40, 37.5, 2, 2, "GND"}};
+    static const Corner beside[2] = {{40.2, 38.4}, {40.2, 39.1}};
+    static const Corner fork[3] = {{39.75, 38.5}, {40, 39.2}, {40.25, 38.5}};
+    const CpBoardBox gaps[4] = {box(39.2, 38.7, 40.8, 39), box(39.2, 41, 40.8, 41.3), box(38.7, 39.2, 39, 40.8), box(41, 39.2, 41.3, 40.8)};
+    const CpBoardBox both = box(39.9, 38.6, 40.1, 38.9);
+    const CpBoardBox tall = box(39.9, 37.9, 40.1, 38.9);
+    mt_board();
+    for (int i = 0; i < 7; ++i) {
+        mt_again();
+        if (i != 2) {
+            part("C1", pads, i == 3 || i == 4 ? 2U : 1U, false);
+        }
+        if (i == 1 || i == 4 || i == 6) {
+            line("GND", 200000, i == 1 ? fork : beside, i == 1 ? 3U : 2U);
+        }
+        mt_plane("GND", "F.Cu", box(1, 1, 99, 79), i > 2 ? (i == 6 ? &tall : &both) : gaps, i > 2 ? 1U : 4U);
+        mt_track("B.Cu", at(20, 38.8), at(60, 38.8), 200 * UM, "SIG");
+        CHECK(mt_open(), "a trace beneath a relief");
+        const uint32_t item = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);
+        CHECK(mt_judge(item)->state == (i >= 2 ? CP_OBL_FAIL : CP_OBL_PASS), i >= 2 ? "a gap" : "a relief is no gap");
+    }
+}
+
+/* ---- A mounting hole in a plane --------------------------------------------------------------------------- */
+
+/* The opening around an unplated hole is the same as that around a pin: only a large one is an edge of the plane. */
+static void test_mounting_hole(void)
+{
+    mt_board();
+    for (int large = 0; large < 2; ++large) {
+        const double half = large != 0 ? 1.6 : 1.4;
+        const CpBoardBox opening = box(48 - half, 40 - half, 48 + half, 40 + half);
+        mt_again();
+        mt_two_pads("Y1", "16MHz", at(40, 40), 0, "XI", "XO");
+        mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid H1) (at 48 40)\n"
+               "(property \"Reference\" \"H1\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(pad \"\" np_thru_hole circle (at 0 0) (size 1 1) (drill 1) (layers \"*.Cu\" \"*.Mask\") (uuid H1_p)))\n");
+        mt_plane("GND", "In1.Cu", box(1, 1, 99, 79), &opening, 1U);
+        CHECK(mt_open(), "a mounting hole near a crystal");
+        const uint32_t item = mt_obligation(CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE, "S:Y1 R:=GND", 20 * MM, -1);
+        CHECK(mt_judge(item)->state == (large != 0 ? CP_OBL_FAIL : CP_OBL_PASS), "the edge of the plane");
     }
 }
 
@@ -390,6 +478,9 @@ void test_measure_usual(void)
     test_fuses_in_parallel();
     test_pad_on_both_sides();
     test_via_at_relief();
+    test_traces_across_relief();
+    test_gap_between_traces();
+    test_mounting_hole();
     test_parallel_sense_resistors();
     test_text_in_barrier();
     test_pins_of_header();

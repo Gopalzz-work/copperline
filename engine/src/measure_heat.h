@@ -49,6 +49,9 @@ typedef struct {
 bool cp_measure_is_trace(const CpMeasure *m, CpBoardRef ref);
 /* Fill solid and find the areas. The answers below are valid until the next call. */
 bool cp_measure_areas(CpMeasure *m, CpMeasureAreas *areas);
+/* The mesh in which the holes of solid were found: without traces if one divides the relief of a pad. */
+bool cp_measure_solid_cover(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureSolid *solid,
+                            CpMeasureCover *cover);
 /* The number of the area at a point, or CP_BOARD_NONE if the copper there is not as wide as
  * width. */
 uint32_t cp_measure_area_at(CpMeasure *m, const CpMeasureAreas *areas, CpBoardPoint at);

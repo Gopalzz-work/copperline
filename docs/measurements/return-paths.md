@@ -35,6 +35,7 @@ The reference is always copper of another net. A plane of the net of the trace i
 
 - Plane crossings: only the middle line of a track counts, not its edges. A gap shorter than 0.025 mm along the line does not count, because the outline of a round hole has an error of this size there.
 - Plane crossings: a part of the trace without a plane from its start to its end gives one place at its start.
+- Plane crossings: a strip of the plane between two such places separates them, also if it is narrower than the track. A strip shorter than 0.025 mm does not.
 - Ground via: at a layer change, the reference is the area at the via. If the via is not above the plane there, it is the area at the first point of the trace that is above it, not farther than 4 mm along the copper. The engine follows the trace over each joint of two tracks, through each pad and into each branch, so it makes no difference if a trace is one track or many. If two branches come to different areas, if the trace has no plane for more than 4 mm, or if the net goes on in a zone or a drawn shape before the first area, the reference is not known. This layer change does not count, and the check is incomplete. It is a `fail` only if other layer changes prove it.
 - Ground splits, ground via: a plane needs filled copper of a zone. The ring of a via or a trace of the ground net on this layer is no plane.
 - Ground via: a via that connects only islands, and not the main area of a ground plane, is no ground via.

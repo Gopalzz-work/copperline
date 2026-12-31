@@ -333,7 +333,7 @@ static void subtract_gaps(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAr
     const CpMeasureSolid *solid = areas->solid;
     const CpBoardBox box = solid->gaps;
     CpMeasureCover cover;
-    if (!solid->has_gaps || !cp_measure_cover(m, areas->net, areas->layer, NULL, &cover)) {
+    if (!solid->has_gaps || !cp_measure_solid_cover(m, areas, solid, &cover)) {
         return;
     }
     const int32_t own = own_part(m, areas, cover.mesh);
@@ -357,7 +357,7 @@ static void subtract_holes(CpMeasure *m, const CpMeasureAreas *areas, int32_t pa
     const CpMeasureSolid *solid = areas->solid;
     CpMeasureCover cover = {.mesh = NULL};
     const uint32_t ends = find_ends(m, &solid->mesh);
-    const bool known = (bool)(ends > 0U && cp_measure_cover(m, areas->net, areas->layer, NULL, &cover));
+    const bool known = (bool)(ends > 0U && cp_measure_solid_cover(m, areas, solid, &cover));
     for (uint32_t i = 0U; i < solid->hole_count; ++i) {
         const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
         if (hole->area <= 0) {

@@ -150,25 +150,28 @@ static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
 bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
                       CpMeasureCover *cover)
 {
-    CpMeasureHoles *holes = &m->holes;
     cover->net = net;
     cover->layer = layer;
     cover->pair[0] = pair != NULL ? pair[0] : CP_BOARD_NONE;
     cover->pair[1] = pair != NULL ? pair[1] : CP_BOARD_NONE;
     cover->every = CP_BOARD_NONE;
-    cover->mesh = cp_measure_mesh(m, net, layer);
-    if (cover->mesh == NULL) {
-        return false;
-    }
-    const CpMeasureCopper *copper = &m->coppers[m->copper_of[net] - 1U];
+    const CpGeomMesh *mesh = cp_measure_mesh(m, net, layer);
+    return (bool)(mesh != NULL && cp_measure_cover_of(m, mesh, cover));
+}
+
+bool cp_measure_cover_of(CpMeasure *m, const CpGeomMesh *mesh, CpMeasureCover *cover)
+{
+    CpMeasureHoles *holes = &m->holes;
+    const CpMeasureCopper *copper = &m->coppers[m->copper_of[cover->net] - 1U];
+    cover->mesh = mesh;
     if (holes->mesh == cover->mesh && holes->text == copper->text && holes->name == copper->name
-        && holes->layer == layer && holes->round == m->history.round
+        && holes->layer == cover->layer && holes->round == m->history.round
         && holes->pair[0] == cover->pair[0] && holes->pair[1] == cover->pair[1]) {
         return true;
     }
     holes->text = copper->text;
     holes->name = copper->name;
-    holes->layer = layer;
+    holes->layer = cover->layer;
     holes->round = m->history.round;
     holes->pair[0] = cover->pair[0];
     holes->pair[1] = cover->pair[1];
@@ -266,6 +269,12 @@ static Rim rim_of(const CpMeasure *m, const Look *look, uint32_t first)
     return rim;
 }
 
+/* All of the hole is in the gap of the relief of the pad. */
+static bool is_relief_gap(const Rim *rim, int32_t gap)
+{
+    return (bool)(gap > 0 && rim->high <= relief_part * (double)gap);
+}
+
 /* The copper of a pad or via on the layer, or else its drilled hole. */
 static bool add_shapes(CpMeasure *m, Look *look, CpBoardRef ref, CpMeasureHole *hole)
 {
@@ -307,7 +316,7 @@ static void look_at_drill(CpMeasure *m, Look *look, CpBoardRef ref, uint32_t net
         const int32_t gap = rim.touched && ref.kind == CP_BOARD_KIND_PAD
             ? cp_measure_relief_gap(m, ref, look->cover->layer) : 0;
         belongs = rim.touched;
-        look->relief = (bool)(look->relief || (gap > 0 && rim.high <= relief_part * (double)gap));
+        look->relief = (bool)(look->relief || is_relief_gap(&rim, gap));
     } else if (belongs) {
         belongs = is_in_hole(look, m->others.shapes[mark.shape_count].points[0]);
     }
@@ -357,7 +366,7 @@ static void look_at(CpMeasure *m, Look *look, CpBoardRef ref)
     }
     if (ref.kind == CP_BOARD_KIND_PAD || ref.kind == CP_BOARD_KIND_VIA) {
         look_at_drill(m, look, ref, facts.net);
-    } else if (ref.kind == CP_BOARD_KIND_TRACK) {
+    } else if (ref.kind == CP_BOARD_KIND_TRACK && facts.net != look->cover->net) {
         const CpBoardSegment *track = &m->index->tracks[ref.index];
         look->strange = (bool)(look->strange || is_in_hole(look, track->start)
                                || is_in_hole(look, track->end));
@@ -437,6 +446,42 @@ static bool is_small(const CpMeasure *m, const CpGeomMesh *mesh, int32_t hole)
     return small;
 }
 
+/* The gap of the relief of a pad of the plane, or 0 for another object. */
+static int32_t gap_of(const CpMeasure *m, const Look *look, CpBoardRef ref)
+{
+    const CpBoardLayer layer = look->cover->layer;
+    return ref.kind == CP_BOARD_KIND_PAD && m->index->pads[ref.index].net == look->cover->net
+            && cp_board_copper_state(m->index, ref, layer) != CP_BOARD_COPPER_NONE
+        ? cp_measure_relief_gap(m, ref, layer) : 0;
+}
+
+/* Traces from a pad divide the gap of its relief, so a part of the gap does not always touch the pad. Such a part touches a
+ * trace, and it is near this one pad everywhere. An opening where the reliefs of two pads overlap is a gap in the plane.
+ * Each answer about the mesh depends on all copper of its net on the layer, so this look adds nothing to its reads. */
+static bool is_part_of_relief(CpMeasure *m, Look *look)
+{
+    const double most = relief_part * (double)RELIEF_MAX;
+    const CpBoardSearch search = {cp_measure_layer_set(1U << look->cover->layer),
+                                  cp_measure_larger_box(m->holes.boxes[look->hole], (int64_t)most)};
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    uint32_t pads = 0U;
+    bool traced = false;
+    bool part = false;
+    while (cp_board_search_next(m->index, &search, &ref)) {
+        CpMeasureHole drill;
+        const int32_t gap = gap_of(m, look, ref);
+        const bool trace = (bool)(ref.kind == CP_BOARD_KIND_TRACK && m->index->tracks[ref.index].net == look->cover->net);
+        cp_geom_shapes_clear(&m->others);
+        if ((gap > 0 || trace) && add_shapes(m, look, ref, &drill)) {
+            const Rim rim = rim_of(m, look, 0U);
+            traced = (bool)(traced || (trace && rim.touched));
+            pads += gap > 0 && (rim.touched || rim.low < (double)gap) ? 1U : 0U;
+            part = (bool)(part || is_relief_gap(&rim, gap));
+        }
+    }
+    return (bool)(part && traced && pads == 1U);
+}
+
 static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
 {
     CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
@@ -449,11 +494,16 @@ static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
            && cp_board_search_next(m->index, &search, &ref)) {
         look_at(m, &look, ref);
     }
-    m->holes.known[hole] = look.hatched ? (uint8_t)HATCHED : (uint8_t)KNOWN;
     /* The relief of a pad of the plane itself is no gap, also around a large pad, and also with a via beside the pad. */
-    const bool relief = (bool)(look.relief && !look.foreign && !look.strange && look.objects < (uint32_t)OWN_MAX);
-    m->holes.closed[hole] = relief || (is_single(&look) && (look.own || is_small(m, cover->mesh, hole))
-                                       && is_even(&look, rim_of(m, &look, 0U))) ? 1U : 0U;
+    const bool own = (bool)(!look.foreign && !look.strange && look.objects < (uint32_t)OWN_MAX);
+    bool closed = (own && look.relief) || (is_single(&look) && (look.own || is_small(m, cover->mesh, hole))
+                                           && is_even(&look, rim_of(m, &look, 0U)));
+    if (!closed && own && is_small(m, cover->mesh, hole)) {
+        closed = is_part_of_relief(m, &look);
+        look.own = (bool)(look.own || closed);
+    }
+    m->holes.known[hole] = look.hatched ? (uint8_t)HATCHED : (uint8_t)KNOWN;
+    m->holes.closed[hole] = closed ? 1U : 0U;
     m->holes.owner[hole] = look.own ? cover->net : look.nets[0];
 }
 
