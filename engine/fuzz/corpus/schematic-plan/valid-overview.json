@@ -1,0 +1,206 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "motor-control",
+  "circuit": "motor-control.json",
+  "parts": [
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    },
+    {
+      "id": "controller",
+      "record": "motor-controller.json"
+    },
+    {
+      "id": "interlock",
+      "record": "motor-interlock.json"
+    },
+    {
+      "id": "driver",
+      "record": "motor-driver.json"
+    },
+    {
+      "id": "amplifier",
+      "record": "motor-amplifier.json"
+    },
+    {
+      "id": "regulator",
+      "record": "motor-regulator.json"
+    },
+    {
+      "id": "terminal",
+      "record": "motor-terminal.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "c_j1",
+      "part": "terminal",
+      "fitted": true
+    },
+    {
+      "component": "c_u1",
+      "part": "regulator",
+      "fitted": true
+    },
+    {
+      "component": "c_u2",
+      "part": "controller",
+      "fitted": true
+    },
+    {
+      "component": "c_r1",
+      "part": "resistor",
+      "value": "1k",
+      "fitted": true
+    },
+    {
+      "component": "c_r2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_u3",
+      "part": "interlock",
+      "fitted": true
+    },
+    {
+      "component": "c_j2",
+      "part": "terminal",
+      "fitted": true
+    },
+    {
+      "component": "c_r3",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_u4",
+      "part": "driver",
+      "fitted": true
+    },
+    {
+      "component": "c_j3",
+      "part": "terminal",
+      "fitted": true
+    },
+    {
+      "component": "c_u5",
+      "part": "amplifier",
+      "fitted": true
+    },
+    {
+      "component": "c_r4",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_r5",
+      "part": "resistor",
+      "value": "1k",
+      "fitted": true
+    },
+    {
+      "component": "c_r6",
+      "part": "resistor",
+      "value": "100R",
+      "fitted": true
+    }
+  ],
+  "sheets": [
+    {
+      "file": "power",
+      "title": "Supply",
+      "instances": [
+        "/POWER"
+      ]
+    },
+    {
+      "file": "control",
+      "title": "Motor controller",
+      "instances": [
+        "/CONTROL"
+      ]
+    },
+    {
+      "file": "interlock",
+      "title": "Guard interlock",
+      "instances": [
+        "/INTERLOCK"
+      ]
+    },
+    {
+      "file": "driver",
+      "title": "Motor driver",
+      "instances": [
+        "/DRIVER"
+      ]
+    },
+    {
+      "file": "motor",
+      "title": "Motor",
+      "instances": [
+        "/MOTOR"
+      ]
+    },
+    {
+      "file": "sense",
+      "title": "Current sense",
+      "instances": [
+        "/SENSE"
+      ]
+    }
+  ],
+  "layouts": [
+    {
+      "sheet": "motor-control",
+      "style": "overview"
+    }
+  ],
+  "overview": {
+    "controller": "c_u2",
+    "blocks": [
+      {
+        "instance": "/POWER",
+        "role": "Makes 5 V for the logic from the motor supply."
+      },
+      {
+        "instance": "/CONTROL",
+        "role": "Commands the speed and the direction. Reads the guard, the fault and the current."
+      },
+      {
+        "instance": "/INTERLOCK",
+        "role": "Passes the commands only while the guard is closed."
+      },
+      {
+        "instance": "/DRIVER",
+        "role": "Switches the motor supply to the two motor wires."
+      },
+      {
+        "instance": "/MOTOR",
+        "role": "Connects the motor."
+      },
+      {
+        "instance": "/SENSE",
+        "role": "Amplifies the voltage of the shunt for the controller."
+      }
+    ]
+  },
+  "no_connects": [
+    "p_u2_8",
+    "p_u2_9",
+    "p_u2_10",
+    "p_u2_11",
+    "p_u2_12",
+    "p_u4_6",
+    "p_u4_7",
+    "p_u4_12"
+  ],
+  "power_flags": [
+    "VIN",
+    "GND"
+  ]
+}

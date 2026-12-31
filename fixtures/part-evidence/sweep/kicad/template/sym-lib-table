@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "Copperline_Sweep") (type "KiCad") (uri "${KICAD10_SYMBOL_DIR}/Copperline_Sweep.kicad_sym") (options "") (descr "Synthetic fixture"))
+)

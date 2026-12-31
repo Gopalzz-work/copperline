@@ -1,0 +1,1 @@
+{"schema":"copperline.datasheets-md-request.v1","manufacturer":"Copperline Test Parts","part_number":"CPR330QN","retrieved":"2026-12-01","outcome":"ok","document":{"title":"CPR330QN synthetic data sheet","locator":"docs/part-evidence.md","revision":"A","sha256":"0000000000000000000000000000000000000000000000000000000000000001"}}

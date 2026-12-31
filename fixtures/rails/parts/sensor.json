@@ -1,0 +1,95 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPT-SENSE-4",
+  "source": {
+    "title": "Copperline synthetic sensor, not a data sheet",
+    "locator": "docs/rail-check.md",
+    "revision": "A",
+    "sha256": "000000000000000000000000000000000000000000000000000000000000029a"
+  },
+  "package": {
+    "name": "TEST-4",
+    "terminal_count": 4,
+    "pitch_mm": 1.27,
+    "body_mm": null,
+    "numbering": "other",
+    "evidence": "Page 4"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Copperline_Test:sensor",
+  "model": {"applicable": false, "reason": "Test record"},
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "VDD",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "GND",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    },
+    {
+      "number": "3",
+      "function": "SDA",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["3"]
+    },
+    {
+      "number": "4",
+      "function": "INT",
+      "type": "open_collector",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["4"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "-40 to 85 degC",
+        "min": 2.7,
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Page 6, table 2"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "any",
+        "max": 4.0,
+        "unit": "V",
+        "evidence": "Page 5, table 1"
+      },
+      {
+        "parameter": "storage supply",
+        "conditions": "any",
+        "max": 4.2,
+        "unit": "V",
+        "evidence": "Page 5, table 1"
+      }
+    ]
+  }
+}

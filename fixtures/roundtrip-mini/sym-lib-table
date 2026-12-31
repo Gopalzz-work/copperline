@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "RoundtripLocal") (type "KiCad") (uri "${KIPRJMOD}/roundtrip-local.kicad_sym") (options "") (descr "Project local symbols"))
+)

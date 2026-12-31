@@ -1,0 +1,52 @@
+{
+  "schema": "copperline.reference-design.v1",
+  "id": "one-divider",
+  "instances": [
+    {
+      "id": "DIV1",
+      "circuit": "buffered-divider.json",
+      "parameters": [
+        {
+          "name": "vp",
+          "value": 10,
+          "unit": "V",
+          "source": "Label of the test supply"
+        }
+      ],
+      "parts": [
+        {
+          "part": "U1",
+          "record": "dual-amplifier.json"
+        },
+        {
+          "part": "R1",
+          "record": "resistor.json",
+          "value": 10,
+          "unit": "kohm",
+          "tolerance_percent": 0
+        },
+        {
+          "part": "R2",
+          "record": "resistor.json",
+          "value": 10000,
+          "unit": "ohm",
+          "tolerance_percent": 0
+        }
+      ],
+      "connections": [
+        {
+          "port": "VP",
+          "net": "+10V"
+        },
+        {
+          "port": "OUT",
+          "net": "HALF"
+        },
+        {
+          "port": "GND",
+          "net": "GND"
+        }
+      ]
+    }
+  ]
+}

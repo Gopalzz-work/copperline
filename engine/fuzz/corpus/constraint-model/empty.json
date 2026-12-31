@@ -1,0 +1,1 @@
+{"schema":"copperline.constraint-model.v1","rails":"r","profile":"p","environment":{"condition":"dry","creepage":{"table":"cr"},"clearance_table":"cl","ambient":{"max":50,"unit":"degC","evidence":"e"},"evidence":"e"},"classes":[],"width_methods":[],"spacing_tables":[],"obligations":[]}

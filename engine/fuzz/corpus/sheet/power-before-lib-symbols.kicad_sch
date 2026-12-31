@@ -1,0 +1,1 @@
+(kicad_sch (version 20260306) (uuid "11111111-1111-4111-8111-111111111111") (lib_symbols) (power (power_flag)) (symbol (lib_id "Device:R") (property "Reference" "R1") (property "Value" "10k") (uuid "u1")))

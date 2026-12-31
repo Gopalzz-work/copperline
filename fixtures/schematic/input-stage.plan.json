@@ -1,0 +1,195 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "input-stage",
+  "circuit": "input-stage.json",
+  "parts": [
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    },
+    {
+      "id": "capacitor",
+      "record": "capacitor.json"
+    },
+    {
+      "id": "header",
+      "record": "header.json"
+    },
+    {
+      "id": "test-point",
+      "record": "test-point.json"
+    },
+    {
+      "id": "amplifier",
+      "record": "lm358-soic8.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "c_j1",
+      "part": "header",
+      "fitted": true,
+      "value": "Sensor input"
+    },
+    {
+      "component": "c_in_r1",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r2",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c1",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r3",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r4",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c2",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r5",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r6",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c3",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r7",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r8",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c4",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r9",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r10",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c5",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c6",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_c7",
+      "part": "capacitor",
+      "fitted": true
+    },
+    {
+      "component": "c_in_r11",
+      "part": "resistor",
+      "fitted": false
+    },
+    {
+      "component": "c_in_u1",
+      "part": "amplifier",
+      "fitted": true
+    },
+    {
+      "component": "c_in_u2",
+      "part": "amplifier",
+      "fitted": true
+    },
+    {
+      "component": "c_in_tp1",
+      "part": "test-point",
+      "fitted": true,
+      "value": "OUT1"
+    },
+    {
+      "component": "c_in_tp2",
+      "part": "test-point",
+      "fitted": true,
+      "value": "OUT2"
+    },
+    {
+      "component": "c_in_tp3",
+      "part": "test-point",
+      "fitted": true,
+      "value": "OUT3"
+    },
+    {
+      "component": "c_in_tp4",
+      "part": "test-point",
+      "fitted": true,
+      "value": "OUT4"
+    }
+  ],
+  "sheets": [
+    {
+      "file": "inputs",
+      "title": "Four input channels",
+      "instances": [
+        "/INPUTS"
+      ]
+    }
+  ],
+  "layouts": [
+    {
+      "sheet": "input-stage",
+      "style": "detail"
+    },
+    {
+      "sheet": "inputs",
+      "style": "detail",
+      "groups": [
+        {
+          "heading": "Reference voltage",
+          "components": [
+            "R9",
+            "R10",
+            "C5"
+          ]
+        }
+      ]
+    }
+  ],
+  "no_connects": [
+    "p_j1_5"
+  ],
+  "power_flags": [
+    "V5",
+    "GND"
+  ]
+}

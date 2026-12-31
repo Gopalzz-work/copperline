@@ -10,6 +10,7 @@ typedef enum {
     CP_STATUS_OK = 0,
     CP_STATUS_INTERNAL = 1,
     CP_STATUS_INPUT = 2,
+    CP_STATUS_GATE = 3,
     CP_STATUS_SCOPE = 4,
     CP_STATUS_TOOL = 5,
     CP_STATUS_TIMEOUT = 6,
@@ -21,7 +22,7 @@ typedef struct {
     char category[24];
     char reason[40];
     char message[CP_ERROR_CAP];
-    char recovery[CP_ERROR_CAP];
+    char recovery[CP_RECOVERY_CAP];
 } CpError;
 
 /* Append-only text builder with an explicit full-buffer state. */
@@ -35,6 +36,12 @@ typedef struct {
 void cp_error_clear(CpError *error);
 void cp_error_set(CpError *error, CpStatus status, const char *category,
                   const char *reason, const char *message, const char *recovery);
+/* The error cleanup_failed for a private directory that stays. The recovery names
+ * the directory, and then has the text next. */
+void cp_error_cleanup(CpError *error, const char *category, const char *message,
+                      const char *directory, const char *next);
+/* Another error came first and stays. Its recovery also names the directory. */
+void cp_error_add_directory(CpError *error, const char *directory);
 void cp_text_init(CpText *text, char *data, size_t cap);
 void cp_text_add(CpText *text, const char *value);
 void cp_text_char(CpText *text, char value);

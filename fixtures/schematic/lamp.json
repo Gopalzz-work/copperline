@@ -1,0 +1,84 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPL420",
+  "source": {
+    "title": "CPL420 synthetic data sheet",
+    "locator": "docs/schematic-layout.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "LED-2",
+    "terminal_count": 2,
+    "pitch_mm": 1.27,
+    "body_mm": [
+      6.2,
+      3.9
+    ],
+    "numbering": "other",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.9",
+    "footprints": "10.0.9"
+  },
+  "symbols": {
+    "names": [],
+    "generic": []
+  },
+  "footprint": "Copperline_Packages:LED2",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "K",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "A",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "min": 3,
+        "max": 30,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "max": 32,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

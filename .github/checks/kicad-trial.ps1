@@ -1,4 +1,4 @@
-# Run with the installed 10.0.8 distribution, without a GUI or a user profile.
+# Run with the installed 10.0.9 distribution, without a GUI or a user profile.
 param([Parameter(Mandatory)] [string] $Build)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -19,7 +19,7 @@ try {
   bun --no-install .ci-fixture/prototype/kicad.mjs
   bun --no-install .github/checks/panel-properties.mjs $Build
   bun --no-install .ci-fixture/prototype/dual-trial.mjs "$Build/importer.exe" "$Build/dual"
-  if ((Get-Content "$Build/dual/toolchain.json" -Raw | ConvertFrom-Json).version -ne '10.0.8') {
+  if ((Get-Content "$Build/dual/toolchain.json" -Raw | ConvertFrom-Json).version -ne '10.0.9') {
     throw 'Unexpected KiCad release'
   }
   if ((Get-Content "$Build/dual/warnings.json" -Raw | ConvertFrom-Json -NoEnumerate).Count -ne 0) {

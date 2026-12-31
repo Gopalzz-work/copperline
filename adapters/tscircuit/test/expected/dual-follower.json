@@ -1,0 +1,27 @@
+{
+  "/LEFT/R1": {
+    "part": "RC0603FR-0710KL", "resistance": 10000, "units": { "1": [1, 2] },
+    "pins": { "1": ["V5", "pin1"], "2": ["BIAS_A", "pin2"] }
+  },
+  "/LEFT/R2": {
+    "part": "RC0603FR-0710KL", "resistance": 10000, "units": { "1": [1, 2] },
+    "pins": { "1": ["BIAS_A", "pin1"], "2": ["GND", "pin2"] }
+  },
+  "/RIGHT/R1": {
+    "part": "RC0603FR-0710KL", "resistance": 10000, "units": { "1": [1, 2] },
+    "pins": { "1": ["V5", "pin1"], "2": ["BIAS_B", "pin2"] }
+  },
+  "/RIGHT/R2": {
+    "part": "RC0603FR-0710KL", "resistance": 10000, "units": { "1": [1, 2] },
+    "pins": { "1": ["BIAS_B", "pin1"], "2": ["GND", "pin2"] }
+  },
+  "/U1": {
+    "part": "LM2904P", "resistance": null,
+    "units": { "1": [1, 2, 3], "2": [5, 6, 7], "3": [4, 8] },
+    "pins": {
+      "1": ["OUT_A", "OUTA"], "2": ["OUT_A", "INA_N"], "3": ["BIAS_A", "INA_P"],
+      "4": ["GND", "VEE"], "5": ["BIAS_B", "INB_P"], "6": ["OUT_B", "INB_N"],
+      "7": ["OUT_B", "OUTB"], "8": ["V5", "VCC"]
+    }
+  }
+}

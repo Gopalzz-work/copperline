@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 set(base "${WORK}/s6-missing-symbols")
@@ -14,6 +15,9 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
   inspect "${base}/project" --part R1)
 cp_expect_error("${res}" "${out}" "7" "environment" "missing_library"
   "missing symbols")
+# The libraries must be those of this installation, not of the newest release.
+cp_json_assert_match("${out}" "official KiCad 10\\.0\\.8 symbol"
+  "missing symbols recovery" "error" "recovery")
 cp_json_find_cli(stub_idx "${out}" "/stub/bin/kicad-cli")
 if(stub_idx LESS 0)
   message(FATAL_ERROR "Expected the stub candidate in available list")

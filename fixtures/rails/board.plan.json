@@ -1,0 +1,26 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "rail-board",
+  "circuit": "board.circuit.json",
+  "parts": [
+    {"id": "header", "record": "parts/header.json"},
+    {"id": "regulator", "record": "parts/regulator.json"},
+    {"id": "ferrite", "record": "parts/ferrite.json"},
+    {"id": "controller", "record": "parts/controller.json"},
+    {"id": "sensor", "record": "parts/sensor.json"},
+    {"id": "resistor", "record": "parts/resistor.json"},
+    {"id": "capacitor", "record": "parts/capacitor.json"}
+  ],
+  "components": [
+    {"component": "c_j1", "part": "header", "fitted": true},
+    {"component": "c_u1", "part": "regulator", "fitted": true},
+    {"component": "c_fb1", "part": "ferrite", "fitted": true},
+    {"component": "c_u2", "part": "controller", "fitted": true},
+    {"component": "c_u3", "part": "sensor", "fitted": true},
+    {"component": "c_u4", "part": "sensor", "fitted": true, "reference": "U4"},
+    {"component": "c_r1", "part": "resistor", "fitted": true},
+    {"component": "c_r2", "part": "resistor", "fitted": true},
+    {"component": "c_c1", "part": "capacitor", "fitted": true},
+    {"component": "c_r9", "part": "resistor", "fitted": false}
+  ]
+}

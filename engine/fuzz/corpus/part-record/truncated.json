@@ -1,0 +1,41 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPA201DR",
+  "source": {
+    "title": "CPA201DR synthetic data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "SOIC-8",
+    "terminal_count": 8,
+    "pitch_mm": 1.27,
+    "body_mm": [
+      4.9,
+      3.9
+    ],
+    "numbering": "counterclockwise",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [
+      "CPA201"
+    ],
+    "generic": []
+  },
+  "footprint": "Copperline_Packages:SOIC8",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "OUT

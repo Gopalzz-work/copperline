@@ -1,0 +1,48 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "51000000-0000-4000-8000-000000000001")
+	(paper "A4")
+	(lib_symbols
+		(symbol "EndingsLocal:RES"
+			(property "Reference" "R" (at 0 0 0) (effects (font (size 1.27 1.27))))
+			(property "Value" "RES" (at 0 0 0) (effects (font (size 1.27 1.27))))
+			(symbol "RES_1_1"
+				(pin passive line (at 0 3.81 270) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+				(pin passive line (at 0 -3.81 90) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			)
+		)
+	)
+	(symbol
+		(lib_id "EndingsLocal:RES")
+		(at 63.5 63.5 0)
+		(unit 1)
+		(uuid "54000000-0000-4000-8000-000000000001")
+		(property "Reference" "R1" (at 66.04 62.23 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "10k"
+			(at 66.04 64.77 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(instances
+			(project "endings"
+				(path "/51000000-0000-4000-8000-000000000001" (reference "R1") (unit 1))
+			)
+		)
+	)
+	(sheet
+		(at 101.6 50.8)
+		(size 25.4 12.7)
+		(uuid "53000000-0000-4000-8000-000000000001")
+		(property "Sheetname" "Child" (at 101.6 50.1 0) (effects (font (size 1.27 1.27))))
+		(property "Sheetfile" "child.kicad_sch" (at 101.6 64.1 0) (effects (font (size 1.27 1.27))))
+		(instances
+			(project "endings"
+				(path "/51000000-0000-4000-8000-000000000001" (page "2"))
+			)
+		)
+	)
+	(sheet_instances
+		(path "/" (page "1"))
+	)
+)

@@ -1,7 +1,7 @@
-include("${SCRIPTS}/test_helpers.cmake")
 # Script mode leaves CMP0054 unset on CMake 3.x. Evaluate quoted literals as
 # literals so the table-kind branch does not depend on the caller CMake version.
 cmake_policy(SET CMP0054 NEW)
+include("${SCRIPTS}/test_helpers.cmake")
 
 set(base "${WORK}/s6-unreadable-libraries")
 cp_make_empty("${base}")

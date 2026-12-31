@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 if(NOT DEFINED REAL_KICAD_COMMIT OR "${REAL_KICAD_COMMIT}" STREQUAL "")
@@ -21,7 +22,7 @@ cp_run("${base}/cwd" out err res
   "ProgramFiles=${base}/empty"
   "KICAD_CLI=${REAL_KICAD_CLI}"
   "KICAD_SHARE=${REAL_KICAD_SHARE}"
-  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "COPPERLINE_KICAD_TIMEOUT_MS=25000"
   "${CLI}" inspect "${base}/project" --part R1)
 cp_assert_eq("${res}" "0" "real KiCad inspect exit (${err})")
 if(NOT "${err}" STREQUAL "")
@@ -41,11 +42,11 @@ cp_json_assert_eq("${out}" "R1" "part reference" "selection" "reference")
 cp_json_assert_eq("${out}" "10k" "part value" "selection" "value")
 cp_json_assert_eq("${out}" "supported" "compatibility"
   "toolchain" "selected" "compatibility")
-cp_json_assert_eq("${out}" "10.0.8" "kicad version"
+cp_json_assert_eq("${out}" "10.0.9" "kicad version"
   "toolchain" "selected" "version")
 cp_json_assert_eq("${out}" "${REAL_KICAD_COMMIT}" "kicad commit"
   "toolchain" "selected" "commit")
-cp_json_assert_eq("${out}" "10.0.8+${REAL_KICAD_COMMIT}" "kicad exact build"
+cp_json_assert_eq("${out}" "10.0.9+${REAL_KICAD_COMMIT}" "kicad exact build"
   "toolchain" "selected" "exact_build")
 cp_json_assert_on("${out}" "kicad supported" "toolchain" "selected" "supported")
 cp_json_assert_eq("${out}" "ok" "symbol library status"
@@ -76,7 +77,7 @@ cp_run("${base}/cwd" out_net err_net res_net
   "ProgramFiles=${base}/empty"
   "KICAD_CLI=${REAL_KICAD_CLI}"
   "KICAD_SHARE=${REAL_KICAD_SHARE}"
-  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "COPPERLINE_KICAD_TIMEOUT_MS=25000"
   "${CLI}" inspect "${base}/project" --net VCC)
 cp_assert_eq("${res_net}" "0" "real KiCad net inspect exit (${err_net})")
 cp_json_assert_eq("${out_net}" "net" "net kind" "selection" "kind")

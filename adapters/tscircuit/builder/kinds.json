@@ -1,0 +1,178 @@
+[
+  {
+    "decision": "exported",
+    "record": "source_component",
+    "kinds": ["Antenna", "Battery", "Capacitor", "Chip", "Connector",
+      "Crystal", "Diode", "Inductor", "Jumper", "Led", "Mosfet", "Pinout",
+      "PinHeader", "Potentiometer", "PowerSource", "PushButton", "Resistor",
+      "Resonator", "SolderJumper", "Switch", "TestPoint", "Transistor"],
+    "reason": "A part. Its pins have a source_port record each."
+  },
+  {
+    "decision": "exported",
+    "record": "source_component",
+    "kinds": ["fuse"],
+    "reason": "A part. The engine refuses its ftype, simple_fuse."
+  },
+  {
+    "decision": "exported",
+    "record": "source_group",
+    "kinds": ["Board", "Group", "MountedBoard", "Panel", "Subpanel"],
+    "reason": "A block. Its name is part of each path in it. Breakout, Fanout and Subcircuit are Group too."
+  },
+  {
+    "decision": "exported",
+    "record": "source_port",
+    "kinds": ["Port"],
+    "reason": "A pin. A pin without a part is refused."
+  },
+  {
+    "decision": "exported",
+    "record": "source_net",
+    "kinds": ["Net"],
+    "reason": "A net."
+  },
+  {
+    "decision": "exported",
+    "record": "source_trace",
+    "kinds": ["Trace"],
+    "reason": "A connection of one pin and one net. Another form is refused."
+  },
+  {
+    "decision": "layout",
+    "record": "pcb_smtpad",
+    "kinds": ["SmtPad"],
+    "reason": "The pin of the pad has the electrical record.",
+    "condition": "The pad has a pin of its part. A pad with hints and no pin is refused. A pad of a part without hints gives a warning. See lib/pads.mjs.",
+    "tried": "soic8 with only 4 listed pins, an exposed pad without a label, and portHints EP: refused."
+  },
+  {
+    "decision": "layout",
+    "record": "pcb_plated_hole",
+    "kinds": ["PlatedHole"],
+    "reason": "The pin of the hole has the electrical record.",
+    "condition": "The same as for SmtPad. A hole that is on no part and has no portHints is a mounting hole.",
+    "tried": "A hole with portHints EP, and pinrow4 with pinCount 2: refused."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["Fiducial"],
+    "reason": "A mark for assembly. It has no pin and no property for a net.",
+    "condition": "In the footprint of a part it gives the warning for a pad without hints.",
+    "tried": "A fiducial in a footprint: warning."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["PcbTrace", "PcbVia", "CopperPour"],
+    "reason": "Copper that carries out a connection of the design.",
+    "condition": "Its record names the trace or the net. If not, the warning copper_without_net tells that the copper can join pins that the result leaves open.",
+    "tried": "A pcbtrace between the pads of two open pins: warning."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["CopperText"],
+    "reason": "Text in copper. It has no property for a pin or a net.",
+    "tried": "Only its position can touch other copper, and tscircuit checks that."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["NetLabel"],
+    "reason": "A drawing of a net.",
+    "condition": "Each end in connection or connectsTo has its own trace. See builder/connections.mjs.",
+    "tried": "A label with a pin that gets no trace: refused."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["BreakoutPoint", "AutoplacedBreakoutPoint", "TraceHint",
+      "AutoroutingPhase", "Constraint", "DifferentialPair"],
+    "reason": "A rule for placement or routing. It selects pins and nets and joins none.",
+    "condition": "A breakout point on an open pin is refused, because tscircuit makes a trace without a net for it. An unknown net in another rule can stay without a message, and only the rule is lost.",
+    "tried": "A breakout point as the only statement about a pin: refused."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["Footprint", "Symbol"],
+    "reason": "A container. Each component in it has its own decision.",
+    "tried": "A resistor in a footprint is a part of the result. The pins of a symbol are Port."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["Hole", "Cutout", "Keepout", "SolderPaste",
+      "PcbSoldermaskOpening"],
+    "reason": "A shape without copper. It has no property for a pin or a net.",
+    "tried": "No property names a pin or a net."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["CourtyardCircle", "CourtyardOutline", "CourtyardRect",
+      "FabricationNoteDimension", "FabricationNotePath", "FabricationNoteRect",
+      "FabricationNoteText", "PcbNoteDimension", "PcbNoteLine", "PcbNotePath",
+      "PcbNoteRect", "PcbNoteText", "SilkscreenCircle", "SilkscreenGraphic",
+      "SilkscreenLine", "SilkscreenPath", "SilkscreenRect", "SilkscreenText"],
+    "reason": "A PCB drawing without copper. Text stays only in builder-output.json.",
+    "tried": "A note such as \"do not fit R5\" is text for a person. No program reads it."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["SchematicArc", "SchematicBox", "SchematicCell",
+      "SchematicCircle", "SchematicGraphic", "SchematicLine", "SchematicPath",
+      "SchematicRect", "SchematicRow", "SchematicSection", "SchematicSheet",
+      "SchematicTable", "SchematicText"],
+    "reason": "A schematic drawing. The report keeps free text under drawing_notes.",
+    "tried": "A schematicline from pin to pin joins nothing in tscircuit. Only a trace does."
+  },
+  {
+    "decision": "layout",
+    "kinds": ["CadAssembly", "CadModel"],
+    "reason": "A 3D model.",
+    "tried": "No property names a pin or a net."
+  },
+  {
+    "decision": "refused",
+    "kinds": ["Ammeter", "Bus", "CurrentSource", "Interconnect", "OpAmp",
+      "SchematicSymbol", "SpiceModel", "Via", "VoltageProbe",
+      "VoltageSource"],
+    "reason": "It has an electrical meaning that the engine cannot express."
+  },
+  {
+    "decision": "refused",
+    "kinds": ["AnalogAcSweepSimulation", "AnalogDcOperatingPointSimulation",
+      "AnalogDcSweepSimulation", "AnalogSimulation", "AnalogSweepParameter",
+      "AnalogTransientSimulation", "InflatedSimulation",
+      "PcbDriverReceiverChannel", "PcbReturnCurrentExcitation",
+      "PcbReturnCurrentSimulation", "PcbTransientChannelSimulation",
+      "SimulationEyeDiagram", "SimulationIbisModel"],
+    "reason": "Simulation. The engine has no field for it."
+  },
+  {
+    "decision": "refused",
+    "kinds": ["AssemblyBolt", "AssemblyCable", "AssemblyCableWire",
+      "AssemblyDevice", "AssemblyDrawingBomTable", "AssemblyDrawingDimension",
+      "AssemblyDrawingExplosionView", "AssemblyDrawingHarnessView",
+      "AssemblyDrawingNote", "AssemblyDrawingPage", "AssemblyDrawingPartLabel",
+      "AssemblyDrawingPartView", "AssemblyDrawingStage", "AssemblyDrawingTitleBlock",
+      "AssemblyDrawingWiringTable", "AssemblyExplosionMove",
+      "AssemblyExplosionStage", "AssemblyMotor", "AssemblyPart",
+      "AssemblyPrintedPart", "AssemblyReferenceSurface", "AssemblyScreen",
+      "AssemblySticker", "AssemblySubassembly", "EnclosureCutoutAperture",
+      "EnclosureFdmBox"],
+    "reason": "Assembly of a device. A cable joins pins, and a motor is a part that the result would not have."
+  },
+  {
+    "decision": "refused",
+    "kinds": ["SystemBlockComponent", "SystemBlockConnection",
+      "SystemBlockGroup", "SystemBlockPage"],
+    "reason": "A block diagram. Its connections are not connections of pins."
+  },
+  {
+    "decision": "refused",
+    "kinds": ["DrcCheck", "PanelTab", "PanelTabKeepout", "PcbBend",
+      "PcbStiffener", "Toolingrail"],
+    "reason": "Fabrication data without a reviewed decision. Nobody needed it."
+  },
+  {
+    "decision": "refused",
+    "kinds": ["ErrorPlaceholder"],
+    "reason": "The place of a component that tscircuit could not make. Its error record tells the cause."
+  }
+]

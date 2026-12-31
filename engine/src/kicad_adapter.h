@@ -27,6 +27,13 @@ typedef struct {
     char fingerprint[32];
 } CpLibReport;
 
+typedef enum {
+    CP_PROJECT_LIB_SYMBOLS = 0,
+    CP_PROJECT_LIB_FOOTPRINTS = 1,
+    CP_PROJECT_LIB_TABLE_SYMBOLS = 2,
+    CP_PROJECT_LIB_TABLE_FOOTPRINTS = 3
+} CpProjectLibKind;
+
 typedef struct {
     char path[CP_PATH_CAP];
     char launch_path[CP_PATH_CAP];
@@ -53,7 +60,8 @@ typedef struct {
     const char *commit;
 } CpBuildId;
 
-/* Versioned tested build list for the kicad-10 adapter. */
+/* Versioned tested build list for the kicad-10 adapter. The first builds are
+ * those of the newest tested version. */
 typedef struct {
     const char *version;
     const char *commit;
@@ -75,6 +83,8 @@ const char *cp_adapter_tested_version(void);
 size_t cp_adapter_tested_build_count(void);
 const CpTestedBuild *cp_adapter_tested_build(size_t index);
 bool cp_adapter_is_tested_build(const char *version, const char *commit);
+/* Compare X.Y.Z by its numbers: 10.0.9 is before 10.0.10. */
+int cp_adapter_version_compare(const char *left, const char *right);
 bool cp_adapter_parse_version(const char *text, size_t len, char out[CP_VERSION_CAP]);
 bool cp_adapter_parse_commit(const char *text, size_t len, char out[CP_COMMIT_CAP]);
 void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported);
@@ -84,5 +94,9 @@ bool cp_adapter_symbol_paths(const char *share, char table[CP_PATH_CAP],
 bool cp_adapter_footprint_paths(const char *share, char table[CP_PATH_CAP],
                                 char sample[CP_PATH_CAP]);
 void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *report);
+CpLibStatus cp_adapter_project_format(const char *root, const char *path,
+                                      CpProjectLibKind kind, unsigned *version);
+bool cp_adapter_upgrade_argv(const char *cli, const char *path, bool library,
+                             const char *argv[5]);
 
 #endif

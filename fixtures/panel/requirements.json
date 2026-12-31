@@ -1,0 +1,277 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "brief.md",
+  "requirements": [
+    {
+      "id": "PWR-01",
+      "sources": [{"reference": "brief#logic-rail", "excerpt": "The logic rail is 3.3 V within 5 percent."}],
+      "subject": "V3V3",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": 3.135, "unit": "V"},
+        "max": {"value": 3.465, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"},
+            {"name": "load", "min": 0, "max": 150, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"},
+            {"name": "load", "min": 0, "max": 150, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-rails", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:rail-voltage", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "SEQ-01",
+      "sources": [
+        {
+          "reference": "brief#start",
+          "excerpt": "The logic rail starts not later than 5 ms after the 5 V rail."
+        }
+      ],
+      "subject": "V3V3",
+      "measurement": "time",
+      "limits": {
+        "min": {"value": 0, "unit": "ms"},
+        "max": {"value": 5, "unit": "ms"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "load", "min": 0, "max": 150, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "openmodelica:start", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:start", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "MON-01",
+      "sources": [{"reference": "brief#monitors", "excerpt": "Monitor A gives half of the 5 V rail."}],
+      "subject": "LEVEL_A",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": 2.45, "unit": "V"},
+        "max": {"value": 2.55, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "supply", "min": 5, "max": 5, "unit": "V"},
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "supply", "min": 5, "max": 5, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "ngspice:monitor-a", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:monitor-a", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "MON-02",
+      "sources": [{"reference": "brief#monitors", "excerpt": "Monitor B gives half of the 3.3 V rail."}],
+      "subject": "LEVEL_B",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": 1.6, "unit": "V"},
+        "max": {"value": 1.7, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "supply", "min": 3.3, "max": 3.3, "unit": "V"},
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "supply", "min": 3.3, "max": 3.3, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "ngspice:monitor-b", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:monitor-b", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "MON-03",
+      "sources": [
+        {
+          "reference": "brief#monitors",
+          "excerpt": "Each monitor removes noise above approximately 320 Hz."
+        }
+      ],
+      "subject": "LEVEL_A",
+      "measurement": "frequency",
+      "limits": {
+        "min": {"value": 300, "unit": "Hz"},
+        "max": {"value": 340, "unit": "Hz"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "supply", "min": 5, "max": 5, "unit": "V"},
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "ngspice:monitor-filter", "kind": "simulation", "required_at": ["schematic"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "THM-01",
+      "sources": [
+        {
+          "reference": "brief#temperature",
+          "excerpt": "The junction of the regulator stays 10 K below its limit of 125 degC."
+        }
+      ],
+      "subject": "U1",
+      "measurement": "temperature",
+      "limits": {
+        "max": {"value": 115, "unit": "degC"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [{"name": "ambient", "min": -20, "max": 60, "unit": "degC"}]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:regulator-temperature", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "FLT-01",
+      "sources": [{"reference": "brief#faults", "excerpt": "A reversed adapter does not damage a part. The regulator takes -0.3 V at its input."}],
+      "subject": "V5",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": -0.3, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "input", "min": -5.25, "max": -4.75, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:reversed-adapter", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "FLT-02",
+      "sources": [{"reference": "brief#faults", "excerpt": "A surge on the connector does not damage a part. The regulator takes 12 V at its input."}],
+      "subject": "V5",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "max": {"value": 12, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "surge", "min": 48, "max": 48, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:surge", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "FLT-03",
+      "sources": [{"reference": "brief#faults", "excerpt": "A discharge on the connector does not damage a part. The controller takes -0.5 V at its input."}],
+      "subject": "HOST_TX",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": -0.5, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "contact_discharge", "min": 8000, "max": 8000, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:discharge", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "SUP-01",
+      "sources": [
+        {
+          "reference": "brief#supply",
+          "excerpt": "The stock data of each part is not older than two hours, and it shows sufficient stock for 10 panels."
+        }
+      ],
+      "subject": "supplier",
+      "measurement": "time",
+      "limits": {
+        "min": {"value": 0, "unit": "s"},
+        "max": {"value": 7200, "unit": "s"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [{"name": "ambient", "min": 25, "max": 25, "unit": "degC"}]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stock", "kind": "calculation", "required_at": ["schematic"]}
+      ],
+      "mandatory": true
+    }
+  ]
+}

@@ -1,0 +1,501 @@
+[
+  {"type": "source_group", "source_group_id": "g_root", "name": "board"},
+  {
+    "type": "source_group",
+    "source_group_id": "g_left",
+    "name": "LEFT",
+    "parent_source_group_id": "g_root"
+  },
+  {
+    "type": "source_group",
+    "source_group_id": "g_right",
+    "name": "RIGHT",
+    "parent_source_group_id": "g_root"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_j1",
+    "name": "J1",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-HDR-4"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_u1",
+    "name": "U1",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-LDO33"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_fb1",
+    "name": "FB1",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-FB-600"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_u2",
+    "name": "U2",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-MCU-6",
+    "unit_count": 3
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_u3",
+    "name": "U3",
+    "source_group_id": "g_left",
+    "manufacturer_part_number": "CPT-SENSE-4"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_u4",
+    "name": "U3",
+    "source_group_id": "g_right",
+    "manufacturer_part_number": "CPT-SENSE-4"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_r1",
+    "name": "R1",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-R-2"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_r2",
+    "name": "R2",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-R-2"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_c1",
+    "name": "C1",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-C-2"
+  },
+  {
+    "type": "source_component",
+    "source_component_id": "c_r9",
+    "name": "R9",
+    "source_group_id": "g_root",
+    "manufacturer_part_number": "CPT-R-2"
+  },
+  {
+    "type": "copperline_unit_mapping",
+    "source_component_id": "c_u2",
+    "units": [{"unit": 1, "pins": [4, 5]}, {"unit": 2, "pins": [6]}, {"unit": 3, "pins": [1, 2, 3]}]
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_j1_1",
+    "source_component_id": "c_j1",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_j1_2",
+    "source_component_id": "c_j1",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_j1_3",
+    "source_component_id": "c_j1",
+    "name": "pin3",
+    "pin_number": 3
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_j1_4",
+    "source_component_id": "c_j1",
+    "name": "pin4",
+    "pin_number": 4
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u1_1",
+    "source_component_id": "c_u1",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u1_2",
+    "source_component_id": "c_u1",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u1_3",
+    "source_component_id": "c_u1",
+    "name": "pin3",
+    "pin_number": 3
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_fb1_1",
+    "source_component_id": "c_fb1",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_fb1_2",
+    "source_component_id": "c_fb1",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u2_1",
+    "source_component_id": "c_u2",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u2_2",
+    "source_component_id": "c_u2",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u2_3",
+    "source_component_id": "c_u2",
+    "name": "pin3",
+    "pin_number": 3
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u2_4",
+    "source_component_id": "c_u2",
+    "name": "pin4",
+    "pin_number": 4
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u2_5",
+    "source_component_id": "c_u2",
+    "name": "pin5",
+    "pin_number": 5
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u2_6",
+    "source_component_id": "c_u2",
+    "name": "pin6",
+    "pin_number": 6
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u3_1",
+    "source_component_id": "c_u3",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u3_2",
+    "source_component_id": "c_u3",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u3_3",
+    "source_component_id": "c_u3",
+    "name": "pin3",
+    "pin_number": 3
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u3_4",
+    "source_component_id": "c_u3",
+    "name": "pin4",
+    "pin_number": 4
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u4_1",
+    "source_component_id": "c_u4",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u4_2",
+    "source_component_id": "c_u4",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u4_3",
+    "source_component_id": "c_u4",
+    "name": "pin3",
+    "pin_number": 3
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_u4_4",
+    "source_component_id": "c_u4",
+    "name": "pin4",
+    "pin_number": 4
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_r1_1",
+    "source_component_id": "c_r1",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_r1_2",
+    "source_component_id": "c_r1",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_r2_1",
+    "source_component_id": "c_r2",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_r2_2",
+    "source_component_id": "c_r2",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_c1_1",
+    "source_component_id": "c_c1",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_c1_2",
+    "source_component_id": "c_c1",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_r9_1",
+    "source_component_id": "c_r9",
+    "name": "pin1",
+    "pin_number": 1
+  },
+  {
+    "type": "source_port",
+    "source_port_id": "p_r9_2",
+    "source_component_id": "c_r9",
+    "name": "pin2",
+    "pin_number": 2
+  },
+  {"type": "source_net", "source_net_id": "n_v5", "name": "V5"},
+  {"type": "source_net", "source_net_id": "n_v3v3", "name": "V3V3"},
+  {"type": "source_net", "source_net_id": "n_v3v3a", "name": "V3V3A"},
+  {"type": "source_net", "source_net_id": "n_gnd", "name": "GND"},
+  {"type": "source_net", "source_net_id": "n_host_tx", "name": "HOST_TX"},
+  {"type": "source_net", "source_net_id": "n_sda", "name": "SDA"},
+  {"type": "source_net", "source_net_id": "n_irq", "name": "IRQ"},
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_j1_1",
+    "connected_source_port_ids": ["p_j1_1"],
+    "connected_source_net_ids": ["n_v5"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_j1_2",
+    "connected_source_port_ids": ["p_j1_2"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_j1_3",
+    "connected_source_port_ids": ["p_j1_3"],
+    "connected_source_net_ids": ["n_host_tx"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_j1_4",
+    "connected_source_port_ids": ["p_j1_4"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u1_1",
+    "connected_source_port_ids": ["p_u1_1"],
+    "connected_source_net_ids": ["n_v5"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u1_2",
+    "connected_source_port_ids": ["p_u1_2"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u1_3",
+    "connected_source_port_ids": ["p_u1_3"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_fb1_1",
+    "connected_source_port_ids": ["p_fb1_1"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_fb1_2",
+    "connected_source_port_ids": ["p_fb1_2"],
+    "connected_source_net_ids": ["n_v3v3a"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u2_1",
+    "connected_source_port_ids": ["p_u2_1"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u2_2",
+    "connected_source_port_ids": ["p_u2_2"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u2_3",
+    "connected_source_port_ids": ["p_u2_3"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u2_4",
+    "connected_source_port_ids": ["p_u2_4"],
+    "connected_source_net_ids": ["n_host_tx"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u2_5",
+    "connected_source_port_ids": ["p_u2_5"],
+    "connected_source_net_ids": ["n_sda"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u2_6",
+    "connected_source_port_ids": ["p_u2_6"],
+    "connected_source_net_ids": ["n_irq"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u3_1",
+    "connected_source_port_ids": ["p_u3_1"],
+    "connected_source_net_ids": ["n_v3v3a"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u3_2",
+    "connected_source_port_ids": ["p_u3_2"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u3_3",
+    "connected_source_port_ids": ["p_u3_3"],
+    "connected_source_net_ids": ["n_sda"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u3_4",
+    "connected_source_port_ids": ["p_u3_4"],
+    "connected_source_net_ids": ["n_irq"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u4_1",
+    "connected_source_port_ids": ["p_u4_1"],
+    "connected_source_net_ids": ["n_v3v3a"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u4_2",
+    "connected_source_port_ids": ["p_u4_2"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u4_3",
+    "connected_source_port_ids": ["p_u4_3"],
+    "connected_source_net_ids": ["n_sda"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_u4_4",
+    "connected_source_port_ids": ["p_u4_4"],
+    "connected_source_net_ids": ["n_irq"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_r1_1",
+    "connected_source_port_ids": ["p_r1_1"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_r1_2",
+    "connected_source_port_ids": ["p_r1_2"],
+    "connected_source_net_ids": ["n_sda"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_r2_1",
+    "connected_source_port_ids": ["p_r2_1"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_r2_2",
+    "connected_source_port_ids": ["p_r2_2"],
+    "connected_source_net_ids": ["n_irq"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_c1_1",
+    "connected_source_port_ids": ["p_c1_1"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_c1_2",
+    "connected_source_port_ids": ["p_c1_2"],
+    "connected_source_net_ids": ["n_gnd"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_r9_1",
+    "connected_source_port_ids": ["p_r9_1"],
+    "connected_source_net_ids": ["n_v3v3"]
+  },
+  {
+    "type": "source_trace",
+    "source_trace_id": "t_r9_2",
+    "connected_source_port_ids": ["p_r9_2"],
+    "connected_source_net_ids": ["n_gnd"]
+  }
+]

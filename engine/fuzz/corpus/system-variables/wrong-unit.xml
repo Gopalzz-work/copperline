@@ -1,0 +1,41 @@
+<?xml version = "1.0" encoding="UTF-8"?>
+<!-- <ScalarVariable name="no"> -->
+<fmiModelDescription fmiVersion = "1.0">
+  <ModelVariables>
+  <ScalarVariable name = "v5" description = "a &lt; b > c"
+    variability = "continuous" isDiscrete = "false"
+    causality = "local" isValueChangeable = "true">
+    <Real start="0.0" fixed="true" unit="V" />
+  </ScalarVariable>
+  <ScalarVariable name = "b.v[2]" description = "a &lt; b > c"
+    variability = "discrete" isDiscrete = "false"
+    causality = "local" isValueChangeable = "false">
+    <Real start="0.0" fixed="true" unit="V" />
+  </ScalarVariable>
+  <ScalarVariable name = "i" description = "a &lt; b > c"
+    variability = "continuous" isDiscrete = "false"
+    causality = "local" isValueChangeable = "false">
+    <Real start="0.0" fixed="true" unit="mA" />
+  </ScalarVariable>
+  <ScalarVariable name = "iLoad" description = "a &lt; b > c"
+    variability = "parameter" isDiscrete = "false"
+    causality = "local" isValueChangeable = "true">
+    <Real start="0.0" fixed="true" unit="mA" />
+  </ScalarVariable>
+  <ScalarVariable name = "tDelay" description = "a &lt; b > c"
+    variability = "parameter" isDiscrete = "false"
+    causality = "local" isValueChangeable = "true">
+    <Real start="0.0" fixed="true" unit="s" />
+  </ScalarVariable>
+  <ScalarVariable name = "vIn" description = "a &lt; b > c"
+    variability = "parameter" isDiscrete = "false"
+    causality = "local" isValueChangeable = "true">
+    <Real start="0.0" fixed="true" unit="V" />
+  </ScalarVariable>
+  <ScalarVariable name = "good" description = "a &lt; b > c"
+    variability = "discrete" isDiscrete = "false"
+    causality = "local" isValueChangeable = "false">
+    <Boolean start="0.0" fixed="true" unit="" />
+  </ScalarVariable>
+  </ModelVariables>
+</fmiModelDescription>

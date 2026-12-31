@@ -1,0 +1,140 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Texas Instruments",
+  "orderable_id": "LM317DCYR",
+  "source": {
+    "title": "LM317 data sheet SLVS044Z",
+    "locator": "https://www.ti.com/lit/ds/symlink/lm317.pdf",
+    "revision": "SLVS044Z, revised April 2025",
+    "sha256": "1646fb2e4f8cf8c2cbd93aaf22edad368571619ad062476deca8ee29f95c65d3"
+  },
+  "package": {
+    "name": "SOT-223",
+    "terminal_count": 3,
+    "pitch_mm": 2.3,
+    "body_mm": [
+      6.7,
+      3.7
+    ],
+    "numbering": "other",
+    "evidence": "Page 5, Pin Functions, and page 35, package outline DCY0004A. The body is the maximum of the outline (6.3 to 6.7 mm by 3.3 to 3.7 mm). Terminal 2 and the tab are one pin."
+  },
+  "libraries": {
+    "symbols": "10.0.9",
+    "footprints": "10.0.9"
+  },
+  "symbols": {
+    "names": [
+      "LM317_SOT-223"
+    ],
+    "generic": []
+  },
+  "footprint": "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+  "model": {
+    "applicable": false,
+    "reason": "This record gives no simulation model"
+  },
+  "pin_evidence": "Page 5, Pin Functions",
+  "pins": [
+    {
+      "number": "1",
+      "function": "ADJUST",
+      "symbol_names": [
+        "ADJ"
+      ],
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "OUTPUT",
+      "symbol_names": [
+        "VO"
+      ],
+      "type": "power_out",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    },
+    {
+      "number": "3",
+      "function": "INPUT",
+      "symbol_names": [
+        "VI"
+      ],
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "3"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "output voltage",
+        "conditions": "Operating free-air temperature range",
+        "min": 1.25,
+        "max": 37,
+        "unit": "V",
+        "evidence": "Page 6, table 6.3"
+      },
+      {
+        "parameter": "input-to-output differential voltage",
+        "conditions": "Operating free-air temperature range",
+        "min": 3,
+        "max": 40,
+        "unit": "V",
+        "evidence": "Page 6, table 6.3"
+      },
+      {
+        "parameter": "output current",
+        "conditions": "Operating free-air temperature range",
+        "min": 0.01,
+        "max": 1.5,
+        "unit": "A",
+        "evidence": "Page 6, table 6.3"
+      },
+      {
+        "parameter": "junction temperature",
+        "conditions": "Operating",
+        "min": 0,
+        "max": 125,
+        "unit": "degC",
+        "evidence": "Page 6, table 6.3"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "input-to-output differential voltage",
+        "conditions": "Operating free-air temperature range",
+        "min": -0.3,
+        "max": 40,
+        "unit": "V",
+        "evidence": "Page 6, table 6.1"
+      },
+      {
+        "parameter": "junction temperature",
+        "conditions": "Legacy chip",
+        "min": -65,
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 6, table 6.1"
+      }
+    ]
+  }
+}

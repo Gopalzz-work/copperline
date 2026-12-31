@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "kicad_adapter.h"
+#include "copperline_build_profile.h"
 #include "platform/platform.h"
 #include "text.h"
 
@@ -12,11 +13,6 @@ typedef struct {
     size_t start;
     size_t end;
 } Range;
-
-static const CpTestedBuild tested_builds[] = {
-    {"10.0.8", "e432beac2668303194ba2040274f9e5efe773fc0"},
-    {"10.0.8", "0000000000000000000000000000000000000000"}
-};
 
 static void copy_status(char out[24], const char *value)
 {
@@ -99,12 +95,12 @@ const char *cp_adapter_footprint_name(void)
 
 const char *cp_adapter_tested_version(void)
 {
-    return tested_builds[0].version;
+    return COPPERLINE_TESTED_VERSION;
 }
 
 size_t cp_adapter_tested_build_count(void)
 {
-    return sizeof tested_builds / sizeof tested_builds[0];
+    return sizeof cp_profile_builds / sizeof cp_profile_builds[0];
 }
 
 const CpTestedBuild *cp_adapter_tested_build(size_t index)
@@ -112,7 +108,7 @@ const CpTestedBuild *cp_adapter_tested_build(size_t index)
     if (index >= cp_adapter_tested_build_count()) {
         return NULL;
     }
-    return &tested_builds[index];
+    return &cp_profile_builds[index];
 }
 
 bool cp_adapter_is_tested_build(const char *version, const char *commit)
@@ -121,13 +117,67 @@ bool cp_adapter_is_tested_build(const char *version, const char *commit)
         return false;
     }
     for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
-        const CpTestedBuild *build = &tested_builds[i];
+        const CpTestedBuild *build = &cp_profile_builds[i];
         if (cp_text_is(version, build->version)
             && cp_hex_equals_ci(commit, build->commit)) {
             return true;
         }
     }
     return false;
+}
+
+static bool is_tested_version(const char *version)
+{
+    for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
+        if (cp_text_is(version, cp_profile_builds[i].version)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Read one number of a version. Each digit counts, so no value is too large. */
+static size_t number_digits(const char *text, const char **start)
+{
+    size_t length = 0U;
+    while (*text == '0' && text[1] >= '0' && text[1] <= '9') {
+        text++;
+    }
+    while (text[length] >= '0' && text[length] <= '9') {
+        length++;
+    }
+    *start = text;
+    return length;
+}
+
+static int compare_numbers(const char **left, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char **right)
+{
+    const char *a = NULL;
+    const char *b = NULL;
+    const size_t a_length = number_digits(*left, &a);
+    const size_t b_length = number_digits(*right, &b);
+    int order = a_length < b_length ? -1 : (int)(a_length > b_length);
+    for (size_t i = 0U; i < a_length && order == 0; ++i) {
+        order = a[i] < b[i] ? -1 : (int)(a[i] > b[i]);
+    }
+    *left = a + a_length;
+    *right = b + b_length;
+    return order;
+}
+
+int cp_adapter_version_compare(const char *left, const char *right)
+{
+    if (left == NULL || right == NULL) {
+        return 0;
+    }
+    int order = 0;
+    for (size_t i = 0U; i < 3U && order == 0; ++i) {
+        order = compare_numbers(&left, &right);
+        left += *left == '.' ? 1 : 0;
+        right += *right == '.' ? 1 : 0;
+    }
+    return order;
 }
 
 static void trim_bounds(const Span *span, Range *range)
@@ -225,7 +275,7 @@ void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported)
         copy_status(out, "unsupported");
         return;
     }
-    if (!cp_text_is(build->version, cp_adapter_tested_version())) {
+    if (!is_tested_version(build->version)) {
         copy_status(out, "unsupported");
         return;
     }
@@ -684,12 +734,12 @@ static bool lex_finish(LexState *lex)
     return true;
 }
 
-static CpLibStatus scan_stream(const char *path, size_t max_bytes,
-                               const LexSpec *spec, uint64_t initial_hash,
-                               ScanOut *out)
+static CpLibStatus scan_stream(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                               size_t max_bytes, const LexSpec *spec,
+                               uint64_t initial_hash, ScanOut *out)
 {
     CpPlatformFile file;
-    CpFileResult opened = cp_platform_file_open(&file, NULL, path);
+    CpFileResult opened = cp_platform_file_open(&file, root, path);
     if (opened == CP_FILE_MISSING) {
         return CP_LIB_MISSING;
     }
@@ -744,6 +794,33 @@ static CpLibStatus scan_stream(const char *path, size_t max_bytes,
     return CP_LIB_OK;
 }
 
+CpLibStatus cp_adapter_project_format(const char *root, const char *path,
+                                      CpProjectLibKind kind, unsigned *version)
+{
+    if (root == NULL || path == NULL || version == NULL) {
+        return CP_LIB_UNREADABLE;
+    }
+    LexSpec spec = {"kicad_symbol_lib", NULL, NULL};
+    if (kind == CP_PROJECT_LIB_FOOTPRINTS) {
+        spec.root = "footprint";
+    } else if (kind == CP_PROJECT_LIB_TABLE_SYMBOLS) {
+        spec.root = "sym_lib_table";
+    } else if (kind == CP_PROJECT_LIB_TABLE_FOOTPRINTS) {
+        spec.root = "fp_lib_table";
+    }
+    ScanOut out = {0U, 0ULL, false, false, 0U, false};
+    CpLibStatus status = scan_stream(root, path, CP_MAX_TREE_FILE_BYTES, &spec,
+                                     14695981039346656037ULL, &out);
+    if (status != CP_LIB_OK) {
+        return status;
+    }
+    if (!out.structure_ok || !out.version_found) {
+        return CP_LIB_FORMAT;
+    }
+    *version = out.version;
+    return CP_LIB_OK;
+}
+
 static CpLibStatus check_table(const char *share, bool symbols, CpLibReport *report,
                                ScanOut *table_out)
 {
@@ -754,7 +831,7 @@ static CpLibStatus check_table(const char *share, bool symbols, CpLibReport *rep
         return report->status;
     }
     LexSpec spec = {symbols ? "sym_lib_table" : "fp_lib_table", NULL, NULL};
-    CpLibStatus status = scan_stream(table, CP_MAX_TABLE_BYTES, &spec,
+    CpLibStatus status = scan_stream(NULL, table, CP_MAX_TABLE_BYTES, &spec,
                                      14695981039346656037ULL, table_out);
     report->status = status;
     if (status != CP_LIB_OK) {
@@ -785,7 +862,7 @@ static CpLibStatus check_sample(const char *share, bool symbols, CpLibReport *re
     LexSpec spec = symbols
         ? (LexSpec){"kicad_symbol_lib", NULL, cp_adapter_symbol_name()}
         : (LexSpec){"footprint", cp_adapter_footprint_name(), NULL};
-    CpLibStatus status = scan_stream(sample, CP_MAX_SAMPLE_BYTES, &spec,
+    CpLibStatus status = scan_stream(NULL, sample, CP_MAX_SAMPLE_BYTES, &spec,
                                      initial_hash, sample_out);
     report->status = status;
     if (status != CP_LIB_OK) {
@@ -843,4 +920,18 @@ void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *repo
     if (check_sample(share, symbols, report, table_out.hash, &sample_out) != CP_LIB_OK) {
         return;
     }
+}
+
+bool cp_adapter_upgrade_argv(const char *cli, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                             bool library, const char *argv[5])
+{
+    if (cli == NULL || path == NULL || argv == NULL) {
+        return false;
+    }
+    argv[0] = cli;
+    argv[1] = library ? "sym" : "sch";
+    argv[2] = "upgrade";
+    argv[3] = path;
+    argv[4] = NULL;
+    return true;
 }

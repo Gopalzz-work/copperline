@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 if(NOT DEFINED ROOT OR "${ROOT}" STREQUAL "")
   message(FATAL_ERROR "ROOT is required")
 endif()

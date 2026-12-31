@@ -28,6 +28,27 @@ function Test-IsReparse([string] $ItemPath) {
   return (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
 }
 
+# Clear the read-only attribute of an item and of all items below it. Remove a
+# link to a directory without its target, and never change or enter a target.
+function Clear-DeleteBlock([string] $ItemPath) {
+  $attributes = [System.IO.File]::GetAttributes($ItemPath)
+  $isDirectory = ($attributes -band [System.IO.FileAttributes]::Directory) -ne 0
+  if (Test-IsReparse $ItemPath) {
+    if ($isDirectory) {
+      [System.IO.Directory]::Delete($ItemPath, $false)
+    }
+    return
+  }
+  if (($attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+    [System.IO.File]::SetAttributes($ItemPath, [System.IO.FileAttributes]::Normal)
+  }
+  if ($isDirectory) {
+    foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($ItemPath)) {
+      Clear-DeleteBlock $entry
+    }
+  }
+}
+
 function Set-PrivateOwnerAndAcl([string] $ItemPath, [bool] $IsDirectory) {
   $owner = New-Object System.Security.Principal.SecurityIdentifier($currentSid)
   $system = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18")
@@ -191,5 +212,11 @@ if ($Action -eq "create") {
     exit 0
   }
   Test-PrivateRoot $Path
-  [System.IO.Directory]::Delete($Path, $true)
+  try {
+    [System.IO.Directory]::Delete($Path, $true)
+  } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+    # A read-only item or a junction stops the deletion.
+    Clear-DeleteBlock $Path
+    [System.IO.Directory]::Delete($Path, $true)
+  }
 }

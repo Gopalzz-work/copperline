@@ -2,6 +2,7 @@
 #include "json_parse.h"
 #include "platform/platform.h"
 #include "text.h"
+#include "toolchain_cache.h"
 
 typedef struct {
     char out[256];
@@ -240,7 +241,7 @@ static bool load_cli_setting(CpToolchain *tc, CpError *error)
     if (env != CP_ENV_OK) {
         return true;
     }
-    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+    if (!cp_platform_path_ok(value) || !cp_platform_is_absolute(value)
         || !cp_copy(tc->explicit_cli, CP_PATH_CAP, value)) {
         set_env_error(error, "invalid_setting",
             "KICAD_CLI must be a trusted absolute executable path.",
@@ -263,7 +264,7 @@ static bool load_share_setting(CpToolchain *tc, CpError *error)
     if (env != CP_ENV_OK) {
         return true;
     }
-    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+    if (!cp_platform_path_ok(value) || !cp_platform_is_absolute(value)
         || !cp_copy(tc->explicit_share, CP_PATH_CAP, value)) {
         set_env_error(error, "invalid_setting",
             "KICAD_SHARE must be a trusted absolute library directory.",
@@ -285,6 +286,7 @@ static bool load_settings(CpToolchain *tc, CpError *error)
     tc->explicit_cli[0] = '\0';
     tc->explicit_share[0] = '\0';
     tc->limit_exceeded = false;
+    tc->search_failed = false;
     if (!parse_timeout_env(&tc->timeout_ms, error)) {
         return false;
     }
@@ -389,18 +391,16 @@ static void sort_candidates(CpToolchain *tc)
     }
 }
 
-static void collect_candidates(CpToolchain *tc, bool *scan_failed)
+static void collect_candidates(CpToolchain *tc)
 {
-    if (scan_failed != NULL) {
-        *scan_failed = false;
-    }
     if (tc->has_explicit_cli && !tc->explicit_missing) {
         add_candidate(tc, tc->explicit_cli, tc->explicit_cli, false, true);
     }
-    CpDiscoveredCli found[CP_MAX_DISCOVERY];
+    CpDiscoveredCli *found = tc->found;
     bool env_limit = false;
-    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit,
-                                              scan_failed);
+    size_t count = cp_platform_discover_kicad(&tc->work, found,
+                                              CP_MAX_DISCOVERY, &env_limit,
+                                              &tc->search_failed);
     if (env_limit) {
         tc->limit_exceeded = true;
     }
@@ -508,13 +508,75 @@ static void check_candidate_libraries(CpCandidate *candidate)
     cp_adapter_check_library(candidate->library_root, false, &candidate->footprints);
 }
 
+typedef struct {
+    CpCandidate items[CP_MAX_CANDIDATES];
+    size_t count;
+    bool on;
+} KnownCandidates;
+
+static KnownCandidates known; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* Empty, or the installation of the upgrade that is in progress. */
+static char pinned[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void cp_toolchain_pin(const char *path)
+{
+    copy_text(pinned, sizeof pinned, path == NULL ? "" : path);
+}
+
+void cp_toolchain_reuse(bool on)
+{
+    known.count = 0U;
+    known.on = on;
+}
+
+static bool take_known(CpCandidate *candidate)
+{
+    for (size_t i = 0U; i < known.count; ++i) {
+        const CpCandidate *item = &known.items[i];
+        if (cp_text_is(item->launch_path, candidate->launch_path)
+            && cp_text_is(item->path, candidate->path)
+            && cp_text_is(item->library_root, candidate->library_root)
+            && cp_text_is(item->source, candidate->source)
+            && item->exists == candidate->exists) {
+            *candidate = *item;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The operation cannot select this installation and does not show it. */
+static bool not_used(const CpToolchain *tc, const CpCandidate *candidate)
+{
+    return (bool)((pinned[0] != '\0' && !cp_text_is(candidate->path, pinned))
+        || (cp_toolchain_cache_on() && tc->has_explicit_cli
+            && !candidate->explicit_setting));
+}
+
 static void probe_all(CpToolchain *tc, const char *project_root)
 {
     for (size_t i = 0U; i < tc->candidate_count; ++i) {
         CpCandidate *candidate = &tc->candidates[i];
+        if (not_used(tc, candidate)) {
+            copy_text(candidate->compatibility,
+                      sizeof candidate->compatibility, "not_checked");
+            continue;
+        }
+        const bool shown_only = (bool)(known.on && tc->has_explicit_cli
+                                       && !candidate->explicit_setting);
+        if ((shown_only && take_known(candidate))
+            || cp_toolchain_cache_take(candidate)) {
+            continue;
+        }
+        cp_toolchain_cache_watch(candidate);
         probe_candidate(candidate, tc->timeout_ms, project_root);
         if (candidate->supported) {
             check_candidate_libraries(candidate);
+        }
+        cp_toolchain_cache_keep(candidate);
+        if (shown_only && known.count < (size_t)CP_MAX_CANDIDATES) {
+            known.items[known.count] = *candidate;
+            known.count++;
         }
     }
 }
@@ -586,9 +648,14 @@ static void set_library_error(const CpCandidate *candidate, CpError *error)
         message[0] = '\0';
     }
     char recovery[CP_ERROR_CAP];
-    format_tested_version(recovery,
-        "Install the official KiCad ",
-        " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    CpText rec;
+    cp_text_init(&rec, recovery, sizeof recovery);
+    cp_text_add(&rec, "Install the official KiCad ");
+    cp_text_add(&rec, candidate->version);
+    cp_text_add(&rec, " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    if (rec.failed) {
+        recovery[0] = '\0';
+    }
     set_env_error(error, library_reason(primary), message, recovery);
 }
 
@@ -766,9 +833,7 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     char recovery[CP_ERROR_CAP];
     CpText rec;
     cp_text_init(&rec, recovery, sizeof recovery);
-    cp_text_add(&rec, "Install a tested KiCad ");
-    cp_text_add(&rec, cp_adapter_tested_version());
-    cp_text_add(&rec, " build (");
+    cp_text_add(&rec, "Install a tested KiCad build (");
     append_tested_builds(&rec);
     cp_text_add(&rec, ") or use a qualified profile.");
     if (rec.failed) {
@@ -777,23 +842,9 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     set_env_error(error, "unsupported_version", message, recovery);
 }
 
-static bool select_explicit(CpToolchain *tc, CpError *error)
+static bool select_checked(CpToolchain *tc, size_t index, const char *reason,
+                           CpError *error)
 {
-    size_t index = 0U;
-    bool found = false;
-    for (size_t i = 0U; i < tc->candidate_count; ++i) {
-        if (tc->candidates[i].explicit_setting) {
-            index = i;
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
-        set_env_error(error, "missing_cli",
-            "KICAD_CLI did not resolve to a readable executable.",
-            "Set KICAD_CLI to a trusted absolute kicad-cli path.");
-        return false;
-    }
     CpCandidate *candidate = &tc->candidates[index];
     if (candidate->timed_out) {
         set_timeout_error(error);
@@ -827,8 +878,34 @@ static bool select_explicit(CpToolchain *tc, CpError *error)
         set_library_error(candidate, error);
         return false;
     }
-    selected(tc, index, "machine_setting");
+    selected(tc, index, reason);
     return true;
+}
+
+static bool select_explicit(CpToolchain *tc, CpError *error)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (tc->candidates[i].explicit_setting) {
+            return select_checked(tc, i, "machine_setting", error);
+        }
+    }
+    set_env_error(error, "missing_cli",
+        "KICAD_CLI did not resolve to a readable executable.",
+        "Set KICAD_CLI to a trusted absolute kicad-cli path.");
+    return false;
+}
+
+static bool select_pinned(CpToolchain *tc, CpError *error)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (cp_text_is(tc->candidates[i].path, pinned)) {
+            return select_checked(tc, i, "upgrade", error);
+        }
+    }
+    set_env_error(error, "toolchain_changed",
+        "The KiCad installation of this upgrade is no longer available.",
+        "Install it again, or make a new preview.");
+    return false;
 }
 
 static bool has_any_timeout(const CpToolchain *tc)
@@ -952,33 +1029,104 @@ static void set_explicit_missing_error(const CpToolchain *tc, CpError *error)
     set_env_error(error, "missing_cli", message, recovery);
 }
 
-bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *error)
+/* The limits of the search for KiCad. */
+static void set_search_limit_error(CpError *error, bool can_set_cli)
+{
+    char recovery[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, can_set_cli
+        ? "Set KICAD_CLI to the absolute path of one kicad-cli, or keep PATH within "
+        : "Keep PATH within ");
+    cp_text_uint(&text, (unsigned long long)CP_MAX_PATH_ENTRIES);
+    cp_text_add(&text, " entries and ");
+    cp_text_uint(&text, (unsigned long long)CP_PATH_LIST_CAP - 1U);
+    cp_text_add(&text, " bytes, with at most ");
+    cp_text_uint(&text, (unsigned long long)CP_MAX_CANDIDATES);
+    cp_text_add(&text, " KiCad installations. The standard KiCad directory can have ");
+    cp_text_uint(&text, (unsigned long long)CP_MAX_SCAN_ENTRIES);
+    cp_text_add(&text, " names of at most ");
+    cp_text_uint(&text, (unsigned long long)CP_NAME_CAP - 1U);
+    cp_text_add(&text, " bytes, and ProgramFiles ");
+    cp_text_uint(&text, (unsigned long long)CP_ENV_CAP - 1U);
+    cp_text_add(&text, can_set_cli ? " bytes."
+        : " bytes. This command must know each installation, also with KICAD_CLI.");
+    if (text.failed) {
+        recovery[0] = '\0';
+    }
+    set_input_error(error, "limit_exceeded",
+        "The search for KiCad reached a limit: the entries or the length of PATH, the length of ProgramFiles, the number of installations, or the names in the standard KiCad directory.",
+        recovery);
+}
+
+static void set_search_failed_error(CpError *error, bool can_set_cli)
+{
+    set_env_error(error, "unreadable_directory",
+        "The KiCad standard installation directory could not be read during discovery.",
+        can_set_cli
+            ? "Check permissions of the standard KiCad directories, or set KICAD_CLI and KICAD_SHARE to trusted paths."
+            : "Check permissions of the standard KiCad directories. This command must know each installation, also with KICAD_CLI.");
+}
+
+bool cp_toolchain_is_complete(const CpToolchain *tc, CpError *error)
 {
     if (tc == NULL || error == NULL) {
         return false;
     }
+    if (tc->limit_exceeded) {
+        set_search_limit_error(error, false);
+        return false;
+    }
+    if (tc->search_failed) {
+        set_search_failed_error(error, false);
+        return false;
+    }
+    return true;
+}
+
+/* With complete, the caller compares the installations, so each one must be
+ * known. In the other cases a valid KICAD_CLI alone selects the installation.
+ * An installation that the search did not reach cannot change that. The caller
+ * must ask cp_toolchain_is_complete before it uses the other installations. */
+static bool find_candidates(CpToolchain *tc, const char *project_root,
+                            bool complete, CpError *error)
+{
     cp_error_clear(error);
     if (!load_settings(tc, error)) {
         return false;
     }
-    bool scan_failed = false;
-    collect_candidates(tc, &scan_failed);
-    if (tc->limit_exceeded) {
-        set_input_error(error, "limit_exceeded",
-            "KiCad discovery exceeded the documented environment, candidate or directory-entry budget.",
-            "Shorten trusted environment values, use shorter PATH or standard directory entry names, and keep at most 8 candidate installations.");
+    collect_candidates(tc);
+    if (tc->limit_exceeded && (complete || !tc->has_explicit_cli)) {
+        set_search_limit_error(error, !complete);
         return false;
     }
-    if (scan_failed && !tc->has_explicit_cli) {
-        set_env_error(error, "unreadable_directory",
-            "The KiCad standard installation directory could not be read during discovery.",
-            "Check permissions of the standard KiCad directories, or set KICAD_CLI and KICAD_SHARE to trusted paths.");
+    if (tc->search_failed && !tc->has_explicit_cli) {
+        set_search_failed_error(error, true);
         return false;
     }
     probe_all(tc, project_root);
     if (tc->explicit_missing) {
         set_explicit_missing_error(tc, error);
         return false;
+    }
+    return true;
+}
+
+bool cp_toolchain_list(CpToolchain *tc, const char *project_root,
+                       CpError *error)
+{
+    return (bool)(tc != NULL && error != NULL
+                  && find_candidates(tc, project_root, true, error));
+}
+
+bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *error)
+{
+    if (tc == NULL || error == NULL
+        || !find_candidates(tc, project_root, pinned[0] != '\0', error)) {
+        return false;
+    }
+    if (pinned[0] != '\0') {
+        return select_pinned(tc, error);
     }
     if (tc->has_explicit_cli) {
         return select_explicit(tc, error);

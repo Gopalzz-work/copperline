@@ -1,0 +1,247 @@
+{
+  "schema": "copperline.reference-circuit.v1",
+  "id": "buffered-divider",
+  "title": "Buffered divider with a dual amplifier",
+  "revision": "A",
+  "function": "Gives a part of the supply voltage with a low output resistance.",
+  "review": {
+    "reviewer": "R. Example",
+    "date": "2026-12-23",
+    "statement": "Synthetic review for a test. No engineer reviewed this circuit.",
+    "digest": "fnv1a64:baab798081c584ed"
+  },
+  "sources": [
+    {
+      "id": "note",
+      "title": "Synthetic test note",
+      "revision": "A",
+      "locator": "fixtures/reference-circuits/README.md",
+      "sha256": null
+    }
+  ],
+  "ports": [
+    {
+      "id": "VP",
+      "meaning": "Supply"
+    },
+    {
+      "id": "OUT",
+      "meaning": "Buffered output"
+    },
+    {
+      "id": "GND",
+      "meaning": "Return"
+    }
+  ],
+  "nets": [
+    {
+      "id": "MID",
+      "meaning": "Divider"
+    },
+    {
+      "id": "SPARE",
+      "meaning": "Output of the unused amplifier"
+    }
+  ],
+  "parts": [
+    {
+      "id": "U1",
+      "meaning": "Dual amplifier",
+      "mandatory": true,
+      "manufacturer": "Copperline Test Parts",
+      "orderable_ids": [
+        "CPA201DR"
+      ],
+      "pins": [
+        {
+          "number": "1",
+          "function": "OUT1",
+          "net": "OUT"
+        },
+        {
+          "number": "2",
+          "function": "IN1-",
+          "net": "OUT"
+        },
+        {
+          "number": "3",
+          "function": "IN1+",
+          "net": "MID"
+        },
+        {
+          "number": "4",
+          "function": "V-",
+          "net": "GND"
+        },
+        {
+          "number": "5",
+          "function": "IN2+",
+          "net": "GND"
+        },
+        {
+          "number": "6",
+          "function": "IN2-",
+          "net": "SPARE"
+        },
+        {
+          "number": "7",
+          "function": "OUT2",
+          "net": "SPARE"
+        },
+        {
+          "number": "8",
+          "function": "V+",
+          "net": "VP"
+        }
+      ],
+      "source": "note",
+      "place": "Table 1"
+    },
+    {
+      "id": "R1",
+      "meaning": "Top resistor",
+      "mandatory": true,
+      "unit": "kohm",
+      "symbols": [
+        "Device:R"
+      ],
+      "pins": [
+        {
+          "number": "1",
+          "function": "1",
+          "net": "VP"
+        },
+        {
+          "number": "2",
+          "function": "2",
+          "net": "MID"
+        }
+      ],
+      "source": "note",
+      "place": "Table 1"
+    },
+    {
+      "id": "R2",
+      "meaning": "Bottom resistor",
+      "mandatory": true,
+      "unit": "kohm",
+      "symbols": [
+        "Device:R"
+      ],
+      "pins": [
+        {
+          "number": "1",
+          "function": "1",
+          "net": "MID"
+        },
+        {
+          "number": "2",
+          "function": "2",
+          "net": "GND"
+        }
+      ],
+      "source": "note",
+      "place": "Table 1"
+    }
+  ],
+  "parameters": [
+    {
+      "id": "vp",
+      "meaning": "Supply voltage",
+      "unit": "V",
+      "min": 0,
+      "max": 36,
+      "source": "note",
+      "place": "Table 1"
+    }
+  ],
+  "constants": [
+    {
+      "id": "leak",
+      "meaning": "Input current",
+      "unit": "uA",
+      "min": 0.05,
+      "max": 0.1,
+      "part": "U1",
+      "source": "note",
+      "place": "Table 1"
+    }
+  ],
+  "calculations": [
+    {
+      "id": "total",
+      "meaning": "Sum of the divider",
+      "unit": "kohm",
+      "op": "add",
+      "a": "R1",
+      "b": "R2",
+      "source": "note",
+      "place": "Table 1"
+    },
+    {
+      "id": "current",
+      "meaning": "Current of the divider",
+      "unit": "mA",
+      "op": "divide",
+      "a": "vp",
+      "b": "total",
+      "source": "note",
+      "place": "Table 1"
+    },
+    {
+      "id": "vout",
+      "meaning": "Output voltage",
+      "unit": "V",
+      "op": "multiply",
+      "a": "current",
+      "b": "R2",
+      "source": "note",
+      "place": "Table 1"
+    },
+    {
+      "id": "share",
+      "meaning": "Current of the divider for each input current",
+      "unit": "1",
+      "op": "divide",
+      "a": "current",
+      "b": "leak",
+      "source": "note",
+      "place": "Table 1"
+    }
+  ],
+  "limits": [
+    {
+      "id": "imax",
+      "meaning": "Current of the divider",
+      "value": "current",
+      "unit": "mA",
+      "max": 1,
+      "source": "note",
+      "place": "Table 1"
+    }
+  ],
+  "placement": [
+    {
+      "id": "near",
+      "meaning": "Put R1 and R2 near pin 3.",
+      "parts": [
+        "R1",
+        "R2",
+        "U1"
+      ],
+      "source": "note",
+      "place": "Table 1"
+    }
+  ],
+  "verification": [
+    {
+      "id": "bench",
+      "meaning": "Measure the output voltage.",
+      "method": "bench",
+      "required_at": "production",
+      "covers": [
+        "vout"
+      ]
+    }
+  ]
+}

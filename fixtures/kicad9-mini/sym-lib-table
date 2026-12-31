@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "Kicad9_Local")(type "KiCad")(uri "${KIPRJMOD}/Kicad9_Local.kicad_sym")(options "")(descr "Local parts, 10 µs"))
+)

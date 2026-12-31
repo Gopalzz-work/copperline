@@ -1,0 +1,32 @@
+{
+  "name": "copperline-tscircuit-adapter",
+  "version": "0.0.0",
+  "description": "Optional authoring adapter: trusted TSX to Copperline Circuit JSON",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@tscircuit/copper-pour-solver": "0.0.74",
+    "@tscircuit/core": "0.0.2536",
+    "@tscircuit/infer-cable-insertion-point": "0.0.5",
+    "@tscircuit/miniflex": "0.0.4",
+    "@tscircuit/soup-util": "0.0.41",
+    "calculate-elbow": "0.0.12",
+    "circuit-json-to-gltf": "0.0.169",
+    "circuit-to-svg": "0.0.477",
+    "debug": "4.4.3",
+    "minicssgrid": "0.0.9",
+    "react": "19.1.0",
+    "spicey": "0.0.14",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@tscircuit/alphabet": "0.0.25"
+  }
+}

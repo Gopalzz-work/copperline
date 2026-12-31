@@ -1,0 +1,22 @@
+{
+ "schema": "copperline.review-facts.v1",
+ "print_paper": "A4",
+ "connectors": [
+  {
+   "reference": "U1",
+   "view": "Front view",
+   "mate": "Housing",
+   "source": "DS-1",
+   "pins": [
+    {
+     "pin": "1",
+     "net": "VCC",
+     "socket": "A1",
+     "harness": "W1",
+     "destination": "Battery",
+     "range": "9 to 16 V",
+     "source": "Test 3",
+     "status": "verified"
+    },
+    {
+    

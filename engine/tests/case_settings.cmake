@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 set(base "${WORK}/settings")
@@ -94,12 +95,14 @@ cp_run_settings(out9 err9 res9
 cp_expect_error("${res9}" "${out9}" "2" "invalid_input" "limit_exceeded"
   "overlong timeout")
 
+# PATH is not one of these settings. It has its own budget: case_limits.cmake.
 cp_run_settings(out10 err10 res10
   "PATH=${long_value}" "ProgramFiles=${base}/empty"
   "KICAD_CLI=${stub_cli}" "KICAD_SHARE=${stub_share}"
   "COPPERLINE_KICAD_TIMEOUT_MS=")
-cp_expect_error("${res10}" "${out10}" "2" "invalid_input" "limit_exceeded"
-  "overlong PATH")
+cp_assert_eq("${res10}" "0" "PATH above the setting budget (${err10})")
+cp_json_assert_eq("${out10}" "machine_setting" "PATH above the setting budget"
+  "toolchain" "selection_reason")
 
 # The environment budget boundary: 8191 bytes is accepted, 8192 is over budget.
 string(REPEAT "1" 8191 boundary_value)

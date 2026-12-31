@@ -185,19 +185,13 @@ Deliver the editable `.kicad_sch` sheets, `.kicad_pro`, rules, project libraries
 - Keep decisions (`PENDING`, `APPROVED`, `REJECTED`, `SUPERSEDED`) separate from [evidence states](#evidence-and-exceptions). Compute `authority` for the requested stage. Return `approved` only if all required decisions are current and approved, and all mandatory results for that stage are resolved. Otherwise return `draft`. Never accept authority from the caller.
 - `inspect decisions` groups pending items by manifest. Show changes since the last approved revision, risks and what each item blocks. A trusted human interface may approve a displayed set in one action. Bind each decision to the exact digest, scope and reviewer. A batch approval cannot create a waiver.
 - Mark derived draft drawings, reports and export directories `DRAFT, NOT APPROVED` with the manifest digest. Keep the marking outside the hashed content and native KiCad sources. Approval alone changes neither the design nor the check inputs.
-- Refuse an approved handoff or release export from a draft with exit `3`. List blocking decisions and unresolved mandatory results for that stage. Require current schematic approval for Phase 2. A provisional board preview is outside Phase 1.
+- Refuse an approved handoff or release export from a draft with exit `3`. List blocking decisions and unresolved mandatory results for that stage. Phase 2 may lay out a board from an unapproved schematic only as a marked draft. Require current schematic approval for every board approval and release. A provisional board preview is outside Phase 1.
 
 Revalidate the manifest before approval and handoff. A change invalidates dependent evidence and approvals. Reject decisions for the old digest. Reuse complete results only when all their inputs still match.
 
 ## Phase 2 — PCB engine
 
-1. **Import the approved design.** Check the manifest and compare the board footprint, pad and net mapping with the schematic. Refuse stale inputs. Return electrical changes to Phase 1.
-2. **Place parts.** Lock the outline, holes, connector orientation, control locations, height limits and keepouts against the mechanical drawing. Place other parts by block and pin relationship. Check courtyards, polarity, enclosure fit and test access.
-3. **Route.** Preserve locked tracks and critical paths. Route sensitive nets under explicit constraints. Send eligible nets to FreeRouting through a bounded adapter. Validate the returned scope before merging. A partial result is not a completed board.
-4. **Verify.** Refill zones on a working copy. Run KiCad DRC and schematic parity checks. Check return paths, plane splits, thermal and current capacity, signal integrity, EMI risks, copper bottlenecks, silk clearance, annular rings, finished holes and assembly orientation. Require specific evidence or a review for checks outside DRC.
-5. **Prepare fabrication.** Require zero ERC and DRC errors, no unrouted connections, matching netlists, current evidence and complete BOM fields. Check the selected fabrication process and assembly variant. Verify that test equipment can reach each required node or document another detection method.
-6. **Prototype approval.** Stage Gerbers, drill, placement data, BOM, drawing PDF, STEP and renders. Check file contents, layer count, polarity and completeness. Include tool versions, input revision, file hashes and exceptions. Publish the reviewed package atomically only after human approval. Preserve the last good package on failure.
-7. **Production approval.** Attach measurements from the matching prototype revision. Include startup, load response, temperature and relevant fault and functional tests. Compare readings with the approved limits. A human engineer decides whether to release for production. This is an approval within Phase 2, not another engine phase.
+The [Phase 2 specification](2026-12-22-phase-2-pcb.md) defines board inspection, placement, routing, checks, fabrication files and the prototype and production approvals. Tests B1 to B4 below apply to it.
 
 ## Evidence and exceptions
 

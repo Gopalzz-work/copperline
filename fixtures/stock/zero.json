@@ -1,0 +1,58 @@
+{
+  "schema": "copperline.stock-response.v1",
+  "provider": "jlcpcb",
+  "origin": "synthetic",
+  "observed_at": "2026-12-01T12:00:00Z",
+  "results": [
+    {
+      "query": {
+        "manufacturer": "Copperline Test Parts",
+        "orderable_id": "CPR-0603-10K",
+        "package": "0603"
+      },
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-1001",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPR-0603-10K",
+          "package": "0603",
+          "stock": 0,
+          "currency": "USD",
+          "price_breaks": [
+            {
+              "min_quantity": 100,
+              "unit_price": "0.0021"
+            },
+            {
+              "min_quantity": 400,
+              "unit_price": "0.00180"
+            },
+            {
+              "min_quantity": 1000,
+              "unit_price": "0.0015"
+            }
+          ],
+          "assembly_type": "basic"
+        }
+      ]
+    },
+    {
+      "query": {
+        "manufacturer": "Copperline Test Parts",
+        "orderable_id": "CPA201DR",
+        "package": "SOIC-8"
+      },
+      "status": "ok",
+      "parts": [
+        {
+          "provider_part_id": "SYN-1002",
+          "manufacturer": "Copperline Test Parts",
+          "orderable_id": "CPA201DR",
+          "package": "SOIC-8",
+          "stock": 5000
+        }
+      ]
+    }
+  ]
+}

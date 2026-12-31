@@ -6,10 +6,26 @@ void cp_name_scan_init(CpNameScan *scan)
     if (scan == NULL) {
         return;
     }
+    scan->suffix = NULL;
+    scan->visited = 0U;
     scan->count = 0U;
     scan->seen = 0U;
     scan->truncated = false;
     scan->failed = false;
+}
+
+/* The name also has a start: ".review.json" alone names no review. */
+static bool has_suffix(const char *name, const char *suffix)
+{
+    size_t length = 0U;
+    size_t tail = 0U;
+    while (name[length] != '\0') {
+        length++;
+    }
+    while (suffix[tail] != '\0') {
+        tail++;
+    }
+    return (bool)(length > tail && cp_text_is(&name[length - tail], suffix));
 }
 
 bool cp_name_scan_add(CpNameScan *scan, const char *name,
@@ -20,6 +36,16 @@ bool cp_name_scan_add(CpNameScan *scan, const char *name,
     }
     if (cp_text_is(name, ".") || cp_text_is(name, "..")) {
         return true;
+    }
+    if (scan->suffix != NULL) {
+        scan->visited++;
+        if (scan->visited > (size_t)CP_MAX_MATCH_ENTRIES) {
+            scan->truncated = true;
+            return false;
+        }
+        if (!has_suffix(name, scan->suffix)) {
+            return true;
+        }
     }
     scan->seen++;
     if (scan->seen > max) {

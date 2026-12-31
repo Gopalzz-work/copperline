@@ -1,5 +1,6 @@
 #include "status.h"
 #include "text.h"
+#include "platform/platform.h"
 
 static bool char_ok(unsigned char c)
 {
@@ -39,6 +40,40 @@ void cp_error_set(CpError *error, CpStatus status, const char *category,
     copy_field(error->reason, sizeof error->reason, reason);
     copy_field(error->message, sizeof error->message, message);
     copy_field(error->recovery, sizeof error->recovery, recovery);
+}
+
+void cp_error_cleanup(CpError *error, const char *category, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *directory, const char *next)
+{
+    char recovery[CP_RECOVERY_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, "Remove the directory '");
+    cp_text_add(&text, directory);
+    cp_text_add(&text, "' after you check who owns it.");
+    cp_text_add(&text, next);
+    cp_error_set(error, CP_STATUS_INTERNAL, category, "cleanup_failed", message,
+        text.failed ? "Remove the private directory after you check who owns it. Its path is too long for this text."
+                    : recovery);
+}
+
+void cp_error_add_directory(CpError *error, const char *directory)
+{
+    char recovery[CP_RECOVERY_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, error->recovery);
+    cp_text_add(&text, " Also remove the directory '");
+    cp_text_add(&text, directory);
+    cp_text_add(&text, "' after you check who owns it.");
+    if (text.failed) {
+        cp_text_init(&text, recovery, sizeof recovery);
+        cp_text_add(&text, error->recovery);
+        cp_text_add(&text, " A private directory also stays. Its path is too long for this text.");
+    }
+    if (!text.failed) {
+        copy_field(error->recovery, sizeof error->recovery, recovery);
+    }
 }
 
 void cp_text_init(CpText *text, char *data, size_t cap)
@@ -189,6 +224,66 @@ bool cp_path_dirname(char out[CP_PATH_CAP], const char *path)
     return out[0] != '\0';
 }
 
+static bool drive_letter(char c)
+{
+    return (bool)((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+}
+
+static bool drive_root_before_separator(const char *path, size_t last)
+{
+    if (last == 2U && path[1] == ':' && drive_letter(path[0])) {
+        return true;
+    }
+    return (bool)(last == 6U && path[0] == '\\' && path[1] == '\\'
+        && path[2] == '?' && path[3] == '\\' && path[5] == ':'
+        && drive_letter(path[4]));
+}
+
+bool cp_path_split_parent(char parent[CP_PATH_CAP], char base[CP_NAME_CAP],
+                          const char *path)
+{
+    if (parent == NULL || base == NULL || path == NULL) {
+        return false;
+    }
+    size_t len = 0U;
+    while (len < CP_PATH_CAP && path[len] != '\0') {
+        len++;
+    }
+    if (len == 0U || len >= CP_PATH_CAP - 1U) {
+        return false;
+    }
+    size_t last = len;
+    bool found = false;
+    for (size_t i = 0U; i < len; ++i) {
+        if (cp_platform_is_path_separator(path[i])) {
+            last = i;
+            found = true;
+        }
+    }
+    if (!found || last + 1U >= len || len - last - 1U >= CP_NAME_CAP) {
+        return false;
+    }
+    size_t base_len = len - last - 1U;
+    for (size_t i = 0U; i < base_len; ++i) {
+        base[i] = path[last + 1U + i];
+    }
+    base[base_len] = '\0';
+    if (!cp_is_relative_name(base)) {
+        return false;
+    }
+    size_t parent_len = last;
+    if (last == 0U) {
+        parent_len = 1U;
+    } else if (drive_root_before_separator(path, last)) {
+        parent_len = last + 1U;
+    }
+    for (size_t i = 0U; i < parent_len; ++i) {
+        parent[i] = path[i];
+    }
+    parent[parent_len] = '\0';
+    return true;
+}
+
 CpPathNameResult cp_path_basename(char out[CP_NAME_CAP], const char *path)
 {
     if (out == NULL || path == NULL || path[0] == '\0') {
@@ -293,6 +388,22 @@ static bool utf8_sequence(const unsigned char *bytes, size_t left, size_t *width
     return false;
 }
 
+size_t cp_utf8_next(const char *text, size_t left, uint32_t *code)
+{
+    size_t width = 0U;
+    if (text == NULL || code == NULL || left == 0U
+        || !utf8_sequence((const unsigned char *)text, left, &width)) {
+        return 0U;
+    }
+    static const uint32_t masks[5] = {0U, 0x7FU, 0x1FU, 0x0FU, 0x07U};
+    uint32_t value = (uint32_t)(unsigned char)text[0] & masks[width];
+    for (size_t i = 1U; i < width; ++i) {
+        value = (value << 6U) | ((uint32_t)(unsigned char)text[i] & 0x3FU);
+    }
+    *code = value;
+    return width;
+}
+
 bool cp_utf8_valid(const char *text, size_t len)
 {
     if (text == NULL && len != 0U) {
@@ -310,24 +421,148 @@ bool cp_utf8_valid(const char *text, size_t len)
     return true;
 }
 
-static bool component_ok(const char *name, size_t start, size_t len)
+static bool control_code(uint32_t code)
 {
-    if (len == 0U) {
+    return (bool)(code < 32U || (code >= 127U && code < 160U));
+}
+
+/* The number of bytes before the end of the text, at most cap. */
+static size_t bounded_length(const char *text, size_t cap)
+{
+    size_t length = 0U;
+    while (length < cap && text[length] != '\0') {
+        length++;
+    }
+    return length;
+}
+
+bool cp_text_clean(const char *text, size_t cap, CpTextRule rule) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (text == NULL) {
         return false;
     }
-    if (len == 1U && name[start] == '.') {
+    size_t length = bounded_length(text, cap);
+    size_t pos = 0U;
+    while (pos < length) {
+        uint32_t code = 0U;
+        size_t width = cp_utf8_next(&text[pos], length - pos, &code);
+        bool layout = (bool)(rule == CP_TEXT_FIELD
+                             && (code == 9U || code == 10U || code == 13U));
+        if (width == 0U || (control_code(code) && !layout)) {
+            return false;
+        }
+        pos += width;
+    }
+    return (bool)(length < cap);
+}
+
+bool cp_text_is_name(const char *text)
+{
+    return (bool)(text != NULL && text[0] != '\0'
+                  && cp_text_clean(text, CP_PATH_CAP, CP_TEXT_NAME));
+}
+
+bool cp_text_is_path(const char *text)
+{
+    if (!cp_text_is_name(text)) {
         return false;
     }
-    if (len == 2U && name[start] == '.' && name[start + 1U] == '.') {
-        return false;
-    }
-    for (size_t i = 0U; i < len; ++i) {
-        unsigned char c = (unsigned char)name[start + i];
-        if (c < 32U || c > 126U || c == (unsigned char)'"') {
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] == '"') {
             return false;
         }
     }
     return true;
+}
+
+typedef struct {
+    uint32_t first;
+    uint32_t last;
+} CodeRange;
+
+/* Characters that change the order of the text or show no mark: format and
+ * bidirectional controls, blanks other than the ASCII space, fillers, variation
+ * selectors, tags and noncharacters. */
+static bool hidden_code(uint32_t code)
+{
+    static const CodeRange ranges[] = {
+        {0x7FU, 0xA0U}, {0xADU, 0xADU}, {0x34FU, 0x34FU}, {0x600U, 0x605U},
+        {0x61CU, 0x61CU}, {0x6DDU, 0x6DDU}, {0x70FU, 0x70FU}, {0x890U, 0x891U},
+        {0x8E2U, 0x8E2U}, {0x115FU, 0x1160U}, {0x1680U, 0x1680U},
+        {0x17B4U, 0x17B5U}, {0x180BU, 0x180FU}, {0x2000U, 0x200FU},
+        {0x2028U, 0x202FU}, {0x205FU, 0x206FU}, {0x2800U, 0x2800U},
+        {0x3000U, 0x3000U}, {0x3164U, 0x3164U}, {0xFDD0U, 0xFDEFU},
+        {0xFE00U, 0xFE0FU}, {0xFEFFU, 0xFEFFU}, {0xFFA0U, 0xFFA0U},
+        {0xFFF0U, 0xFFFBU}, {0x110BDU, 0x110BDU}, {0x110CDU, 0x110CDU},
+        {0x13430U, 0x1343FU}, {0x1BCA0U, 0x1BCA3U}, {0x1D173U, 0x1D17AU},
+        {0xE0000U, 0xE0FFFU}
+    };
+    if ((code & 0xFFFEU) == 0xFFFEU) {
+        return true;
+    }
+    for (size_t i = 0U; i < sizeof ranges / sizeof ranges[0]; ++i) {
+        if (code >= ranges[i].first && code <= ranges[i].last) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t json_unit(char *out, uint32_t unit)
+{
+    static const char hex[] = "0123456789abcdef";
+    out[0] = '\\';
+    out[1] = 'u';
+    for (size_t i = 0U; i < 4U; ++i) {
+        out[2U + i] = hex[(unit >> (12U - 4U * (unsigned)i)) & 0x0FU];
+    }
+    return 6U;
+}
+
+static size_t json_escape(char out[CP_JSON_CHAR_CAP], uint32_t code)
+{
+    if (code < 0x10000U) {
+        return json_unit(out, code);
+    }
+    uint32_t rest = code - 0x10000U;
+    size_t used = json_unit(out, 0xD800U + (rest >> 10U));
+    return used + json_unit(&out[used], 0xDC00U + (rest & 0x3FFU));
+}
+
+size_t cp_json_char(const char *text, size_t left, char out[CP_JSON_CHAR_CAP])
+{
+    size_t used = 0U;
+    uint32_t code = 0U;
+    out[0] = '\0';
+    if (text == NULL || left == 0U || text[0] == '\0') {
+        return 0U;
+    }
+    size_t width = cp_utf8_next(text, left < 4U ? left : 4U, &code);
+    if (width == 0U) {
+        width = 1U;
+        used = json_unit(out, 0xFFFDU);
+    } else if (code < 32U || hidden_code(code)) {
+        used = json_escape(out, code);
+    } else {
+        if (code == (uint32_t)'"' || code == (uint32_t)'\\') {
+            out[0] = '\\';
+            used = 1U;
+        }
+        for (size_t i = 0U; i < width; ++i) {
+            out[used + i] = text[i];
+        }
+        used += width;
+    }
+    out[used] = '\0';
+    return width;
+}
+
+static bool component_ok(const char *name, size_t start, size_t len)
+{
+    if (len == 0U || (len == 1U && name[start] == '.')) {
+        return false;
+    }
+    return (bool)!(len == 2U && name[start] == '.' && name[start + 1U] == '.');
 }
 
 static bool component_scan(const char *name, size_t *index)
@@ -335,9 +570,7 @@ static bool component_scan(const char *name, size_t *index)
     size_t start = *index;
     size_t i = start;
     while (i < CP_SHEET_FILE_CAP && name[i] != '\0' && name[i] != '/') {
-        unsigned char c = (unsigned char)name[i];
-        if (c < 32U || c > 126U || c == (unsigned char)'"'
-            || c == (unsigned char)'\\' || c == (unsigned char)':') {
+        if (name[i] == '\\' || name[i] == ':') {
             return false;
         }
         i++;
@@ -351,7 +584,7 @@ static bool component_scan(const char *name, size_t *index)
 
 bool cp_is_relative_name(const char *name)
 {
-    if (name == NULL || name[0] == '\0' || name[0] == '/') {
+    if (!cp_text_is_path(name) || name[0] == '/') {
         return false;
     }
     size_t index = 0U;
@@ -388,13 +621,22 @@ bool cp_text_is(const char *value, const char *expected)
 
 void cp_hash_fnv1a_update(uint64_t *hash, const unsigned char *data, size_t len)
 {
+    static const uint64_t prime = 1099511628211ULL;
     uint64_t value = hash == NULL ? 14695981039346656037ULL : *hash;
     if (data == NULL) {
         return;
     }
-    for (size_t i = 0U; i < len; ++i) {
-        value ^= (uint64_t)data[i];
-        value *= 1099511628211ULL;
+    size_t i = 0U;
+    /* The installed libraries have more than 100 MB. Take four bytes in each
+     * step. */
+    for (; len - i >= 4U; i += 4U) {
+        value = (value ^ data[i]) * prime;
+        value = (value ^ data[i + 1U]) * prime;
+        value = (value ^ data[i + 2U]) * prime;
+        value = (value ^ data[i + 3U]) * prime;
+    }
+    for (; i < len; ++i) {
+        value = (value ^ data[i]) * prime;
     }
     if (hash != NULL) {
         *hash = value;
@@ -411,6 +653,14 @@ void cp_hash_fnv1a_text(uint64_t *hash, const char *text)
         len++;
     }
     cp_hash_fnv1a_update(hash, (const unsigned char *)text, len);
+}
+
+void cp_hash_add(uint64_t *sum, uint64_t hash)
+{
+    uint64_t value = hash + 0x9E3779B97F4A7C15ULL;
+    value = (value ^ (value >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    value = (value ^ (value >> 27U)) * 0x94D049BB133111EBULL;
+    *sum += value ^ (value >> 31U);
 }
 
 bool cp_hash_format(char out[32], uint64_t hash)
@@ -487,4 +737,93 @@ int cp_string_compare(const char *left, const char *right)
         }
     }
     return 0;
+}
+
+void cp_zero_bytes(void *object, size_t size)
+{
+    if (object == NULL) {
+        return;
+    }
+    unsigned char *bytes = (unsigned char *)object;
+    for (size_t i = 0U; i < size; ++i) {
+        bytes[i] = 0U;
+    }
+}
+
+void cp_copy_bytes(void *restrict to, const void *restrict from, size_t size)
+{
+    if (to == NULL || from == NULL) {
+        return;
+    }
+    unsigned char *restrict target = (unsigned char *)to;
+    const unsigned char *restrict source = (const unsigned char *)from;
+    for (size_t i = 0U; i < size; ++i) {
+        target[i] = source[i];
+    }
+}
+
+static bool is_digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+/* Compare the numbers at the two places and step over them. */
+static int compare_numbers(const char **left, const char **right)
+{
+    while (**left == '0' && is_digit((*left)[1])) {
+        (*left)++;
+    }
+    while (**right == '0' && is_digit((*right)[1])) {
+        (*right)++;
+    }
+    int order = 0;
+    while (is_digit(**left) && is_digit(**right)) {
+        if (order == 0 && **left != **right) {
+            order = **left < **right ? -1 : 1;
+        }
+        (*left)++;
+        (*right)++;
+    }
+    if (is_digit(**left) != is_digit(**right)) {
+        return is_digit(**left) ? 1 : -1;
+    }
+    return order;
+}
+
+int cp_natural_compare(const char *left, const char *right)
+{
+    const char *a = left;
+    const char *b = right;
+    while (*a != '\0' && *b != '\0') {
+        int order = 0;
+        if (is_digit(*a) && is_digit(*b)) {
+            order = compare_numbers(&a, &b);
+        } else {
+            order = (int)(unsigned char)*a - (int)(unsigned char)*b;
+            a++;
+            b++;
+        }
+        if (order != 0) {
+            return order < 0 ? -1 : 1;
+        }
+    }
+    if (*a != *b) {
+        return *a == '\0' ? -1 : 1;
+    }
+    /* 01 and 1 are equal numbers, but not equal texts. */
+    return cp_string_compare(left, right);
+}
+
+bool cp_text_is_pin_number(const char *text)
+{
+    size_t i = 0U;
+    for (; text[i] != '\0'; ++i) {
+        unsigned char c = (unsigned char)text[i];
+        if (c <= 32U || c > 126U || c == (unsigned char)'"'
+            || c == (unsigned char)'[' || c == (unsigned char)']'
+            || c == (unsigned char)',') {
+            return false;
+        }
+    }
+    return (bool)(i > 0U);
 }

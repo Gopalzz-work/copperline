@@ -1,0 +1,140 @@
+{
+  "schema": "copperline.requirements/1",
+  "requirements": [
+    {
+      "id": "PWR-1",
+      "sources": [
+        {
+          "reference": "brief#output"
+        }
+      ],
+      "subject": "+5V",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": 4.75,
+        "max": 5.25,
+        "unit": "V"
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "input",
+              "value": 24,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "value": 2,
+              "unit": "A"
+            },
+            {
+              "name": "ambient",
+              "value": 25,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "input",
+              "value": 26,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "value": 2.5,
+              "unit": "A"
+            },
+            {
+              "name": "ambient",
+              "value": 85,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:dc-load",
+          "kind": "simulation",
+          "required_at": [
+            "schematic"
+          ]
+        },
+        {
+          "name": "bench:dc-load",
+          "kind": "bench",
+          "required_at": [
+            "production"
+          ]
+        }
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "POL-1",
+      "sources": [
+        {
+          "reference": "brief#input"
+        }
+      ],
+      "subject": "VIN",
+      "measurement": "voltage_drop",
+      "limits": {
+        "max": 0.5,
+        "unit": "V"
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "input",
+              "value": 24,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "value": 2,
+              "unit": "A"
+            },
+            {
+              "name": "ambient",
+              "value": 25,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "review:polarity",
+          "kind": "review",
+          "required_at": [
+            "schematic"
+          ]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}

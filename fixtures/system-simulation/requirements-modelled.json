@@ -1,0 +1,125 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/system-simulation/brief.md",
+  "requirements": [
+    {
+      "id": "PWR-01",
+      "sources": [
+        {
+          "reference": "brief#output-5v",
+          "excerpt": "The 5 V rail shall stay between 4.75 V and 5.25 V from no load to 2 A and from 22 V to 26 V at the input."
+        }
+      ],
+      "subject": "+5V",
+      "measurement": "steady_state_voltage",
+      "limits": {"min": {"value": 4.75, "unit": "V"}, "max": {"value": 5.25, "unit": "V"}},
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "input", "min": 24, "max": 24, "unit": "V"},
+            {"name": "load", "min": 1, "max": 1, "unit": "A"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "input", "min": 22, "max": 26, "unit": "V"},
+            {"name": "load", "min": 0, "max": 2, "unit": "A"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "openmodelica:steady-state", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:steady-state", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "PWR-02",
+      "sources": [
+        {"reference": "brief#load-step", "excerpt": "A load step of 2 A shall not take the 5 V rail below 4.6 V."}
+      ],
+      "subject": "+5V",
+      "measurement": "voltage",
+      "limits": {"min": {"value": 4.6, "unit": "V"}},
+      "operating_points": [
+        {
+          "point": "transient",
+          "conditions": [
+            {"name": "load", "min": 1, "max": 1, "unit": "A"},
+            {"name": "load_step", "min": 2, "max": 2, "unit": "A"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "peak"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "openmodelica:load-step", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:load-step", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "PWR-03",
+      "sources": [
+        {"reference": "brief#output-3v3", "excerpt": "The 3.3 V rail shall stay between 3.135 V and 3.465 V from no load to 1 A."}
+      ],
+      "subject": "+3V3",
+      "measurement": "steady_state_voltage",
+      "limits": {"min": {"value": 3.135, "unit": "V"}, "max": {"value": 3.465, "unit": "V"}},
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "load", "min": 500, "max": 500, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "load", "min": 0, "max": 1000, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "openmodelica:steady-state", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:steady-state", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "SEQ-01",
+      "sources": [
+        {"reference": "brief#sequence", "excerpt": "The 3.3 V rail shall reach 3 V between 1 ms and 5 ms after the 5 V rail reaches 4.5 V."}
+      ],
+      "subject": "+3V3",
+      "measurement": "time",
+      "limits": {"min": {"value": 1, "unit": "ms"}, "max": {"value": 5, "unit": "ms"}},
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "load", "min": 1, "max": 1, "unit": "A"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "load", "min": 0, "max": 2, "unit": "A"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "openmodelica:start-sequence", "kind": "simulation", "required_at": ["schematic"]},
+        {"name": "bench:start-sequence", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    }
+  ]
+}
