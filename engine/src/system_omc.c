@@ -733,7 +733,7 @@ static void set_time(CpOmc *omc)
     }
 }
 
-bool cp_omc_open(CpOmc *omc, CpError *error)
+bool cp_omc_open(CpOmc *omc, const CpToolchain *tools, CpError *error)
 {
     if (omc == NULL || error == NULL) {
         return false;
@@ -744,7 +744,7 @@ bool cp_omc_open(CpOmc *omc, CpError *error)
         return false;
     }
     set_time(omc);
-    return (bool)(cp_sim_stage_private(&omc->stage, error)
+    return (bool)(cp_sim_stage_private(&omc->stage, tools, error)
                   && make_library(omc, error) && set_environment(omc, error)
                   && read_version(omc, error));
 }

@@ -95,6 +95,9 @@ copperline_part(batch
   CASE installed_board_batch_copy_limit
     SCRIPT engine/tests/case_board_batch_copy_limit.cmake
     TIMEOUT 120
+  CASE installed_board_batch_libraries
+    SCRIPT engine/tests/case_board_batch_libraries.cmake
+    TIMEOUT 120
   CASE installed_board_batch_review
     SCRIPT engine/tests/case_board_batch_review.cmake
     TIMEOUT 60

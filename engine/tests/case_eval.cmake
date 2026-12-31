@@ -402,6 +402,58 @@ foreach(place IN ITEMS "${project}/preview" "${base}/new/../project/preview"
   no_preview("place ${place}" 2 invalid_preview ${edit} --preview "${place}")
   cp_assert_absent("${place}" "place ${place}")
 endforeach()
+# An installation that an incomplete search did not find is protected too. The
+# command does not know its libraries, so it refuses each destination.
+set(workdir "${base}/cwd")
+set(temporary "${base}/hidden-kicad-tmp")
+file(MAKE_DIRECTORY "${temporary}")
+cp_install_stub("${base}/hidden-kicad" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_unread_searches("${base}" "${base}/hidden-kicad/bin")
+set(unread_cli "${base}/stub/bin/kicad-cli${EXE_SUFFIX}")
+cp_snapshot("${base}/hidden-kicad" unread_before)
+list(REMOVE_ITEM UNREAD_NAMES entry_512 bytes_first installation_first)
+foreach(name IN LISTS UNREAD_NAMES)
+  foreach(output "${base}/hidden-kicad/share/kicad/new" "${base}/hidden-kicad-new")
+    if(output MATCHES "hidden-kicad-new$" AND NOT name STREQUAL "entry_1025")
+      continue()
+    endif()
+    cp_refuse_search("incomplete search ${name}, ${output}" "${UNREAD_${name}}"
+      "${unread_cli}" eval "${project}"
+      ${edit} --preview "${output}")
+    cp_assert_absent("${output}" "incomplete search ${name}")
+    cp_assert_absent("${output}.copperline-stage" "incomplete search ${name}")
+  endforeach()
+  if(NOT name STREQUAL "entry_1025")
+    continue()
+  endif()
+  # These commands make private copies of the project, with the same guard.
+  foreach(command "check;upgrade" "generate;review")
+    set(end "")
+    if(command STREQUAL "generate;review")
+      set(end --output "${base}/hidden-kicad-new")
+    endif()
+    cp_refuse_search("${command} with search ${name}" "${UNREAD_${name}}"
+      "${unread_cli}" ${command} "${project}" ${end})
+    cp_assert_absent("${base}/hidden-kicad-new" "${command}")
+  endforeach()
+endforeach()
+# A complete search finds the libraries.
+cp_run_search("${base}/hidden-kicad/bin" "${unread_cli}" eval "${project}"
+      ${edit} --preview
+  "${base}/hidden-kicad/share/kicad/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input" "invalid_preview"
+  "complete search")
+cp_snapshot("${base}/hidden-kicad" unread_after)
+cp_assert_unchanged("${unread_before}" "${unread_after}"
+  "libraries of the other installation")
+cp_protect_installations("${base}" "${base}/stub" invalid_preview
+  eval "${project}" ${edit} --preview OUTPUT)
+cp_in_user_directory("${base}" "${base}/stub" "${project}" invalid_preview
+  eval PROJECT ${edit} --preview OUTPUT)
+set(temporary "${base}/tmp")
+start()
+merged_value(22k)
 no_preview("existing place" 2 preview_exists ${edit} --preview "${base}/new")
 evaluate("named place" 0 ready_for_confirmation ${edit}
   --preview "${base}/place")
@@ -413,5 +465,14 @@ cp_json_assert_eq("${out}" "preview_exists" "named place" error reason)
 no_apply("default place" 2 missing_preview "${digest}")
 copperline("named place" 0 eval "${project}" --apply "${digest}"
   --preview "${base}/place")
+# An apply writes only into the project, so it does not need each installation.
+start()
+merged_value(22k)
+evaluate("preview" 0 ready_for_confirmation ${edit})
+string(JSON digest GET "${out}" digest)
+cp_run_search("${UNREAD_entry_1025}" "${unread_cli}" eval "${project}"
+  --apply "${digest}")
+cp_assert_eq("${result}" "0" "apply with an incomplete search (${out})")
+cp_json_assert_eq("${out}" "applied" "apply with an incomplete search" state)
 
 message(STATUS "PASS installed_eval")

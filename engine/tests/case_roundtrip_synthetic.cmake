@@ -293,6 +293,217 @@ if(NOT CMAKE_HOST_WIN32)
   cp_expect_error("${res}" "${out}" "2" "invalid_input"
     "invalid_destination" "destination in the linked project")
 endif()
+
+# An installation that an incomplete search did not find is protected too. The
+# command does not know its libraries, so it refuses each destination.
+set(workdir "${base}/cwd")
+set(temporary "${base}/hidden-kicad-tmp")
+file(MAKE_DIRECTORY "${temporary}")
+cp_install_stub("${base}/hidden-kicad" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_unread_searches("${base}" "${base}/hidden-kicad/bin")
+set(unread_cli "${base}/stub/bin/kicad-cli${EXE_SUFFIX}")
+cp_snapshot("${base}/hidden-kicad" unread_before)
+foreach(name IN LISTS UNREAD_NAMES)
+  foreach(output "${base}/hidden-kicad/share/kicad/new" "${base}/hidden-kicad-new")
+    if(output MATCHES "hidden-kicad-new$" AND NOT name STREQUAL "entry_1025")
+      continue()
+    endif()
+    cp_refuse_search("incomplete search ${name}, ${output}" "${UNREAD_${name}}"
+      "${unread_cli}" roundtrip "${base}/project-noop" --copy "${output}")
+    cp_assert_absent("${output}" "incomplete search ${name}")
+    cp_assert_absent("${output}.copperline-stage" "incomplete search ${name}")
+  endforeach()
+  # A command that only reads continues.
+  cp_run_search("${UNREAD_${name}}" "${unread_cli}" inspect
+    "${base}/project-noop")
+  cp_assert_eq("${result}" "0" "inspect with search ${name} (${out})")
+endforeach()
+# A complete search finds the libraries.
+cp_run_search("${base}/hidden-kicad/bin" "${unread_cli}" roundtrip "${base}/project-noop" --copy
+  "${base}/hidden-kicad/share/kicad/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input" "invalid_destination"
+  "complete search")
+cp_snapshot("${base}/hidden-kicad" unread_after)
+cp_assert_unchanged("${unread_before}" "${unread_after}"
+  "libraries of the other installation")
+cp_protect_installations("${base}" "${base}/stub" invalid_destination
+  roundtrip "${base}/project-noop" --copy OUTPUT)
+# KiCad must not get a directory for temporary files in other libraries.
+cp_beside_old("round trip" 0 roundtrip "${base}/project-noop" --copy OUTPUT)
+
+# Other spellings of the destination and of PATH name the same installation.
+set(search_share "${base}/stub/share/kicad")
+set(spelled "${base}/hidden-kicad")
+file(REAL_PATH "${spelled}" spelled_real)
+string(TOUPPER "${spelled}" spelled_upper)
+set(spellings "${spelled}" "${spelled_real}" "${base}/cwd/../hidden-kicad"
+  "${base}/linked-kicad")
+if(CMAKE_HOST_WIN32)
+  # A junction needs no right of an administrator.
+  file(TO_NATIVE_PATH "${base}/linked-kicad" native_link)
+  file(TO_NATIVE_PATH "${spelled}" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET ERROR_QUIET)
+  cp_assert_eq("${link_result}" "0" "junction")
+else()
+  file(CREATE_LINK "${spelled}" "${base}/linked-kicad" SYMBOLIC)
+endif()
+if(EXISTS "${spelled_upper}")
+  list(APPEND spellings "${spelled_upper}")
+endif()
+foreach(install IN LISTS spellings)
+  foreach(output IN LISTS spellings)
+    # Each spelling of one with the first spelling of the other one.
+    if(NOT install STREQUAL spelled AND NOT output STREQUAL spelled)
+      continue()
+    endif()
+    cp_run_search("${install}/bin" "${unread_cli}" roundtrip
+      "${base}/project-noop" --copy "${output}/share/kicad/new")
+    cp_expect_error("${result}" "${out}" "2" "invalid_input"
+      "invalid_destination" "PATH ${install}, output ${output}")
+    cp_assert_absent("${spelled}/share/kicad/new" "output ${output}")
+  endforeach()
+endforeach()
+# The libraries beside a link to the directory of the program, with each form
+# that an entry of PATH can have.
+set(beside "${base}/beside")
+file(MAKE_DIRECTORY "${beside}/share/kicad/template")
+if(CMAKE_HOST_WIN32)
+  file(TO_NATIVE_PATH "${beside}" native_link)
+  file(TO_NATIVE_PATH "${spelled}/bin" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}\\bin"
+    "${native_target}" RESULT_VARIABLE link_result OUTPUT_QUIET ERROR_QUIET)
+  cp_assert_eq("${link_result}" "0" "junction of the programs")
+  set(entries "${native_link}\\bin" "${native_link}\\bin\\."
+    "${native_link}\\\\bin\\\\")
+else()
+  file(CREATE_LINK "${spelled}/bin" "${beside}/bin" SYMBOLIC)
+endif()
+foreach(entry "${beside}/bin" "${beside}/bin/." "${beside}//bin/./" ${entries})
+  cp_run_search("${entry}" "${unread_cli}" roundtrip "${base}/project-noop"
+    --copy "${beside}/share/kicad/new")
+  cp_expect_error("${result}" "${out}" "2" "invalid_input"
+    "invalid_destination" "PATH entry ${entry}")
+  cp_assert_absent("${beside}/share/kicad/new" "PATH entry ${entry}")
+endforeach()
+# The 3D models can be behind a link too.
+file(MAKE_DIRECTORY "${base}/models")
+if(CMAKE_HOST_WIN32)
+  file(TO_NATIVE_PATH "${spelled}/share/kicad/3dmodels" native_link)
+  file(TO_NATIVE_PATH "${base}/models" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET ERROR_QUIET)
+  cp_assert_eq("${link_result}" "0" "junction of the models")
+else()
+  file(CREATE_LINK "${base}/models" "${spelled}/share/kicad/3dmodels" SYMBOLIC)
+endif()
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${base}/models/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input"
+  "invalid_destination" "output in the linked models")
+cp_assert_absent("${base}/models/new" "output in the linked models")
+# Without a target, this link stops nothing.
+file(REMOVE_RECURSE "${base}/models")
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${base}/models-free")
+cp_assert_eq("${result}" "0" "models without a target: exit (${out})")
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${spelled}/share/kicad/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input"
+  "invalid_destination" "models without a target")
+file(REMOVE "${spelled}/share/kicad/3dmodels")
+# A parent that does not exist gives no new directory.
+cp_run_search("${spelled}/bin" "${unread_cli}" roundtrip
+  "${base}/project-noop" --copy "${spelled}/share/kicad/none/new")
+cp_expect_error("${result}" "${out}" "2" "invalid_input"
+  "invalid_destination" "output below a missing directory")
+cp_snapshot("${base}/hidden-kicad" unread_after)
+cp_assert_unchanged("${unread_before}" "${unread_after}"
+  "libraries with other spellings")
+
+# Usual setups. A copy to another directory works in each one, and the libraries
+# stay protected. The other arguments are the directories of the libraries.
+function(cp_setup label path cli share)
+  set(search_share "${share}")
+  file(REMOVE_RECURSE "${base}/setup-free")
+  cp_run_search("${path}" "${cli}" roundtrip "${base}/project-setup" --copy
+    "${base}/setup-free")
+  cp_assert_eq("${result}" "0" "${label}: exit (${out})")
+  foreach(library IN LISTS ARGN)
+    cp_run_search("${path}" "${cli}" roundtrip "${base}/project-setup" --copy
+      "${library}/new")
+    cp_expect_error("${result}" "${out}" "2" "invalid_input"
+      "invalid_destination" "${label}: ${library}")
+    cp_assert_absent("${library}/new" "${label}: ${library}")
+  endforeach()
+endfunction()
+# The host can have a KiCad too, so the project records the build.
+file(COPY "${base}/project-noop/" DESTINATION "${base}/project-setup")
+file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+  "${base}/project-setup/copperline-toolchain.json")
+set(commit "e432beac2668303194ba2040274f9e5efe773fc0")
+set(setups "${base}/setups")
+
+# Scoop has a small program for each program in one directory with another name.
+set(shims "${setups}/scoop/shims")
+set(real "${setups}/scoop/apps/kicad/current")
+cp_install_stub("${setups}/scoop/shim" "10.0.8" "${commit}")
+file(RENAME "${setups}/scoop/shim/bin" "${shims}")
+cp_install_stub("${real}" "10.0.8" "${commit}")
+cp_stub_cli(real_cli "${real}")
+set(shim_cli "${shims}/kicad-cli${EXE_SUFFIX}")
+set(real_share "${real}/share/kicad")
+cp_setup("Scoop with KICAD_CLI" "${shims}" "${real_cli}" "" "${real_share}")
+cp_setup("Scoop with both settings" "${shims}" "${real_cli}" "${real_share}"
+  "${real_share}")
+cp_setup("Scoop without settings" "${shims}${CP_PATH_SEP}${real}/bin" "" ""
+  "${real_share}")
+cp_setup("Scoop with KICAD_SHARE" "${shims}" "" "${real_share}" "${real_share}")
+cp_setup("Scoop with the small program" "${shims}" "${shim_cli}" "${real_share}"
+  "${real_share}")
+
+# Debian, and a script of the user beside it.
+cp_install_stub("${setups}/debian/usr" "10.0.8" "${commit}")
+set(usr "${setups}/debian/usr")
+file(COPY "${shims}/" DESTINATION "${setups}/home/scripts")
+cp_setup("Debian" "${usr}/bin" "" "" "${usr}/share/kicad")
+cp_setup("script and Debian" "${setups}/home/scripts${CP_PATH_SEP}${usr}/bin" ""
+  "" "${usr}/share/kicad")
+
+# The application bundle of macOS, and the link to it from Homebrew.
+set(bundle "${setups}/KiCad.app/Contents")
+cp_install_stub("${bundle}" "10.0.8" "${commit}")
+file(RENAME "${bundle}/bin" "${bundle}/MacOS")
+file(RENAME "${bundle}/share/kicad" "${bundle}/SharedSupport")
+cp_setup("macOS" "${bundle}/MacOS" "" "" "${bundle}/SharedSupport")
+cp_setup("macOS with KICAD_SHARE" "${bundle}/MacOS" "${real_cli}" "${real_share}"
+  "${bundle}/SharedSupport" "${real_share}")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "usr/bin" "${setups}/debian/bin" SYMBOLIC)
+  cp_setup("Debian with /bin" "${setups}/debian/bin${CP_PATH_SEP}${usr}/bin" ""
+    "" "${usr}/share/kicad")
+  # The libraries beside the link and beside the real program.
+  file(MAKE_DIRECTORY "${setups}/brew/bin"
+    "${setups}/brew/share/kicad/template")
+  file(COPY "${shims}/" DESTINATION "${setups}/brew/bin")
+  file(REMOVE "${setups}/brew/bin/kicad-cli")
+  file(CREATE_LINK "${bundle}/MacOS/kicad-cli" "${setups}/brew/bin/kicad-cli"
+    SYMBOLIC)
+  cp_setup("Homebrew" "${setups}/brew/bin" "" "" "${bundle}/SharedSupport"
+    "${setups}/brew/share/kicad")
+endif()
+cp_in_user_directory("${setups}" "${real}" "${base}/project-setup"
+  invalid_destination roundtrip PROJECT --copy OUTPUT)
+# One directory of the libraries is sufficient.
+foreach(name template symbols footprints 3dmodels)
+  file(REMOVE_RECURSE "${setups}/home/.local/share")
+  file(MAKE_DIRECTORY "${setups}/home/.local/share/kicad/${name}")
+  cp_setup("only ${name}" "${setups}/home/.local/bin"
+    "${setups}/home/.local/bin/kicad-cli${EXE_SUFFIX}"
+    "${real_share}" "${setups}/home/.local/share/kicad")
+endforeach()
+set(search_share "")
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")
 cp_snapshot("${base}/project-dest" inside_after)

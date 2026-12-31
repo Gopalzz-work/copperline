@@ -66,7 +66,9 @@ static bool names_ok(Stage *s, const char *output)
     return true;
 }
 
-static bool destination_ok(const Stage *s)
+/* Before the check of the parts, the installations are not known. Then only the
+ * check before the write examines their libraries. */
+static bool destination_ok(const Stage *s, bool searched)
 {
     CpSchemRun *run = s->run;
     const char *out = run->destination;
@@ -78,10 +80,15 @@ static bool destination_ok(const Stage *s)
         return cp_schem_refuse(&run->error, "staging_exists", s->stage_name,
             "A staging directory of an earlier run exists. Remove it after you check who owns it.");
     }
+    if (searched && !cp_guard_temporary(&run->check.toolchain,
+                                        &run->error.error)) {
+        return false;
+    }
     if (cp_guard_is_inside(run->previous, s->parent_path)
-        || cp_guard_in_libraries(&run->check.toolchain, s->parent_path)) {
+        || (searched && cp_guard_in_libraries(&run->check.toolchain,
+                                              s->parent_path))) {
         return cp_schem_refuse(&run->error, "invalid_destination", s->base,
-            "The output must be outside the previous revision and outside the KiCad libraries. A library directory or table that cannot be read gives the same result.");
+            "The output must be outside the previous revision and outside the KiCad libraries. A library directory that cannot be examined gives the same result.");
     }
     return true;
 }
@@ -94,14 +101,14 @@ bool cp_schem_destination_check(const CpSchemRequest *request, CpSchemRun *run)
     Stage s;
     cp_zero_bytes(&s, sizeof s);
     s.run = run;
-    return (bool)(names_ok(&s, request->output) && destination_ok(&s));
+    return (bool)(names_ok(&s, request->output) && destination_ok(&s, false));
 }
 
 static bool open_stage(Stage *s, const char *output)
 {
     cp_platform_dir_init(&s->parent);
     cp_platform_dir_init(&s->stage);
-    if (!names_ok(s, output) || !destination_ok(s)) {
+    if (!names_ok(s, output) || !destination_ok(s, true)) {
         return false;
     }
 #ifdef COPPERLINE_TEST_FAULTS

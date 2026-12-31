@@ -150,7 +150,7 @@ static const CpRefusalRule rules[] = {
     {"limit_exceeded", ".kicad_pro file", "project_file", FILE_OF, "a project file that is too large", "65536 bytes and 32 levels"},
     {"limit_exceeded", "name length budget", "project_file", FILE_OF, "a name that is too long", "a shorter name of the project"},
     {"limit_exceeded", "Recorded toolchain profile", "kicad", FILE_OF, "a project record that is too large", "a record that Copperline wrote"},
-    {"limit_exceeded", "KiCad discovery", "kicad", FILE_OF, "more settings or installations than permitted", "8 installations"},
+    {"limit_exceeded", "search for KiCad", "kicad", FILE_OF, "more settings or installations than permitted", "1024 entries and 32766 bytes in PATH, and 8 installations"},
     {"limit_exceeded", "8192-byte", "kicad", FILE_OF, "a setting of more than 8192 bytes", "8192 bytes"},
     {"limit_exceeded", "nesting budget", "kicad", FILE_OF, "a project record with more than 32 levels", "32 levels"},
     {"limit_exceeded", "budget", "project_files", FILE_OF, "more sheets, parts or names than permitted", "the documented limits of a project"},

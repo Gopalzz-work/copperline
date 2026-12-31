@@ -73,6 +73,7 @@ endfunction()
 
 # No change. The answer has one line for the confirmation.
 fresh_recorded()
+cp_beside_old("check upgrade" 0 check upgrade "${base}/project")
 upgrade("same" 0 no_design_change ready_for_confirmation)
 cp_json_assert_eq("${out}" "recorded_toolchain" "same" adoption source_basis)
 string(JSON summary GET "${out}" summary)

@@ -32,7 +32,7 @@
 - `copperline eval`, `copperline tx` and `copperline upgrade` change a project in place, recover a change and move a project to a newer KiCad, for ticket #17. See [edits](edits.md), [transactions](transactions.md), [sheet merge](sheet-merge.md) and [upgrade](upgrade.md). `preview_binding.h` holds the members and the digest of a preview for the approvals of #25. `project_tx.h` applies a set of files for each later command that writes to a project.
 - `copperline review` shows the requirements matrix and the open decisions, and records approvals, waivers, rejections and reopenings, for ticket #25. See [review](review.md). `review.h` gives #27 the manifest digest and the authority of a revision: a handoff needs `approved`. `authority_ssh.c` is the only method that proves a person.
 - `copperline lookup`, `copperline preview` and three MCP tools answer from a warm session for ticket #26. See [fast lookups and previews](native-previews.md) and [benchmark](benchmark.md). `session.h` holds the project between requests, and `toolchain_cache.h` holds the version results of KiCad. An operation that writes, or that runs KiCad, must not use them. The hosted checks of the exact candidate and human review are pending.
-- `copperline generate handoff`, `copperline check handoff` and `copperline generate bom` make and examine the package of one revision for ticket #27. See [package a design](package.md). The review file stays the only manifest. `fixtures/panel/package.cmake` makes the complete example. The [review of a person](release-review.md) in KiCad, the signature and the decision to publish are pending.
+- `copperline generate handoff`, `copperline check handoff` and `copperline generate bom` make and examine the package of one revision for ticket #27. See [package a design](package.md). The review file stays the only manifest. `fixtures/panel/package.cmake` makes the complete example. The maintainer signed the package of version 1.0.0: see [the record](release-review.md#record).
 
 ## In progress
 
@@ -45,12 +45,20 @@
 
 ## Next
 
-Version 1.0.0 is prepared, and not released. These steps are open, in this order. The decisions and the signature are those of a person. [The release review](release-review.md) has each command.
+Version 1.0.0 is [published](https://github.com/Gopalzz-work/copperline/releases/tag/v1.0.0) since 31 December 2026: [#190](https://github.com/Gopalzz-work/copperline/pull/190), merge commit `8d059df452fccaef6babc23fa47c0849b8306c0f`, hosted run [52875214502](https://github.com/Gopalzz-work/copperline/actions/runs/52875214502), SHA-256 of `copperline.exe` `172fa0bc4e27481f460d9eaf25cac3deba1dc6f30ff80dcbb47d8af796bd6b54`. [The record](release-review.md#record) has the decisions of the maintainer, and [a comment on #140](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8240608315) has the steps. This branch has version 1.0.0 too. The number of the first version with board work is a decision of the maintainer.
 
-1. Take `copperline.exe` and the package from one hosted run of a revision that has version 1.0.0.
-2. Examine the package, make one edit in KiCad, and make the package again.
-3. Approve and sign the new package.
-4. Decide about [the exceptions](release-exceptions-1.0.0.md), then about the merge of `integration/phase-1` into `main`, and then about the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). An agent can do the merge or the publication only after a separate yes for that step.
+These faults are in the published version 1.0.0. They are corrected after it, on the branch that joins version 1.0.0 into Phase 2:
+
+- `generate review` of a project with a missing sheet file did not examine the directory for temporary files. If `TMPDIR` (on Windows `TMP` or `TEMP`) named a directory in the libraries of another KiCad, it made its private copy there and removed it at the end. It also did not stop after an incomplete search.
+- `roundtrip` and `generate schematic` started KiCad with such a directory, and `simulate system` made its private directory there. `simulate circuit`, `simulate variation` and `simulate system` accepted an `--output` in the libraries.
+
+[The table of all places](manual-review-c11.md#each-place-that-makes-a-private-directory-and-starts-kicad-or-a-simulator) has the guard of each one. A corrected version for users is a decision of the maintainer.
+
+These items stay open after the release:
+
+1. Some commands that start no simulator do not check if the place of `--output` is in an installed library: [the list](inspect-cli.md#commands-that-need-the-complete-search).
+2. No JSON member says that the list `available` is incomplete.
+3. [#176](https://github.com/Gopalzz-work/copperline/issues/176).
 
 Work on boards is in [Phase 2](specs/2026-12-22-phase-2-pcb.md). Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) for each ticket, and keep the experimental branch separate.
 

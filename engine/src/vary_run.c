@@ -336,7 +336,8 @@ static void set_not_run(CpVaryResult *out, const char *detail)
     (void)cp_copy(out->detail, sizeof out->detail, detail);
 }
 
-/* The files of this simulation are in a private directory that is removed. The
+/* The files of this simulation are in a private directory that is removed.
+ * cp_simulate_open examined the directory for temporary files. The
  * limits have one unit, because the simulation rounds each value in the unit of
  * a limit. The limits, the run and the directory of the corner are put back,
  * also after an error. */
@@ -356,7 +357,7 @@ static bool simulate_one(CpVariation *v, CpVaryResult *out)
     for (size_t i = 0U; i < v->run.study.parameter_count; ++i) {
         run->settings[first + i].value = out->values[i];
     }
-    const bool good = (bool)(cp_sim_stage_private(&s->stage, error)
+    const bool good = (bool)(cp_sim_stage_private(&s->stage, NULL, error)
                              && cp_simulate_run(s, v->slot));
     const bool closed = cp_sim_stage_close(&s->stage, error);
     if (good) {
