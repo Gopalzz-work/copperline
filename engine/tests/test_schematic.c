@@ -1503,6 +1503,104 @@ static void test_guard_search(TestState *state)
                "guard: no search");
 }
 
+/* The list of a command that does not use KiCad: only a sure answer refuses. */
+static void test_guard_known(TestState *state)
+{
+    static CpToolchain tools;
+    char here[CP_PATH_CAP];
+    CpCandidate *item = &tools.candidates[0];
+    tools.has_explicit_share = true;
+    tools.candidate_count = 1U;
+    tools.limit_exceeded = true;
+    tools.search_failed = true;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine")
+               && cp_guard_in_known_libraries(&tools, here)
+               && cp_guard_in_libraries(&tools, here), "known: inside");
+    check_cond(state, cp_copy(item->library_root, CP_PATH_CAP, "engine\x01")
+               && !cp_guard_in_known_libraries(&tools, here),
+               "known: libraries without an answer");
+    tools.limit_exceeded = false;
+    tools.search_failed = false;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && !cp_guard_in_known_libraries(&tools, here)
+               && !cp_guard_in_known_libraries(&tools, "engine/none")
+               && cp_guard_in_libraries(&tools, "engine/none"),
+               "known: the other answer");
+    /* No room for the names below this directory. */
+    for (size_t i = 0U; i + 1U < (size_t)CP_PATH_CAP; ++i) {
+        item->library_root[i] = 'a';
+    }
+    item->library_root[CP_PATH_CAP - 1] = '\0';
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && !cp_guard_in_known_libraries(&tools, here),
+               "known: a long path");
+    item->library_root[0] = '\0';
+    for (size_t i = 0U; i + 1U < (size_t)CP_PATH_CAP; ++i) {
+        item->path[i] = i == 0U ? '/' : 'a';
+    }
+    check_cond(state, cp_copy(&item->path[CP_PATH_CAP - 5], 5U, "/b/k")
+               && cp_guard_in_libraries(&tools, here)
+               && !cp_guard_in_known_libraries(&tools, here),
+               "known: a long path of a program");
+    tools.candidate_count = 0U;
+    check_cond(state, !cp_guard_in_known_libraries(&tools, here)
+               && !cp_guard_in_known_libraries(NULL, here)
+               && !cp_guard_in_known_libraries(&tools, NULL), "known: no list");
+}
+
+/* KiCad reads three variables on each system. */
+static void test_guard_temporary(TestState *state)
+{
+    static const char *const names[] = {"TMPDIR", "TMP", "TEMP"};
+    static char before[3][CP_PATH_CAP];
+    bool had[3];
+    static CpToolchain tools;
+    char here[CP_PATH_CAP];
+    char other[CP_PATH_CAP];
+    CpError error;
+    cp_error_clear(&error);
+    for (size_t i = 0U; i < 3U; ++i) {
+        had[i] = cp_platform_env_get(names[i], before[i], sizeof before[i])
+            == CP_ENV_OK;
+    }
+    tools.has_explicit_share = true;
+    tools.candidate_count = 1U;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_platform_canonical(other, "fixtures")
+               && cp_platform_canonical(tools.candidates[0].library_root,
+                                        "engine"), "temporary: directories");
+    for (size_t i = 0U; i < 3U; ++i) {
+        for (size_t k = 0U; k < 3U; ++k) {
+            check_cond(state, cp_platform_env_set(names[k],
+                                                  k == i ? here : other),
+                       names[k]);
+        }
+        cp_error_clear(&error);
+        check_cond(state, !cp_guard_temporary(&tools, &error)
+                   && strcmp(error.reason, "invalid_destination") == 0
+                   && strstr(error.recovery, "TMPDIR") != NULL, names[i]);
+        check_cond(state, cp_platform_env_set(names[i], other), names[i]);
+    }
+    cp_error_clear(&error);
+    check_cond(state, cp_guard_temporary(&tools, &error)
+               && cp_guard_private(&tools, other, &error)
+               && error.status == CP_STATUS_OK, "temporary: free");
+    check_cond(state, !cp_guard_private(&tools, here, &error)
+               && strcmp(error.reason, "invalid_destination") == 0,
+               "temporary: private directory");
+    tools.limit_exceeded = true;
+    cp_error_clear(&error);
+    check_cond(state, !cp_guard_temporary(&tools, &error)
+               && strcmp(error.reason, "limit_exceeded") == 0
+               && !cp_guard_private(&tools, other, &error),
+               "temporary: incomplete search");
+    for (size_t i = 0U; i < 3U; ++i) {
+        check_cond(state, cp_platform_env_set(names[i], had[i] ? before[i] : NULL),
+                   names[i]);
+    }
+}
+
 /* KICAD_SHARE adds a protected directory and removes none. The name of the
  * directory of the program makes no difference. */
 static void test_guard_share(TestState *state)
@@ -1612,6 +1710,8 @@ int main(void)
     test_guard(&state);
     test_guard_search(&state);
     test_guard_share(&state);
+    test_guard_known(&state);
+    test_guard_temporary(&state);
     test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);

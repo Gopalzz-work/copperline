@@ -95,6 +95,9 @@ endforeach()
 cp_beside_old("study" 0 simulate variation "${base}/project" --study
   "${base}/bench/study.json" --bench "${base}/bench/bench.json" --requirements
   "${base}/bench/requirements.json" --output OUTPUT)
+cp_simulate_in_libraries(simulate variation "${base}/project" --study
+  "${base}/bench/study.json" --bench
+  "${base}/bench/bench.json" --requirements "${base}/bench/requirements.json")
 study("pass" 0 pass complete)
 file(COPY "${base}/bench/study.json" DESTINATION "${base}/reviewed")
 cp_json_assert_eq("${out}" "current" "pass" study review)

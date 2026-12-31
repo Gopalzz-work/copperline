@@ -80,8 +80,8 @@ static bool destination_ok(const Stage *s, bool searched)
         return cp_schem_refuse(&run->error, "staging_exists", s->stage_name,
             "A staging directory of an earlier run exists. Remove it after you check who owns it.");
     }
-    if (searched && !cp_toolchain_is_complete(&run->check.toolchain,
-                                              &run->error.error)) {
+    if (searched && !cp_guard_temporary(&run->check.toolchain,
+                                        &run->error.error)) {
         return false;
     }
     if (cp_guard_is_inside(run->previous, s->parent_path)

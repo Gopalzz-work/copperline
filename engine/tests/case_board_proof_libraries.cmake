@@ -52,6 +52,8 @@ foreach(name IN LISTS UNREAD_NAMES)
     cp_refuse_search("${label}" "${UNREAD_${name}}" "${cli}" check board
       "${board}")
     cp_json_assert_eq("${out}" "kicad_search" "${label}: check" error check)
+    cp_json_assert_match("${out}" "docs/inspect-cli[.]md" "${label}: limit"
+      error limit)
     file(GLOB left "${temporary}/copperline*")
     cp_assert_eq("${left}" "" "${label}: private copies")
   endforeach()

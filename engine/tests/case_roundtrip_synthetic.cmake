@@ -329,6 +329,8 @@ cp_assert_unchanged("${unread_before}" "${unread_after}"
   "libraries of the other installation")
 cp_protect_installations("${base}" "${base}/stub" invalid_destination
   roundtrip "${base}/project-noop" --copy OUTPUT)
+# KiCad must not get a directory for temporary files in other libraries.
+cp_beside_old("round trip" 0 roundtrip "${base}/project-noop" --copy OUTPUT)
 
 # Other spellings of the destination and of PATH name the same installation.
 set(search_share "${base}/stub/share/kicad")

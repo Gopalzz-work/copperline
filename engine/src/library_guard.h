@@ -21,6 +21,19 @@ bool cp_guard_is_inside(const char *root, const char *directory);
  * has no identity, and if the search for installations was not complete or did
  * not run. Ask cp_toolchain_is_complete first for the error of that case. */
 bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory);
+/* The answer for a command that does not use KiCad and cp_toolchain_search: true
+ * only when directory is in the libraries of an installation of the list. The list
+ * can be incomplete or empty, and a library that cannot be examined gives false. */
+bool cp_guard_in_known_libraries(const CpToolchain *toolchain,
+                                 const char *directory);
+/* Ask one of these two before KiCad starts. False with an error if the search was
+ * not complete, or if the directory can be in the libraries of an installation.
+ * The first one is for a private directory of Copperline. The second one is for
+ * the directories that KiCad and Copperline use for temporary files now. Without
+ * such a directory, it is true, and the start of KiCad then fails. */
+bool cp_guard_private(const CpToolchain *toolchain, const char *directory,
+                      CpError *error);
+bool cp_guard_temporary(const CpToolchain *toolchain, CpError *error);
 /* True when the open directory is the one that the last check of this file
  * examined. The path can have another directory since then. */
 bool cp_guard_opened(const CpDirRef *directory);

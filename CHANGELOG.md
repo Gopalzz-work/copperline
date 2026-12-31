@@ -4,6 +4,14 @@
 
 The changes of the board work are in [docs/changes/](docs/changes/), with one file for each part.
 
+### Corrected
+
+These faults are in the published version 1.0.0. [Issue #140](https://github.com/Gopalzz-work/copperline/issues/140).
+
+- Corrected the protection of the installed libraries in `generate review` of a project with a missing sheet file. The private copy could be in the libraries of another KiCad, if `TMPDIR`, `TMP` or `TEMP` named them. The command now stops with `invalid_destination`, or with `limit_exceeded` after an incomplete search. The error names these variables.
+- `roundtrip` and `generate schematic` also refuse such a directory for temporary files, because KiCad uses it. `simulate system` refuses it if the search finds the installation. It still works without KiCad and with a long `PATH`.
+- `simulate circuit`, `simulate variation` and `simulate system` refuse an `--output` in the libraries of an installed KiCad. See [the rules](docs/inspect-cli.md#commands-that-need-the-complete-search).
+
 ## 1.0.0
 
 The first version of the schematic program (Phase 1). The [release notes](docs/release-notes-1.0.0.md) tell a user what it does, how to install it and what its limits are. The version before the release was 0.1.0.

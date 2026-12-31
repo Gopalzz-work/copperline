@@ -8,6 +8,7 @@
 #define KICAD_ANSWER "one complete report of this KiCad about this board"
 #define TESTED "one installation of a tested KiCad version"
 #define DOCUMENTED "the limits in docs/requirements.md"
+#define SEARCH "the limits of the search in docs/inspect-cli.md"
 
 /* A rule with a part of the message is before the general rule for its reason. */
 static const CpRefusalRule rules[] = {
@@ -71,7 +72,7 @@ static const CpRefusalRule rules[] = {
     {"limit_exceeded", "oolchain", "toolchain_file", CP_REFUSAL_FILE,
      "more than the limit", DOCUMENTED},
     {"limit_exceeded", "search for KiCad", "kicad_search", CP_REFUSAL_FILE,
-     "more than the limit", DOCUMENTED},
+     "more than the limit", SEARCH},
     {"limit_exceeded", "environment value", "machine_settings", CP_REFUSAL_FILE,
      "more than the limit", "8192 bytes"},
     /* The same as the rules of the board reader, which are after these ones. */

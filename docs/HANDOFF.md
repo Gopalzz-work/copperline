@@ -47,9 +47,16 @@
 
 Version 1.0.0 is [published](https://github.com/Gopalzz-work/copperline/releases/tag/v1.0.0) since 31 December 2026: [#190](https://github.com/Gopalzz-work/copperline/pull/190), merge commit `8d059df452fccaef6babc23fa47c0849b8306c0f`, hosted run [52875214502](https://github.com/Gopalzz-work/copperline/actions/runs/52875214502), SHA-256 of `copperline.exe` `172fa0bc4e27481f460d9eaf25cac3deba1dc6f30ff80dcbb47d8af796bd6b54`. [The record](release-review.md#record) has the decisions of the maintainer, and [a comment on #140](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8240608315) has the steps. This branch has version 1.0.0 too. The number of the first version with board work is a decision of the maintainer.
 
+These faults are in the published version 1.0.0. They are corrected after it, on the branch that joins version 1.0.0 into Phase 2:
+
+- `generate review` of a project with a missing sheet file did not examine the directory for temporary files. If `TMPDIR` (on Windows `TMP` or `TEMP`) named a directory in the libraries of another KiCad, it made its private copy there and removed it at the end. It also did not stop after an incomplete search.
+- `roundtrip` and `generate schematic` started KiCad with such a directory, and `simulate system` made its private directory there. `simulate circuit`, `simulate variation` and `simulate system` accepted an `--output` in the libraries.
+
+[The table of all places](manual-review-c11.md#each-place-that-makes-a-private-directory-and-starts-kicad-or-a-simulator) has the guard of each one. A corrected version for users is a decision of the maintainer.
+
 These items stay open after the release:
 
-1. Some commands do not check if the place of `--output` is in an installed library: [the list](inspect-cli.md#commands-that-need-the-complete-search).
+1. Some commands that start no simulator do not check if the place of `--output` is in an installed library: [the list](inspect-cli.md#commands-that-need-the-complete-search).
 2. No JSON member says that the list `available` is incomplete.
 3. [#176](https://github.com/Gopalzz-work/copperline/issues/176).
 

@@ -305,12 +305,14 @@ endfunction()
 
 # Run a command with this PATH and KICAD_CLI. The caller sets workdir and
 # temporary, the directories for the work and for temporary files. It can set
-# search_share, the value of KICAD_SHARE.
+# search_share, the value of KICAD_SHARE. Without ProgramW6432, Windows keeps the
+# value of ProgramFiles, so the search does not find the KiCad of the host, as on
+# Linux. The real one needs approximately one second for its version.
 function(cp_run_search path cli)
   string(REPLACE ";" "\\;" path_env "PATH=${path}")
-  cp_run("${workdir}" out err result "${CMAKE_COMMAND}" -E env "${path_env}"
-    "ProgramFiles=${workdir}" "TMPDIR=${temporary}" "TMP=${temporary}"
-    "TEMP=${temporary}" "KICAD_CLI=${cli}" "KICAD_SHARE=${search_share}"
+  cp_run("${workdir}" out err result "${CMAKE_COMMAND}" -E env
+    --unset=ProgramW6432 "${path_env}" "ProgramFiles=${workdir}"
+    "TMPDIR=${temporary}" "TMP=${temporary}" "TEMP=${temporary}" "KICAD_CLI=${cli}" "KICAD_SHARE=${search_share}"
     "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" ${ARGN})
   set(out "${out}" PARENT_SCOPE)
   set(err "${err}" PARENT_SCOPE)
@@ -356,14 +358,19 @@ endfunction()
 
 # A command that makes a private copy works beside them, and it refuses their
 # libraries as the place of the copy. The other arguments are the command, with
-# OUTPUT for a new file or directory. The caller sets base.
+# OUTPUT for a new file or directory. The caller sets base. It can set
+# beside_stub, the installation that KICAD_CLI selects.
 function(cp_beside_old label status)
+  if(NOT DEFINED beside_stub)
+    set(beside_stub "${base}/stub")
+  endif()
   cp_old_kicads("${base}")
-  cp_stub_cli(cli "${base}/stub")
+  cp_stub_cli(cli "${beside_stub}")
   set(workdir "${base}/cwd")
   string(REPLACE "OUTPUT" "${base}/beside-old" command "${ARGN}")
-  foreach(search_share "" "${base}/stub/share/kicad")
+  foreach(search_share "" "${beside_stub}/share/kicad")
     set(temporary "${base}/tmp")
+    file(MAKE_DIRECTORY "${temporary}")
     cp_run_search("${OLD_PATH}" "${cli}" ${command})
     cp_assert_eq("${result}" "${status}"
       "${label} beside old versions, KICAD_SHARE '${search_share}' (${err}) ${out}")
@@ -372,10 +379,31 @@ function(cp_beside_old label status)
       cp_run_search("${OLD_PATH}" "${cli}" ${command})
       cp_json_assert_eq("${out}" "invalid_destination"
         "${label}: a copy in ${temporary}" error reason)
+      cp_json_assert_match("${out}" "^Set TMPDIR, TMP and TEMP "
+        "${label}: recovery" error recovery)
       file(GLOB left "${temporary}/copperline*")
       cp_assert_eq("${left}" "" "${label}: a copy in ${temporary}")
       cp_assert_absent("${base}/beside-old" "${label}")
     endforeach()
+  endforeach()
+endfunction()
+
+# ngspice works in a directory beside the output, which must not be in the
+# libraries of an installed KiCad. OLD_PATH and OLD_SHARES come from cp_old_kicads. The arguments are the
+# command without --output.
+function(cp_simulate_in_libraries)
+  cp_old_kicads("${base}")
+  cp_stub_cli(cli "${base}/stub")
+  set(workdir "${base}/cwd")
+  set(temporary "${base}/tmp")
+  set(search_share "")
+  foreach(share IN LISTS OLD_SHARES)
+    cp_snapshot("${share}" before)
+    cp_run_search("${OLD_PATH}" "${cli}" ${ARGN} --output "${share}/new")
+    cp_json_assert_eq("${out}" "invalid_destination" "output in ${share}"
+      error reason)
+    cp_snapshot("${share}" after)
+    cp_assert_unchanged("${before}" "${after}" "output in ${share}")
   endforeach()
 endfunction()
 

@@ -50,6 +50,11 @@ bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
 bool cp_toolchain_list(CpToolchain *toolchain, const char *project_root,
                        CpError *error);
 
+/* List the installations and start none of them. It is for a command that does not
+ * use KiCad, so a setting that is not valid has no effect and an incomplete list
+ * is no error. Use the list only for cp_guard_in_known_libraries. */
+void cp_toolchain_search(CpToolchain *toolchain);
+
 /* True when the search found each installation. A valid KICAD_CLI selects its
  * installation also without that, so a command that compares or protects the
  * other installations must ask first. False sets the error. */

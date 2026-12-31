@@ -51,6 +51,8 @@ endforeach()
 cp_beside_old("simulation" 0 simulate circuit "${base}/project" --bench
   "${base}/bench/bench.json" --requirements "${base}/bench/requirements.json"
   --output OUTPUT)
+cp_simulate_in_libraries(simulate circuit "${base}/project" --bench
+  "${base}/bench/bench.json" --requirements "${base}/bench/requirements.json")
 simulate("pass" 0 pass)
 cp_json_assert_on("${out}" "pass: complete" complete)
 values_are_right("pass")

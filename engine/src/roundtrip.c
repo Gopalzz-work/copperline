@@ -649,7 +649,8 @@ static bool prepare_destination(const CpContext *context,
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the original project directory.");
     }
-    if (!cp_toolchain_is_complete(&context->toolchain, error)) {
+    /* cp_guard_opened needs the check of the parent, so this one is first. */
+    if (!cp_guard_temporary(&context->toolchain, error)) {
         return false;
     }
     if (cp_guard_in_libraries(&context->toolchain, parent_path)) {

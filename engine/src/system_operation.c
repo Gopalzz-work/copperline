@@ -269,7 +269,7 @@ static bool do_runs(CpSystemWork *work, CpSimReport *report)
  * reason, and the messages of the compiler are evidence. */
 static bool use_model(CpSystemWork *work, CpSimReport *report)
 {
-    if (!cp_omc_open(&work->omc, &report->error)) {
+    if (!cp_omc_open(&work->omc, &work->tools, &report->error)) {
         return internal(&report->error, "simulator_failed",
                         "OpenModelica cannot be started.");
     }
@@ -359,8 +359,9 @@ static CpStatus produce(const CpSystemRequest *request, CpSystemWork *work,
                         CpSimReport *report)
 {
     CpStatus status = CP_STATUS_INTERNAL;
+    cp_toolchain_search(&work->tools);
     if (!cp_sim_stage_output(&work->output, request->output, NULL,
-                             &report->error)) {
+                             &work->tools, &report->error)) {
         return fail(report);
     }
     bool good = (bool)(simulate(work, report)

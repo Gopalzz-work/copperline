@@ -44,7 +44,7 @@ static void start(void)
 {
     cp_error_clear(&error);
     cp_zero_bytes(&result, sizeof result);
-    check(cp_omc_open(&omc, &error), "open", error.message);
+    check(cp_omc_open(&omc, NULL, &error), "open", error.message);
 }
 
 static void stop(void)

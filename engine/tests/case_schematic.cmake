@@ -232,6 +232,9 @@ cp_protect_installations("${base}" "${kicad}" invalid_destination
   generate schematic "${plan}" --output OUTPUT)
 cp_in_user_directory("${base}" "${kicad}" "${base}/switch" invalid_destination
   generate schematic PROJECT/plan.json --output OUTPUT)
+# KiCad must not get a directory for temporary files in other libraries.
+set(beside_stub "${kicad}")
+cp_beside_old("schematic" 0 generate schematic "${plan}" --output OUTPUT)
 
 # The installation through another spelling of its path is still the
 # installation. The project must not get into it: not with a link in the path,

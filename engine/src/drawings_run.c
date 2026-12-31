@@ -1,4 +1,5 @@
 #include "drawings.h"
+#include "library_guard.h"
 #include "schem_expect.h"
 #include "text.h"
 
@@ -382,7 +383,9 @@ static bool select_tool(CpDrawings *r)
         r->error = x->error;
         return false;
     }
-    if (!cp_kicad_use(kicad, x, &r->error)) {
+    /* The other reviews copy the project with cp_side_copy, which asks this. */
+    if (!cp_guard_private(&x->toolchain, kicad->path, &r->error)
+        || !cp_kicad_use(kicad, x, &r->error)) {
         return false;
     }
     for (size_t i = 0U; i < r->reference_count; ++i) {

@@ -74,8 +74,9 @@ typedef struct {
 } CpOmcOutcome;
 
 /* Find omc, make the private directory, set the environment and ask omc for
- * its version. Call cp_omc_close also after a failure. */
-bool cp_omc_open(CpOmc *omc, CpError *error);
+ * its version. tools has the same meaning as for cp_sim_stage_private. Call
+ * cp_omc_close also after a failure. */
+bool cp_omc_open(CpOmc *omc, const CpToolchain *tools, CpError *error);
 /* Restore the environment and remove the directory. */
 bool cp_omc_close(CpOmc *omc, CpError *error);
 

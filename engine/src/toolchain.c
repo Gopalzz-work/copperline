@@ -275,7 +275,7 @@ static bool load_share_setting(CpToolchain *tc, CpError *error)
     return true;
 }
 
-static bool load_settings(CpToolchain *tc, CpError *error)
+static void reset_search(CpToolchain *tc)
 {
     tc->candidate_count = 0U;
     tc->selected_index = -1;
@@ -287,6 +287,11 @@ static bool load_settings(CpToolchain *tc, CpError *error)
     tc->explicit_share[0] = '\0';
     tc->limit_exceeded = false;
     tc->search_failed = false;
+}
+
+static bool load_settings(CpToolchain *tc, CpError *error)
+{
+    reset_search(tc);
     if (!parse_timeout_env(&tc->timeout_ms, error)) {
         return false;
     }
@@ -1110,6 +1115,19 @@ static bool find_candidates(CpToolchain *tc, const char *project_root,
         return false;
     }
     return true;
+}
+
+void cp_toolchain_search(CpToolchain *tc)
+{
+    CpError ignored;
+    if (tc == NULL) {
+        return;
+    }
+    cp_error_clear(&ignored);
+    reset_search(tc);
+    (void)load_cli_setting(tc, &ignored);
+    (void)load_share_setting(tc, &ignored);
+    collect_candidates(tc);
 }
 
 bool cp_toolchain_list(CpToolchain *tc, const char *project_root,

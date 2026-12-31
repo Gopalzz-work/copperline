@@ -217,3 +217,16 @@ An agent did these steps after the yes of the maintainer, and wrote them in [a c
 | `copperline.exe` of this run | `copperline 1.0.0`, SHA-256 `172fa0bc4e27481f460d9eaf25cac3deba1dc6f30ff80dcbb47d8af796bd6b54` |
 | Signed package with this program | `check handoff --require approved` gives `approved` and no problems |
 | Release | [v1.0.0](https://github.com/Gopalzz-work/copperline/releases/tag/v1.0.0), 2026-12-31. The published files are identical to the tested files |
+
+### Faults found after the publication
+
+The published files do not change. The review of the join into Phase 2 found these faults in version 1.0.0, and the join corrects them.
+
+| Fault in version 1.0.0 | Effect |
+| --- | --- |
+| `generate review` of a project with a missing sheet file does not examine the directory for temporary files, also not after an incomplete search | With `TMPDIR`, `TMP` or `TEMP` in the libraries of another KiCad, the private copy is there until the end of the command |
+| `roundtrip` and `generate schematic` start KiCad with such a directory for temporary files | KiCad can make its temporary files there |
+| `simulate system` does not examine the directory for temporary files | Its private directory is there until the end of the command |
+| `simulate circuit`, `simulate variation` and `simulate system` do not examine `--output` | The evidence can be in the libraries. The release notes state this limit |
+
+No file of the libraries is changed in these cases. To prevent them with version 1.0.0, set these variables to a directory outside each KiCad.

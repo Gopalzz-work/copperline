@@ -206,23 +206,6 @@ static bool open_project(CpProofRun *r, const CpProofSide *side, bool *schematic
                   && (!*schematic || scan_sheets(r)));
 }
 
-/* The private copies must not be in the libraries of an installed KiCad. */
-static bool check_libraries(CpProofRun *r)
-{
-    const CpToolchain *toolchain = &r->context.toolchain;
-    if (!cp_toolchain_is_complete(toolchain, &r->error)) {
-        return false;
-    }
-    if (cp_guard_in_libraries(toolchain, r->kicad.path)) {
-        cp_error_set(&r->error, CP_STATUS_INPUT, "invalid_input",
-            "invalid_destination",
-            "The directory for temporary files must be outside the installed KiCad libraries. A library directory that cannot be examined gives the same result.",
-            "Set TMPDIR, TMP and TEMP to a directory outside the KiCad libraries.");
-        return false;
-    }
-    return true;
-}
-
 /* One sheet file can be the file of more than one sheet. */
 static bool copy_sheets(CpProofRun *r, CpProofSide *side)
 {
@@ -537,7 +520,8 @@ static bool prepare(CpProofRun *r, size_t index, const char *name)
     r->side = index;
     return (bool)(make_directories(r, side, name)
         && open_project(r, side, &schematic)
-        && check_libraries(r)
+        /* The private copies must not be in the libraries of an installed KiCad. */
+        && cp_guard_private(&r->context.toolchain, r->kicad.path, &r->error)
         && cp_kicad_use(&r->kicad, &r->context, &r->error)
         && (!schematic || copy_sheets(r, side))
         && copy_project(r, side)
