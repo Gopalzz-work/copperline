@@ -31,6 +31,16 @@ enum {
     CP_BOARD_REPORT_BYTES = 4194304
 };
 
+/* A record beside the board that must change together with it, in the same transaction. name is its
+ * path in the project. base is the digest of the file that the new text was made from, or an empty
+ * text when there was no file. */
+typedef struct {
+    const char *name;
+    const char *data;
+    size_t len;
+    const char *base;
+} CpBoardSaveRecord;
+
 typedef struct {
     /* The project directory, or its .kicad_pro file. */
     const char *project;
@@ -41,6 +51,8 @@ typedef struct {
     /* The board with the applied batch. */
     const CpBoardWorkspace *board;
     const CpBoardBatch *batch;
+    /* NULL without a record. */
+    const CpBoardSaveRecord *record;
 } CpBoardSaveRequest;
 
 /* The structure is large: give it static storage. */

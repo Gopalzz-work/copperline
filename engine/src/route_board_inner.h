@@ -86,6 +86,11 @@ bool cp_route_board_trial(const CpRouteBoard *work, const CpRouteMemory *scratch
  * the net that are not connected yet. */
 bool cp_route_board_net(CpRouteBoard *work, const CpRouteBoardNet *net, CpError *error);
 
+/* Add one piece of new copper that cp_route_board_run made for the same board without some of its
+ * own tracks. minimum is the smallest width of its request. Nothing is measured here: use
+ * cp_route_board_check. */
+bool cp_route_board_put(CpRouteBoard *work, const CpRouteNew *copper, int32_t minimum, CpError *error);
+
 /* Add the complete connections of a result to the new copper. It must be the result for the scene
  * and the rule of the last cp_route_board_net. */
 bool cp_route_board_keep(CpRouteBoard *work, const CpRouteResult *result, CpError *error);

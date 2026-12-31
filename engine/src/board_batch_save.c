@@ -152,6 +152,28 @@ static bool is_base(const Work *w)
     return cp_board_save_is_file(&w->save->current, w->save->board, &hash);
 }
 
+/* The record is the file that the new text was made from. Only a file of Copperline can change in this
+ * way: see cp_project_file_is_unread. */
+static bool check_record(const Work *w)
+{
+    const CpBoardSaveRecord *record = w->request->record;
+    if (record == NULL) {
+        return true;
+    }
+    const CpProjectFiles *files = &w->save->current;
+    const size_t at = cp_project_files_find(files, record->name);
+    if (!cp_is_relative_name(record->name) || !cp_project_file_is_unread(record->name)
+        || cp_project_file_is_local(record->name)
+        || record->len > cp_project_file_limit(record->name)) {
+        return refuse(w->error, "invalid_record", "This record cannot be saved with a board.",
+                      "Nothing was changed. Use the name and the size of a Copperline record.");
+    }
+    return cp_text_is(at < files->count ? files->hashes[at] : "", record->base)
+        || scope(w->error, "record_changed",
+                 "The record beside the board is not the file that the new record was made from.",
+                 "Nothing was changed. Read the board and its record again.");
+}
+
 static bool check_files(const Work *w)
 {
     const CpBoardSave *save = w->save;
@@ -174,8 +196,9 @@ static bool check_files(const Work *w)
 
 /* Preview */
 
-static void hash_request(const CpBoardBatch *batch, char out[CP_SHA256_CAP])
+static void hash_request(const CpBoardSaveRequest *request, char out[CP_SHA256_CAP])
 {
+    const CpBoardBatch *batch = request->batch;
     char number[24];
     CpSha256 hash;
     cp_sha256_init(&hash);
@@ -192,6 +215,10 @@ static void hash_request(const CpBoardBatch *batch, char out[CP_SHA256_CAP])
         cp_sha256_update(&hash, batch->memory.data + patch->new_text, patch->new_len);
     }
     cp_sha256_update(&hash, batch->memory.data + batch->project_start, batch->project_len);
+    if (request->record != NULL) {
+        cp_sha256_line(&hash, request->record->name);
+        cp_sha256_update(&hash, request->record->data, request->record->len);
+    }
     cp_sha256_final(&hash, out);
 }
 
@@ -206,7 +233,7 @@ static bool store(const Work *w)
     cp_preview_tool_set(&binding->source_tool,
                         &toolchain->candidates[toolchain->selected_index]);
     binding->target_tool = binding->source_tool;
-    hash_request(w->request->batch, binding->request);
+    hash_request(w->request, binding->request);
     if (!cp_copy(binding->kind, sizeof binding->kind, KIND)
         || !cp_copy(binding->source, sizeof binding->source, save->current.digest)
         || !cp_copy(binding->output, sizeof binding->output, save->merged.digest)
@@ -280,7 +307,7 @@ bool cp_board_save_start(const CpBoardSaveRequest *request, CpContext *context,
     return (bool)(check_batch(&w) && open_project(context, request->project, save, error)
                   && hash_checkpoints(save, error)
                   && cp_project_files_read(save->directory, &save->current, error)
-                  && check_files(&w) && make_preview(&w));
+                  && check_files(&w) && check_record(&w) && make_preview(&w));
 }
 
 bool cp_board_save_finish(const CpBoardSaveRequest *request, CpBoardSave *save,

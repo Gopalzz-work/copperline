@@ -15,13 +15,20 @@ copperline_part(route
     engine/src/route_grid.c
     engine/src/route_input.c
     engine/src/route_link.c
+    engine/src/route_move.c
+    engine/src/route_move_facts.c
+    engine/src/route_move_out.c
+    engine/src/route_move_request.c
+    engine/src/route_own.c
     engine/src/route_pairs.c
     engine/src/route_path.c
+    engine/src/route_record.c
     engine/src/route_rest.c
     engine/src/route_search.c
     engine/src/route_space.c
     engine/src/route_strips.c
     engine/src/route_try.c
+    engine/src/route_view.c
     engine/src/route_why.c
 
   PROGRAM copperline-route-tests
@@ -48,6 +55,32 @@ copperline_part(route
       engine/tests/route_board_file.c
       engine/tests/route_board_testing.c
 
+  PROGRAM copperline-route-own-tests
+    FILES
+      engine/tests/test_route_own.c
+      engine/tests/test_route_move.c
+      engine/tests/test_route_record.c
+      engine/tests/test_route_view.c
+      engine/tests/route_own_testing.c
+      engine/tests/route_own_project.c
+      engine/tests/route_board_testing.c
+
+  CASE unit_route_own
+    RUN copperline-route-own-tests
+    ARGS "own"
+    TIMEOUT 60
+  CASE unit_route_moves
+    RUN copperline-route-own-tests
+    ARGS "moves"
+    TIMEOUT 120
+  CASE unit_route_moves_limits
+    RUN copperline-route-own-tests
+    ARGS "limits"
+    TIMEOUT 120
+  CASE unit_route_moves_random
+    RUN copperline-route-own-tests
+    ARGS "random"
+    TIMEOUT 120
   CASE unit_route
     RUN copperline-route-tests
     ARGS "cases"
@@ -119,6 +152,15 @@ copperline_part(route
     RUN copperline-route-tests
     ARGS "speed"
     TIMEOUT 60
+  CASE installed_route_save
+    SCRIPT engine/tests/case_route_save.cmake
+    DEFINES "ROUTER=$<TARGET_FILE:copperline-route-own-tests>"
+    TIMEOUT 120
+  CASE installed_route_moves_real_kicad
+    SCRIPT engine/tests/case_route_moves_real_kicad.cmake
+    DEFINES "ROUTER=$<TARGET_FILE:copperline-route-own-tests>"
+    REAL_KICAD
+    TIMEOUT 120
   CASE installed_route_real_kicad
     SCRIPT engine/tests/case_route_real_kicad.cmake
     DEFINES "ROUTER=$<TARGET_FILE:copperline-route-board-tests>"
