@@ -221,7 +221,7 @@
     "engine/src/json_pull.c": "b20e48298807c984eb6ebf88b8d9551c4a22d9e6bc92d8e48caf0c77d77a892d",
     "engine/src/netlist_read.c": "512809092cc47259592dc4b1d54f7faa8c0563ffb14d737a32b7f0204e9a1580",
     "engine/src/sha256.c": "3d0945f9887906f40e6065f69559965b4961b640d19b03ae653c260f82e894cc",
-    "engine/src/project_files.c": "49f62b481aa64b912f470e49154d5a36a29d3a24f045fce69c1607f513e39340",
+    "engine/src/project_files.c": "4a6dced6f46c665ade185611060e01fee98cb16d9fc726f8834a6aeb810f2ce5",
     "engine/src/preview_binding.c": "a5a34537bf8e7943133c5ad0bf1e16ea14eb3521d91754422a128d5afbc6fc23",
     "engine/src/preview_files.c": "e19be9c2678f52e287b555dd37a157708c0b50e02a9299bcd611379d7358ae14",
     "engine/src/command_text.c": "99bb6338a82b48a032d6b32310f403741ced2f32494f75c9aef811cd6d97bb35",
