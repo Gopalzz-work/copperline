@@ -636,6 +636,9 @@ jobs:
       - name: Test the limits for slow package mirrors
         if: matrix.check == 'verify'
         run: bash .github/checks/packages-test.sh
+      - name: Test the selection of the engine before a change
+        if: matrix.check == 'verify'
+        run: bash .github/checks/engine-before-test.sh
       - name: Test that the parts of the production tests are complete
         if: matrix.check == 'verify'
         run: bash .github/checks/production-parts-test.sh
@@ -698,13 +701,20 @@ jobs:
       - name: Install KiCad for the benchmark of the engine
         if: matrix.check == 'performance'
         run: bash .github/checks/kicad-linux.sh
-      - name: Check out the engine before this change
+      # A manual run and a push have no base, so the script finds it in the history.
+      - name: Check out the engine with its history
         if: matrix.check == 'performance'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           path: engine-baseline
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Select the engine before this change
+        if: matrix.check == 'performance'
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash .github/checks/engine-before.sh engine-baseline "$EVENT_BASE"
       - name: Benchmark lookups and previews against full recomputation
         if: matrix.check == 'performance'
         run: bash .github/checks/engine-bench.sh engine-baseline

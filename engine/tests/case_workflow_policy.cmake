@@ -303,6 +303,7 @@ set(workflow_checks
   "engineering~matrix.check == 'verify'~bash .github/checks/revision-guard-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/packages-test.sh"
   "engineering~matrix.check == 'verify'~bash .github/checks/production-parts-test.sh"
+  "engineering~matrix.check == 'verify'~bash .github/checks/engine-before-test.sh"
   "engineering~matrix.check == 'verify'~node .github/checks/reuse-test.mjs"
   "engineering~matrix.check == 'verify'~bash .github/checks/verify.sh local-other"
   "engineering~matrix.check == 'verify-real-kicad'~bash .github/checks/verify.sh local-real-kicad"
@@ -315,6 +316,7 @@ set(workflow_checks
   "engineering~matrix.check == 'performance'~bun --no-install .github/checks/performance-test.mjs"
   "engineering~matrix.check == 'performance'~bun --no-install .github/checks/performance.mjs"
   "engineering~matrix.check == 'performance'~bash .github/checks/kicad-linux.sh"
+  "engineering~matrix.check == 'performance'~bash .github/checks/engine-before.sh engine-baseline \"\$EVENT_BASE\""
   "engineering~matrix.check == 'performance'~bash .github/checks/engine-bench.sh engine-baseline"
   "engineering~matrix.check == 'engine-handoff-and-simulate'~bash .github/checks/kicad-linux.sh"
   "engineering~matrix.check == 'engine-handoff-and-simulate'~bash .github/checks/kicad-earlier.sh \"\$RUNNER_TEMP/kicad-10.0.8\""
@@ -428,6 +430,40 @@ function(cp_missing_checks text out_var)
       "\n      - name: Get the compiler cache\n        id: cache\n        if: github[.]ref != 'refs/heads/main'\n        uses: actions/cache/restore@[0-9a-f]+\n"
       OR NOT body_msvc MATCHES "\n        uses: actions/cache/save@[0-9a-f]+\n")
     list(APPEND missing "cache:msvc")
+  endif()
+  # The benchmark compares with an earlier engine. A checkout of the base with the commit
+  # itself as the second choice compared each manual run with itself. The complete steps
+  # are compared: the history, the base as data in the environment, and the benchmark
+  # directly after the selection.
+  string(CONCAT before_steps
+    "      - name: Check out the engine with its history\n"
+    "        if: matrix.check == 'performance'\n        uses: actions/checkout@SHA\n        with:\n"
+    "          persist-credentials: false\n          path: engine-baseline\n          fetch-depth: 0\n"
+    "          ref: \${{ github.event.pull_request.head.sha || github.sha }}\n"
+    "      - name: Select the engine before this change\n"
+    "        if: matrix.check == 'performance'\n        env:\n"
+    "          EVENT_BASE: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}\n"
+    "        run: bash .github/checks/engine-before.sh engine-baseline \"\$EVENT_BASE\"\n"
+    "      - name: Benchmark lookups and previews against full recomputation\n"
+    "        if: matrix.check == 'performance'\n"
+    "        run: bash .github/checks/engine-bench.sh engine-baseline\n")
+  string(REGEX REPLACE "checkout@[0-9a-f]+" "checkout@SHA" body "${body_engineering}")
+  string(FIND "${body}" "${before_steps}" at)
+  if(at EQUAL -1)
+    list(APPEND missing "benchmark_base")
+  endif()
+  # GitHub puts the value of an expression into the text of a script. A name of a branch
+  # or a title can have shell code, so a script gets such a value only from "env".
+  set(scripts "")
+  foreach(number RANGE 1 ${step_count})
+    string(FIND "${step_${number}_run}" "\${{" at)
+    if(NOT at EQUAL -1)
+      string(APPEND scripts "${step_${number}_run}\n")
+    endif()
+  endforeach()
+  # Only this file gives the values of a matrix.
+  if(scripts MATCHES "[$]{{[^}]*(github|inputs|steps|needs|env|vars)[.<][^}]*}}")
+    list(APPEND missing "expression:${CMAKE_MATCH_0}")
   endif()
   # Without a matrix, a job runs one time.
   if(header_windows MATCHES "matrix:")
@@ -680,6 +716,15 @@ endforeach()
 cp_policy_proof("no matrix value" "          - performance\n" "" "matrix:engineering")
 cp_policy_proof("comment" "run: bash .github/checks/verify.sh production-join" "run: \"\" # bash .github/checks/verify.sh production-join" "production:.*verify.sh production")
 cp_policy_proof("other scope" "verify.sh local-other" "verify.sh production" "engineering:.*verify.sh local")
+# The benchmark must not compare the engine with itself.
+cp_policy_proof("the base is the commit itself" "github.event.pull_request.base.sha || github.event.merge_group.base_sha }}" "github.event.pull_request.base.sha || github.sha }}" "benchmark_base")
+cp_policy_proof("the benchmark has a short history" "          fetch-depth: 0\n" "" "benchmark_base")
+cp_policy_proof("the earlier engine is not selected" "        run: bash .github/checks/engine-before.sh engine-baseline \"\$EVENT_BASE\"\n" "        run: echo \"\$EVENT_BASE\"\n" "engineering:.*engine-before.sh")
+cp_policy_proof("a failed selection passes" "engine-baseline \"\$EVENT_BASE\"\n" "engine-baseline \"\$EVENT_BASE\" || true\n" "engineering:.*engine-before.sh")
+cp_policy_proof("the selection has no test" "bash .github/checks/engine-before-test.sh" "true" "engineering:.*engine-before-test.sh")
+foreach(value IN ITEMS github.ref_name github.head_ref github.event.pull_request.title inputs.base)
+  cp_policy_proof("${value} in a script" "engine-baseline \"\$EVENT_BASE\"\n" "engine-baseline \"\${{ ${value} }}\"\n" "expression:")
+endforeach()
 # Both modes have a job for each compiler on Linux.
 set(engine_runs "run: [Debug 1/1, Release 1/1]")
 cp_policy_proof("no Debug" "${engine_runs}" "run: [Release 1/1]" "matrix:engine")
