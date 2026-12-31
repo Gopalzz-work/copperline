@@ -262,7 +262,7 @@ One net of a KiCad demonstration board was removed and routed again, on 14 board
 | Obstacle | 333 | 11 ms | 313 ms | 1,802 ms |
 | Obstacle, only the 262 nets with a complete route | 262 | 9.5 ms | 62 ms | 708 ms |
 
-With more load on the computer, an earlier run needed up to two times as long: 81 ms, 560 ms and 118 ms at p95. A net with 3,900 vias without copper on 12 of 14 layers needs 0.54 s. So the limit of 100 ms at p95 holds only with `through_zones`. Use this option when KiCad fills the zones after the route. With filled zones as obstacles, a net often has no way, and the proof of that needs most of the time.
+With more load on the computer, an earlier run needed up to two times as long: 81 ms, 560 ms and 118 ms at p95. These times are from the version before the correction of curves and holes. The work of this version on the same 988 nets is 0.1 % more. With much load, both versions needed about the same time at p95: 81 ms now and 99 ms before with `through_zones`. A net with 3,900 vias without copper on 12 of 14 layers needs 0.54 s. So the limit of 100 ms at p95 holds only with `through_zones`. Use this option when KiCad fills the zones after the route. With filled zones as obstacles, a net often has no way, and the proof of that needs most of the time.
 
 ## Limits
 

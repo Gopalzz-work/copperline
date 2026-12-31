@@ -5,7 +5,7 @@
   "files": {
     "engine/src/route.c": {"line_percent": 95.0, "branch_percent": 87.0, "measured_line_percent": 96.46, "measured_branch_percent": 88.71},
     "engine/src/route_board.c": {"line_percent": 97.0, "branch_percent": 90.0, "measured_line_percent": 97.73, "measured_branch_percent": 91.75},
-    "engine/src/route_board_arc.c": {"line_percent": 97.0, "branch_percent": 83.0, "measured_line_percent": 98.20, "measured_branch_percent": 84.00},
+    "engine/src/route_board_arc.c": {"line_percent": 99.0, "branch_percent": 85.0, "measured_line_percent": 100.00, "measured_branch_percent": 86.00},
     "engine/src/route_board_check.c": {"line_percent": 97.0, "branch_percent": 90.0, "measured_line_percent": 98.90, "measured_branch_percent": 91.35},
     "engine/src/route_board_contact.c": {"line_percent": 97.0, "branch_percent": 94.0, "measured_line_percent": 98.40, "measured_branch_percent": 95.00},
     "engine/src/route_board_mask.c": {"line_percent": 94.0, "branch_percent": 89.0, "measured_line_percent": 95.42, "measured_branch_percent": 90.00},
