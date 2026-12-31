@@ -94,7 +94,7 @@ endif()
 set(sbin_build "${work}/sbin-build")
 # This build states no type. c-cpp local also states none, and it stops the
 # complete suite after 300 seconds, so the default must be an optimized build.
-cp_run("${CMAKE_COMMAND};-E;env;--unset=CMAKE_BUILD_TYPE;${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${sbin_build};-G;Ninja;-DCOPPERLINE_REAL_KICAD_TESTS=OFF;-DCMAKE_INSTALL_BINDIR=sbin")
+cp_run("${CMAKE_COMMAND};-E;env;--unset=CMAKE_BUILD_TYPE;${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${sbin_build};-G;Ninja;-DCOPPERLINE_REAL_KICAD_TESTS=OFF;-DCMAKE_INSTALL_BINDIR=sbin;${nested_options}")
 file(STRINGS "${sbin_build}/CMakeCache.txt" build_type
   REGEX "^CMAKE_BUILD_TYPE:STRING=")
 if(NOT "${build_type}" STREQUAL "CMAKE_BUILD_TYPE:STRING=Release")
@@ -125,6 +125,7 @@ if(shown MATCHES "copperline-hide-host-kicad")
   list(APPEND targets copperline-hide-host-kicad)
 endif()
 cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;${targets}")
+cp_expect_few_objects("${sbin_build}")
 # An old CTest does not look for these programs, so this looks for each one.
 string(JSON arguments LENGTH "${shown}" tests 0 command)
 set(programs 0)
