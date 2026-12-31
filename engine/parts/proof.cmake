@@ -50,6 +50,10 @@ copperline_part(proof
     SCRIPT engine/tests/case_board_proof_inputs.cmake
     DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>"
     TIMEOUT 120
+  CASE installed_board_proof_libraries
+    SCRIPT engine/tests/case_board_proof_libraries.cmake
+    DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>"
+    TIMEOUT 120
   CASE installed_board_proof_stop
     SCRIPT engine/tests/case_board_proof_stop.cmake
     DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>" "PROOF_RACE=$<TARGET_FILE:copperline-board-proof-race>"

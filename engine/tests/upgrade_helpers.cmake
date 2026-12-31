@@ -21,6 +21,9 @@ set(tools "new;old")
 # KICAD_CLI selects one of two installations with the same version.
 set(selected "")
 set(stop "")
+# The name of the directory of the programs, and KICAD_SHARE.
+set(folder bin)
+set(share "")
 
 # A KiCad with answers for its own version.
 function(install name version build)
@@ -59,12 +62,13 @@ endfunction()
 function(run label status)
   set(paths "${base}/empty")
   foreach(name IN LISTS tools)
-    string(APPEND paths "${CP_PATH_SEP}${base}/${name}/bin")
+    string(APPEND paths "${CP_PATH_SEP}${base}/${name}/${folder}")
   endforeach()
   string(REPLACE ";" "\\;" path_env "PATH=${paths}")
   cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
     "${path_env}" "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp"
-    "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=${selected}" "KICAD_SHARE="
+    "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=${selected}"
+    "KICAD_SHARE=${share}"
     "COPPERLINE_KICAD_TIMEOUT_MS=" "COPPERLINE_TEST_UPGRADE_STOP=${stop}"
     "${cli}" upgrade ${ARGN})
   if(NOT "${status}" STREQUAL "any")

@@ -50,7 +50,7 @@ Paths in settings are trusted machine settings. They never come from design inpu
 | Setting | Rules |
 | --- | --- |
 | `KICAD_CLI` | Absolute path to a readable executable. An explicit valid executable overrides the recorded profile and automatic selection for a read-only preview. A missing or invalid value produces an environment error. |
-| `KICAD_SHARE` | Absolute path to a trusted `share/kicad` library directory. It is used for library checks of discovered installations. |
+| `KICAD_SHARE` | Absolute path to a trusted `share/kicad` library directory. Copperline reads this directory in place of the own libraries of each discovered installation, and it checks and records these libraries. It does not remove the [protection](#commands-that-need-the-complete-search) of the own libraries. |
 | `COPPERLINE_KICAD_TIMEOUT_MS` | Decimal subprocess timeout from `100` to `60000` milliseconds. Default `10000`. |
 
 Discovery scans canonicalized executable paths and removes duplicates. It scans `PATH` entries and these default locations:
@@ -58,13 +58,45 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 - Windows: `%ProgramFiles%/KiCad/bin/kicad-cli.exe` and `%ProgramFiles%/KiCad/<version>/bin/kicad-cli.exe`.
 - POSIX: `/usr/bin`, `/usr/local/bin`, `/opt/kicad/bin`, `/snap/bin` and `/Applications/KiCad/KiCad.app/Contents/MacOS`.
 
-When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation.
+The search of `PATH` has these rules:
+
+- It reads at most 1,024 entries and 32,766 bytes. Windows does not give a program a longer value. Another program can start Copperline with a longer `PATH`, and this is above the limit. Near this length, Windows does not start a program that needs a library from `PATH`, for example a debug build of Copperline. The Windows program of a release needs none. The Windows PC that showed the need has 85 entries with 42 characters on average.
+- Above a limit, the command stops with `limit_exceeded`, because an entry that was not read can have another KiCad. Set `KICAD_CLI`, or remove entries from `PATH`.
+- With a valid `KICAD_CLI`, only [some commands](#commands-that-need-the-complete-search) stop above a limit.
+- An empty entry does not count. A relative entry, an entry that does not exist and an entry of 1,024 bytes or more count, but the search ignores them. Equal entries also count, and they give one candidate. On Windows, the search removes spaces and double quotes at both ends of an entry.
+- Each entry is one request to the file system. On a Windows 11 computer, 1,024 local entries need about 30 ms. The first request to a server that does not answer needed 21 seconds there, and Windows then remembered the result for the other entries of that server. If the search is slow, remove such an entry from `PATH`. `KICAD_CLI` does not prevent this search.
+
+### Commands that need the complete search
+
+These commands stop with `limit_exceeded` above a limit, also with a valid `KICAD_CLI`, because they protect the libraries of each installation:
+
+- `roundtrip` of a project, `generate schematic`, `eval` for a preview of a project or of a [board](board-edits.md#save-to-the-project), and `upgrade` do not write into these libraries. If `TMPDIR`, `TMP` or `TEMP` names a directory in them, the commands for a project also stop with `invalid_destination`, because KiCad can make its temporary files there. The search asks each KiCad for its version before that, and KiCad then leaves its empty directory `org.kicad.kicad` in the directory for temporary files. This is also so for a command that only reads.
+- `check schematic`, `check upgrade`, `generate expectation` with `--project` or `--findings-from`, `generate review`, `generate bom`, `simulate circuit`, `simulate variation` and [`check board`](board-proof.md#original-files) make a private copy of the project, and do not write this copy into these libraries. The copy is in the directory for temporary files.
+
+`simulate system` does not use KiCad, so none of these limits stops it, and it also works without KiCad. Before it makes a directory, it looks for installations with the same search, but it starts no KiCad. If it knows that `--output` or the directory for temporary files is in the libraries of an installation, it stops with `invalid_destination`. **After an incomplete search, it can miss a library and then make its directories there.** `simulate circuit` and `simulate variation` examine `--output` in the same way.
+
+Use a shorter `PATH`, or remove installations from it. On Windows, a standard KiCad directory that cannot be read also stops them, with `unreadable_directory`. One exception is `upgrade` with a valid `KICAD_CLI`: it can continue and end with exit 0. With `KICAD_CLI`, all other commands continue, for example `inspect`, `eval --apply`, `eval <board.kicad_pcb> --compare`, `generate expectation <plan.json>` and `relayout`. The tools of the [MCP server](mcp-server.md) have the same rules as their commands: `edit_board` as `eval` and `prove_board` as `check board`. `eval --apply` writes only into the project and into the directory `<project>.copperline` beside it.
+
+The protected libraries are the directory of `KICAD_SHARE`, and for each `kicad-cli` that the search found the directories `../share/kicad`, `../SharedSupport` and `../Resources/kicad` beside its directory. Such a directory counts only if it has at least one of the directories `template`, `symbols`, `footprints` and `3dmodels`, or if Copperline cannot examine this. Each KiCad has one, also without its library packages. Everything below these directories is protected too. For a link, these are the directories beside the link and beside the real program. The name of the directory of the program does not matter. A program without such a directory, for example a script or a shim of Scoop, protects nothing and stops nothing. On Linux, `~/.local/share/kicad` is the data directory of the user and is beside `~/.local/bin`. KiCad keeps its directories one level lower there, for example `10.0/projects`. So a link or a script in `~/.local/bin` does not stop a command for a project in that directory, unless the user put one of these four directories directly into `~/.local/share/kicad`. `KICAD_SHARE` names its directory, so that one is always protected.
+
+The installed library tables can only add directories: the libraries that are behind a link. A table that is absent, that cannot be read or that has the format of KiCad 7, 8 or 9 adds nothing and stops nothing. So an older KiCad can be beside the KiCad that Copperline uses, and its share directory is protected. A protected directory or a library that is there but that Copperline cannot examine, for example a library link without a target, stops these commands with `invalid_destination`, or `invalid_preview` for `eval`. A `3dmodels` link without a target adds nothing.
+
+These libraries are not protected:
+
+- Libraries of a KiCad that the search does not find: it ignores a relative entry of `PATH` and a directory that the user cannot open, and it uses the variable `ProgramFiles`.
+- Libraries of the real program behind a script or a shim, if neither `PATH` nor a setting names that program or its libraries.
+- The libraries beside a second link to the same program. The search keeps one entry for each real program, with the first link that it finds.
+- The libraries beside a link to a program, if the entry of `PATH` ends with `..` after another name, for example `<directory>/bin/sub/..`.
+- A library behind a link, if the table that names it cannot be read.
+- The place of `--output` for `generate review`, `generate bom`, `generate expectation`, `generate constraints`, `generate handoff`, `relayout`, `import part`, `inspect view` and `export placement`, and the place of `--copy` for `roundtrip` of a board. These commands can only make a new file or directory there. An existing one stays as it is, and the reason is `destination_exists` (`output_exists` for `import part` and `export placement`).
+
+When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation for the libraries that Copperline reads.
 
 ## Selection rules
 
 1. Validate trusted settings, project location and `copperline-toolchain.json` when present.
 2. Probe each candidate with `kicad-cli version --format plain` and `kicad-cli version --format commit`. Each probe uses the bounded subprocess timeout and stdout capture budget.
-3. If `KICAD_CLI` is a valid explicit executable, select it with `selection_reason: "machine_setting"`. It must be supported and have usable libraries. This is the explicit read-only preview override.
+3. If `KICAD_CLI` is a valid explicit executable, select it with `selection_reason: "machine_setting"`. It must be supported and have usable libraries. This is the explicit read-only preview override. A limit of the search does not stop this selection.
 4. Otherwise, when `copperline-toolchain.json` is present, select the one installation that matches the recorded exact build and both recorded library fingerprints, with `selection_reason: "recorded_profile"`.
    - No matching installation gives reason `recorded_missing`.
    - A matching build with a different library fingerprint gives reason `library_mismatch`.
@@ -146,7 +178,7 @@ Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `
 | `adapter`, `adapter_version`, `profile_id`, `report_schema` | Versioned adapter identity |
 | `timeout_ms` | Effective subprocess timeout |
 | `recorded` | `null` or the recorded `schema`, `adapter`, `profile_id`, `build` (`version`, `commit`, `exact_build`) and `libraries` (`symbols.fingerprint`, `footprints.fingerprint`) |
-| `available` | Candidate objects discovered during this invocation, sorted by canonical executable path |
+| `available` | Candidate objects discovered during this invocation, sorted by canonical executable path. With `KICAD_CLI`, the list is not complete if the search reached a limit |
 | `selected` | The selected candidate object or `null` |
 | `selection_reason` | `recorded_profile`, `machine_setting`, `single_available`, or empty when nothing was selected |
 | `supported_operations` | Versioned list of supported operation identifiers |
@@ -179,7 +211,7 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Budget | Value |
 | --- | --- |
 | Canonical path | 1024 bytes |
-| Environment value | 8192 bytes |
+| Environment value, without `PATH` | 8192 bytes |
 | File name, footprint, UUID, version, commit | 128, 192, 64, 32, 64 bytes |
 | Reference, value, label name, sheet name, title | 512 bytes each. This is 127 characters of any script |
 | Library ID | 256 bytes |
@@ -198,7 +230,7 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Inventory | 2048 parts, 16384 labels, 1024 unique nets |
 | Candidate installations | 8 candidates from 16 discovered paths |
 | Directory scan names | 128 entries |
-| `PATH` entries scanned | 64 per platform adapter |
+| `PATH` in the search for KiCad | 32,766 bytes and 1,024 entries that are not empty |
 | Subprocess arguments | 16 arguments including `argv[0]` |
 | Subprocess stdout capture | 256 bytes |
 | Subprocess command line (Windows) | 8192 bytes |

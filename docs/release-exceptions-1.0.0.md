@@ -1,10 +1,10 @@
 # Exceptions for the maintainer: version 1.0.0
 
-**Status: nobody has accepted one of these items yet.** This list explains the exceptions and the accepted risks of [the manual C11 review](manual-review-c11.md) for a person who does not program in C. Each recommendation is the proposal of an agent. It is not a decision. Where the review says "accepted risk", an agent wrote that, and no person agreed to it.
+**Status: the maintainer accepted this list for version 1.0.0 on 30 December 2026.** The [human review record](manual-review-c11.md#human-review-record) has the decision. No person with knowledge of C has reviewed the code (item 23). This list explains the exceptions and the accepted risks of [the manual C11 review](manual-review-c11.md) for a person who does not program in C. Each recommendation is the proposal of an agent. The decision is only in the record. Where the review says "accepted risk", an agent wrote that before the decision.
 
 - An **exception** is a place where Copperline does not follow a rule for safe C programs.
 - **"Accept"** means: good enough for version 1.0.0 of a desktop program that checks drawings. It does not mean that the program is suitable for a safety function.
-- To decide, use the [text at the end](#text-for-the-decision).
+- The decision for version 1.0.0 is made. The [text at the end](#text-for-the-decision) was the proposal for it.
 
 ## A. Exceptions from coding rules
 
@@ -183,6 +183,6 @@
 
 ## Text for the decision
 
-If you agree, write this text in the [human review record](manual-review-c11.md#human-review-record), or confirm it to an agent that writes it with a link to your words. Change the numbers if you do not accept an item.
+This was the proposed text. The [human review record](manual-review-c11.md#human-review-record) has the decision.
 
 > For version 1.0.0, I accept the exceptions and risks 1 to 22 and 24 of `docs/release-exceptions-1.0.0.md` at commit `<commit>`. No person with knowledge of C has reviewed the code (23). I release without this review. `<name>`, `<date>`

@@ -91,6 +91,61 @@ check_solver("omc in PATH")
 file(REMOVE_RECURSE "${base}/out/evidence")
 set(more_environment "")
 set(omc "${OMC_STUB_EXE}")
+
+# This command does not use KiCad, but it must not write into the libraries of an
+# installed one (#140): not the private directory of OpenModelica, and not the
+# output.
+cp_old_kicads("${base}")
+set(old "${base}/old-kicad-9")
+set(share "${old}/share/kicad")
+set(host_path "$ENV{PATH}")
+cp_snapshot("${old}" old_before)
+set(ENV{PATH} "${old}/bin")
+foreach(folder IN ITEMS "" /symbols /template)
+  set(place "${share}${folder}")
+  set(more_environment "TMPDIR=${place}" "TMP=${place}" "TEMP=${place}")
+  refused("private directory in ${place}" 2 invalid_destination
+    "${base}/in/scenario-pass.json" --output evidence)
+  cp_json_assert_match("${out}" "^Set TMPDIR, TMP and TEMP " "private directory"
+    error recovery)
+  set(more_environment "")
+  refused("output in ${place}" 2 invalid_destination
+    "${base}/in/scenario-pass.json" --output "${place}/evidence")
+endforeach()
+# KICAD_CLI names an installation too. A value that is not valid stops nothing.
+set(ENV{PATH} "${base}/empty")
+set(more_environment "KICAD_CLI=${old}/bin/kicad-cli${EXE_SUFFIX}")
+refused("installation of KICAD_CLI" 2 invalid_destination
+  "${base}/in/scenario-pass.json" --output "${share}/evidence")
+set(more_environment "KICAD_CLI=relative" "KICAD_SHARE=relative"
+  "COPPERLINE_KICAD_TIMEOUT_MS=none")
+simulate("settings of KiCad" 0 "${base}/in/scenario-pass.json" --output evidence)
+file(REMOVE_RECURSE "${base}/out/evidence")
+# The start of the search finds this installation, and that is sufficient.
+cp_unread_searches("${base}" "${old}/bin")
+set(more_environment "")
+foreach(name IN ITEMS entry_1 installation_first)
+  set(ENV{PATH} "${UNREAD_${name}}")
+  refused("search ${name}" 2 invalid_destination "${base}/in/scenario-pass.json"
+    --output "${share}/evidence")
+endforeach()
+cp_snapshot("${old}" old_after)
+cp_assert_unchanged("${old_before}" "${old_after}" "libraries of KiCad")
+# The other limit: the search does not find these libraries. A long PATH stops no
+# simulation, also not here.
+foreach(name IN LISTS UNREAD_NAMES)
+  set(ENV{PATH} "${UNREAD_${name}}")
+  simulate("search ${name}" 0 "${base}/in/scenario-pass.json" --output evidence)
+  cp_json_assert_eq("${out}" "pass" "search ${name}" verdict)
+  file(REMOVE_RECURSE "${base}/out/evidence")
+endforeach()
+set(ENV{PATH} "${UNREAD_entry_1025}")
+set(more_environment "TMPDIR=${share}" "TMP=${share}" "TEMP=${share}")
+simulate("libraries that are not found" 0 "${base}/in/scenario-pass.json"
+  --output evidence)
+file(REMOVE_RECURSE "${base}/out/evidence")
+set(ENV{PATH} "${host_path}")
+set(more_environment "")
 set(timeout "fast")
 refused("time limit" 7 invalid_timeout "${base}/in/scenario-pass.json"
   --output evidence)

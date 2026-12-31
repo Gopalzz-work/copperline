@@ -112,11 +112,12 @@ The preview is refused if a file on the disk is not the file that the batch was 
 | `source_changed` | A file changed while Copperline copied the project. |
 | `board_not_found` | The project has no board with the name of the project. Copperline saves only this board. |
 | `board_too_large` | The board has more than 128 MiB (134,217,728 bytes), before or after the edits. The other commands that copy a project (`copperline eval` of a sheet edit or a proposal, `roundtrip`, `relayout`, `generate handoff` and an upgrade) keep the limit of 16 MiB for each file, also for a board. All but `generate handoff` permit 64 MiB for all files, with the boards. |
-| `limit_exceeded` | The boards of the project have more than 128 MiB together, the other files more than 64 MiB, one of them more than 16 MiB, or another limit of the project files. |
+| `limit_exceeded` | The boards of the project have more than 128 MiB together, the other files more than 64 MiB, one of them more than 16 MiB, or another limit of the project files. Or [the search for installations](inspect-cli.md#commands-that-need-the-complete-search) reached a limit, also with `KICAD_CLI`. |
+| `unreadable_directory` | On Windows, a standard directory of KiCad cannot be read, so not all libraries are known. |
 | `batch_not_applied`, `no_change` | The board in memory is not the result of the batch, or the batch changes nothing. |
 | `transaction_pending` | An earlier change of the project was interrupted. |
 | `transaction_busy` | Another Copperline command changes the project now. Try again when it is complete. |
-| `temporary_in_project`, `invalid_preview` | The directory for temporary files is in the project, or the preview would be in the project, in the KiCad libraries or in another preview. |
+| `temporary_in_project`, `invalid_preview` | The directory for temporary files is in the project, or the preview would be in the project, in the [libraries of an installed KiCad](inspect-cli.md#commands-that-need-the-complete-search) or in another preview. |
 | `preview_in_use`, `preview_exists` | The earlier preview was changed or is open in KiCad, or the named directory exists. |
 
 Copperline writes the new preview only after the checks of the files. A refusal before that keeps the earlier preview. A failure after it (`source_changed`, `limit_exceeded` or `write_failed`) leaves no preview.

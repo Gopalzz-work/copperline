@@ -6,6 +6,12 @@
 enum {
     CP_PATH_CAP = 1024,
     CP_ENV_CAP = 8192,
+    /* The search for KiCad reads PATH up to 32766 bytes and the null byte. That
+     * is the greatest length that Windows can read. It reads at most 1024
+     * entries, so an entry can have 32 bytes on average. Each entry is one
+     * request to the file system, so this number also limits the time. */
+    CP_PATH_LIST_CAP = 32767,
+    CP_MAX_PATH_ENTRIES = 1024,
     CP_NAME_CAP = 128,
     /* A text of a sheet: 127 characters of any script and the null byte. */
     CP_TEXT_CAP = 512,

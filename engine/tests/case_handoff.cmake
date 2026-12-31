@@ -9,6 +9,7 @@ set(review "${work}/amp.review.json")
 # 1. The parts list. The stub gives the recorded netlist.
 fresh()
 cp_snapshot("${base}/project" before)
+cp_beside_old("bom" 0 generate bom "${base}/project" --output OUTPUT)
 copperline("bom" 0 generate bom "${base}/project" --output "${base}/list")
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "bom")

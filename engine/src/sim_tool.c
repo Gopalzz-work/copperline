@@ -1,5 +1,6 @@
 #include "sim_tool.h"
 #include "inspect.h"
+#include "library_guard.h"
 #include "text.h"
 
 /* cp_platform_env_get of Windows refuses a buffer of more than 65535 bytes. */
@@ -81,7 +82,22 @@ static void start_stage(CpSimStage *stage)
     cp_platform_dir_init(&stage->root);
 }
 
-bool cp_sim_stage_private(CpSimStage *stage, CpError *error)
+bool cp_sim_temporary_ok(const CpToolchain *tools, CpError *error)
+{
+    char path[CP_PATH_CAP];
+    if (!cp_platform_temp_directory(path)
+        || !cp_guard_in_known_libraries(tools, path)) {
+        return true;
+    }
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+        "invalid_destination",
+        "The directory for temporary files must be outside the installed KiCad libraries.",
+        "Set TMPDIR, TMP and TEMP to a directory outside the KiCad libraries.");
+    return false;
+}
+
+bool cp_sim_stage_private(CpSimStage *stage, const CpToolchain *tools,
+                          CpError *error)
 {
     if (stage == NULL || error == NULL) {
         return false;
@@ -91,7 +107,8 @@ bool cp_sim_stage_private(CpSimStage *stage, CpError *error)
         return io_error(error, "write_failed",
                         "The directory for temporary files is not available.");
     }
-    return open_stage(stage, error);
+    return (bool)(cp_sim_temporary_ok(tools, error)
+                  && open_stage(stage, error));
 }
 
 /* A name without a directory is in the working directory. */
@@ -110,7 +127,8 @@ static bool split_output(const char *output, char parent[CP_PATH_CAP],
 }
 
 bool cp_sim_stage_output(CpSimStage *stage, const char *output, // NOLINT(bugprone-easily-swappable-parameters)
-                         const char *protected_root, CpError *error)
+                         const char *protected_root, const CpToolchain *tools,
+                         CpError *error)
 {
     char parent[CP_PATH_CAP];
     char path[CP_PATH_CAP];
@@ -133,6 +151,10 @@ bool cp_sim_stage_output(CpSimStage *stage, const char *output, // NOLINT(bugpro
         && cp_platform_is_within(protected_root, stage->parent_path)) {
         return input_error(error, "invalid_destination",
                            "The output directory must be outside the project.");
+    }
+    if (cp_guard_in_known_libraries(tools, stage->parent_path)) {
+        return input_error(error, "invalid_destination",
+            "The output directory must be outside the installed KiCad libraries.");
     }
     return open_stage(stage, error);
 }

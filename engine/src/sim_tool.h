@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "platform/platform.h"
 #include "sim_result.h"
+#include "toolchain.h"
 
 /* The directory, the environment and the program of a simulator. */
 enum {
@@ -30,13 +31,21 @@ typedef struct {
     bool open;
 } CpSimStage;
 
+/* False with an error if the directory for temporary files is in the libraries of
+ * an installation of tools. A simulator does not need KiCad. So tools comes from
+ * cp_toolchain_search, and an incomplete list refuses nothing. */
+bool cp_sim_temporary_ok(const CpToolchain *tools, CpError *error);
 /* After success, the caller must call cp_sim_stage_close, also after
- * cp_sim_stage_publish. A stage that is not open closes without an effect. */
-bool cp_sim_stage_private(CpSimStage *stage, CpError *error);
+ * cp_sim_stage_publish. A stage that is not open closes without an effect. The two
+ * open functions refuse a directory in the libraries of tools. tools is NULL if
+ * the caller examined the directory before. */
+bool cp_sim_stage_private(CpSimStage *stage, const CpToolchain *tools,
+                          CpError *error);
 /* output is the path of a directory that does not exist. Its parent exists and
  * is not in the protected directory, which is canonical or NULL. */
 bool cp_sim_stage_output(CpSimStage *stage, const char *output,
-                         const char *protected_root, CpError *error);
+                         const char *protected_root, const CpToolchain *tools,
+                         CpError *error);
 bool cp_sim_stage_path(const CpSimStage *stage, const char *name,
                        char out[CP_PATH_CAP], CpError *error);
 /* Write a new file. */

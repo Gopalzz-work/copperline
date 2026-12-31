@@ -54,6 +54,10 @@ foreach(name IN ITEMS "no-directory/new.json" "new/")
 endforeach()
 
 # The same project. Each part of the check has a result.
+cp_beside_old("expectation" 0 generate expectation --project "${base}/project"
+  --output OUTPUT)
+cp_beside_old("check" 0 check schematic "${base}/project" --expect
+  "${base}/expect.json")
 design("same" 0 pass 0)
 string(JSON checks LENGTH "${out}" checks)
 cp_assert_eq("${checks}" "11" "same: checks")
