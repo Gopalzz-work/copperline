@@ -5,6 +5,7 @@
 cmake_policy(SET CMP0054 NEW)
 include("${MODULE}")
 include("${SOURCE_DIR}/engine/cmake/CopperlineTestRoot.cmake")
+include("${SOURCE_DIR}/engine/tests/nested_build.cmake")
 
 set(work "${WORK}/cmake-config")
 file(REMOVE_RECURSE "${work}")

@@ -1312,8 +1312,12 @@ if(BUILD_TESTING)
   set_tests_properties(production_cleanup PROPERTIES
     FIXTURES_CLEANUP installed_cli TIMEOUT 30 LABELS "production;installed")
 
+  # The cases that build this project again use the core library of this build.
+  set(_cp_outer_build "-DOUTER_BUILD=${CMAKE_BINARY_DIR}"
+    "-DOUTER_CORE=$<TARGET_FILE:copperline_core>"
+    "-DOUTER_COMPILER=${CMAKE_C_COMPILER}")
   foreach(_cmake_case IN ITEMS config multi roots programs)
-    copperline_add_case(unit_cmake_${_cmake_case}
+    copperline_add_case(unit_cmake_${_cmake_case} ${_cp_outer_build}
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
@@ -1361,7 +1365,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
   copperline_add_installed_case(installed_circuit_json case_circuit_json.cmake)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
-  copperline_add_installed_case(installed_qualification case_qualification.cmake)
+  copperline_add_installed_case(installed_qualification case_qualification.cmake
+    ${_cp_outer_build})
   set_tests_properties(installed_qualification PROPERTIES TIMEOUT 300)
   copperline_add_case(unit_profile_data
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
@@ -1795,3 +1800,6 @@ endif()
 
 # Board work registers its sources, tests and commands in engine/parts.
 include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlinePartsBuild.cmake)
+
+# All sources of the core library are known here.
+include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineTestCore.cmake)

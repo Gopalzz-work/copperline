@@ -88,7 +88,7 @@ You need Linux, Bun, CMake, Ninja and an installed KiCad 10.
 bash .github/checks/engine-bench.sh [<checkout-of-an-earlier-revision>] [--projects panel] [--enforce]
 ```
 
-The run needs about 10 minutes for all projects. The results are in `evidence/benchmark`: `summary.json`, all single times in `raw.json`, and one input file for `c-cpp compare` for each project. The hosted job `engineering (performance)` runs the same command for each pull request, with the base of the pull request as the earlier revision.
+The run needs about 10 minutes for all projects. The results are in `evidence/benchmark`: `summary.json`, all single times in `raw.json`, and one input file for `c-cpp compare` for each project. The hosted job `engineering (performance)` runs the same command for each pull request, with the base of the pull request as the earlier revision. In a manual run and after a push, the earlier revision is the last common commit with `integration/phase-2`, or with `main` if the branch comes from there. For a commit that is already in one of these branches, it is the first parent. The job stops if it finds no such revision.
 
 ## Rules
 
