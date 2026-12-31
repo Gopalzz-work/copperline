@@ -256,7 +256,7 @@ If a person changes, locks, groups or copies an own track, it is the work of tha
 4. It checks all copper with `cp_route_board_check`, as for a new net.
 5. It keeps the change only when the requested net has fewer missing connections, and no other net is worse. If not, all is as before.
 
-"Not worse" has these parts. No net has more missing connections, with and without the zones. Two pads that were connected are still connected. There is no new doubt about holes or unused copper. At the end, the plan compares the board one more time with the board before the call. If that comparison fails, there are no edits (`not_checked`). With `through_zones`, a new track can still cut the zone of another net. A net that only this zone connects is then open in KiCad, and its answer is "not checked".
+"Not worse" has these parts. No net has more missing connections, with and without the zones. Two pads that were connected are still connected. There is no new doubt about holes or unused copper. At the end, the plan compares the board one more time with the board before the call. If that comparison fails, there are no edits (`not_checked`). A new track can still cut the zone of another net, with `through_zones` or when the zone has no filling in the file. A net that only this zone connects is then open in KiCad, and its answer is "not checked".
 
 The router never moves these objects: the tracks and vias of a person, locked objects, zones, drawings and footprints. The own copper of a net also stays in these cases:
 
@@ -451,3 +451,17 @@ For the fourth kind, 7 more programs routed 1,600 of the boards. A different res
 | Arc that is a circle | 0 | - |
 
 The comparison with KiCad finds only wrong copper. It cannot find a wrong "no way", because that is no error in KiCad. For that, there are the tests with their own search, and the table of pairs.
+
+### Moves of own tracks
+
+A script made random boards and called the router two times on each board. Between the calls, a "person" changed about a quarter of the own tracks: it moved, turned, widened, locked, copied, grouped or deleted them, or changed their net or layer. The script has its own calculation of the own tracks, and it compared all objects of the two board files. KiCad 10.0.9 filled the zones and ran its DRC before and after the second call.
+
+| Boards | Moved nets | Result |
+| --- | --- | --- |
+| 1,800 boards with four to nine nets, sometimes with one zone without a filling | 580 | No object of a person changed. The list of own tracks was correct each time. Each moved net has the same or fewer missing connections in KiCad, and no complete net has an error. On 3 boards, a new track cut a zone that was the only connection of another net. The answer for that net is "not checked" |
+| 600 boards of the fourth kind, with curves, holes, drawings and zones without a filling | 7 | As above. On 3 boards, a net that was open before has one more part, also because of a zone |
+| 360 boards of the first row, where KiCad filled the zones and saved the board before the second call | 126 | As above, and no net is worse |
+
+After each fifth board, the script repeated the second call. The board and the record were the same each time. In the first test runs, the script found two boards where a move made a net worse in KiCad. The net had a track without a net, which the check does not see as a connection. Since then, a net moves only when all its connections are certain.
+
+We also put 417 faults into the new code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. We read the other 75. They change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. No test reaches the limit of 512 readings of the board.
