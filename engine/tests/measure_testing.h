@@ -221,6 +221,7 @@ void test_measure_edits_stores(void);
 void test_measure_fills(void);
 void test_measure_edits_layers(void);
 void test_measure_valid(const char *fixtures);
+void test_measure_fixtures(const char *fixtures);
 void test_measure_valid_more(void);
 void test_measure_valid_rest(void);
 void test_measure_valid_drop(const char *fixtures);

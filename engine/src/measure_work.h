@@ -396,6 +396,8 @@ void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
 /* All copper of a net on one layer, or NULL. A layer with copper that cannot be
  * measured, such as a hatched shape, makes the answer incomplete. */
 const CpGeomMesh *cp_measure_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer);
+/* The same with only the filled zones of the net. */
+const CpGeomMesh *cp_measure_fill_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer);
 /* All layers of a net with its vias, or NULL. Use it until the next call of this
  * function or of cp_measure_layer_net. */
 CpGeomNet *cp_measure_net(CpMeasure *m, uint32_t net);
@@ -715,9 +717,8 @@ bool cp_measure_triangle(const CpGeomMesh *mesh, uint32_t index, CpMeasureWindow
 /* ---- Planes without their single holes (measure_cover.c) ------------------------- */
 
 /* The plane of one net on one layer, for "the edge of a plane" in layout_obligation.h: the
- * clearance hole and the thermal relief of one via or pad are closed. A hole of another net is closed
- * only if no two points of it are more than 4 mm from each other. Holes that overlap stay open, and
- * also each other opening. pair has the two nets of a pair, or it is NULL: the
+ * clearance hole and the thermal relief of one via or pad are closed. docs/layout-measurements.md says when an opening is
+ * such a hole, and measure_holes.c decides it. Holes that overlap stay open, and also each other opening. pair has the two nets of a pair, or it is NULL: the
  * overlapping holes of two vias or pins of this pair are closed too. Use a cover until the next
  * call of cp_measure_cover. */
 typedef struct {
@@ -728,18 +729,23 @@ typedef struct {
     /* cp_measure_cover sets it to CP_BOARD_NONE. With the net of a trace, cp_measure_openings also
      * gives the closed holes, but not those of this net and of the pair. */
     uint32_t every;
+    CpMeasureHoles *holes;
 } CpMeasureCover;
 bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
                       CpMeasureCover *cover);
-/* The same for a mesh with only a part of the copper of this net. First call cp_measure_mesh. */
-bool cp_measure_cover_of(CpMeasure *m, const CpGeomMesh *mesh, CpMeasureCover *cover);
+/* The same with only the filled zones of this net, without its traces, vias and pads. It is valid until the next call of this
+ * function, or of a function that looks into a hole. */
+bool cp_measure_fill_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
+                           CpMeasureCover *cover);
 /* The part is a closed hole. part is that of cp_geom_part_at or of an opening. */
 bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t part);
 /* The gap of the thermal relief that the zones of this net give this pad on one layer, or 0 without a relief. */
 int32_t cp_measure_relief_gap(const CpMeasure *m, CpBoardRef pad, CpBoardLayer layer);
 /* After cp_measure_is_closed: the hole has a pad with a hatched shape, so the look at it is not
  * certain. Each answer that uses the hole says so. cp_measure_is_closed does this. */
-bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole);
+bool cp_measure_hole_hatched(const CpMeasureCover *cover, uint32_t hole);
+/* An answer that uses the hole depends on these objects. */
+void cp_measure_reads_hole(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole);
 void cp_measure_say_hatched(CpMeasure *m);
 /* The one definition of a plane for all rules. part is that of cp_geom_part_at, of an opening or of a triangle.
  * The result is the piece of the plane there, from 1. In a closed hole, and also on the pad or via in it, it is

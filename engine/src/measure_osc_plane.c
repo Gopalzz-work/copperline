@@ -98,7 +98,7 @@ static void find_gaps(CpMeasure *m, const CpOscPlace *place, const CpMeasureCove
         const CpGeomTriangle *triangle = &mesh->triangles[i];
         CpMeasureTriangle part;
         CpMeasurePlace gap = {.layer = place->plane};
-        const bool plane = (bool)(triangle->part > 0 && m->holes.around[triangle->part - 1] > 0);
+        const bool plane = (bool)(triangle->part > 0 && cover->holes->around[triangle->part - 1] > 0);
         if (plane || is_known(gaps, triangle->part)
             || !cp_measure_triangle(mesh, i, window, &part) || !shape_above(m, &part, &gap)) {
             continue;

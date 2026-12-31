@@ -13,6 +13,7 @@ enum {
     INSIDE = 1, /* The triangle belongs to the area. */
     TIP = 2,    /* It is the end of the area at a corner. */
     CURVE = 1000000, /* A side of the lines for a curve is never as long as this. */
+    PLACE = 5, /* The area can end up to 1/5 of the square of the width before or behind a neck. */
     PARTS = 100 /* A neck with less than 1/100 of the area behind it is not worth a note. */
 };
 
@@ -21,11 +22,9 @@ enum {
 typedef struct {
     const CpGeomMesh *mesh;
     double width;
-    int64_t inside; /* Two times the area. */
-    int64_t tips;
-    double edge;    /* The error of the outline: its length times the error of its lines. */
-    int32_t part;
+    int64_t tips; /* Two times their area. */
     uint32_t waiting;
+    uint32_t necks;
 } Sum;
 
 static int64_t two_areas(const CpGeomMesh *mesh, uint32_t index)
@@ -52,6 +51,21 @@ static bool is_tip(const Sum *sum, int32_t triangle, double entry)
     return true;
 }
 
+/* The error of the outline of the copper at this triangle: its length times the error of its lines. */
+static double edge_error(const CpGeomMesh *mesh, uint32_t index)
+{
+    double error = 0.0;
+    for (int32_t i = 0; i < (int32_t)SIDES; ++i) {
+        const CpGeomEdge edge = {(int32_t)index, i};
+        const double span = cp_geom_span(cp_geom_tri_side(mesh, edge));
+        if (mesh->triangles[index].turn[i] != 0) {
+            error += span * (double)(span < (double)CURVE ? CP_GEOM_ROUND_ERROR_NM + CP_GEOM_GRID_ERROR_NM
+                                                          : CP_GEOM_GRID_ERROR_NM);
+        }
+    }
+    return error;
+}
+
 /* Look at the triangle on the other side of an edge. */
 static void look_behind(CpMeasure *m, Sum *sum, CpGeomEdge edge, CpMeasureAreaSize *size)
 {
@@ -59,13 +73,7 @@ static void look_behind(CpMeasure *m, Sum *sum, CpGeomEdge edge, CpMeasureAreaSi
     const int32_t next = triangle->next[edge.side];
     const CpGeomSide side = cp_geom_tri_side(sum->mesh, edge);
     const double span = cp_geom_span(side);
-    if (triangle->turn[edge.side] != 0) {
-        sum->edge += span * (double)(span < (double)CURVE
-                                     ? CP_GEOM_ROUND_ERROR_NM + CP_GEOM_GRID_ERROR_NM
-                                     : CP_GEOM_GRID_ERROR_NM);
-        return;
-    }
-    if (next < 0 || sum->mesh->triangles[next].part <= 0 || m->passages.mark[next] != 0U) {
+    if (triangle->turn[edge.side] != 0 || next < 0 || sum->mesh->triangles[next].part <= 0 || m->passages.mark[next] != 0U) {
         return;
     }
     if (is_tip(sum, next, span)) {
@@ -73,9 +81,12 @@ static void look_behind(CpMeasure *m, Sum *sum, CpGeomEdge edge, CpMeasureAreaSi
         m->passages.stack[sum->waiting] = (uint32_t)next;
         sum->waiting++;
         sum->tips += two_areas(sum->mesh, (uint32_t)next);
-    } else if (span > size->neck) {
-        size->neck = span;
-        size->neck_at = cp_measure_middle(side.from, side.to);
+    } else {
+        sum->necks++;
+        if (span > size->neck) {
+            size->neck = span;
+            size->neck_at = cp_measure_middle(side.from, side.to);
+        }
     }
 }
 
@@ -94,8 +105,6 @@ static void add_triangles(CpMeasure *m, Sum *sum, uint32_t area, CpMeasureAreaSi
         const bool inside = (bool)(sum->mesh->triangles[i].part > 0
                                    && cp_measure_set_of(m->passages.root, i) == area);
         mark[i] = inside ? (uint32_t)INSIDE : 0U;
-        sum->inside += inside ? two_areas(sum->mesh, i) : 0;
-        sum->part = inside ? sum->mesh->triangles[i].part : sum->part;
     }
     for (uint32_t i = 0U; i < sum->mesh->triangle_count; ++i) {
         if (mark[i] == (uint32_t)INSIDE) {
@@ -206,16 +215,6 @@ static uint32_t find_ends(CpMeasure *m, const CpGeomMesh *mesh)
     return count;
 }
 
-/* An end of the area is possibly in the hole. */
-static bool is_cut(const CpMeasure *m, const CpGeomMesh *mesh, uint32_t ends, CpBoardBox box)
-{
-    bool found = false;
-    for (uint32_t i = 0U; !found && i < ends; ++i) {
-        found = touches(mesh, m->passages.order[i], box);
-    }
-    return found;
-}
-
 /* The triangles of the area that touch a box, in CpMeasurePassages.low. */
 typedef struct {
     const CpGeomMesh *mesh;
@@ -247,17 +246,6 @@ static double part_inside(const CpMeasure *m, const Near *near, const CpGeomMesh
     return area;
 }
 
-/* The area of the hole in the triangles with a mark. */
-static double hole_inside(CpMeasure *m, const CpMeasureCover *cover, const CpGeomMesh *mesh, uint32_t hole)
-{
-    const Near near = find_near(m, mesh, m->holes.boxes[hole]);
-    double area = 0.0;
-    for (int32_t index = m->holes.first[hole]; index >= 0; index = m->holes.next[index]) {
-        area += part_inside(m, &near, cover->mesh, (uint32_t)index);
-    }
-    return area;
-}
-
 /* The pad always counts, also a corner of it that is behind a neck: two gaps of a relief can come so near to each other. */
 static bool add_pad(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize *size)
 {
@@ -282,102 +270,113 @@ static bool add_pad(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize
     return true;
 }
 
-/* The area of one piece of copper of the plane in the triangles with a mark. */
-static double piece_inside(CpMeasure *m, const Near *near, const CpMeasureCover *cover, int32_t part)
-{
-    double area = 0.0;
-    for (uint32_t i = 0U; i < cover->mesh->triangle_count; ++i) {
-        area += cover->mesh->triangles[i].part == part ? part_inside(m, near, cover->mesh, i) : 0.0;
-    }
-    return area;
-}
+/* ---- The bare copper in an area -------------------------------------------------------- */
 
-/* The same for the copper in a hole. It does not connect to the copper around the hole. */
-static double islands_inside(CpMeasure *m, const CpMeasureCover *cover, const CpMeasureSolid *solid, uint32_t number)
-{
-    const Near near = find_near(m, &solid->mesh, m->holes.boxes[number]);
-    double area = 0.0;
-    for (uint32_t i = 0U; i < solid->hole_count; ++i) {
-        const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
-        area += hole->number == number && hole->island > 0 ? piece_inside(m, &near, cover, hole->island) : 0.0;
-    }
-    return area;
-}
-
-/* The place is in a closed hole, or in copper in such a hole. subtract_holes has this place already. */
-static bool is_in_hole(const CpMeasure *m, const CpMeasureSolid *solid, int32_t part)
+/* The triangle touches one of the ends of the area, so it is possibly only partly in the area. */
+static bool is_at_end(const CpMeasure *m, const CpGeomMesh *mesh, uint32_t ends, CpBoardBox box)
 {
     bool found = false;
-    for (uint32_t i = 0U; !found && i < solid->hole_count; ++i) {
-        const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
-        found = part > 0 ? (bool)(hole->island == part) : (bool)(part < 0 && hole->number == (uint32_t)-(part + 1));
+    for (uint32_t i = 0U; !found && i < ends; ++i) {
+        found = touches(mesh, m->passages.order[i], box);
     }
     return found;
 }
 
-/* The piece of copper that has a pad of the subject pin with a relief, or 0. */
-static int32_t own_part(CpMeasure *m, const CpMeasureAreas *areas, const CpGeomMesh *mesh)
+static CpBoardBox triangle_box(const CpGeomMesh *mesh, uint32_t index)
 {
-    int32_t part = 0;
-    for (uint32_t pad = 0U; part <= 0 && cp_measure_own_next(m, areas->solid->pin, &pad); ++pad) {
-        const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
-        const CpBoardCopper *copper = cp_board_copper_at(m->index, ref, areas->layer);
-        part = copper != NULL && cp_measure_relief_gap(m, ref, areas->layer) > 0 ? part_at(mesh, copper->center) : 0;
-    }
-    return part;
+    const int32_t *corner = mesh->triangles[index].vertex;
+    const CpGeomSide side = {mesh->vertices[corner[0]].at, mesh->vertices[corner[1]].at};
+    const CpBoardPoint third = mesh->vertices[corner[2]].at;
+    const CpBoardBox last = {third, third};
+    return cp_measure_both_boxes(cp_measure_line_box(side), last);
 }
 
-/* The filled gaps of the reliefs of the subject pin have places without copper, and copper that does not connect. */
-static void subtract_gaps(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize *size)
+/* A triangle of the solid mesh that is near this triangle of the bare copper: that of a triangle beside it. */
+static int32_t near_of(const CpMeasure *m, const CpGeomMesh *bare, uint32_t index)
 {
-    const CpMeasureSolid *solid = areas->solid;
-    const CpBoardBox box = solid->gaps;
-    CpMeasureCover cover;
-    if (!solid->has_gaps || !cp_measure_solid_cover(m, areas, solid, &cover)) {
-        return;
+    int32_t near = CP_GEOM_NONE;
+    for (int32_t i = 0; near < 0 && i < (int32_t)SIDES; ++i) {
+        const int32_t next = bare->triangles[index].next[i];
+        near = next >= 0 && next < (int32_t)index && m->passages.stack[next] != 0U ? (int32_t)m->passages.stack[next] - 1
+                                                                                  : near;
     }
-    const int32_t own = own_part(m, areas, cover.mesh);
-    const Near near = find_near(m, &solid->mesh, box);
-    double area = 0.0;
-    for (uint32_t i = 0U; i < cover.mesh->triangle_count; ++i) {
-        const int32_t part = cover.mesh->triangles[i].part;
-        area += part != own && touches(cover.mesh, i, box) && !is_in_hole(m, solid, part)
-            ? part_inside(m, &near, cover.mesh, i) : 0.0;
-    }
-    const double around = 2.0 * ((double)box.max.x - (double)box.min.x + (double)box.max.y - (double)box.min.y);
-    size->area -= cp_geom_round(area);
-    size->error += (int64_t)ceil(around * (double)CP_GEOM_ROUND_ERROR_NM);
+    return near;
 }
 
-/* The filled holes are no copper, and copper in them does not connect. part is the piece of copper with the area. If the
- * area ends in a hole, only the part of the hole in the area counts. */
-static void subtract_holes(CpMeasure *m, const CpMeasureAreas *areas, int32_t part,
-                           CpMeasureAreaSize *size)
+static CpBoardPoint middle_of(const CpGeomMesh *mesh, uint32_t index)
+{
+    const int32_t *corner = mesh->triangles[index].vertex;
+    const CpBoardPoint one = mesh->vertices[corner[0]].at;
+    const CpBoardPoint two = mesh->vertices[corner[1]].at;
+    const CpBoardPoint three = mesh->vertices[corner[2]].at;
+    const CpBoardPoint middle = {(int32_t)(((int64_t)one.x + two.x + three.x) / (int64_t)SIDES),
+                                 (int32_t)(((int64_t)one.y + two.y + three.y) / (int64_t)SIDES)};
+    return middle;
+}
+
+/* The count of the bare copper in an area. ends is the number of triangles in CpMeasurePassages.order. */
+typedef struct {
+    const CpMeasureSolid *solid;
+    uint32_t ends;
+} Count;
+
+/* The part of this triangle of the bare copper that is in the area, as two times its area. */
+static double inside_of(CpMeasure *m, const Count *count, uint32_t index)
+{
+    const CpMeasureSolid *solid = count->solid;
+    const CpGeomMesh *bare = &solid->bare->mesh;
+    const CpBoardBox box = triangle_box(bare, index);
+    const int32_t place = cp_geom_tri_best_from(&solid->mesh, near_of(m, bare, index), middle_of(bare, index));
+    m->passages.stack[index] = (uint32_t)place + 1U;
+    if (is_at_end(m, &solid->mesh, count->ends, box)) {
+        const Near near = find_near(m, &solid->mesh, box);
+        return 2.0 * part_inside(m, &near, bare, index);
+    }
+    return m->passages.mark[place] != 0U ? (double)two_areas(bare, index) : 0.0;
+}
+
+/* The bare copper is what counts. Its outline has the error of its lines. */
+static void count_bare(CpMeasure *m, const CpMeasureAreas *areas, CpMeasureAreaSize *size)
 {
     const CpMeasureSolid *solid = areas->solid;
-    CpMeasureCover cover = {.mesh = NULL};
-    const uint32_t ends = find_ends(m, &solid->mesh);
-    const bool known = (bool)(ends > 0U && cp_measure_solid_cover(m, areas, solid, &cover));
-    for (uint32_t i = 0U; i < solid->hole_count; ++i) {
-        const CpMeasureSolidHole *hole = &m->solid_holes[solid->first_hole + i];
-        if (hole->area <= 0) {
-            continue; /* The outline of copper in a hole. */
+    const CpGeomMesh *bare = &solid->bare->mesh;
+    const Count count = {solid, find_ends(m, &solid->mesh)};
+    double inside = 0.0;
+    double all = 0.0;
+    double edge = 0.0;
+    for (uint32_t i = 0U; i < bare->triangle_count; ++i) {
+        m->passages.stack[i] = 0U;
+        if (bare->triangles[i].part != solid->part) {
+            continue;
         }
-        if (known && is_cut(m, &solid->mesh, ends, m->holes.boxes[hole->number])) {
-            const int64_t inside = cp_geom_round(hole_inside(m, &cover, &solid->mesh, hole->number)
-                                                 + islands_inside(m, &cover, solid, hole->number));
-            size->area -= inside;
-            size->error += hole->error;
-            size->behind -= solid->mesh.triangles[hole->triangle].part == part ? hole->area - inside : 0;
-        } else if (m->passages.mark[hole->triangle] != 0U) {
-            size->area -= hole->area;
-            size->error += hole->error;
-        } else if (solid->mesh.triangles[hole->triangle].part == part) {
-            size->behind -= hole->area;
-        } else {
-            /* The hole is in another piece. */
-        }
+        const double twice = (double)two_areas(bare, i);
+        const double part = count.ends > 0U ? inside_of(m, &count, i) : twice;
+        all += twice;
+        inside += part;
+        edge += part > 0.0 ? edge_error(bare, i) : 0.0;
     }
+    size->area = cp_geom_round(0.5 * inside);
+    size->behind = cp_geom_round(0.5 * (all - inside));
+    size->error += (int64_t)ceil(edge);
+}
+
+/* The middle of this pad or via is in a larger pad of the net, such as that of a thermal via. */
+static bool is_in_larger(CpMeasure *m, const CpMeasureAreas *areas, CpBoardRef ref, const CpBoardCopper *copper)
+{
+    const CpBoardSearch search = {cp_measure_layer_set(1U << areas->layer), {copper->center, copper->center}};
+    CpBoardRef other = {CP_BOARD_KIND_NONE, 0U};
+    bool found = false;
+    while (!found && cp_board_search_next(m->index, &search, &other)) {
+        const CpBoardCopper *large = other.kind == CP_BOARD_KIND_PAD ? cp_board_copper_at(m->index, other, areas->layer) : NULL;
+        cp_geom_shapes_clear(&m->others);
+        if (large == NULL || (other.kind == ref.kind && other.index == ref.index) || m->index->pads[other.index].net != areas->net
+            || (double)large->size.x * (double)large->size.y <= (double)copper->size.x * (double)copper->size.y
+            || !cp_measure_shapes(m, other, areas->layer, &m->others)) {
+            continue;
+        }
+        found = (bool)(cp_measure_from_pad(&m->others, copper->center) == 0);
+    }
+    return found;
 }
 
 /* The area of the pads and vias on the layer: all of them, or those in the copper with a mark. */
@@ -389,7 +388,8 @@ static double pad_area(CpMeasure *m, const CpMeasureAreas *areas, bool all)
         const CpBoardRef ref = m->index->net_items[record->first_item + i];
         const CpBoardCopper *copper = cp_board_copper_at(m->index, ref, areas->layer);
         CpMeasurePad pad = {.area = 0.0};
-        if (copper == NULL || (!all && !is_marked(m, &areas->solid->mesh, copper->center))) {
+        if (copper == NULL
+            || (!all && (!is_marked(m, &areas->solid->mesh, copper->center) || is_in_larger(m, areas, ref, copper)))) {
             continue;
         }
         const bool read = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM
@@ -408,46 +408,29 @@ static bool is_filled(CpMeasure *m, const CpMeasureAreas *areas, int64_t area)
                   || (double)area > pad_area(m, areas, false));
 }
 
+/* A neck is a line, but the copper gets narrower along a way. So the place where the area ends has an error. */
+static int64_t neck_error(const Sum *sum, int64_t behind)
+{
+    const double error = (double)sum->necks * sum->width * sum->width / (double)PLACE;
+    return error < (double)behind ? cp_geom_round(error) : behind;
+}
+
 bool cp_measure_area_size(CpMeasure *m, const CpMeasureAreas *areas, uint32_t area,
                           CpMeasureAreaSize *size)
 {
     const CpMeasureAreaSize empty = {.area = 0};
-    const CpGeomMesh *mesh = &areas->solid->mesh;
-    Sum sum = {.mesh = mesh, .width = (double)areas->width};
-    int64_t piece = 0;
+    Sum sum = {.mesh = &areas->solid->mesh, .width = (double)areas->width};
     *size = empty;
     add_triangles(m, &sum, area, size);
-    if (cp_geom_part_area(mesh, sum.part, &piece) != CP_GEOM_OK) {
-        return false;
-    }
-    size->area = (sum.inside + sum.tips) / 2;
-    size->behind = piece - size->area;
-    /* Each edge can move by the error of the grid, and a short one is possibly a part of a
-     * curve. A tip can count or not. */
-    size->error = (int64_t)ceil(sum.edge) + sum.tips / 2;
-    subtract_holes(m, areas, sum.part, size);
-    subtract_gaps(m, areas, size);
+    size->error = sum.tips / 2; /* A tip can count or not. */
+    count_bare(m, areas, size);
     if (areas->pad.kind != CP_BOARD_KIND_NONE && !add_pad(m, areas, size)) {
         return false;
     }
     size->has_neck = (bool)(size->neck > 0.0 && size->behind > size->area / (int64_t)PARTS);
     size->filled = is_filled(m, areas, size->area - size->error);
+    size->error += neck_error(&sum, size->behind);
     return (bool)!m->full;
-}
-
-bool cp_measure_area_joins(CpMeasure *m, const CpMeasureAreas *areas, CpBoardPoint at)
-{
-    const CpGeomMesh *mesh = cp_measure_mesh(m, areas->net, areas->layer);
-    if (mesh == NULL) {
-        return false;
-    }
-    const int32_t part = mesh->triangles[cp_geom_tri_best(mesh, at)].part;
-    for (uint32_t i = 0U; i < areas->solid->hole_count; ++i) {
-        if (m->solid_holes[areas->solid->first_hole + i].island == part) {
-            return false;
-        }
-    }
-    return (bool)(part > 0);
 }
 
 int64_t cp_measure_narrow_area(CpMeasure *m, const CpMeasureAreas *areas, CpBoardPoint at)

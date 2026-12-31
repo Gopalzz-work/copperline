@@ -31,6 +31,7 @@ No rule has a fix, because another way for a line is a decision of the engineer.
 
 **Known limits**
 
-- The copper of a line that is less than half of its width from the pad belongs to the pad. If the trace of the load touches the line only there, the check does not find it.
+- The copper of a line that is less than half of the width of the load trace from the pad belongs to the pad: 1 mm for a load trace of 2 mm. If the load trace touches the line only there, the check does not find it.
+- If a resistor goes from a line to the other end of the sense resistor, the check is incomplete. An example is a difference amplifier at the low side: one resistor goes from its input to the sense resistor, and one from the same input to ground, which is the other end. The netlist does not say which of the two is the line.
 - At most 15 pins, and at most 8 nets for one line. A resistor array is not a resistor in series here.
 - All checks need less than 20 ms on a board with 1,500 parts, also if the line is on the ground net.

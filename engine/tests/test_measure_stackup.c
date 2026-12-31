@@ -187,6 +187,24 @@ static void test_common_copper(void)
     }
 }
 
+/* Three zones in one another. Without the common copper of one pair the copper is still sufficient, but not without that of all
+ * three pairs. */
+static void test_common_copper_of_three(void)
+{
+    static const CpBoardBox boxes[3] = {
+        {{10 * MM, 10 * MM}, {60 * MM, 52 * MM}}, {{12 * MM, 12 * MM}, {27 * MM, 27 * MM}}, {{12 * MM, 12 * MM}, {27 * MM, 27 * MM}}};
+    mt_board();
+    for (unsigned order = 0U; order < 3U; ++order) {
+        mt_again();
+        mt_track("F.Cu", at_mm(10, 20), at_mm(30, 20), 200 * UM, "SIG");
+        for (unsigned i = 0U; i < 3U; ++i) {
+            mt_plane("GND", "In1.Cu", boxes[(i + order) % 3U], NULL, 0U);
+        }
+        CHECK(mt_open(), "three zones of one net");
+        CHECK(mt_judge(distance_rule())->state == CP_OBL_NOT_CHECKED, "the common copper of all pairs");
+    }
+}
+
 static void add_empty_zone(int size)
 {
     mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid empty) (hatch edge 0.5)\n"
@@ -361,6 +379,7 @@ void test_measure_stackup(void)
     test_no_signal();
     test_quarter();
     test_common_copper();
+    test_common_copper_of_three();
     test_unfilled();
     test_no_edge();
     test_no_stackup();

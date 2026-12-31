@@ -27,6 +27,7 @@ void cp_measure_init(CpMeasure *measure)
     measure->memory.steps = measure->steps;
     measure->memory.step_capacity = 2U * (uint32_t)CP_MEASURE_VERTICES;
     measure->holes.mesh = NULL;
+    measure->fill_holes.mesh = NULL;
     cp_measure_join_forget(&measure->join);
     for (size_t i = 0U; i < sizeof measure->field.lines / sizeof measure->field.lines[0]; ++i) {
         measure->field.lines[i].used = false;

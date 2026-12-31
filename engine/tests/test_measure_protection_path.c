@@ -543,15 +543,14 @@ static void write_chains(const Chain *chains, unsigned lanes)
     }
 }
 
-/* The route is the shortest one, also if another one has fewer parts. With all chains, the value is the smallest one of
- * the chains alone. */
-static void test_shortest_chain(void)
+/* One chain has a value. With more chains, the current has more than one way, also if each of them has three parts. */
+static void test_more_chains(void)
 {
     static const int counts[6][3] = {{1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {2, 3, 1}, {3, 1, 2}, {3, 2, 1}};
     static const double lines[3] = {12.0, 20.0, 40.0};
     for (int i = 0; i < 6; ++i) {
         Chain chains[3];
-        int64_t least = INT64_MAX;
+        int64_t before = 0;
         for (int k = 0; k < 3; ++k) {
             chains[k] = (Chain){counts[i][k], lines[k]};
         }
@@ -563,19 +562,18 @@ static void test_shortest_chain(void)
             CHECK(mt_open(), "open the board with chains");
             const CpOblResult *judged = mt_judge(item);
             const int64_t value = judged->measured.low;
-            const bool alone = (bool)(lanes == 1U || lanes == 2U || lanes == 4U);
-            least = alone && lanes == 1U ? value : least; /* The first chain is always the shortest one. */
-            const bool good = (bool)(judged->measured.has_value && (lanes & 1U) != 0U ? value == least : value > least);
-            CHECK(good && judged->state == ((lanes & 1U) != 0U ? CP_OBL_PASS : CP_OBL_FAIL), "the shortest chain");
-            if (!good) {
-                printf("     %d %d %d parts, chains %u: %.3f mm in place of %.3f mm\n", counts[i][0], counts[i][1],
-                       counts[i][2], lanes, (double)value / 1e6, (double)least / 1e6);
+            if (lanes != 1U && lanes != 2U && lanes != 4U) {
+                CHECK(judged->state == CP_OBL_NOT_CHECKED && !judged->measured.has_value, "more than one chain");
+                CHECK(mt_note_has(item, " is in parallel with a part in the line"), "the note names a part");
+                continue;
             }
+            CHECK(judged->state == (lanes == 1U ? CP_OBL_PASS : CP_OBL_FAIL) && value > before, "the longer chain");
+            before = value;
         }
     }
 }
 
-/* Two ways to the net MID, and one part behind it. The way with two parts is the shorter one. */
+/* Two ways to the net MID, and one part behind it. */
 static void test_shared_part(void)
 {
     mt_board();
@@ -599,13 +597,17 @@ static void test_shared_part(void)
             mt_track("F.Cu", tp_at(35 * MM, 60 * MM), tp_at(35 * MM, 10 * MM), 200 * UM, "MID");
         }
         CHECK(mt_open(), "open the board with two ways to a net");
-        mt_expect(item, CP_OBL_PASS, 44 * MM, MM);
+        if (long_way == 0) {
+            mt_expect(item, CP_OBL_PASS, 44 * MM, MM);
+        } else {
+            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED && mt_note_has(item, "R1 is in parallel"), "two ways");
+        }
     }
 }
 
 void test_measure_protection_path(void)
 {
-    test_shortest_chain();
+    test_more_chains();
     test_shared_part();
     test_two_branches();
     test_divided_line();

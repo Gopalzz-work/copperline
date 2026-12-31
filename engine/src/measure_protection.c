@@ -68,6 +68,7 @@ static Reach reach_of(CpMeasure *m, const CpProtectPins *pins, uint32_t pin)
     /* Copper that is not known can make the route shorter, but not shorter than the straight
      * distance. */
     const bool complete = (bool)!value->incomplete;
+    cp_protect_one_way(m, pins, &route);
     value->incomplete = (bool)(value->incomplete || before);
     if (route.found && complete) {
         reach.found = true;
@@ -177,7 +178,7 @@ static size_t check_net(CpMeasure *m, const CpProtectPins *pins, const CpProtect
         }
         examined++;
         const bool first = way->found
-            ? cp_protect_goes_over(m, &path, pad)
+            ? cp_protect_comes_first(m, m->index->pads[pad].net, &path, pad)
             : (bool)(cp_measure_way(m, pad_ref(hop->from), pad_ref(pad), &direct)
                      && direct.found);
         if (first) {

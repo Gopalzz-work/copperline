@@ -64,7 +64,7 @@ void cp_measure_copper_reset(CpMeasure *m)
     m->link_count = 0U;
     m->state_count = 0U;
     m->solid_count = 0U;
-    m->solid_hole_count = 0U;
+    m->bare_count = 0U;
     m->planes.text = 0U;
     m->own.text = 0U;
     m->trial_on = false;
@@ -87,6 +87,7 @@ static void check_layers(CpMeasure *m, CpMeasureCopper *copper)
         const uint32_t bit = copper->texts[i] == text && text != 0U ? 0U : 1U << i;
         copper->texts[i] = text;
         copper->built &= ~bit;
+        copper->filled &= ~bit;
         copper->broken &= ~bit;
         copper->bored &= ~bit;
     }
@@ -245,6 +246,50 @@ const CpGeomMesh *cp_measure_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer
     CpMeasureCopper *copper = need_copper(m, net);
     cp_measure_reads_layer(m, net, layer);
     return copper != NULL && read_layer(m, copper, layer) ? &m->meshes[copper->first_mesh + layer] : NULL;
+}
+
+/* Only the filled zones of the net. */
+static bool build_fills(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer layer, CpGeomMesh *mesh)
+{
+    const CpBoardNet *record = &m->index->nets[copper->net];
+    const uint32_t first = record->first_item + record->pad_count + record->track_count + record->via_count;
+    cp_measure_trial_keep(m);
+    CpGeomStatus status = cp_geom_mesh_begin(mesh, &m->memory);
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
+        return false;
+    }
+    for (uint32_t i = 0U; status == CP_GEOM_OK && i < record->zone_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[first + i];
+        if (m->index->zones[ref.index].teardrop) {
+            continue;
+        }
+        cp_geom_shapes_clear(&m->others);
+        status = cp_geom_board_shapes(m->index, ref, layer, &m->others);
+        for (uint32_t k = 0U; status == CP_GEOM_OK && k < m->others.shape_count; ++k) {
+            status = cp_geom_mesh_add(mesh, &m->others.shapes[k]);
+        }
+    }
+    const CpGeomStatus last = cp_geom_mesh_finish(mesh);
+    status = status == CP_GEOM_OK ? last : status;
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
+    }
+    return (bool)(status == CP_GEOM_OK);
+}
+
+const CpGeomMesh *cp_measure_fill_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer)
+{
+    if (cp_measure_mesh(m, net, layer) == NULL) {
+        return NULL;
+    }
+    CpMeasureCopper *copper = &m->coppers[m->copper_of[net] - 1U];
+    CpGeomMesh *mesh = &m->fill_meshes[copper->first_mesh + layer];
+    if ((copper->filled & (1U << layer)) == 0U && !build_fills(m, copper, layer, mesh)) {
+        return NULL;
+    }
+    copper->filled |= 1U << layer;
+    return mesh;
 }
 
 /* ---- Nets ----------------------------------------------------------------------- */

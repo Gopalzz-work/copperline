@@ -17,6 +17,8 @@ static const char *const connector_words = "J,P,CN,CON,CONN,USB,JST,";
 static const char *const parallel_words = "C,D,RV,VR,TVS,Z,ZD,GDT,";
 /* Parts that are never in series, also with a pin on each side of a part that is. */
 static const char *const beside_words = "U,IC,Q,D,J,P,CN,CON,CONN,USB,JST,TP,X,Y,K,SW,";
+/* A transistor in the line, with a resistor or a diode beside it. */
+static const char *const switch_words = "Q,";
 
 static uint32_t net_of(const CpMeasure *m, uint32_t pad)
 {
@@ -364,17 +366,17 @@ typedef struct {
     uint32_t unclear;    /* The first part of is_perhaps_series, or CP_BOARD_NONE. */
 } Search;
 
-/* The only other net of a part with two nets, or CP_BOARD_NONE. */
+/* The only other net of a part with two nets, or CP_BOARD_NONE. A pad without a net carries no line. */
 static uint32_t other_net(const CpMeasure *m, PartNet of)
 {
     const CpBoardFootprint *record = &m->index->footprints[of.part];
     uint32_t other = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < record->pad_count; ++i) {
         const uint32_t next = net_of(m, record->first_pad + i);
-        if (next == of.net || next == other) {
+        if (next == of.net || next == other || next == CP_BOARD_NONE) {
             continue;
         }
-        if (other != CP_BOARD_NONE || next == CP_BOARD_NONE) {
+        if (other != CP_BOARD_NONE) {
             return CP_BOARD_NONE;
         }
         other = next;
@@ -759,31 +761,93 @@ static uint32_t net_behind(CpMeasure *m, const CpProtectRoute *route, PartNet at
     return other_net(m, at);
 }
 
-/* The part goes from this net to another net of the route, alone or with one more part behind it. */
-static bool is_beside_route(CpMeasure *m, const CpProtectRoute *route, PartNet at)
+/* The part has more than two nets, and two of them are on the route: a choke with a capacitor from each side of it to one net,
+ * or a transistor with a resistor beside it. The line goes through this part too. */
+static bool is_second_way(CpMeasure *m, const CpProtectRoute *route, PartNet at)
+{
+    if (at.part == CP_BOARD_NONE || is_series_part(m, route, at.part) || cp_measure_is_subject_part(m, at.part)
+        || !cp_measure_is_fitted(m, at.part)
+        || (cp_measure_reference_is(m, at.part, beside_words) && !cp_measure_reference_is(m, at.part, switch_words))) {
+        return false;
+    }
+    const CpBoardFootprint *record = &m->index->footprints[at.part];
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < record->pad_count; ++i) {
+        const uint32_t net = net_of(m, record->first_pad + i);
+        found = (bool)(net != at.net && is_on_route(m, route, net));
+    }
+    return found;
+}
+
+/* The search for another way: the nets behind a part beside the route, in CpMeasure.chain_steps. */
+typedef struct {
+    uint32_t start; /* The net of the route where it starts. */
+    uint32_t next;
+    uint32_t count;
+} Beside;
+
+static bool is_found(const CpMeasure *m, const Beside *beside, uint32_t net)
+{
+    bool found = (bool)(net == beside->start);
+    for (uint32_t i = 0U; !found && i < beside->count; ++i) {
+        found = (bool)(m->chain_steps[i].net == net);
+    }
+    return found;
+}
+
+/* The nets behind the parts on one net of another way. Return true if one of them is on the route. */
+static bool leads_back(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route, Beside *beside)
+{
+    const CpMeasureChainStep *step = &m->chain_steps[beside->next];
+    const CpBoardNet *record = &m->index->nets[step->net];
+    bool found = false;
+    cp_measure_reads_net(m, step->net);
+    for (uint32_t i = 0U; !found && i < record->pad_count && record->pad_count <= (uint32_t)NET_PADS; ++i) {
+        const PartNet at = {part_of(m, m->index->net_items[record->first_item + i].index), step->net};
+        const uint32_t behind = at.part == step->part ? CP_BOARD_NONE : net_behind(m, route, at);
+        const uint32_t depth = step->depth + 1U;
+        if (behind == CP_BOARD_NONE || behind == pins->ground || is_found(m, beside, behind)) {
+            continue;
+        }
+        found = is_on_route(m, route, behind);
+        if (depth >= (uint32_t)CP_PROTECT_HOPS - 1U || found) {
+            continue; /* No further part belongs to a line. */
+        }
+        if (beside->count >= (uint32_t)CP_MEASURE_CHAIN_STEPS) {
+            found = true; /* Not all ways fit, so it is not known if the line has only one. */
+            continue;
+        }
+        const CpMeasureChainStep next = {.net = behind, .part = at.part, .before = beside->next, .depth = depth};
+        m->chain_steps[beside->count] = next;
+        beside->count++;
+    }
+    return found;
+}
+
+/* The part goes from this net to another net of the route, alone or with more parts behind it, as many as a line can have. */
+static bool is_beside_route(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route, PartNet at)
 {
     const uint32_t behind = net_behind(m, route, at);
+    Beside beside = {.start = at.net, .next = 0U, .count = 1U};
     bool found = is_on_route(m, route, behind);
-    if (found || behind == CP_BOARD_NONE || m->index->nets[behind].pad_count > (uint32_t)NET_PADS) {
+    if (found || behind == CP_BOARD_NONE || behind == pins->ground) {
         return found;
     }
-    const CpBoardNet *record = &m->index->nets[behind];
-    cp_measure_reads_net(m, behind);
-    for (uint32_t i = 0U; !found && i < record->pad_count; ++i) {
-        const PartNet next = {part_of(m, m->index->net_items[record->first_item + i].index), behind};
-        const uint32_t end = next.part == at.part ? CP_BOARD_NONE : net_behind(m, route, next);
-        found = (bool)(end != at.net && is_on_route(m, route, end));
+    const CpMeasureChainStep first = {.net = behind, .part = at.part, .before = 0U, .depth = 1U};
+    m->chain_steps[0] = first;
+    for (; !found && beside.next < beside.count; ++beside.next) {
+        found = leads_back(m, pins, route, &beside);
     }
     return found;
 }
 
 /* Give up if a part on this net is beside the route. */
-static void look_beside(CpMeasure *m, const CpProtectRoute *route, uint32_t net)
+static void look_beside(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route, uint32_t net)
 {
     const CpBoardNet *record = &m->index->nets[net];
     for (uint32_t i = 0U; i < record->pad_count && !m->no_value; ++i) {
         const PartNet at = {part_of(m, m->index->net_items[record->first_item + i].index), net};
-        if (is_beside_route(m, route, at)) {
+        if (is_second_way(m, route, at) || is_beside_route(m, pins, route, at)) {
             cp_measure_say_object(m, (CpBoardRef){CP_BOARD_KIND_FOOTPRINT, at.part});
             cp_measure_give_up(m, " is in parallel with a part in the line, so the line has more than one way.");
         }
@@ -795,7 +859,7 @@ void cp_protect_one_way(CpMeasure *m, const CpProtectPins *pins, const CpProtect
     for (uint32_t i = 0U; i < series_count(route); ++i) {
         const uint32_t net = net_of(m, route->hops[i].from);
         if (net != pins->ground) {
-            look_beside(m, route, net);
+            look_beside(m, pins, route, net);
         }
     }
 }

@@ -3,7 +3,7 @@
 #include "measure_testing.h"
 
 /* The tests of the layout measurements. Usage: program group work-file
- * [fixtures]. fixtures is the directory fixtures/boards for the group valid. Each group is a
+ * [fixtures]. fixtures is the directory fixtures/boards for the group valid, and fixtures/measure for the group fixtures. Each group is a
  * separate test, so that they can run at the same time. */
 
 static bool run_second_half(const char *group)
@@ -220,6 +220,8 @@ static bool run_group(const char *group, const char *fixtures)
         test_measure_valid(fixtures);
     } else if (strcmp(group, "valid_more") == 0) {
         test_measure_valid_more();
+    } else if (strcmp(group, "fixtures") == 0) {
+        test_measure_fixtures(fixtures);
     } else if (strcmp(group, "valid_rest") == 0) {
         test_measure_valid_rest();
     } else if (strcmp(group, "valid_drop") == 0) {

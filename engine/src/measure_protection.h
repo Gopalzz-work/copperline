@@ -101,6 +101,8 @@ int64_t cp_protect_arc_error(CpMeasure *m, uint32_t net, CpGeomStop at);
 /* The pad touches a trace of the path, but not only its middle line. */
 bool cp_protect_touches_trace(CpMeasure *m, uint32_t net, const CpProtectPath *path,
                               uint32_t pad);
+/* The path comes to the pad before its end: it goes across the pad, or the pad touches a trace of the path. */
+bool cp_protect_comes_first(CpMeasure *m, uint32_t net, const CpProtectPath *path, uint32_t pad);
 
 /* ---- measure_protection_branch.c ----------------------------------------------------- */
 

@@ -181,8 +181,8 @@ static void test_fuses_in_parallel(void)
         CHECK(mt_open(), "fuses in parallel");
         for (size_t k = 0U; k < 4U; ++k) {
             const uint32_t item = mt_obligation(rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 60 * MM));
-            CHECK(mt_judge(item)->state == (alone || (k == 0U && !open) ? CP_OBL_PASS : CP_OBL_NOT_CHECKED),
-                  cp_obl_rule(rules[k])->name);
+            CHECK(mt_judge(item)->state == (alone ? CP_OBL_PASS : CP_OBL_NOT_CHECKED), cp_obl_rule(rules[k])->name);
+            CHECK(alone || open || mt_note_has(item, " is in parallel with a part in the line"), "the note names a fuse");
             CHECK(!open || k != 3U || !mt_judge(item)->measured.has_value, "a fuse is no circuit before the protection part");
         }
     }
@@ -223,11 +223,130 @@ static void test_pad_on_both_sides(void)
     }
 }
 
+static const CpOblRuleId line_rules[4] = {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, CP_OBL_PROTECTION_SIDE_BRANCH,
+                                          CP_OBL_PROTECTION_TRACE_WIDTH, CP_OBL_PROTECTION_PATH_ORDER};
+
+/* A connector at (5, 10), a part in the line, a fuse, and a protection diode at (45, 10). */
+static void end_line(const char *first, const char *last)
+{
+    const Pad connector[] = {{"1", 5, 10, 2, 2, first}, {"2", 5, 15, 2, 2, "GND"}};
+    const Pad fuse[] = {{"1", 33, 10, 1.2, 1.8, last}, {"2", 36, 10, 1.2, 1.8, "LINE"}};
+    static const Pad diode[] = {{"1", 45, 10, 1.4, 1.4, "LINE"}, {"2", 45, 14, 1.4, 1.4, "GND"}};
+    static const Pad load[] = {{"1", 52, 10, 1.4, 1.4, "LINE"}, {"2", 52, 14, 1.4, 1.4, "GND"}, {"3", 56, 14, 1.4, 1.4, "OUT"}};
+    part("J1", connector, 2U, true);
+    part("F1", fuse, 2U, false);
+    part("D1", diode, 2U, false);
+    part("U1", load, 3U, false);
+    line("LINE", MM, (const Corner[]){{36, 10}, {52, 10}}, 2U);
+    line("GND", MM, (const Corner[]){{45, 14}, {45, 16}}, 2U);
+    mt_via("V1", at(45, 16), "GND");
+    mt_plane("GND", "B.Cu", box(1, 1, 59, 39), NULL, 0U);
+}
+
+/* No rule for the line has a value, and each note names this part. */
+static void expect_more_ways(const char *name)
+{
+    static char text[64];
+    (void)snprintf(text, sizeof text, "%s is in parallel", name);
+    for (size_t k = 0U; k < 4U; ++k) {
+        const uint32_t item = mt_obligation(line_rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 90 * MM));
+        const CpOblResult *judged = mt_judge(item);
+        CHECK(judged->state == CP_OBL_NOT_CHECKED && !judged->measured.has_value, cp_obl_rule(line_rules[k])->name);
+        CHECK(mt_note_has(item, text), text);
+    }
+}
+
+/* A choke with a capacitor from each side of it to the shield. The only way through parts with two nets is through the two
+ * capacitors, but the line goes through the choke. A transistor with a resistor beside it is the same. */
+static void test_ways_around_part(void)
+{
+    static const Pad choke[] = {{"1", 18, 10, 1, 1, "A1"}, {"2", 22, 10, 1, 1, "B1"}, {"3", 22, 12, 1, 1, "B2"}, {"4", 18, 12, 1, 1, "A2"}};
+    static const Pad before[] = {{"1", 14, 10, 1, 1, "A1"}, {"2", 14, 6, 1, 1, "PE"}};
+    static const Pad behind[] = {{"1", 26, 6, 1, 1, "PE"}, {"2", 26, 10, 1, 1, "B1"}};
+    static const Pad transistor[] = {{"1", 20, 12, 1, 1, "GATE"}, {"2", 18, 10, 1, 1, "A1"}, {"3", 22, 10, 1, 1, "B1"}};
+    static const Pad resistor[] = {{"1", 18, 6, 1, 1, "A1"}, {"2", 22, 6, 1, 1, "B1"}};
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        end_line("A1", "B1");
+        part(i == 0 ? "L1" : "Q1", i == 0 ? choke : transistor, i == 0 ? 4U : 3U, false);
+        line("A1", MM, (const Corner[]){{5, 10}, {18, 10}}, 2U);
+        line("B1", MM, (const Corner[]){{22, 10}, {33, 10}}, 2U);
+        if (i == 0) {
+            part("C1", before, 2U, false);
+            part("C2", behind, 2U, false);
+            line("PE", 500 * UM, (const Corner[]){{14, 6}, {26, 6}}, 2U);
+        } else {
+            part("R1", resistor, 2U, false);
+            line("A1", 500 * UM, (const Corner[]){{18, 10}, {18, 6}}, 2U);
+            line("B1", 500 * UM, (const Corner[]){{22, 6}, {22, 10}}, 2U);
+        }
+        CHECK(mt_open(), "two ways around a part");
+        expect_more_ways(i == 0 ? "L1" : "Q1");
+    }
+}
+
+/* A capacitor from each side of a fuse to ground is no second way. */
+static void test_capacitors_to_ground(void)
+{
+    static const Pad before[] = {{"1", 14, 10, 1, 1, "A1"}, {"2", 14, 6, 1, 1, "GND"}};
+    static const Pad behind[] = {{"1", 40, 10, 1, 1, "LINE"}, {"2", 40, 6, 1, 1, "GND"}};
+    mt_board();
+    end_line("A1", "A1");
+    part("C1", before, 2U, false);
+    part("C2", behind, 2U, false);
+    line("A1", MM, (const Corner[]){{5, 10}, {33, 10}}, 2U);
+    mt_via("V2", at(14, 6), "GND");
+    mt_via("V3", at(40, 6), "GND");
+    CHECK(mt_open(), "capacitors before and behind a fuse");
+    for (size_t k = 0U; k < 4U; ++k) {
+        const uint32_t item = mt_obligation(line_rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 60 * MM));
+        CHECK(mt_judge(item)->state == CP_OBL_PASS, cp_obl_rule(line_rules[k])->name);
+    }
+}
+
+/* A choke of which only one line is used has two nets. Its two other pads have no net, so they carry no line. */
+static void test_choke_with_one_line(void)
+{
+    static const Pad choke[] = {{"1", 18, 10, 1, 1, "A1"}, {"2", 22, 10, 1, 1, "B1"}, {"3", 22, 12, 1, 1, ""}, {"4", 18, 12, 1, 1, ""}};
+    mt_board();
+    end_line("A1", "B1");
+    part("L1", choke, 4U, false);
+    line("A1", MM, (const Corner[]){{5, 10}, {18, 10}}, 2U);
+    line("B1", MM, (const Corner[]){{22, 10}, {33, 10}}, 2U);
+    CHECK(mt_open(), "a choke with one line");
+    const uint32_t item = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.1", -1, 60 * MM);
+    CHECK(mt_judge(item)->state == CP_OBL_PASS && !mt_note_has(item, "more than two nets"), "the way through the choke is known");
+}
+
+/* The pad of a resistor is on the edge of a wide trace, beside the shortest route. It comes first if it is before the place
+ * where the branch to the protection part starts. */
+static void test_pad_on_wide_trace(void)
+{
+    static const double places[4] = {15.0, 24.0, 26.5, 32.0};
+    static const Pad connector[] = {{"1", 5, 10, 2, 2, "LINE"}, {"2", 5, 15, 2, 2, "GND"}};
+    static const Pad diode[] = {{"1", 25, 5, 1, 1, "LINE"}, {"2", 25, 2.5, 1, 1, "GND"}};
+    mt_board();
+    for (int i = 0; i < 4; ++i) {
+        const Pad resistor[] = {{"1", places[i], 11, 0.6, 0.6, "LINE"}, {"2", places[i], 13, 0.6, 0.6, "OUT"}};
+        mt_again();
+        part("J1", connector, 2U, true);
+        part("D1", diode, 2U, false);
+        part("R1", resistor, 2U, false);
+        line("LINE", 1500 * UM, (const Corner[]){{5, 10}, {40, 10}}, 2U);
+        line("LINE", 500 * UM, (const Corner[]){{25, 10}, {25, 5}}, 2U);
+        mt_plane("GND", "B.Cu", box(1, 1, 59, 39), NULL, 0U);
+        CHECK(mt_open(), "a resistor on a wide trace");
+        mt_expect(mt_obligation(CP_OBL_PROTECTION_PATH_ORDER, "S:D1.1 V:J1.1", -1, 0), i < 2 ? CP_OBL_FAIL : CP_OBL_PASS, i < 2 ? MM : 0, 0);
+    }
+}
+
 /* ---- A via beside a pad with a thermal relief -------------------------------------------------------------- */
 
 /* The relief of a diode is between two strips of the plane that are narrower than the thermal pad. A relief is no neck, also if
  * the ring of a via beside the pad goes into the gap. Two traces from the pad divide the gap, and one part of it does not touch
- * the pad. A via of another net in the gap makes it an opening. */
+ * the pad. With a via of another net in the gap, it is not
+ * clear if the opening is a neck. */
 static void test_via_at_relief(void)
 {
     static const Pad thermal[] = {{"1", 10, 5, 3, 3, "GND"}, {"2", 10, 20, 1, 1, "OUT"}};
@@ -251,7 +370,8 @@ static void test_via_at_relief(void)
         }
         CHECK(mt_open(), "a via beside a pad with a relief");
         const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 450 * MM, -1);
-        CHECK(mt_judge(item)->state == (i == 2 ? CP_OBL_FAIL : CP_OBL_PASS), i == 2 ? "an opening" : "a relief is no neck");
+        CHECK(mt_judge(item)->state == (i == 2 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), i == 2 ? "an opening" : "a relief is no neck");
+        CHECK(i != 2 || mt_note_has(item, "It is not clear if this copper is a neck"), "the note says why");
     }
 }
 
@@ -476,6 +596,10 @@ void test_measure_usual(void)
     test_charger_beside_fuse();
     test_two_lines_in_a_part();
     test_fuses_in_parallel();
+    test_ways_around_part();
+    test_capacitors_to_ground();
+    test_pad_on_wide_trace();
+    test_choke_with_one_line();
     test_pad_on_both_sides();
     test_via_at_relief();
     test_traces_across_relief();

@@ -6,6 +6,7 @@ copperline_part(measure
     engine/src/measure_answer.c
     engine/src/measure_apart.c
     engine/src/measure_area.c
+    engine/src/measure_bare.c
     engine/src/measure_beside.c
     engine/src/measure_box.c
     engine/src/measure_branch.c
@@ -31,6 +32,7 @@ copperline_part(measure
     engine/src/measure_heat_contact.c
     engine/src/measure_heat_fix.c
     engine/src/measure_heat_pad.c
+    engine/src/measure_holes.c
     engine/src/measure_hop.c
     engine/src/measure_hop_way.c
     engine/src/measure_impedance.c
@@ -158,6 +160,7 @@ copperline_part(measure
       engine/tests/test_measure_filled.c
       engine/tests/test_measure_series.c
       engine/tests/test_measure_exact.c
+      engine/tests/test_measure_fixtures.c
       engine/tests/test_measure_hide.c
       engine/tests/test_measure_holes.c
       engine/tests/test_measure_edits.c
@@ -590,6 +593,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "speed_nets" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_fixtures
+    RUN copperline-measure-tests
+    ARGS "fixtures" "@WORK@/board.kicad_pcb" "@SOURCE_DIR@/fixtures/measure"
+    TIMEOUT 60
   CASE unit_measure_valid
     RUN copperline-measure-tests
     ARGS "valid" "@WORK@/board.kicad_pcb" "@SOURCE_DIR@/fixtures/boards"

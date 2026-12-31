@@ -96,6 +96,18 @@ static void say_neck(CpMeasure *m, const CpMeasureAreaSize *size)
     }
 }
 
+static void say_between(CpMeasure *m, const int64_t between[2])
+{
+    if (between[0] != between[1]) {
+        cp_measure_say(m, " It is not clear if this copper is a neck: the relief of another pad joins an opening there, or a "
+                          "clearance hole is large. So the area is from ");
+        say_area(m, between[0]);
+        cp_measure_say(m, " to ");
+        say_area(m, between[1]);
+        cp_measure_say(m, ".");
+    }
+}
+
 static void say_contact(CpMeasure *m, const CpMeasureThermal *thermal)
 {
     const CpMeasureContact *contact = &thermal->contact;
@@ -211,6 +223,7 @@ static void measure_plane_contact(CpMeasure *m)
         cp_measure_say(m, " only through spokes. Then also use heat.temperature.");
     }
     say_neck(m, &contact->size);
+    say_between(m, contact->between);
     place_pad(m, &thermal.pad, contact->found ? contact->first : no_object);
     place_neck(m, &contact->size, contact->layer, thermal.pad.ref);
 }
@@ -222,37 +235,71 @@ typedef struct {
     CpMeasurePad pad;
     CpMeasureAreaSize size;
     CpMeasureRange range; /* In square nanometres. */
+    int64_t between[2]; /* The two areas if it is not clear what is a neck. They are equal if it is clear. */
 } Copper;
 
-/* The copper of a pad on one layer. */
-static bool measure_copper(CpMeasure *m, Copper *copper)
+static CpMeasureRange range_of_size(const CpMeasureAreaSize *size)
+{
+    const CpMeasureRange range = {size->area, size->area, size->error};
+    return range;
+}
+
+/* The copper of a pad on one layer, with one answer to each place where it is not clear if it is a neck. */
+static bool measure_area(CpMeasure *m, const CpMeasurePad *pad, CpMeasureAreas *areas, CpMeasureAreaSize *size)
+{
+    const CpMeasureAreaSize alone = {.area = (int64_t)llround(pad->area)};
+    *size = alone;
+    if (!cp_measure_areas(m, areas)) {
+        return false;
+    }
+    const uint32_t area = cp_measure_area_at(m, areas, pad->center);
+    return (bool)(area == CP_BOARD_NONE || cp_measure_area_size(m, areas, area, size));
+}
+
+/* The copper of a pad on one layer. width is that of the thermal pad. */
+static bool measure_copper(CpMeasure *m, int64_t width, Copper *copper)
 {
     const CpMeasurePad *pad = &copper->pad;
     CpMeasureAreas areas = {.net = pad->net, .layer = pad->layer, .pin = pad->ref.index,
-                            .pad = pad->ref, .width = pad->width};
+                            .pad = pad->ref, .width = width};
     const CpMeasureAreaSize alone = {.area = (int64_t)llround(pad->area)};
+    CpMeasureAreaSize more;
     copper->size = alone;
+    copper->range = range_of_size(&alone);
+    copper->between[0] = alone.area;
+    copper->between[1] = alone.area;
     if (pad->net >= m->index->net_count) {
         return true; /* Without a net, no other copper connects. */
     }
-    if (!cp_measure_is_known(m, pad->net, pad->layer) || !cp_measure_areas(m, &areas)) {
+    if (!cp_measure_is_known(m, pad->net, pad->layer)) {
         return false;
     }
-    const uint32_t area = cp_measure_area_at(m, &areas, pad->center);
-    if (area == CP_BOARD_NONE) {
+    areas.part = cp_measure_bare_part(m, pad->net, pad->layer, pad->center);
+    if (areas.part <= 0) {
         return true;
     }
-    if (!cp_measure_area_size(m, &areas, area, &copper->size)) {
+    if (!measure_area(m, pad, &areas, &copper->size)) {
         return false;
     }
-    if (copper->size.filled && !cp_measure_area_joins(m, &areas, pad->center)) {
-        copper->size = alone; /* The filled copper has a complete clearance hole here. */
+    copper->range = range_of_size(&copper->size);
+    copper->between[0] = copper->size.area;
+    copper->between[1] = copper->size.area;
+    if (!areas.unsure) {
+        return true;
+    }
+    areas.all = true;
+    if (!measure_area(m, pad, &areas, &more)) {
+        return false;
+    }
+    if (more.area != copper->size.area) {
+        copper->range = cp_measure_range_of(copper->range, range_of_size(&more));
+        copper->between[1] = more.area;
     }
     return true;
 }
 
-/* For a plated pin, take the layer with the largest area. */
-static bool measure_pad(CpMeasure *m, uint32_t pad, Copper *best)
+/* For a plated pin, take the layer with the largest area. largest is the thermal pad. */
+static bool measure_pad(CpMeasure *m, const CpMeasureLargest *largest, uint32_t pad, Copper *best)
 {
     const bool plated = (bool)(m->index->pads[pad].type == CP_BOARD_PAD_THRU_HOLE);
     const CpBoardLayer side = cp_measure_pad_side(m, pad);
@@ -265,10 +312,10 @@ static bool measure_pad(CpMeasure *m, uint32_t pad, Copper *best)
         if (!cp_measure_read_pad(m, pad, (CpBoardLayer)i, &next.pad)) {
             continue;
         }
-        if (!measure_copper(m, &next)) {
+        if (!measure_copper(m, largest->pad.width, &next)) {
             return false;
         }
-        cp_measure_spread_add(&layers, next.size.area, next.size.error);
+        cp_measure_spread_range(&layers, next.range);
         if (!best->found || next.size.area > best->size.area) {
             *best = next;
         }
@@ -280,13 +327,13 @@ static bool measure_pad(CpMeasure *m, uint32_t pad, Copper *best)
 static bool is_plated(CpMeasure *m, uint32_t pad)
 {
     bool plated = false;
-    for (uint32_t i = 0U; !plated && cp_measure_pin_next(m, pad, &i); ++i) {
+    for (uint32_t i = 0U; !plated && cp_measure_own_next(m, pad, &i); ++i) {
         plated = (bool)(m->index->pads[i].type == CP_BOARD_PAD_THRU_HOLE);
     }
     return plated;
 }
 
-/* A thermal pad with vias in the footprint can have an equal pad on the other side of the board. The two are one plated pin, so
+/* A thermal pad with vias in the footprint can have a pad on the other side of the board. The two are one plated pin, so
  * take the side with the largest area. */
 static bool measure_sides(CpMeasure *m, uint32_t pad, const CpMeasureLargest *largest, Copper *best)
 {
@@ -296,11 +343,10 @@ static bool measure_sides(CpMeasure *m, uint32_t pad, const CpMeasureLargest *la
     *best = none;
     for (uint32_t i = 0U; cp_measure_pin_next(m, pad, &i); ++i) {
         Copper next;
-        if (i != pad && (!plated || cp_measure_pad_side(m, i) == cp_measure_pad_side(m, pad)
-                         || !cp_measure_is_largest(m, i, largest))) {
+        if (i != pad && (!plated || !cp_measure_is_opposite(m, i, largest))) {
             continue;
         }
-        if (!measure_pad(m, i, &next)) {
+        if (!measure_pad(m, largest, i, &next)) {
             return false;
         }
         cp_measure_spread_range(&sides, next.range);
@@ -375,6 +421,7 @@ static void measure_copper_area(CpMeasure *m)
     say_area(m, (int64_t)llround(worst.pad.area));
     cp_measure_say(m, ".");
     say_neck(m, &worst.size);
+    say_between(m, worst.between);
     place_pad(m, &worst.pad, no_object);
     place_neck(m, &worst.size, worst.pad.layer, worst.pad.ref);
 }

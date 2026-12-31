@@ -63,6 +63,8 @@ enum {
     CP_MEASURE_MOVED_POINTS = 8192,
     CP_MEASURE_HOLES = 65536,
     CP_MEASURE_SOLIDS = 32,
+    CP_MEASURE_BARES = 16,
+    CP_MEASURE_OPEN_PADS = 256,
     CP_MEASURE_COUNTED = 16384,
     CP_MEASURE_OWN_PADS = 65536,
     CP_MEASURE_OWN_STARTS = 131072,
@@ -198,6 +200,7 @@ typedef struct {
     uint32_t net;
     uint32_t first_mesh;
     uint32_t built;
+    uint32_t filled; /* The same for the mesh with only the filled zones, in CpMeasure.fill_meshes. */
     uint32_t broken;
     uint32_t bored; /* The broken layers with a counterbore. */
     uint32_t first_link;
@@ -334,6 +337,8 @@ typedef struct {
     int32_t next[2 * CP_MEASURE_VERTICES];
     uint8_t known[CP_MEASURE_HOLES];
     uint8_t closed[CP_MEASURE_HOLES];
+    uint8_t large[CP_MEASURE_HOLES]; /* Not 0 for a clearance hole of one via or pin that is too large. */
+    CpBoardBox wide[CP_MEASURE_HOLES]; /* The complete hole in the filled zones, if copper of the plane divides it. */
     uint32_t owner[CP_MEASURE_HOLES]; /* The net of the via or pin in a closed hole. */
     /* For each piece of copper: 1 with a filled zone. Another piece, such as the ring of a via in a slot, is no
      * plane, and this is the opening around it. left is the smallest x of such a piece. */
@@ -341,36 +346,31 @@ typedef struct {
     int32_t left[CP_MEASURE_AREAS];
 } CpMeasureHoles;
 
-/* The areas of one net on one layer, without traces and with the closed holes filled: see
- * measure_solid.c. It is valid for one round of the history. pin is the first pad of the pin
- * whose own thermal reliefs are filled too, or CP_BOARD_NONE. gaps is the box around these reliefs. */
+/* The copper of one net on one layer without traces: see measure_bare.c. It is valid for one round of the history. open has
+ * the pads with a thermal relief that joins another opening. large is true if a clearance hole is larger than the limit. */
 typedef struct {
     uint64_t name;
     uint64_t text;
     uint32_t round;
+    uint32_t net;
     CpBoardLayer layer;
-    uint32_t pin;
-    uint32_t first_hole;
-    uint32_t hole_count;
     bool hatched; /* The shape of a pad in one of the holes is not known. */
-    bool has_gaps;
-    CpBoardBox gaps;
+    bool large;
+    bool many;    /* There are more open pads than the list has. */
+    uint32_t open_count;
+    uint32_t open[CP_MEASURE_OPEN_PADS];
     CpGeomMesh mesh;
-    /* The copper without traces, if a trace of the net is in the relief of a pad: the trace divides the hole there. */
-    bool divided;
-    CpGeomMesh bare;
-} CpMeasureSolid;
+} CpMeasureBare;
 
-/* One outline of a filled hole. The area is not copper. Copper in the hole has an outline with
- * a negative area, and island is the number of this copper in the mesh of the net. */
+/* The solid copper of "Neck" in docs/measurements/heat.md, for one piece of the bare copper: see measure_solid.c. pin is the
+ * first pad of the pin whose rings are filled, or CP_BOARD_NONE. With all, those of each pad and the large holes are filled. */
 typedef struct {
-    CpBoardPoint at; /* A point in the hole beside the outline. */
-    uint32_t number; /* The hole in the cover: see measure_cover.c. */
-    int32_t triangle; /* The triangle there in the filled mesh. */
-    int32_t island;
-    int64_t area;
-    int64_t error;
-} CpMeasureSolidHole;
+    const CpMeasureBare *bare;
+    int32_t part;
+    uint32_t pin;
+    bool all;
+    CpGeomMesh mesh;
+} CpMeasureSolid;
 
 /* The copper of one net, for its distance to one other net. from and to are the part of a
  * trace that counts, along its middle line: see "the fan-out" in layout_obligation.h. */
@@ -611,6 +611,7 @@ typedef struct {
     uint32_t copper_count;
     uint32_t copper_of[CP_MEASURE_NETS]; /* The place in coppers + 1, or 0. */
     CpGeomMesh meshes[CP_MEASURE_MESHES];
+    CpGeomMesh fill_meshes[CP_MEASURE_MESHES];
     uint32_t mesh_count;
     CpGeomLink links[CP_MEASURE_LINKS];
     CpBoardBox link_boxes[CP_MEASURE_LINKS];
@@ -636,6 +637,7 @@ typedef struct {
     CpMeasurePlanes planes; /* Of the last net that a check needed. */
     CpMeasureOwn own;       /* Of the last net with own ground vias. */
     CpMeasureHoles holes;   /* Of the last cover. */
+    CpMeasureHoles fill_holes; /* Of the last cover with only the filled zones. */
     CpMeasureRing ring;
     CpMeasureJoin join;     /* Of the last net that a check needed, and a store. */
     CpMeasureHops hops;     /* The layer changes of the traces of the obligation. */
@@ -643,8 +645,8 @@ typedef struct {
     CpMeasureField field;   /* Their cross-sections, and a store of impedances. */
     CpMeasureSolid solids[CP_MEASURE_SOLIDS];
     uint32_t solid_count;
-    CpMeasureSolidHole solid_holes[CP_MEASURE_HOLES];
-    uint32_t solid_hole_count;
+    CpMeasureBare bares[CP_MEASURE_BARES];
+    uint32_t bare_count;
 
     /* Work space of one step of a measurement. */
     CpGeomShapes shapes;

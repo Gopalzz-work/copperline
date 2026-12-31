@@ -6,7 +6,7 @@
  *
  * Start with the complete middle line of each track, in straight parts, and remove what is above
  * the plane of each net on the reference layer. The rest has no plane. Parts that touch, or
- * that end at the same via or pad, are one place. */
+ * that come to the same via or pad, are one place. */
 
 enum {
     /* Two points nearer than this are one point: the ends of an opening are rounded. */
@@ -214,22 +214,23 @@ static void join_before(CpMeasure *m, uint32_t open)
     }
 }
 
-/* An end of the track is in this via or pad. */
-static bool ends_in(const CpMeasure *m, const CpMeasureOpen *open, const CpMeasureNode *node)
+/* The part is on the copper of this via or pad: it ends there or goes through it. */
+static bool comes_to(CpMeasure *m, const CpMeasureOpen *open, const CpMeasureNode *node)
 {
-    const unsigned ends = track_ends(m, open);
-    const uint32_t layer = (uint32_t)m->index->tracks[open->track].layer;
-    const CpBoardPoint points[2] = {open->from, open->to};
-    bool found = false;
-    for (uint32_t i = 0U; i < 2U && (node->layers & (1U << layer)) != 0U; ++i) {
-        found = (bool)(found || ((ends & (1U << i)) != 0U && points[i].x >= node->box.min.x
-                                 && points[i].x <= node->box.max.x && points[i].y >= node->box.min.y
-                                 && points[i].y <= node->box.max.y));
-    }
-    return found;
+    const CpBoardLayer layer = m->index->tracks[open->track].layer;
+    const CpBoardPoint ends[2] = {open->from, open->to};
+    const CpGeomShape line = {ends, 2U, 0, false};
+    const CpBoardBox box = {{open->from.x < open->to.x ? open->from.x : open->to.x,
+                             open->from.y < open->to.y ? open->from.y : open->to.y},
+                            {open->from.x > open->to.x ? open->from.x : open->to.x,
+                             open->from.y > open->to.y ? open->from.y : open->to.y}};
+    /* The exact distance is slow, so look at the boxes first. */
+    return (bool)((node->layers & (1U << (uint32_t)layer)) != 0U
+                  && cp_measure_boxes_near(node->box, box, 0)
+                  && cp_measure_node_touches(m, node, &line, layer));
 }
 
-/* Join the parts that end in the same via or pad. */
+/* Join the parts that come to the same via or pad. */
 static void join_at(CpMeasure *m, const CpMeasureNode *node, uint32_t trace)
 {
     uint32_t last = CP_BOARD_NONE;
@@ -238,7 +239,7 @@ static void join_at(CpMeasure *m, const CpMeasureNode *node, uint32_t trace)
     }
     for (uint32_t i = 0U; i < m->opens.count; ++i) {
         const CpMeasureOpen *open = &m->opens.list[i];
-        if (open->trace != trace || !ends_in(m, open, node)) {
+        if (open->trace != trace || !comes_to(m, open, node)) {
             continue;
         }
         if (last != CP_BOARD_NONE) {

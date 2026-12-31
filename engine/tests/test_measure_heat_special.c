@@ -436,6 +436,24 @@ static void test_via_at_edge(void)
     mt_expect(via_item(), CP_OBL_PASS, MM, 0);
 }
 
+/* A zone below and on the right of a pad. The inner edge is round at the corner of the pad, as KiCad makes it. */
+static void angle_zone(double left, double top, CpBoardPoint corner, double gap)
+{
+    static const double right_angle = 1.5707963267948966;
+    static char points[1024];
+    const double x = (double)corner.x / 1e6;
+    const double y = (double)corner.y / 1e6;
+    int used = snprintf(points, sizeof points, "(xy %.4f %.4f) (xy %.4f %.4f) (xy %.4f %.4f) (xy %.4f %.4f)", left, y + gap + 2.0,
+                        x + gap + 1.0, y + gap + 2.0, x + gap + 1.0, top, x + gap, top);
+    for (int i = 0; i <= 8; ++i) {
+        const double turn = right_angle * (double)i / 8.0;
+        used += snprintf(points + used, sizeof points - (size_t)used, " (xy %.4f %.4f)", x + gap * cos(turn), y + gap * sin(turn));
+    }
+    mt_add("(zone (net \"GND\") (layer \"F.Cu\") (uuid angle) (hatch edge 0.5) (connect_pads (clearance 0.2))\n"
+           "(min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts %s (xy %.4f %.4f)))\n"
+           "(filled_polygon (layer \"F.Cu\") (pts %s (xy %.4f %.4f))))\n", points, left, y + gap, points, left, y + gap);
+}
+
 /* The zone ends beside the pad, so two of the four gaps of the relief are open. The closed one is between the spokes on
  * the right and at the bottom. The spokes are no necks, so the strips behind them count where they are beside the pad. */
 static void test_part_of_relief(void)
@@ -453,12 +471,11 @@ static void test_part_of_relief(void)
         (void)snprintf(pads, sizeof pads, "(pad \"1\" smd rect (at 0 0) (size %.3f %.3f) (layers \"F.Cu\")"
                        " (net \"GND\") (thermal_gap %.3f) (uuid U1_1))\n", wide, high, gap);
         part("U1", ct_at(20.0, 20.0), pads);
-        mt_plane("GND", "F.Cu", ct_box(left, down + gap, right + gap + 1.0, down + gap + 2.0), NULL, 0U);
-        mt_plane("GND", "F.Cu", ct_box(right + gap, top, right + gap + 1.0, down + gap + 2.0), NULL, 0U);
+        angle_zone(left, top, ct_at(right, down), gap);
         mt_plane("GND", "F.Cu", ct_box(19.6, down - 0.1, 20.4, down + gap + 0.1), NULL, 0U);
         mt_plane("GND", "F.Cu", ct_box(right - 0.1, 19.6, right + gap + 0.1, 20.4), NULL, 0U);
         CHECK(mt_open(), "open the board");
-        const double strips = 2.0 * (right + gap + 1.0 - left) + down + gap - top + 1.6 * gap;
+        const double strips = 2.0 * (right + gap + 1.0 - left) + down + gap - top + 1.6 * gap + 0.2146 * gap * gap;
         const int64_t all = llround((wide * high + strips) * 1e6);
         const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", all - 6 * MM, -1);
         const CpOblResult *judged = mt_judge(item);
@@ -511,7 +528,7 @@ static void hole_ring(bool tracks)
         holes[i] = ct_box(x[i] - 0.5, y[i] - 0.5, x[i] + 0.5, y[i] + 0.5);
         mt_via(names[i], ct_at(x[i], y[i]), "VDD");
         if (tracks) {
-            mt_track("In1.Cu", ct_at(x[i], y[i]), ct_at(x[i] + 0.05, y[i]), 200 * UM, "VDD");
+            mt_track("In1.Cu", ct_at(x[i], y[i]), ct_at(x[i] + 0.3, y[i]), 200 * UM, "VDD");
         }
     }
     mt_plane("GND", "In1.Cu", full, holes, 8U);

@@ -4,6 +4,10 @@
 
 /* The thermal pad of a part and the vias in it. */
 
+enum {
+    LARGE_PART = 4 /* Other pads of the pin with less than 1/4 of the area of the thermal pad are its vias. */
+};
+
 /* ---- One pad ----------------------------------------------------------------------------- */
 
 /* The area of an outline with one shape. The radius makes a convex outline larger. */
@@ -189,15 +193,14 @@ static bool is_beside_part(const CpMeasure *m, uint32_t pad)
     return (bool)(cp_measure_pad_side(m, pad) == (CpBoardLayer)(bottom ? m->index->copper_count - 1U : 0U));
 }
 
-/* Two pads with the same area are possibly the two sides of one plated pin. The part is on its own side only. */
-void cp_measure_largest_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasureLargest *best)
+/* The largest pad on the side of the part, or of all pads. */
+static void find_largest(CpMeasure *m, const CpMeasureObject *object, bool beside, CpMeasureLargest *best)
 {
     const CpMeasureLargest none = {.found = false};
     *best = none;
-    cp_measure_reads_part(m, object->part);
     for (uint32_t i = 0U; cp_measure_pad_next(m, object, &i); ++i) {
         CpMeasurePad pad;
-        if (!cp_measure_read_pad(m, i, cp_measure_pad_side(m, i), &pad)) {
+        if ((beside && !is_beside_part(m, i)) || !cp_measure_read_pad(m, i, cp_measure_pad_side(m, i), &pad)) {
             continue;
         }
         if (!best->found || (pad.area > best->pad.area && !is_equal(pad.area, best->pad.area))) {
@@ -205,30 +208,48 @@ void cp_measure_largest_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasu
             *best = next;
         } else if (is_equal(pad.area, best->pad.area)) {
             best->single = (bool)(best->single && cp_measure_same_pin(m, i, best->pad.ref.index));
-            best->pad = is_beside_part(m, i) && !is_beside_part(m, best->pad.ref.index) ? pad : best->pad;
         } else {
             /* A smaller pad. */
         }
     }
 }
 
+/* The heat comes from the side of the part. A footprint with thermal vias can have a pad on the other side too, and in the
+ * library of KiCad this one can be larger. */
+void cp_measure_largest_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasureLargest *best)
+{
+    cp_measure_reads_part(m, object->part);
+    find_largest(m, object, true, best);
+    if (!best->found) {
+        find_largest(m, object, false, best);
+    }
+}
+
 bool cp_measure_is_largest(CpMeasure *m, uint32_t pad, const CpMeasureLargest *best)
 {
     CpMeasurePad own;
-    return (bool)(cp_measure_read_pad(m, pad, cp_measure_pad_side(m, pad), &own)
+    return (bool)(cp_measure_pad_side(m, pad) == cp_measure_pad_side(m, best->pad.ref.index)
+                  && cp_measure_read_pad(m, pad, cp_measure_pad_side(m, pad), &own)
                   && is_equal(own.area, best->pad.area));
+}
+
+bool cp_measure_is_opposite(CpMeasure *m, uint32_t pad, const CpMeasureLargest *best)
+{
+    CpMeasurePad own;
+    return (bool)(cp_measure_pad_side(m, pad) != cp_measure_pad_side(m, best->pad.ref.index)
+                  && cp_measure_read_pad(m, pad, cp_measure_pad_side(m, pad), &own)
+                  && own.area * (double)LARGE_PART >= best->pad.area);
 }
 
 /* ---- The vias in a pad ------------------------------------------------------------------- */
 
 bool cp_measure_in_pad(CpMeasure *m, const CpMeasurePad *pad, CpBoardPoint at)
 {
-    enum { MOST = 4 }; /* Smaller pads of the pin are its vias. */
     for (uint32_t i = 0U; cp_measure_pin_next(m, pad->ref.index, &i); ++i) {
         CpMeasurePad next;
         if (!cp_measure_box_has(cp_measure_larger_box(m->index->pads[i].box, 1), at)
             || !cp_measure_read_pad(m, i, pad->layer, &next)
-            || next.area * (double)MOST < pad->area) {
+            || next.area * (double)LARGE_PART < pad->area) {
             continue;
         }
         if (cp_measure_from_pad(&m->others, at) == 0) {

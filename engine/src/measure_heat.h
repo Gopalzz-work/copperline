@@ -17,47 +17,57 @@ enum {
 
 /* ---- Thermal reliefs (measure_relief.c) ---------------------------------------------------- */
 
-/* The thermal relief around a pad or via on one layer. spokes means that there are openings on
- * at least three sides of the pad. closed means that there is no other opening at the pad than
- * the closed holes of measure_cover.c. */
-typedef struct {
-    CpBoardLayer layer;
-    bool spokes;
-    bool closed;
-} CpMeasureRelief;
-/* It uses CpMeasure.shapes. */
-bool cp_measure_relief(CpMeasure *m, CpBoardRef pad, CpBoardLayer layer, CpMeasureRelief *relief);
+/* The pad or via connects to its layer through spokes: there are openings on at least three sides of it. It uses
+ * CpMeasure.shapes. Return false if the layer cannot be measured. */
+bool cp_measure_has_spokes(CpMeasure *m, CpBoardRef pad, CpBoardLayer layer, bool *spokes);
 
 /* How far a point is from the shapes of a pad, or 0 in it. */
 int64_t cp_measure_from_pad(const CpGeomShapes *pad, CpBoardPoint at);
 
+/* ---- Bare copper (measure_bare.c) --------------------------------------------------------- */
+
+/* The place of the relief of a pad: the box around it with its gap. */
+typedef struct {
+    CpBoardBox box;
+    int64_t gap;
+} CpMeasureReliefRing;
+/* A trace, or a line of a drawing, is no bare copper. */
+bool cp_measure_is_trace(const CpMeasure *m, CpBoardRef ref);
+/* The filled zones, pads and vias of a net on one layer, or NULL. fills is a cover of its filled zones, and there was a look at
+ * each of its holes. */
+const CpMeasureBare *cp_measure_bare(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpMeasureCover *fills);
+/* The connected piece of the bare copper at this point, from 1. 0 or less is no copper. */
+int32_t cp_measure_bare_part(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpBoardPoint at);
+/* The piece has copper of a filled zone or a filled drawing. */
+bool cp_measure_bare_filled(CpMeasure *m, const CpMeasureLayerOf *of, int32_t part);
+/* Add the shapes of this piece to a mesh, or all of them if bare is NULL. */
+CpGeomStatus cp_measure_bare_add(CpMeasure *m, const CpMeasureLayerOf *of, const CpMeasureBare *bare, int32_t part,
+                                 CpGeomMesh *mesh);
+
 /* ---- Areas of filled copper (measure_solid.c) -------------------------------------------- */
 
-/* The areas of a net on one layer. Traces do not belong to them. Two places are in one area if
- * the copper between them has nowhere less than width. A clearance hole or a thermal relief of
- * one via or pin does not make the copper narrower, and the reliefs of the subject pin neither, also if they join other
- * openings. */
+/* The areas of one piece of the bare copper: the definition of "Neck" in docs/measurements/heat.md. With all, each place where it
+ * is not clear if it is a neck is none. unsure is true if there are such places. */
 typedef struct {
     uint32_t net;
     CpBoardLayer layer;
     uint32_t pin;    /* The first pad of the subject pin, or CP_BOARD_NONE. */
     CpBoardRef pad;  /* All copper of this pad belongs together, or no kind. */
     int64_t width;
+    int32_t part;
+    bool all;
+    bool unsure;
     const CpMeasureSolid *solid;
 } CpMeasureAreas;
-/* A trace, or a line of a drawing, is no filled copper. */
-bool cp_measure_is_trace(const CpMeasure *m, CpBoardRef ref);
-/* Fill solid and find the areas. The answers below are valid until the next call. */
+/* Fill solid and unsure, and find the areas. The answers below are valid until the next call. */
 bool cp_measure_areas(CpMeasure *m, CpMeasureAreas *areas);
-/* The mesh in which the holes of solid were found: without traces if one divides the relief of a pad. */
-bool cp_measure_solid_cover(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureSolid *solid,
-                            CpMeasureCover *cover);
 /* The number of the area at a point, or CP_BOARD_NONE if the copper there is not as wide as
  * width. */
 uint32_t cp_measure_area_at(CpMeasure *m, const CpMeasureAreas *areas, CpBoardPoint at);
 
 /* ---- The size of an area (measure_solid_size.c) ------------------------------------------ */
 
+/* The bare copper in an area. */
 typedef struct {
     int64_t area; /* In square nanometres. */
     int64_t error;
@@ -69,9 +79,6 @@ typedef struct {
 } CpMeasureAreaSize;
 bool cp_measure_area_size(CpMeasure *m, const CpMeasureAreas *areas, uint32_t area,
                           CpMeasureAreaSize *size);
-/* The copper at the point is connected to the filled copper of the area of the last
- * cp_measure_area_size. A pad in its complete clearance hole is not. */
-bool cp_measure_area_joins(CpMeasure *m, const CpMeasureAreas *areas, CpBoardPoint at);
 /* For a point where the copper is too narrow: the filled copper there that can still count as
  * an area. A piece of copper is not larger than a square with this width before its first
  * neck. */
@@ -104,7 +111,8 @@ bool cp_measure_pin_next(const CpMeasure *m, uint32_t pin, uint32_t *pad);
  * have another number. It uses CpMeasure.others. */
 bool cp_measure_own_next(CpMeasure *m, uint32_t pin, uint32_t *pad);
 
-/* The largest pad of a subject. single is false if a pad of another pin is as large. */
+/* The largest pad of a subject on the side of its part, or its largest pad if it has none there. single is false if a pad of
+ * another pin is as large. */
 typedef struct {
     CpMeasurePad pad;
     bool found;
@@ -112,6 +120,8 @@ typedef struct {
 } CpMeasureLargest;
 void cp_measure_largest_pad(CpMeasure *m, const CpMeasureObject *object, CpMeasureLargest *best);
 bool cp_measure_is_largest(CpMeasure *m, uint32_t pad, const CpMeasureLargest *best);
+/* The pad is on the other side of the board, and has at least 1/4 of the area of the thermal pad. */
+bool cp_measure_is_opposite(CpMeasure *m, uint32_t pad, const CpMeasureLargest *best);
 /* The point is in the thermal pad. Its pin can have several large pads. */
 bool cp_measure_in_pad(CpMeasure *m, const CpMeasurePad *pad, CpBoardPoint at);
 
@@ -126,6 +136,7 @@ CpMeasureRange cp_measure_area_value(CpMeasureRange area);
 typedef struct {
     bool found;
     CpBoardLayer layer;
+    int32_t part;     /* The piece of the bare copper that has it. */
     uint32_t area;
     CpMeasureAreaSize size;
     uint32_t vias;    /* That connect to it. least and most are the limits of this number, if it is
@@ -135,7 +146,10 @@ typedef struct {
     uint32_t spokes;  /* Those that connect only through spokes. */
     CpBoardRef first; /* One of them. */
     CpMeasureRange range; /* Of the largest area, in square nanometres. */
+    int64_t between[2]; /* The two areas if it is not clear what is a neck. They are equal if it is clear. */
 } CpMeasureContact;
+/* The range from the first area to the second one, with their errors. */
+CpMeasureRange cp_measure_range_of(CpMeasureRange one, CpMeasureRange two);
 /* Compare the areas at these vias. Return false if a layer cannot be measured. */
 bool cp_measure_contact(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureHeatVias *vias,
                         CpMeasureContact *best);

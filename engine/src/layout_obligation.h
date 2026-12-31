@@ -127,7 +127,8 @@ typedef enum {
  * - The edge of a plane is its outer edge and the edge of a split, a slot or
  *   each other opening. The clearance hole or the thermal relief of one via or
  *   pin is no edge and no gap, and the via or pin in it is above the plane.
- *   Those that overlap are a slot. Exception: the overlapping holes of the two
+ *   Those that overlap are a slot. The exact definition of these holes is in
+ *   docs/layout-measurements.md, "Clearance hole". Exception: the overlapping holes of the two
  *   vias, or of two adjacent pins, of one pair are no slot and no edge for this
  *   pair.
  * - A plane layer has filled copper of all nets together on at least a quarter

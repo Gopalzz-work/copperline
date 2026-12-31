@@ -12,11 +12,8 @@ enum {
 typedef struct {
     CpGeomShapes pad;
     const CpGeomMesh *mesh;
-    CpMeasureCover cover;
     CpBoardPoint from;
     double far;
-    uint32_t open;    /* Directions with an opening at the edge of the pad. */
-    uint32_t closed;  /* Those with a closed hole. */
     uint32_t quarters; /* One bit for each quarter of the circle with an opening. */
 } Look;
 
@@ -57,7 +54,7 @@ int64_t cp_measure_from_pad(const CpGeomShapes *pad, CpBoardPoint at)
 }
 
 /* The first opening after the edge of the pad. */
-static void look_along(CpMeasure *m, Look *look, uint32_t ray)
+static void look_along(Look *look, uint32_t ray)
 {
     static const double turn = 6.283185307179586;
     enum { OPENINGS = 16 };
@@ -73,39 +70,34 @@ static void look_along(CpMeasure *m, Look *look, uint32_t ray)
         if (cp_measure_from_pad(&look->pad, openings[i].from) > (int64_t)CP_MEASURE_RELIEF_NEAR) {
             continue;
         }
-        look->open++;
         look->quarters |= 1U << (ray / ((uint32_t)CP_MEASURE_RELIEF_RAYS / 4U));
-        look->closed += cp_measure_is_closed(m, &look->cover, openings[i].part) ? 1U : 0U;
         return;
     }
 }
 
-bool cp_measure_relief(CpMeasure *m, CpBoardRef pad, CpBoardLayer layer, CpMeasureRelief *relief)
+bool cp_measure_has_spokes(CpMeasure *m, CpBoardRef pad, CpBoardLayer layer, bool *spokes)
 {
-    const CpMeasureRelief none = {.layer = layer, .closed = true};
     const CpBoardCopper *copper = cp_board_copper_at(m->index, pad, layer);
     CpBoardFacts facts;
     Look look = {.pad = m->shapes};
-    *relief = none;
+    *spokes = false;
     if (copper == NULL || !cp_board_facts(m->index, pad, &facts)) {
         return true;
     }
     cp_geom_shapes_clear(&look.pad);
-    if (!cp_measure_shapes(m, pad, layer, &look.pad)
-        || !cp_measure_cover(m, facts.net, layer, NULL, &look.cover)) {
+    look.mesh = cp_measure_mesh(m, facts.net, layer);
+    if (look.mesh == NULL || !cp_measure_shapes(m, pad, layer, &look.pad)) {
         return false;
     }
-    look.mesh = look.cover.mesh;
     look.from = copper->center;
     look.far = hypot((double)facts.box.max.x - (double)facts.box.min.x,
                      (double)facts.box.max.y - (double)facts.box.min.y)
         + (double)CP_MEASURE_RELIEF_MAX;
     for (uint32_t i = 0U; look.pad.shape_count > 0U && i < (uint32_t)CP_MEASURE_RELIEF_RAYS; ++i) {
-        look_along(m, &look, i);
+        look_along(&look, i);
     }
-    relief->closed = (bool)(look.closed == look.open);
     /* A clearance hole of another object is on one side of the pad. A relief goes around it. */
     const uint32_t bits = look.quarters - ((look.quarters >> 1U) & 5U);
-    relief->spokes = (bool)((bits & 3U) + (bits >> 2U) >= 3U);
+    *spokes = (bool)((bits & 3U) + (bits >> 2U) >= 3U);
     return true;
 }

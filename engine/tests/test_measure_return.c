@@ -1282,7 +1282,7 @@ static void test_single_holes(void)
                " (remove_unused_layers yes) (keep_end_layers yes) (free yes)"
                " (zone_layer_connections) (net \"A\") (uuid V1))\n");
         if (i == 1) {
-            mt_track("In1.Cu", at, (CpBoardPoint){40100 * UM, 30300 * UM}, 100 * UM, "B");
+            mt_track("In1.Cu", at, (CpBoardPoint){40150 * UM, 30350 * UM}, 100 * UM, "B");
         }
         mt_plane("GND", "In1.Cu", most, &hole, 1U);
         CHECK(mt_open(), "open");
@@ -1566,6 +1566,23 @@ static void test_via_place(void)
     CHECK(mt_place_near(item, at_mm(28, 30), 2), "the start of the slot");
 }
 
+/* The trace on B.Cu goes through the via and does not end there. Both parts come to the via, so they are one place. */
+static void test_through_via(void)
+{
+    const CpBoardBox slot = {{28 * MM, 29500 * UM}, {32 * MM, 30500 * UM}};
+    mt_board();
+    mt_two_pads("R1", "10k", at_mm(10, 30), 0, "GND", "SIG");
+    mt_track("F.Cu", (CpBoardPoint){10800 * UM, 30 * MM}, at_mm(30, 30), 200 * UM, "SIG");
+    mt_via("V1", at_mm(30, 30), "SIG");
+    mt_track("B.Cu", at_mm(30, 20), at_mm(30, 40), 200 * UM, "SIG");
+    hop_plane("GND", "In1.Cu", &slot);
+    hop_plane("GND", "In2.Cu", &slot);
+    CHECK(mt_open(), "open");
+    const uint32_t item = crossing_rule("S:=SIG");
+    mt_expect(item, CP_OBL_FAIL, ONE, 0);
+    CHECK(mt_note_has(item, "for 3 mm."), "2 mm on F.Cu and 1 mm on B.Cu");
+}
+
 /* The clearance holes of the two vias of a pair overlap. */
 static void test_vias_of_pair(void)
 {
@@ -1741,6 +1758,7 @@ static void test_crossings(void)
     test_arc();
     test_strip_between_openings();
     test_via_place();
+    test_through_via();
     test_vias_of_pair();
     test_names_of_pair();
     test_no_trace();

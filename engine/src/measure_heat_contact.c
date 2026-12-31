@@ -72,16 +72,16 @@ static bool count_vias(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasur
 {
     for (uint32_t i = 0U; i < vias->count; ++i) {
         const CpMeasureHeatVia *via = &vias->list[i];
-        CpMeasureRelief relief = {.spokes = false};
-        if (found[i] != contact->area || !cp_measure_area_joins(m, areas, via->at)) {
+        bool spokes = false;
+        if (found[i] != contact->area) {
             continue;
         }
         if (via->ref.kind != CP_BOARD_KIND_NONE
-            && !cp_measure_relief(m, via->ref, contact->layer, &relief)) {
+            && !cp_measure_has_spokes(m, via->ref, areas->layer, &spokes)) {
             return false;
         }
         contact->first = contact->vias == 0U ? via->ref : contact->first;
-        contact->spokes += relief.spokes ? 1U : 0U;
+        contact->spokes += spokes ? 1U : 0U;
         contact->vias++;
     }
     return true;
@@ -108,19 +108,26 @@ static uint32_t area_at_ring(CpMeasure *m, const CpMeasureAreas *areas, const Cp
     return found;
 }
 
-/* The area at each via on this layer. */
-static void find_areas(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVias *vias,
-                       uint32_t *found, int64_t *narrow)
+/* The vias of a thermal pad on one layer. part has the piece of bare copper at each one. */
+typedef struct {
+    const CpMeasureHeatVias *vias;
+    int32_t part[CP_MEASURE_HEAT_VIAS];
+    uint32_t area[CP_MEASURE_HEAT_VIAS];
+} Reached;
+
+/* The area at each via of this piece. */
+static void find_areas(CpMeasure *m, const CpMeasureAreas *areas, Reached *reached, int64_t *narrow)
 {
-    for (uint32_t i = 0U; i < vias->count; ++i) {
-        found[i] = CP_BOARD_NONE;
-        if ((vias->list[i].layers & (1U << areas->layer)) == 0U) {
+    for (uint32_t i = 0U; i < reached->vias->count; ++i) {
+        const CpMeasureHeatVia *via = &reached->vias->list[i];
+        reached->area[i] = CP_BOARD_NONE;
+        if (reached->part[i] != areas->part) {
             continue;
         }
-        found[i] = cp_measure_area_at(m, areas, vias->list[i].at);
-        found[i] = found[i] == CP_BOARD_NONE ? area_at_ring(m, areas, &vias->list[i]) : found[i];
-        if (found[i] == CP_BOARD_NONE) {
-            const int64_t area = cp_measure_narrow_area(m, areas, vias->list[i].at);
+        reached->area[i] = cp_measure_area_at(m, areas, via->at);
+        reached->area[i] = reached->area[i] == CP_BOARD_NONE ? area_at_ring(m, areas, via) : reached->area[i];
+        if (reached->area[i] == CP_BOARD_NONE) {
+            const int64_t area = cp_measure_narrow_area(m, areas, via->at);
             *narrow = area > *narrow ? area : *narrow;
         }
     }
@@ -136,22 +143,17 @@ static bool is_first(const uint32_t *found, uint32_t place)
     return (bool)(found[place] != CP_BOARD_NONE);
 }
 
-/* Compare the areas of one layer. */
-static bool compare_layer(CpMeasure *m, CpMeasureAreas *areas, const CpMeasureHeatVias *vias,
-                          Candidates *all, CpMeasureContact *best)
+/* Compare the areas of one piece. */
+static bool compare_part(CpMeasure *m, const CpMeasureAreas *areas, Reached *reached, Candidates *all, CpMeasureContact *best)
 {
-    uint32_t found[CP_MEASURE_HEAT_VIAS];
-    if (!cp_measure_areas(m, areas)) {
-        return false;
-    }
-    find_areas(m, areas, vias, found, &all->narrow);
-    for (uint32_t i = 0U; i < vias->count; ++i) {
-        CpMeasureContact next = {.found = true, .layer = areas->layer, .area = found[i]};
-        if (!is_first(found, i)) {
+    find_areas(m, areas, reached, &all->narrow);
+    for (uint32_t i = 0U; i < reached->vias->count; ++i) {
+        CpMeasureContact next = {.found = true, .layer = areas->layer, .part = areas->part, .area = reached->area[i]};
+        if (!is_first(reached->area, i)) {
             continue;
         }
-        if (!cp_measure_area_size(m, areas, found[i], &next.size)
-            || !count_vias(m, areas, vias, found, &next)) {
+        if (!cp_measure_area_size(m, areas, reached->area[i], &next.size)
+            || !count_vias(m, areas, reached->vias, reached->area, &next)) {
             return false;
         }
         if (!next.size.filled || next.vias == 0U) {
@@ -167,33 +169,110 @@ static bool compare_layer(CpMeasure *m, CpMeasureAreas *areas, const CpMeasureHe
     return true;
 }
 
+/* No via before this one is on the same piece. */
+static bool is_new_part(const Reached *reached, uint32_t place)
+{
+    for (uint32_t i = 0U; i < place; ++i) {
+        if (reached->part[i] == reached->part[place]) {
+            return false;
+        }
+    }
+    return (bool)(reached->part[place] > 0);
+}
+
+/* Compare the areas of one layer. A piece without a filled zone, such as the ring of a via in a hole, has none. */
+static bool compare_layer(CpMeasure *m, CpMeasureAreas *areas, const CpMeasureHeatVias *vias,
+                          Candidates *all, CpMeasureContact *best)
+{
+    const CpMeasureLayerOf of = {areas->net, areas->layer};
+    Reached reached = {.vias = vias};
+    bool unsure = false;
+    for (uint32_t i = 0U; i < vias->count; ++i) {
+        reached.part[i] = (vias->list[i].layers & (1U << areas->layer)) == 0U
+            ? 0 : cp_measure_bare_part(m, areas->net, areas->layer, vias->list[i].at);
+    }
+    for (uint32_t i = 0U; i < vias->count; ++i) {
+        areas->part = reached.part[i];
+        if (!is_new_part(&reached, i) || !cp_measure_bare_filled(m, &of, areas->part)) {
+            continue;
+        }
+        if (!cp_measure_areas(m, areas) || !compare_part(m, areas, &reached, all, best)) {
+            return false;
+        }
+        unsure = (bool)(unsure || areas->unsure);
+    }
+    areas->unsure = unsure;
+    return true;
+}
+
 bool cp_measure_is_known(CpMeasure *m, uint32_t net, CpBoardLayer layer)
 {
     return (bool)(cp_measure_mesh(m, net, layer) != NULL
                   && (m->coppers[m->copper_of[net] - 1U].broken & (1U << layer)) == 0U);
 }
 
-bool cp_measure_contact(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureHeatVias *vias,
-                        CpMeasureContact *best)
+/* The largest area with one answer to each place where it is not clear if it is a neck. */
+static bool find_largest(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureHeatVias *vias, bool all, CpMeasureContact *best,
+                         bool *unsure)
 {
     const CpMeasureContact none = {.found = false};
-    Candidates all = {.count = 0U, .narrow = 0};
+    Candidates list = {.count = 0U, .narrow = 0};
     uint32_t layers = 0U;
     *best = none;
+    *unsure = false;
     for (uint32_t i = 0U; i < vias->count; ++i) {
         layers |= vias->list[i].layers;
     }
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         CpMeasureAreas areas = {.net = pad->net, .layer = (CpBoardLayer)i, .pin = pad->ref.index,
-                                .width = pad->width};
+                                .width = pad->width, .all = all};
         if (i == pad->layer || (layers & (1U << i)) == 0U) {
             continue;
         }
         if (!cp_measure_is_known(m, pad->net, (CpBoardLayer)i)
-            || !compare_layer(m, &areas, vias, &all, best)) {
+            || !compare_layer(m, &areas, vias, &list, best)) {
             return false;
         }
+        *unsure = (bool)(*unsure || areas.unsure);
     }
-    find_limits(&all, vias->count, best);
+    find_limits(&list, vias->count, best);
+    return true;
+}
+
+CpMeasureRange cp_measure_range_of(CpMeasureRange one, CpMeasureRange two)
+{
+    const int64_t low = one.low - one.error < two.low - two.error ? one.low - one.error : two.low - two.error;
+    const int64_t high = one.high + one.error > two.high + two.error ? one.high + one.error : two.high + two.error;
+    const int64_t middle = low + (high - low) / 2;
+    const CpMeasureRange range = {middle, middle, high - middle};
+    return range;
+}
+
+bool cp_measure_contact(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureHeatVias *vias,
+                        CpMeasureContact *best)
+{
+    CpMeasureContact more;
+    bool unsure = false;
+    if (!find_largest(m, pad, vias, false, best, &unsure)) {
+        return false;
+    }
+    best->between[0] = best->size.area;
+    best->between[1] = best->size.area;
+    if (!unsure) {
+        return true;
+    }
+    if (!find_largest(m, pad, vias, true, &more, &unsure)) {
+        return false;
+    }
+    if (more.size.area == best->size.area && more.vias == best->vias) {
+        return true;
+    }
+    const CpMeasureContact less = *best;
+    *best = less.found ? less : more;
+    best->range = cp_measure_range_of(less.range, more.range);
+    best->least = less.least < more.least ? less.least : more.least;
+    best->most = less.most > more.most ? less.most : more.most;
+    best->between[1] = more.size.area;
+    best->between[0] = less.size.area;
     return true;
 }

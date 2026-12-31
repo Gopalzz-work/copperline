@@ -317,8 +317,16 @@ static bool goes_along(const CpBoardSegment *segment, CpGeomSide part, CpBoardPo
                   && apart(ends[1], cp_geom_nearest(part, ends[1])) <= most);
 }
 
-/* The pad touches a track of this straight part of the path. */
-static bool touches_part(CpMeasure *m, uint32_t net, const CpGeomStop *stop, uint32_t pad)
+/* The point that is this far before the end of the line, or its start. */
+static CpBoardPoint before_end(CpGeomSide side, double distance)
+{
+    const double length = cp_geom_span(side);
+    return length > distance ? cp_geom_at(side, 1.0 - distance / length) : side.from;
+}
+
+/* The pad touches a track of this straight part of the path. With before, the round end of the track does not go farther than
+ * the part. */
+static bool touches_part(CpMeasure *m, uint32_t net, const CpGeomStop *stop, uint32_t pad, bool before)
 {
     const CpBoardNet *record = &m->index->nets[net];
     const CpGeomSide part = {stop[0].at, stop[1].at};
@@ -329,8 +337,14 @@ static bool touches_part(CpMeasure *m, uint32_t net, const CpGeomStop *stop, uin
     for (uint32_t i = 0U; !found && i < record->track_count; ++i) {
         const CpBoardSegment *segment = &m->index->tracks[track_at(m, record, i)];
         const CpGeomShape line = {ends, 2U, segment->width / 2, false};
-        found = (bool)(segment->layer == layer && !segment->arc
-                       && goes_along(segment, part, ends) && touches(m, &line, layer, pad));
+        if (segment->layer != layer || segment->arc || !goes_along(segment, part, ends)) {
+            continue;
+        }
+        if (before) {
+            const CpGeomSide side = {ends[0], ends[1]};
+            ends[1] = before_end(side, 0.5 * (double)segment->width);
+        }
+        found = touches(m, &line, layer, pad);
     }
     return found;
 }
@@ -341,7 +355,17 @@ bool cp_protect_touches_trace(CpMeasure *m, uint32_t net, const CpProtectPath *p
     bool found = false;
     for (uint32_t i = 0U; !found && i + 1U < path->count; ++i) {
         found = (bool)(path->stops[i].layer == path->stops[i + 1U].layer
-                       && touches_part(m, net, &path->stops[i], pad));
+                       && touches_part(m, net, &path->stops[i], pad, false));
+    }
+    return found;
+}
+
+bool cp_protect_comes_first(CpMeasure *m, uint32_t net, const CpProtectPath *path, uint32_t pad)
+{
+    bool found = cp_protect_goes_over(m, path, pad);
+    for (uint32_t i = 0U; !found && i + 1U < path->count; ++i) {
+        found = (bool)(path->stops[i].layer == path->stops[i + 1U].layer
+                       && touches_part(m, net, &path->stops[i], pad, true));
     }
     return found;
 }

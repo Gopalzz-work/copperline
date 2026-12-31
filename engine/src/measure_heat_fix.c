@@ -324,7 +324,7 @@ static bool aim(CpMeasure *m, Plan *plan, const CpMeasureHeatVias *old)
         return false;
     }
     CpMeasureAreas areas = {.net = plan->pad.net, .layer = target.layer,
-                            .pin = plan->pad.ref.index, .width = plan->pad.width};
+                            .pin = plan->pad.ref.index, .width = plan->pad.width, .part = target.part};
     if (!cp_measure_areas(m, &areas)) {
         return false;
     }

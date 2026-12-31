@@ -1,18 +1,27 @@
 # Heat
 
-The thermal pad is the pad of the subject pin, or the largest pad of the part. Other pads of the same pin belong to it if they have at least 1/4 of its area. An area is copper that is connected at least as wide as the smaller side of the thermal pad. Traces do not count.
+The thermal pad is the pad of the subject pin on the side of the part, or the largest pad of the part on this side. If the part has no pad there, it is the largest one of all. Other pads of the same pin belong to it if they have at least 1/4 of its area, on the two sides of the board. An area is copper that is connected to the pad without a neck.
 
 | Rule | How it measures | Error | Incomplete |
 |---|---|---|---|
 | Thermal vias (`heat.pad_vias`) | Vias and plated holes with their center in the thermal pad that connect to the area of the next rule. The note gives the vias that reach only other copper, and names the vias beside the pad. | 0. If two areas can both be the largest one, a half of the difference between their numbers of vias | Two or more different largest pads: name the pin. No value if the pad reaches more than 64 areas |
-| Contact with a plane (`heat.plane_contact`) | The largest area of filled copper on another layer that such a via reaches. Its ring on the area is sufficient. If the pin has an equal pad on each side of the board, the thermal pad is the one on the side of the part. If two areas can both be the largest one with their errors, for example two equal pours, the number of thermal vias is a range over both of them. The note gives the vias that connect only through spokes, and the copper behind a neck. | Below 1 mm² with straight edges. More with many curves, or if the neck is not at one clear place | The same |
-| Copper area (`heat.copper_area`) | The pad and the filled copper that connects to it on its layer. A plated pin uses the layer with the largest area. If a pin has an equal pad on the other side of the board and plated holes between the two, the side with the largest area counts. Of several largest pads, the one with the smallest area counts. | The same | Two or more different largest pads: name the pin |
+| Contact with a plane (`heat.plane_contact`) | The largest area of filled copper on another layer that such a via reaches. Its ring on the area is sufficient. If the pin has a pad on each side of the board, the thermal pad is the one on the side of the part, also if the other one is larger. If two areas can both be the largest one with their errors, for example two equal pours, the number of thermal vias is a range over both of them. The note gives the vias that connect only through spokes, and the copper behind a neck. | Below 1 mm² with straight edges. More with many curves, or if the neck is not at one clear place | The same |
+| Copper area (`heat.copper_area`) | The pad and the filled copper that connects to it on its layer. A plated pin uses the layer with the largest area. If a pin has a second pad on the other side of the board with at least 1/4 of the area, and plated holes between the two, the side with the largest area counts. Of several largest pads, the one with the smallest area counts. | The same | Two or more different largest pads: name the pin |
 | Distance to sensitive parts (`heat.sensitive_distance`) | The smallest distance between the courtyards of the hot part and of each listed part. Without a courtyard, the shapes of the part count. | 2 µm | A part without a courtyard and without shapes |
 | Temperature (`heat.temperature`) | The ambient temperature, as a lower limit | 0, but the value is only a lower limit | Always incomplete |
 
-**Clearance holes and spokes.** The hole around one via or pin of another net makes no neck, and also not the thermal relief of a pin or via. The check fills these holes, looks for necks, and then subtracts the area of the holes again. Of a hole that is only partly in the area, it subtracts only this part. A pad of the net that is in such a hole and does not connect to the zone is no copper of the area. A trace does not count as copper here. If a trace is near a pad with a relief, the check looks for the holes in the copper without traces, because a trace from the pad to a via divides the relief.
+**Neck.** The heat rules use one geometric definition. W is the smaller side of the thermal pad. It is the same for all layers and for the two sides of the board.
 
-**Relief of the thermal pad.** A spoke of the thermal pad is no neck. The relief of this pad can join another opening, for example the hole around the next pin, or the outside of the zone. So the check fills the gap around each pad of the pin, and around each plated hole of the part in the thermal pad. The width of the gap comes from the board file, with 0.02 mm more, because KiCad makes round reliefs with straight sides. Nothing else of the opening is filled.
+1. *Bare copper* is the filled zones, the filled drawings, the pads and the vias of the net on one layer, without the traces. Only the piece that is connected to the pad counts.
+2. *Solid copper* is the bare copper with these openings filled:
+   - the complete ring of each thermal relief of the subject pin, with its spokes. This is each place that is not farther from a pad or plated hole of this pin than the gap in the board file plus a half of the smallest width of the zone, because KiCad makes the corners of an opening round with this width. An opening of at most two gaps between two such rings is also filled.
+   - the [clearance hole](../layout-measurements.md#words) of each via or pin of another net.
+3. A circle with the diameter W starts in the middle of the pad and moves in the solid copper as far as it can. Where it cannot go on, the shortest line from edge to edge at this place is the *neck*, and the area ends there. A corner that only gets narrower is no neck.
+4. The area is the bare copper before the necks. The filled openings do not count as area.
+
+So a spoke of the thermal pad is no neck, also if its relief joins the hole of the next pin or the outside of the zone. A row of vias with separate holes is no neck. A slot is a neck.
+
+**Two answers.** The definition does not decide two cases: the ring of a relief of *another* pad of the net that joins another opening, and a clearance hole that is larger than 4 mm. `layout_obligation.h` says that openings that overlap are a slot, but the copper is usually wide there. The check calculates the area with these openings filled and with these openings open. The result is the middle of the two, and the error is a half of the difference. If the limit is between the two, the rule is `not_checked`, and the note gives the two areas.
 
 **Corners.** A corner of the copper gets only narrower, so it is no neck and belongs to the area. The thermal pad always counts completely.
 
@@ -40,6 +49,5 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 - A plane that is narrower than the thermal pad at each via gives 0. If it is filled copper, the error is its area, but at most the square of the width of the pad, so the result is usually not decided.
 - The drill holes are not subtracted, and the vias in an area count as copper.
 - The gap of a relief comes from the pad or the zone. A rule in the `.kicad_dru` file can give another gap, and the engine does not read this file. A larger gap that joins another opening is then possibly a neck, so the area is too small.
-- The relief of another pin or via can join an opening that goes farther than 1.5 mm from this pin. This is then no relief, and the copper beside it can be a neck.
 - The smaller side of a pad with a special shape is that of its box, but not more than the largest circle in it.
 - The thermal pad itself is measured without its solder mask or paste.

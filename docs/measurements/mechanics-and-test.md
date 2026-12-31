@@ -41,7 +41,7 @@ A part that fits in only one direction needs no mark.
 **Known limits**
 
 - Locked position: the check does not measure the angle and the side of the board.
-- Height: a part on the other side of the board, with pins that come out in the area, counts as a part without a known height.
+- Height: a part on the other side of the board with pins that come out in the area counts as a part without a known height if it has no courtyard. If it has one, only the courtyard counts, and the pins have no effect.
 - Height: a part without pads and drawings has no place, so it counts as a part without a known height in each area.
 - Height and courtyards: a drawing of a part around the complete board, such as the frame of a drawing sheet, is no body. Only its line counts, and not the area in it.
 - Courtyards: if the ends of two lines have a gap of up to 20 µm, the outline has the same points as in KiCad. One of the two ends then goes away, and the order of the lines in the file decides which one. The points of a Bézier curve can be some µm away from those of KiCad.
