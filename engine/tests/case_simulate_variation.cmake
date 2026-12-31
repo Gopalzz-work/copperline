@@ -85,6 +85,16 @@ solver()
 fresh_study()
 accept_study("pass" incomplete)
 cp_json_assert_on("${out}" "not reviewed: complete" complete)
+foreach(item IN ITEMS "COPPERLINE_NGSPICE=${program}"
+    "COPPERLINE_SIM_TIMEOUT_MS=20000" "SPICE_LIB_DIR=${base}/spice"
+    "SPICE_SCRIPTS=${base}/spice")
+  string(REGEX MATCH "^[^=]+" name "${item}")
+  string(REPLACE "${name}=" "" value "${item}")
+  set(ENV{${name}} "${value}")
+endforeach()
+cp_beside_old("study" 0 simulate variation "${base}/project" --study
+  "${base}/bench/study.json" --bench "${base}/bench/bench.json" --requirements
+  "${base}/bench/requirements.json" --output OUTPUT)
 study("pass" 0 pass complete)
 file(COPY "${base}/bench/study.json" DESTINATION "${base}/reviewed")
 cp_json_assert_eq("${out}" "current" "pass" study review)

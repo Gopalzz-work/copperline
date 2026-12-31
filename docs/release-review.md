@@ -1,6 +1,6 @@
 # Review of the first release
 
-The first release is version 1.0.0. [The release notes](release-notes-1.0.0.md) say what it does and what its limits are. Ticket [#27](https://github.com/Gopalzz-work/copperline/issues/27) makes the package. Ticket [#140](https://github.com/Gopalzz-work/copperline/issues/140) is this review, before the release. A person examines the package of [the example panel](../fixtures/panel/README.md) in KiCad, makes one edit, and signs the exact version. An agent cannot do these steps and must not fill the records at the end.
+The first release is version 1.0.0. [The release notes](release-notes-1.0.0.md) say what it does and what its limits are. Ticket [#27](https://github.com/Gopalzz-work/copperline/issues/27) makes the package. Ticket [#140](https://github.com/Gopalzz-work/copperline/issues/140) is this review, before the release. A person examines the package of [the example panel](../fixtures/panel/README.md) in KiCad, makes one edit, and signs the exact version. An agent cannot do these steps. It can only copy the words of the person into the records at the end.
 
 **You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. Every other step of the workflow is automatic.
 
@@ -187,19 +187,19 @@ No board exists. These rows stay open after the approval: each `bench:` method o
 
 ## Record
 
-A person fills these tables, or an agent copies the words of the person with a link to them.
+A person fills these tables, or an agent copies the words of the person with a link to them. An agent wrote the entries below from [the answers of the maintainer](https://github.com/Gopalzz-work/copperline/issues/140#issuecomment-8210118915), the signed package and its files.
 
 | Tracing | Clear or not clear | Remarks |
 | --- | --- | --- |
-| 5 V input, J1 to U1 | Pending | |
-| `KNOB_A`, SW1 to U2 | Pending | |
-| Monitor A, V5 to TP4 | Pending | |
+| 5 V input, J1 to U1 | Clear | |
+| `KNOB_A`, SW1 to U2 | Clear | |
+| Monitor A, V5 to TP4 | Clear | |
 
 | Step | Result | Date | Person |
 | --- | --- | --- | --- |
-| Package opened in KiCad, with the version of KiCad | Pending | | |
-| Edit made, and it is in the new package | Pending | | |
-| Manifest that was signed | Pending | | |
-| Decision | Pending | | |
-| Yes to merge into `main` | Pending | | |
-| Yes to publish the release | Pending | | |
+| Package opened in KiCad, with the version of KiCad | Done with KiCad 10. The exact version is not recorded | 2026-12-27 | Maintainer |
+| Edit made, and it is in the new package | Done: the text "Reviewed in KiCad" on the sheet `POWER` | 2026-12-27 | Maintainer |
+| Manifest that was signed | `33b69d0c5c2414c1ecccecb6d6300cd6b40d15d2f7bc0ce3b683bb5620dc5807`. `check handoff --require approved` gives `"ok":true` and `"mark":"approved"` on Windows | 2026-12-30 | Maintainer |
+| Decision | Approved: parts, assumptions and schematic. [The exceptions](release-exceptions-1.0.0.md) are accepted | 2026-12-30 | Maintainer |
+| Yes to merge into `main` | Yes | 2026-12-30 | Maintainer |
+| Yes to publish the release | Yes | 2026-12-30 | Maintainer |

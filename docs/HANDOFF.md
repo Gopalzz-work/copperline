@@ -32,7 +32,7 @@
 - `copperline eval`, `copperline tx` and `copperline upgrade` change a project in place, recover a change and move a project to a newer KiCad, for ticket #17. See [edits](edits.md), [transactions](transactions.md), [sheet merge](sheet-merge.md) and [upgrade](upgrade.md). `preview_binding.h` holds the members and the digest of a preview for the approvals of #25. `project_tx.h` applies a set of files for each later command that writes to a project.
 - `copperline review` shows the requirements matrix and the open decisions, and records approvals, waivers, rejections and reopenings, for ticket #25. See [review](review.md). `review.h` gives #27 the manifest digest and the authority of a revision: a handoff needs `approved`. `authority_ssh.c` is the only method that proves a person.
 - `copperline lookup`, `copperline preview` and three MCP tools answer from a warm session for ticket #26. See [fast lookups and previews](native-previews.md) and [benchmark](benchmark.md). `session.h` holds the project between requests, and `toolchain_cache.h` holds the version results of KiCad. An operation that writes, or that runs KiCad, must not use them. The hosted checks of the exact candidate and human review are pending.
-- `copperline generate handoff`, `copperline check handoff` and `copperline generate bom` make and examine the package of one revision for ticket #27. See [package a design](package.md). The review file stays the only manifest. `fixtures/panel/package.cmake` makes the complete example. The [review of a person](release-review.md) in KiCad, the signature and the decision to publish are pending.
+- `copperline generate handoff`, `copperline check handoff` and `copperline generate bom` make and examine the package of one revision for ticket #27. See [package a design](package.md). The review file stays the only manifest. `fixtures/panel/package.cmake` makes the complete example. The maintainer signed the package of version 1.0.0: see [the record](release-review.md#record).
 
 ## In progress
 
@@ -45,12 +45,11 @@
 
 ## Next
 
-Version 1.0.0 is prepared, and not released. These steps are open, in this order. The decisions and the signature are those of a person. [The release review](release-review.md) has each command.
+On 30 December 2026, the maintainer signed the package of version 1.0.0, accepted [the exceptions](release-exceptions-1.0.0.md), and gave a yes for the merge and a yes for the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). [The record](release-review.md#record) has the decisions, and [section 5](release-review.md#5-decide-and-release) has each command. These steps follow, in this order:
 
-1. Take `copperline.exe` and the package from one hosted run of a revision that has version 1.0.0.
-2. Examine the package, make one edit in KiCad, and make the package again.
-3. Approve and sign the new package.
-4. Decide about [the exceptions](release-exceptions-1.0.0.md), then about the merge of `integration/phase-1` into `main`, and then about the publication ([#140](https://github.com/Gopalzz-work/copperline/issues/140)). An agent can do the merge or the publication only after a separate yes for that step.
+1. Merge `integration/phase-1` into `main` through a pull request with green checks.
+2. Take `copperline.exe` from the green hosted run of the merge commit on `main`, and check it with the signed package.
+3. Publish version 1.0.0, and check the published files.
 
 Work on boards is in [Phase 2](specs/2026-12-22-phase-2-pcb.md). Use [the ticket workflow](../.agents/skills/copperline-spec/SKILL.md) for each ticket, and keep the experimental branch separate.
 

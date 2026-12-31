@@ -22,7 +22,6 @@ enum { WIN_FILE_RENAME_INFORMATION = 10 };
 
 enum {
     WIN_PATH_MAX = CP_PATH_CAP,
-    WIN_SCAN_MAX = 64,
     /* Maximum NULL-terminated vector entries including argv[0]. */
     WIN_MAX_ARGS = CP_CHILD_MAX_ARGS,
     WIN_LINE_CAP = 8192,
@@ -674,10 +673,15 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
     if (key == NULL || out == NULL || cap == 0U || cap > 65535U) {
         return CP_ENV_ABSENT;
     }
+    SetLastError(ERROR_SUCCESS);
     DWORD count = GetEnvironmentVariableA(key, out, (DWORD)cap);
     if (count == 0U) {
+        const DWORD error = GetLastError();
         out[0] = '\0';
-        return CP_ENV_ABSENT;
+        /* An empty value has no error. Windows cannot read a value of 32767 or
+         * more characters, and it then gives another error. */
+        return error == ERROR_SUCCESS || error == ERROR_ENVVAR_NOT_FOUND
+            ? CP_ENV_ABSENT : CP_ENV_OVER_LIMIT;
     }
     if (count >= (DWORD)cap) {
         out[0] = '\0';
@@ -899,7 +903,7 @@ static bool path_scan_step(CpDiscoveredCli *out, size_t max, size_t *count,
     if (end <= start) {
         return false;
     }
-    if (*scanned >= WIN_SCAN_MAX) {
+    if (*scanned >= (size_t)CP_MAX_PATH_ENTRIES) {
         mark_limit(limit_exceeded);
         return true;
     }
@@ -908,11 +912,11 @@ static bool path_scan_step(CpDiscoveredCli *out, size_t max, size_t *count,
     return false;
 }
 
-static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
-                      bool *limit_exceeded)
+static void scan_path(char value[CP_PATH_LIST_CAP], CpDiscoveredCli *out,
+                      size_t max, size_t *count, bool *limit_exceeded)
 {
-    char value[CP_ENV_CAP];
-    CpEnvResult env = cp_platform_env_get("PATH", value, sizeof value);
+    CpEnvResult env = cp_platform_env_get("PATH", value,
+                                          (size_t)CP_PATH_LIST_CAP);
     if (env == CP_ENV_OVER_LIMIT) {
         mark_limit(limit_exceeded);
         return;
@@ -922,7 +926,7 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
     }
     size_t start = 0U;
     size_t scanned = 0U;
-    for (size_t i = 0U; i < CP_ENV_CAP; ++i) {
+    for (size_t i = 0U; i < (size_t)CP_PATH_LIST_CAP; ++i) {
         char c = value[i];
         if (c != ';' && c != '\0') {
             continue;
@@ -1004,13 +1008,15 @@ CpScanStatus cp_platform_list_names(const char *directory,
     return cp_platform_list_matching(directory, NULL, names, max, count);
 }
 
-static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
+static void scan_program_files(CpDiscoveryWork *work, CpDiscoveredCli *out,
+                               size_t max, size_t *count,
                                bool *limit_exceeded, bool *scan_error) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    char base[CP_ENV_CAP];
+    char *base = work->text;
     char root[CP_PATH_CAP];
     char candidate[CP_PATH_CAP];
-    CpEnvResult env = cp_platform_env_get("ProgramFiles", base, sizeof base);
+    CpEnvResult env = cp_platform_env_get("ProgramFiles", base,
+                                          (size_t)CP_ENV_CAP);
     if (env == CP_ENV_OVER_LIMIT) {
         mark_limit(limit_exceeded);
         return;
@@ -1026,10 +1032,9 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
     if (cp_platform_path_kind(root) != CP_FS_DIR) {
         return;
     }
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
-    CpScanStatus status = cp_platform_list_names(root, names, CP_MAX_SCAN_ENTRIES,
-                                                 &listed);
+    CpScanStatus status = cp_platform_list_names(root, work->names,
+                                                 CP_MAX_SCAN_ENTRIES, &listed);
     if (status == CP_SCAN_TRUNCATED) {
         mark_limit(limit_exceeded);
         return;
@@ -1042,7 +1047,7 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
     }
     for (size_t i = 0U; i < listed; ++i) {
         char directory[CP_PATH_CAP];
-        if (cp_path_join(directory, root, names[i])
+        if (cp_path_join(directory, root, work->names[i])
             && cp_path_join(candidate, directory, "bin/kicad-cli.exe")
             && cp_platform_path_kind(candidate) == CP_FS_FILE) {
             add_found(out, max, count, candidate, true);
@@ -1050,7 +1055,8 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
-size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
+size_t cp_platform_discover_kicad(CpDiscoveryWork *work, CpDiscoveredCli *out,
+                                  size_t max,
                                   bool *limit_exceeded, bool *scan_error)
 {
     size_t count = 0U;
@@ -1060,14 +1066,14 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
     if (scan_error != NULL) {
         *scan_error = false;
     }
-    if (out == NULL || max == 0U) {
+    if (work == NULL || out == NULL || max == 0U) {
         return 0U;
     }
-    scan_path(out, max, &count, limit_exceeded);
+    scan_path(work->text, out, max, &count, limit_exceeded);
     if (limit_exceeded != NULL && *limit_exceeded) {
         return count;
     }
-    scan_program_files(out, max, &count, limit_exceeded, scan_error);
+    scan_program_files(work, out, max, &count, limit_exceeded, scan_error);
     return count;
 }
 

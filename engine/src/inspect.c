@@ -101,6 +101,7 @@ void cp_context_init(CpContext *context)
     context->toolchain.explicit_missing = false;
     context->toolchain.timeout_ms = CP_DEFAULT_TIMEOUT_MS;
     context->toolchain.limit_exceeded = false;
+    context->toolchain.search_failed = false;
     context->sheet_count = 0U;
     context->part_count = 0U;
     context->label_count = 0U;

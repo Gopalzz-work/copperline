@@ -41,6 +41,16 @@ endfunction()
 # Accepted, with each value and each file.
 solver()
 fresh_bench()
+foreach(item IN ITEMS "COPPERLINE_NGSPICE=${program}"
+    "COPPERLINE_SIM_TIMEOUT_MS=20000" "SPICE_LIB_DIR=${base}/spice"
+    "SPICE_SCRIPTS=${base}/spice")
+  string(REGEX MATCH "^[^=]+" name "${item}")
+  string(REPLACE "${name}=" "" value "${item}")
+  set(ENV{${name}} "${value}")
+endforeach()
+cp_beside_old("simulation" 0 simulate circuit "${base}/project" --bench
+  "${base}/bench/bench.json" --requirements "${base}/bench/requirements.json"
+  --output OUTPUT)
 simulate("pass" 0 pass)
 cp_json_assert_on("${out}" "pass: complete" complete)
 values_are_right("pass")

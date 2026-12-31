@@ -355,9 +355,9 @@ These errors are about the input or the computer:
 | `rule_area_units` | The check cannot find [which units a rule area contains](#parts-with-more-units) |
 | `unit_not_found` | The files do not have the symbol of a unit, or a sheet above it, with its UUID |
 | `temporary_in_project` | `TMPDIR`, `TMP` or `TEMP` names a directory in the project. Copperline makes no directory there. |
-| `invalid_destination` | That directory is in the libraries of an installed KiCad, for example through a link, or a library directory or table cannot be read. If it is below the share directory of the selected KiCad, the reason is `probe_failed`. Use a directory outside the KiCad libraries. |
+| `invalid_destination` | That directory is in the libraries of an installed KiCad, for example through a link, or a library directory cannot be examined. If it is below the share directory of the selected KiCad, the reason is `probe_failed`. The own libraries of each installation count, also with `KICAD_SHARE`. Use a directory outside the KiCad libraries. |
 | `pin_on_two_nets` | KiCad gives one pin on two nets |
-| `limit_exceeded` | More than a [limit](#limits) |
+| `limit_exceeded` | More than a [limit](#limits), or [the search for installations](inspect-cli.md#commands-that-need-the-complete-search) reached a limit |
 | `destination_exists`, `write_failed` | The output file exists or cannot be written |
 | `copy_failed`, `design_failed`, `check_failed` | A private copy, the design of a plan or the check stopped with an internal error |
 | `cleanup_failed` | The private directory cannot be removed. The error names it. If the error has no directory, the directory is removed, but a handle did not close or the environment is not as before. On Windows, another program can have [a file of it open](roundtrip-cli.md#files-in-use-on-windows). |

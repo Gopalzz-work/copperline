@@ -1463,6 +1463,100 @@ static void test_guard(TestState *state)
                && !cp_guard_opened(&other), "guard: another directory");
 }
 
+/* A list of installations without all of them protects nothing for sure. */
+static void test_guard_search(TestState *state)
+{
+    static CpToolchain tools;
+    char here[CP_PATH_CAP];
+    CpError error;
+    cp_error_clear(&error);
+    tools.candidate_count = 1U;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_platform_canonical(tools.candidates[0].library_root,
+                                        "fixtures")
+               && cp_toolchain_is_complete(&tools, &error)
+               && error.status == CP_STATUS_OK
+               && !cp_guard_in_libraries(&tools, here),
+               "guard: complete search");
+    tools.limit_exceeded = true;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && !cp_toolchain_is_complete(&tools, &error)
+               && error.status == CP_STATUS_INPUT
+               && strcmp(error.reason, "limit_exceeded") == 0
+               && strstr(error.message, "ProgramFiles") != NULL
+               && strstr(error.recovery, "also with KICAD_CLI") != NULL,
+               "guard: limit of the search");
+    tools.limit_exceeded = false;
+    tools.search_failed = true;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && !cp_toolchain_is_complete(&tools, &error)
+               && error.status == CP_STATUS_ENV
+               && strcmp(error.reason, "unreadable_directory") == 0
+               && strstr(error.recovery, "also with KICAD_CLI") != NULL,
+               "guard: unreadable standard directory");
+    tools.search_failed = false;
+    tools.candidate_count = 0U;
+    check_cond(state, cp_guard_in_libraries(&tools, here)
+               && cp_guard_in_libraries(NULL, here)
+               && !cp_toolchain_is_complete(NULL, &error)
+               && !cp_toolchain_is_complete(&tools, NULL),
+               "guard: no search");
+}
+
+/* KICAD_SHARE adds a protected directory and removes none. The name of the
+ * directory of the program makes no difference. */
+static void test_guard_share(TestState *state)
+{
+    static const char *const programs[] = {
+        "fixtures/synthetic-kicad/bin/kicad-cli",
+        "fixtures/synthetic-kicad/tools/kicad-cli"
+    };
+    static CpToolchain tools;
+    char here[CP_PATH_CAP];
+    CpCandidate *item = &tools.candidates[0];
+    tools.candidate_count = 1U;
+    tools.has_explicit_share = true;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine/src")
+               && cp_copy(item->path, CP_PATH_CAP, "engine/none/kicad-cli")
+               && cp_guard_in_libraries(&tools, here)
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine/tests")
+               && !cp_guard_in_libraries(&tools, here), "share: setting");
+    check_cond(state, cp_platform_canonical(here,
+                   "fixtures/synthetic-kicad/share/kicad/symbols")
+               && !cp_guard_in_libraries(&tools, here), "share: no directory");
+    for (size_t i = 0U; i < sizeof programs / sizeof programs[0]; ++i) {
+        CpError error;
+        cp_error_clear(&error);
+        check_cond(state, cp_copy(item->path, CP_PATH_CAP, programs[i])
+                   && cp_guard_in_libraries(&tools, here)
+                   && cp_toolchain_is_complete(&tools, &error), programs[i]);
+        /* A link has its own directory. */
+        check_cond(state, cp_copy(item->path, CP_PATH_CAP, "engine/none/kicad-cli")
+                   && !cp_guard_in_libraries(&tools, here)
+                   && cp_copy(item->launch_path, CP_PATH_CAP, programs[i])
+                   && cp_guard_in_libraries(&tools, here), "share: link");
+        item->launch_path[0] = '\0';
+    }
+    /* An entry of PATH can have another form. */
+    check_cond(state, cp_copy(item->launch_path, CP_PATH_CAP,
+                              "fixtures/synthetic-kicad//bin/.//kicad-cli")
+               && cp_guard_in_libraries(&tools, here), "share: form of a path");
+    /* A program in the top directory has no libraries here. */
+    check_cond(state, cp_copy(item->launch_path, CP_PATH_CAP, "/kicad-cli")
+               && !cp_guard_in_libraries(&tools, here)
+               && cp_copy(item->launch_path, CP_PATH_CAP, "kicad-cli")
+               && !cp_guard_in_libraries(&tools, here), "share: top directory");
+    /* A directory without libraries beside a program is not an installation. A
+     * path without an answer can be one. */
+    tools.has_explicit_share = false;
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine/src")
+               && !cp_guard_in_libraries(&tools, here)
+               && cp_copy(item->library_root, CP_PATH_CAP, "engine/src\x01")
+               && cp_guard_in_libraries(&tools, here), "share: no libraries");
+}
+
 /* The report never states that a reviewer is a known person. */
 static void test_reviewer(TestState *state)
 {
@@ -1516,6 +1610,8 @@ int main(void)
     test_amount_texts(&state);
     test_values(&state);
     test_guard(&state);
+    test_guard_search(&state);
+    test_guard_share(&state);
     test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);
