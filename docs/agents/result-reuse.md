@@ -52,11 +52,12 @@ These are all things of a commit or an event on which a check depends, and which
 | List of the files with `git ls-files` | Self-tests that copy the repository, `ccache.ps1` | They leave out the removed files, and all names are equal. |
 | Text of a document | No check | The file is not in the checkout. `docs/agent-guide.md` and the other documents that a check reads are inputs. |
 | Hash of the commit and of the tree | `git rev-parse` in the evidence, `CANDIDATE_REVISION` | The checks only compare it with itself and write it in a report. |
-| Message, author, date and parents | No check | No script reads them. The checkout has one commit and no history. |
+| Message, author, date and parents | No check | No script reads them. Only `performance` uses the parents, see the row about the history. All other checkouts have one commit. |
 | Size | `git fetch`, time limit of a job | At most 50 documents of 1,048,576 bytes change. |
 | Submodules | No check | The repository has none, and a new one is another mode. |
 | Merge commit | `portable` | It must obey the rule itself. |
 | `github.event.pull_request.base.sha` | `performance` | The base must obey the rule itself. Then the benchmark compares equal programs, as the earlier run did. |
+| History and the branches `integration/phase-2` and `main` | `performance` in a run without a base, [engine-before.sh](../../.github/checks/engine-before.sh) | The engine of the change is equal, and the earlier run compared it with an earlier engine. That engine can be another one if a branch moved. The integration branches and `main` always do a complete run. |
 | Workflow file | GitHub | It is an input. GitHub takes it from the merge commit or from the branch, and both obey the rule. |
 | Name of the branch | Compiler cache of MSVC | `main` compiles without the cache, but `main` never uses a result. |
 | Number of the run | Random seed of `performance.mjs` | It is different in each run. See "Risks". |
