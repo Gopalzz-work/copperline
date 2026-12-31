@@ -2,11 +2,12 @@
 # The boards are from a generator that shares no code with Copperline. They have removed copper,
 # zones, areas and more than one net class. After the route, KiCad fills the zones again. A net that
 # the router calls complete has no missing connection then, and the board has no new error.
-# The small boards are from two independent reviews, except the last two. On each of them, one rule decides:
+# The small boards are from three independent reviews, except two (curve-error and arc-circle). On each of them, one rule decides:
 # the hole of a new via beside a drawing, the clearance of a pad when vias are narrow, holes of blind vias
 # that end above the track, and lines on the layer Margin. Then a drawing on the hole of a via with unused
 # copper, curves on copper and on the edge, the same curve in a project with a large error for curves, and
-# an arc with equal ends, which is a circle.
+# an arc with equal ends, which is a circle. The last one is a round board with a flat side, and pins with
+# unused copper near it.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake" NO_POLICY_SCOPE)
@@ -135,4 +136,5 @@ route_board(curve 0)
 route_board(curve-edge 0)
 route_board(curve-error 0)
 route_board(arc-circle 1)
+route_board(round-board 4)
 message(STATUS "PASS installed_route_real_kicad")

@@ -490,8 +490,15 @@ static bool can_open(const CpRouteBoard *work, CpError *error)
         return cp_route_refuse(error, "invalid_route_options",
                                "An option of the local router is outside its limits.");
     }
-    return keeps_all(&work->job) || cp_route_refuse(error, "invalid_route_options",
-        "The job for the local router does not keep all tracks and vias.");
+    if (!keeps_all(&work->job)) {
+        return cp_route_refuse(error, "invalid_route_options",
+            "The job for the local router does not keep all tracks and vias.");
+    }
+    /* Each of these records is at least one item. The comparison of so many needs some seconds. */
+    const uint64_t items = (uint64_t)work->job.keepout_count + edge_count(&work->job)
+        + work->job.copper_count + work->job.wire_count + work->job.via_count;
+    return items <= (uint64_t)CP_ROUTE_MAX_ITEMS || cp_route_refuse(error, "limit_exceeded",
+        "The board has too many objects or curves for the local router.");
 }
 
 bool cp_route_board_open(CpRouteBoard *work, const CpRouteBoardSource *source,

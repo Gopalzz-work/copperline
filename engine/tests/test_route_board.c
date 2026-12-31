@@ -790,6 +790,12 @@ static void test_limits(void)
         return;
     }
     check(!open_again(&options, small) && cp_text_is(error.reason, "limit_exceeded"), "limits: the memory is too small");
+    /* With so many areas, for example the lines of curves, the call ends before it compares them. */
+    const uint32_t areas = board.job.keepout_count;
+    board.job.keepout_count = (uint32_t)CP_ROUTE_MAX_ITEMS;
+    check(!open_again(&options, work_space) && cp_text_is(error.reason, "limit_exceeded")
+          && strstr(error.message, "too many objects") != NULL && work.items == NULL, "limits: too many items");
+    board.job.keepout_count = areas;
     options.new_capacity = CP_ROUTE_MAX_ITEMS + 1U;
     check(!open_index(&options) && cp_text_is(error.reason, "invalid_route_options"),
           "limits: too much new copper");

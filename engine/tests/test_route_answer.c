@@ -425,6 +425,121 @@ static void test_ring_places(void)
 #undef RING_BOARD
 }
 
+/* The line across the opening of an arc is an obstacle only for a distance that is larger than the opening.
+ * The unused copper of the pad has a radius of 1 mm and needs 0.2 mm, thus the limit is 1.2 mm. */
+static void test_ring_at_opening(void)
+{
+#define OPEN_ARC(start, mid, end, layer) "(gr_arc (start " start ") (mid " mid ") (end " end \
+        ") (stroke (width 0.1) (type solid)) (layer \"" layer "\"))"
+#define ARC_BOARD(form, size, arc) PART("10 15", "(pad \"1\" thru_hole " form " (at 0 0) (size " size \
+        ") (drill 0.8) (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))" \
+        SMD("2", "20 0", "1 1", "A")) arc
+/* The complete circle would have its right side in the pad. */
+#define AROUND(layer) OPEN_ARC("11.420937 13.4", "7 15", "11.420937 16.6", layer)
+#define WIDE(layer) OPEN_ARC("11.2 14.375", "15.1 15", "11.2 15.625", layer)
+#define SMALL(layer) OPEN_ARC("11.2 14.425", "15.116 15", "11.2 15.575", layer)
+    static const struct {
+        const char *body;
+        uint32_t closed;
+        const char *label;
+    } cases[] = {
+        {ARC_BOARD("circle", "2 2", AROUND("In1.Cu")), 0U, "opening: an arc around the pad"},
+        {ARC_BOARD("circle", "2 2", WIDE("In1.Cu")), 0U, "opening: wider than the limit"},
+        {ARC_BOARD("circle", "2 2", SMALL("In1.Cu")), 2U, "opening: smaller than the limit"},
+        {ARC_BOARD("oval", "3 2", OPEN_ARC("11.7 14.375", "15.6 15", "11.7 15.625", "In1.Cu")), 0U,
+         "opening: an oval pad, wider than the limit"},
+        {ARC_BOARD("oval", "3 2", OPEN_ARC("11.7 14.425", "15.616 15", "11.7 15.575", "In1.Cu")), 2U,
+         "opening: an oval pad, smaller than the limit"},
+        {ARC_BOARD("circle", "2 2", AROUND("Margin")), 0U, "opening: an arc on Margin"},
+        {ARC_BOARD("circle", "2 2", AROUND("In1.Cu") TRACK("11.25 14", "11.25 16", "0.2", "In1.Cu", "B",
+         UUID("01"))), 2U, "opening: a track in the opening"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        if (!open_board(cases[i].body)) {
+            continue;
+        }
+        const uint32_t closed = closed_layers("A", CP_BOARD_KIND_PAD);
+        check(closed == cases[i].closed, cases[i].label);
+        if (closed != cases[i].closed) {
+            (void)printf("closed %u\n", closed);
+        }
+        if (cases[i].closed == 0U) {
+            /* Only the layer with the arc: the net needs the copper that comes back there. */
+            CpRouteBoardNet net = net_named("A");
+            net.layers = 3U;
+            check(run(&net) == CP_ROUTE_COMPLETE && check_all() && is_complete("A"), cases[i].label);
+        }
+    }
+#undef SMALL
+#undef WIDE
+#undef AROUND
+#undef ARC_BOARD
+#undef OPEN_ARC
+}
+
+/* With all distances of the project at 0, KiCad still reports copper that touches. Each of these values
+ * prevents it, also when a second one does the same. */
+static void test_least_distances(void)
+{
+    static const char project[] = "{\"board\":{\"design_settings\":{\"rules\":{\"min_clearance\":0,"
+        "\"min_track_width\":0.1,\"min_via_diameter\":0.4,\"min_through_hole_diameter\":0.2,"
+        "\"min_via_annular_width\":0.05,\"min_copper_edge_clearance\":0,\"min_hole_clearance\":0,"
+        "\"min_hole_to_hole\":0}}},\"net_settings\":{\"meta\":{\"version\":5},\"classes\":["
+        "{\"name\":\"Default\",\"clearance\":0,\"track_width\":0.2,\"via_diameter\":0.6,\"via_drill\":0.3,"
+        "\"priority\":2147483647}]}}";
+    const CpRouteBoardNet net = {.net = 0U};
+    uint32_t areas = 0U;
+    check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "least: the project");
+    if (open_board(PAIR PART("20 15", "(pad \"\" np_thru_hole circle (at 0 0) (size 1 1) (drill 1) (layers \"*.Cu\"))"
+                             SMD("3", "0 5", "1 1", "B")))) {
+        const int32_t least = (int32_t)CP_DSN_GRID_NM;
+        check(work.job.edge_clearance == least && work.job.hole_clearance == least
+              && work.job.hole_to_hole == least, "least: the distances of the project");
+        for (uint32_t i = 0U; i < work.source.index->net_count; ++i) {
+            check(cp_route_net_clearance(&work, i) == least, "least: the clearance of a net class");
+        }
+        check(cp_route_net_clearance(&work, CP_BOARD_NONE) == least, "least: copper without a net");
+        for (uint32_t i = 0U; i < work.area_count; ++i) {
+            const CpDsnKeepout *area = &work.job.keepouts[i];
+            const bool tracks_closed = work.items[i].no_tracks;
+            check(tracks_closed == area->tracks && work.items[i].no_vias == area->vias, "least: the area of a hole");
+            areas += tracks_closed ? 1U : 0U;
+        }
+        check(areas == 1U && cp_route_board_net(&work, &net, &error), "least: one hole");
+    }
+    read_project();
+}
+
+/* A round board with one flat side, and two rows of pins near it and far from it. KiCad has no error
+ * for the routes, also when only the inner layers are permitted. */
+static void test_flat_side(void)
+{
+#define PIN(name, x, y, net, ends) "(pad \"" name "\" thru_hole circle (at " x " " y ") (size 1.7 1.7) (drill 1)" \
+        " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers " ends ") (net \"" net "\"))"
+#define PINS(ends) PART("12 7.468932", PIN("1", "-3.81", "0", "B", ends) PIN("2", "-1.27", "0", "A", ends) \
+        PIN("3", "1.27", "0", "C", ends) PIN("4", "3.81", "0", "D", ends) PIN("5", "-3.81", "8.46", "D", ends) \
+        PIN("6", "-1.27", "8.46", "C", ends) PIN("7", "1.27", "8.46", "A", ends) PIN("8", "3.81", "8.46", "B", ends))
+    static const char *const names[] = {"A", "B", "C", "D"};
+    static const char *const bodies[] = {PINS("no"), PINS("yes")};
+    outline_corner = "1 1) (stroke (width 0.1) (type solid)) (fill no) (layer \"F.SilkS\"))"
+        "(gr_arc (start 19.071068 4.928932) (mid 12 22) (end 4.928932 4.928932) (stroke (width 0.1) (type solid))"
+        " (layer \"Edge.Cuts\"))(gr_line (start 4.928932 4.928932) (end 19.071068 4.928932";
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        if (!open_board(bodies[i == 0U ? 0U : 1U])) {
+            break;
+        }
+        for (size_t k = 0U; k < sizeof names / sizeof names[0]; ++k) {
+            CpRouteBoardNet net = net_named(names[k]);
+            net.layers = i == 2U ? 2U : 0U;
+            const bool good = run(&net) == CP_ROUTE_COMPLETE && check_all() && is_complete(names[k]);
+            /* One inner layer has no space for all nets. */
+            check(good || (i == 2U && k > 0U && result.reason != CP_ROUTE_END_CLOSED), "a round board with a flat side");
+        }
+    }
+    outline_corner = NULL;
+#undef PINS
+#undef PIN
+}
+
 /* The same for a via. Areas without vias count, and areas without pads do not. */
 static void test_ring_of_via(void)
 {
@@ -1296,6 +1411,9 @@ void test_answers(void)
     test_joined_by_zone();
     test_ring_doubt();
     test_ring_places();
+    test_ring_at_opening();
+    test_flat_side();
+    test_least_distances();
     test_ring_of_via();
     test_ring_of_vague_pad();
     test_ring_memory();

@@ -237,7 +237,8 @@ static void compare_next(const Contacts *contacts, size_t place)
     }
 }
 
-/* The number of comparisons is limited, because cp_ses_trial compared the same copper before. */
+/* The number of comparisons is limited for copper with a net, because cp_ses_trial compared it before. Many
+ * drawings at one place have no such limit, but only CP_ROUTE_MAX_ITEMS. */
 bool cp_route_mark_contacts(CpRouteBoard *work, const CpRouteMemory *scratch, CpError *error)
 {
     CpRouteArena arena = {scratch->bytes, scratch->size, 0U, false};

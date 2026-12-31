@@ -1180,6 +1180,13 @@ static void test_large_arcs(void)
                       " (type solid)) (layer \"F.Cu\"))")
                  && area_clearance_at(0U, 100.0, 15.0) > 0 && area_clearance_at(0U, 100.0, 15.2) == -1),
           "arc: almost a straight line");
+    /* A circle with a radius of 500 mm. With 1,024 lines, this place would be 1.8 um outside of its area. */
+    const double turn = 3.14159265358979323846 / 1024.0;
+    check((bool)(make(OUTLINE "(gr_arc (start -480 15) (mid 520 15) (end -480 15) (stroke (width 0.1)"
+                      " (type solid)) (layer \"F.Cu\"))")
+                 && area_clearance_at(0U, 20.0 - 500.0495 * cos(turn), 15.0 - 500.0495 * sin(turn)) > 0
+                 && area_clearance_at(0U, 20.0 - 500.0495 * cos(turn), 15.0 + 500.0495 * sin(turn)) > 0),
+          "arc: a large circle has enough lines");
     /* The top of this arc is at 3,030 mm. That is beyond the range of the coordinates. */
     expect_reason(OUTLINE "(gr_arc (start 2140 2145) (mid -2142.5 2142.5) (end 2140 -2145) (stroke (width 0.2)"
                   " (type solid)) (layer \"F.Cu\"))", "limit_exceeded", "arc: too large");

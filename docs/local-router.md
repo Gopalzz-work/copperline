@@ -107,6 +107,7 @@ The router is stricter than KiCad in these cases, so a missing way there can be 
 - A net tie: a net with one is never complete, because the router does not connect it.
 - A new via beside the hole of a pad: the area for that hole is as large as the smallest via of the board needs. A wider via then has more distance than necessary.
 - A board edge with a curve or a round corner: all edges have the margin of the curve.
+- The opening of an arc of more than half a circle, when it is smaller than the clearance and half of the width of a new via or of a round pad. For a track, KiCad then uses the complete circle, but for a via or round pad it uses the real arc. The router closes the opening for all of them. It also closes a place on the inner side of the opening that is as deep as the missing part of the circle.
 
 ### Copper that gets a net
 
@@ -128,7 +129,7 @@ A drawing in a footprint never gets a net in KiCad. The router gives it the larg
 
 KiCad and Copperline do not calculate each shape in the same way. The router adds a margin where the copper of KiCad can be nearer than the copper that it calculates. The methods are from the source of KiCad 10.0.9. We measured the differences: with the margin, no shape of KiCad is more than 0.006 µm nearer than the rule. KiCad itself accepts 0.5 µm.
 
-`max_error` is the largest error of a line that KiCad draws for a curve. It is 5 µm in a new project. The router reads it from the project (0.0001 to 1 mm), and from the setup in the board file of an older KiCad. It uses the largest value, and never less than 5 µm.
+`max_error` is the largest error of a line that KiCad draws for a curve. It is 5 µm in a new project. The router reads it from the project (0.0001 to 1 mm). It uses this value, but never less than 5 µm. The setup of a board file can also have a `max_error`, but only in a file that a person or another program changed: KiCad 10 removes it when it saves the board, and Copperline refuses files with a format before 20260206. The router then uses the larger value. With this field, KiCad 10.0.9 ignored the rules of the project in a test of a reviewer and used its default values. The router still uses the rules of the project there.
 
 | Shape | KiCad | Copperline | Largest difference before the margin | Margin |
 | --- | --- | --- | --- | --- |
@@ -279,6 +280,8 @@ With more load on the computer, an earlier run needed up to two times as long: 8
 - The list of objects can be unknown when the nearest end of a group is an area that is narrower than the smallest track. The search for the objects starts at the nearest ends. This also happens when another end of the group has a way.
 - In a scene of shapes, it can put a via in the middle of a pad. An area without vias on the pad prevents that. On a KiCad board, the router adds this area.
 - At most 131,072 items, 2,048 ends and 64 groups in one scene, and widths and clearances of at most 20 mm.
+- A curve on copper is 128 items or more, so a board can have about 1,000 of them. A board with more items is refused with `limit_exceeded` before its objects are compared.
+- The comparison of the objects of a board (`cp_route_board_open`) is not in the limit of the work. It usually needs less than 1 s. A board with 1,000 curves that are all over each other needed 47 s.
 
 On a KiCad board:
 

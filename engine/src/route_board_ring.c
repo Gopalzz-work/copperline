@@ -64,17 +64,19 @@ typedef struct {
     int32_t clearance;
 } Ring;
 
-/* Is this item too near to the copper? */
+/* Is this item too near to the copper? The distance from the middle line of the copper decides if the
+ * opening of an arc is closed. */
 static bool is_too_near(CpRouteBoard *work, const CpDsnPad *pad, const Ring *ring, uint32_t index)
 {
     const int32_t space = space_to(work, pad, index, ring->clearance);
-    CpGeomGap gap = {0};
+    const double needed = (double)space + (double)ring->shape.radius;
+    int64_t gap = 0;
     if (space < 0 || is_far(&ring->box, &work->boxes[index], space)) {
         return false;
     }
     work->steps += (uint64_t)CP_ROUTE_STEPS_PER_PAIR * ring->shape.count * work->items[index].shape.count;
-    return (bool)(cp_geom_distance(&ring->shape, &work->items[index].shape, &gap) != CP_GEOM_OK
-                  || gap.distance < space);
+    return (bool)(cp_route_item_gap(&ring->shape, &work->items[index], needed, &gap) != CP_GEOM_OK
+                  || gap < space);
 }
 
 /* The layers on which this unused copper of the pad has no space. At the limit of the work, that

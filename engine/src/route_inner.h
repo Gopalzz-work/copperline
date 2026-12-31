@@ -376,6 +376,13 @@ bool cp_route_is_anchor(const CpRouteRun *run, uint32_t index);
  * a negative value when the item does not close anything for it. */
 double cp_route_reach(const CpRouteRule *rule, const CpRouteItem *item, CpRouteUse use);
 
+/* Measure from copper to an item: 0 when they touch. needed is the distance that the middle line of the
+ * copper needs. For the opening of an arc that is not closed at this distance, gap is CP_ROUTE_NO_ITEM.
+ * Only this function and cp_route_reach know that rule, so measure to an item only with one of them.
+ * Copper that touches other copper is a different question: is_solid leaves out each opening. */
+#define CP_ROUTE_NO_ITEM ((int64_t)1 << 40)
+CpGeomStatus cp_route_item_gap(const CpGeomShape *copper, const CpRouteItem *item, double needed, int64_t *gap);
+
 /* The largest distance at which an item closes something, or -1 for none. */
 int64_t cp_route_farthest(const CpRouteRule *rule, const CpRouteItem *item);
 

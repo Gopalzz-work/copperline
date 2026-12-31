@@ -109,10 +109,28 @@ static double reach_of(const CpRouteRule *rule, const CpRouteItem *item, CpRoute
     }
 }
 
+/* KiCad closes the opening of an arc only for copper that needs more space than the opening has. */
+static bool is_open(const CpRouteItem *item, double needed)
+{
+    return (bool)(item->opening > 0 && needed <= (double)item->opening);
+}
+
 double cp_route_reach(const CpRouteRule *rule, const CpRouteItem *item, CpRouteUse use)
 {
     const double reach = reach_of(rule, item, use);
-    return item->opening > 0 && reach <= (double)item->opening ? -1.0 : reach;
+    return is_open(item, reach) ? -1.0 : reach;
+}
+
+CpGeomStatus cp_route_item_gap(const CpGeomShape *copper, const CpRouteItem *item, double needed, int64_t *gap)
+{
+    CpGeomGap found = {0};
+    if (is_open(item, needed)) {
+        *gap = CP_ROUTE_NO_ITEM;
+        return CP_GEOM_OK;
+    }
+    const CpGeomStatus status = cp_geom_distance(copper, &item->shape, &found);
+    *gap = found.distance;
+    return status;
 }
 
 /* ---- Distances --------------------------------------------------------- */
