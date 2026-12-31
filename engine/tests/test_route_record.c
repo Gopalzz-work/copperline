@@ -240,6 +240,30 @@ static void test_sizes(void)
               == CP_ROUTE_RECORD_LIMIT, "record: a file above the limit");
 }
 
+/* The texts of a new record stay in its memory. */
+static void test_texts(void)
+{
+    enum { LENGTH = 1000, AROUND = 256 };
+    const CpRouteMemory memory = {space.bytes, sizeof space.bytes};
+    uint32_t count = 0U;
+    (void)memset(space.bytes, 0x5A, sizeof space.bytes);
+    if (!cp_route_record_init(&record, (size_t)LENGTH, &memory)) {
+        check(false, "record: the memory for the texts");
+        return;
+    }
+    const unsigned char *after = (const unsigned char *)&record.text[record.text_capacity];
+    const char *first = cp_route_record_text(&record, "first");
+    while (count < (uint32_t)LENGTH && cp_route_record_text(&record, "0123456789") != NULL) {
+        count++;
+    }
+    bool good = true;
+    for (size_t i = 0U; i < (size_t)AROUND; ++i) {
+        good = good && after[i] == 0x5AU;
+    }
+    check(good && count == ((uint32_t)LENGTH + 1U - 6U) / 11U && record.text_capacity == (size_t)LENGTH + 1U && first != NULL && strcmp(first, "first") == 0,
+          "record: a text after the end of the memory");
+}
+
 static void test_names(void)
 {
     static const char *const bad[] = {"", ".kicad_pcb", "b.kicad_pro", "b.kicad_pcb2"};
@@ -263,5 +287,6 @@ void test_records(void)
     test_members();
     test_versions();
     test_sizes();
+    test_texts();
     test_names();
 }

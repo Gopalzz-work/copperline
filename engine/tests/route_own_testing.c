@@ -124,12 +124,29 @@ bool run_tasks(uint32_t count)
 }
 
 /* Write the new record to the text. */
+/* A smaller memory has a guard after it. */
+enum { GUARD = 1024 };
+
+static bool guard_is_good(void)
+{
+    bool good = true;
+    for (size_t i = 0U; record_space < (size_t)RECORD_BYTES - (size_t)GUARD && i < (size_t)GUARD; ++i) {
+        good = good && record_bytes[1].bytes[record_space + i] == 0x5AU;
+    }
+    return good;
+}
+
 bool make_record(void)
 {
     static CpRouteRecord next;
     const CpRouteMemory memory = {record_bytes[1].bytes, record_space};
     CpSink sink;
-    if (!cp_route_plan_record(&plan, &plan_batch, "b.kicad_pcb", &memory, &next, &error)) {
+    if (record_space < (size_t)RECORD_BYTES - (size_t)GUARD) {
+        (void)memset(&record_bytes[1].bytes[record_space], 0x5A, (size_t)GUARD);
+    }
+    const bool made = cp_route_plan_record(&plan, &plan_batch, "b.kicad_pcb", &memory, &next, &error);
+    check(guard_is_good(), "the new record is larger than its memory");
+    if (!made) {
         return false;
     }
     cp_sink_buffer(&sink, record_text, sizeof record_text);

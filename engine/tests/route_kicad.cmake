@@ -1,5 +1,7 @@
 # The design rules check (DRC) of the real KiCad for a routed board (#66). REAL_KICAD_CLI is the program,
 # and base is the directory of the test. Its directory "home" must exist.
+cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
 
 # The errors that a new track or via can cause. The other types are about the drawing.
 set(errors shorting_items tracks_crossing clearance hole_clearance hole_to_hole holes_co_located
