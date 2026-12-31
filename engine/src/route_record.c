@@ -86,8 +86,9 @@ bool cp_route_record_init(CpRouteRecord *record, size_t length, const CpRouteMem
     record->routes = cp_route_reserve(&arena, record->route_capacity, sizeof *record->routes);
     record->objects = cp_route_reserve(&arena, record->object_capacity, sizeof *record->objects);
     record->names = (const char **)cp_route_reserve(&arena, record->name_capacity, sizeof *record->names);
-    /* With length 0, the texts get the rest of the memory. */
-    const size_t rest = arena.full ? 0U : arena.size - arena.used;
+    /* With length 0, the texts get the rest of the memory, up to the last complete unit of cp_route_reserve. */
+    const size_t left = arena.full ? 0U : arena.size - arena.used;
+    const size_t rest = left - left % sizeof(uint64_t);
     record->text_capacity = length == 0U && rest > 0U ? rest : bytes + 1U;
     if (arena.full || record->text_capacity > rest) {
         *record = empty;

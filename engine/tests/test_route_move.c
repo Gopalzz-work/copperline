@@ -440,6 +440,17 @@ static void test_worse(void)
     plan.found.parts[1] = part;
     plan.best.parts[1] = CP_BOARD_NONE;
     check(cp_route_plan_is_as_good(&plan, &plan.best), "worse: a pad that had no part before");
+    /* A pad of the job without a part, and one that is no pad of the board. */
+    CpBoardRef *const sources = (CpBoardRef *)plan.board.pad_sources;
+    const uint32_t old_part = plan.work.parts[0];
+    const CpBoardRef old_source = sources[1];
+    plan.work.parts[0] = CP_BOARD_NONE;
+    sources[1].kind = CP_BOARD_KIND_SHAPE;
+    cp_route_plan_facts(&plan);
+    check(plan.found.parts[old_source.index] == CP_BOARD_NONE && plan.found.parts[sources[0].index] == CP_BOARD_NONE
+          && plan.found.parts[sources[2].index] != CP_BOARD_NONE, "worse: pads without a part");
+    plan.work.parts[0] = old_part;
+    sources[1] = old_source;
     plan.work.facts.near_vias = 3U;
     plan.work.facts.near_rings = 4U;
     cp_route_plan_facts(&plan);
@@ -522,6 +533,21 @@ static void test_space(void)
         check(done || strcmp(error.reason, "limit_exceeded") == 0, "space: the record");
     }
     check(done && refused > 3U && record_len > record_before, "space: the record with sufficient memory");
+    /* The arrays fit now. Each smaller space for the texts stops at another text. */
+    size_t least = record_space / 2U;
+    while (record_space - least > 1U) {
+        const size_t middle = least + (record_space - least) / 2U;
+        const size_t most = record_space;
+        record_space = middle;
+        if (make_record()) {
+            continue;
+        }
+        least = middle;
+        record_space = most;
+    }
+    for (uint32_t i = 0U; i < 120U; ++i) {
+        record_space--;
+        check(!make_record() && strcmp(error.reason, "limit_exceeded") == 0, "space: a text of the record");    }
     record_space = space;
     /* The batch must have a change of the correct type for each new object. */
     check(plan_batch.count == wanted, "space: the batch");

@@ -194,7 +194,11 @@ void test_views(void)
                   "view: the number of a via in the first index");
         }
         const CpBoardRef pad = {CP_BOARD_KIND_PAD, 1U};
-        check(cp_route_view_source(&view, pad).index == 1U, "view: another record");
+        const CpBoardRef no_track = {CP_BOARD_KIND_TRACK, view.index.counts.tracks};
+        const CpBoardRef no_via = {CP_BOARD_KIND_VIA, view.index.counts.vias};
+        check(cp_route_view_source(&view, pad).index == 1U
+              && cp_route_view_source(&view, no_track).index == no_track.index
+              && cp_route_view_source(&view, no_via).index == no_via.index, "view: another record");
         const CpRouteMemory small = {space.bytes, 64U};
         check(!cp_route_view_make(&board_index, no_tracks, no_vias, &small, &view, &error)
               && strcmp(error.reason, "limit_exceeded") == 0, "view: small memory");
