@@ -88,6 +88,9 @@ typedef struct {
      * hole is narrow, the job has a larger value for a net class, a pad or an area, and it does not
      * have a smaller value of the file at all. */
     const int32_t *pad_clearances;
+    /* The largest distance between a curve and the lines that KiCad uses for it: 0.005 mm, or
+     * more when the board has a larger value. The shapes of the job have this margin. */
+    int32_t curve_error;
     /* The object of the index for each pad, wire, via and area of the job. A via that is a pad
      * in the job has its via. */
     const CpBoardRef *pad_sources;

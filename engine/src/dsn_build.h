@@ -63,7 +63,11 @@ typedef struct {
     CpBoardLayerSet layers;
     /* New copper of the pad is only connected by its hole. */
     bool hole_only;
-    bool has_arcs;
+    /* The largest distance of the copper or edge in KiCad outside the lines of the paths since
+     * the last start with 0. An arc and a curve have such a distance. */
+    int32_t path_error;
+    /* The largest distance between a curve and the lines of KiCad. */
+    int32_t curve_error;
     bool keep_tracks;
     /* The box of the board outline, in the second pass. */
     CpBoardBox outline;
@@ -114,7 +118,8 @@ typedef struct {
 } CpDsnBuild;
 
 enum {
-    CP_DSN_ARC_PARTS = 1024,
+    /* Sufficient for a circle with the largest radius on a board. */
+    CP_DSN_ARC_PARTS = 4096,
     /* The first pass counts some points that the job does not have. */
     CP_DSN_DRAFT_POINTS = 4 * CP_DSN_MAX_RECORDS,
     /* A step is about 5 nanoseconds. */

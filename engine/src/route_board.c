@@ -71,6 +71,15 @@ static int32_t larger(int32_t first, int32_t second)
     return first > second ? first : second;
 }
 
+/* With a distance of 0 in the project, KiCad still reports copper or a hole that touches. */
+static void set_least_distances(CpDsnJob *job)
+{
+    const int32_t least = (int32_t)CP_DSN_GRID_NM;
+    job->edge_clearance = larger(job->edge_clearance, least);
+    job->hole_clearance = larger(job->hole_clearance, least);
+    job->hole_to_hole = larger(job->hole_to_hole, least);
+}
+
 /* ---- Memory ------------------------------------------------------------- */
 
 static uint32_t edge_count(const CpDsnJob *job)
@@ -92,12 +101,13 @@ static bool reserve_all(CpRouteBoard *work, const CpRouteMemory *memory, CpGeomS
     const uint32_t copper = job->copper_count + job->wire_count + job->via_count
         + index->counts.polygons;
     const uint32_t openings = cp_route_mask_shapes(index);
+    const uint32_t arcs = cp_route_arc_count(index);
     const uint32_t added = work->options.new_capacity;
     const uint32_t most = (uint32_t)CP_ROUTE_MAX_PIECES;
     work->item_capacity = job->keepout_count + edge_count(job) + copper + (uint32_t)DRILLS * holes
-        + (uint32_t)ITEMS_FOR_NEW * added + (uint32_t)AREAS_FOR_PAD * job->copper_count + openings;
+        + (uint32_t)ITEMS_FOR_NEW * added + (uint32_t)AREAS_FOR_PAD * job->copper_count + openings + arcs;
     work->piece_capacity = copper + added < most ? copper + added : most;
-    work->point_capacity = (uint32_t)POINTS_FOR_HOLE * (holes + job->contour_count)
+    work->point_capacity = (uint32_t)POINTS_FOR_HOLE * (holes + job->contour_count + arcs)
         + (uint32_t)CP_ROUTE_RING_POINTS * job->pad_count;
     work->items = cp_route_reserve(&arena, work->item_capacity, sizeof *work->items);
     work->boxes = cp_route_reserve(&arena, work->item_capacity, sizeof *work->boxes);
@@ -140,7 +150,7 @@ static bool read_nets(CpRouteBoard *work, CpError *error)
             return false;
         }
         work->nets[i] = empty;
-        work->nets[i].clearance = rule.clearance;
+        work->nets[i].clearance = larger(rule.clearance, (int32_t)CP_DSN_GRID_NM);
     }
     for (uint32_t i = 0U; i < work->job.pad_count; ++i) {
         const uint32_t net = work->job.pads[i].net;
@@ -205,12 +215,14 @@ static void add_areas(CpRouteBoard *work)
         item.net = CP_BOARD_NONE;
         item.object = number_of(work->source.board->area_sources[i]);
         item.shape = cp_route_shape(job, &area->shape);
-        item.clearance = area_clearance(work, i);
-        work->area_clearances[i] = item.clearance;
-        item.no_tracks = (bool)(area->tracks && !is_hole_item(work, i));
-        item.no_vias = (bool)(area->vias && !is_hole_item(work, i));
+        /* The hole has the distances. No copper goes into its area: the check refuses that. */
+        const bool hole = is_hole_item(work, i);
+        item.clearance = hole ? 0 : area_clearance(work, i);
+        work->area_clearances[i] = hole ? CP_ROUTE_ONLY_AREA : item.clearance;
+        item.no_tracks = area->tracks;
+        item.no_vias = area->vias;
         /* An area with a clearance is copper, or a hole where the same distance is no error. */
-        item.copper = (bool)(area->clearance > 0);
+        item.copper = (bool)(area->clearance > 0 && !hole);
         cp_route_put_item(work, &item);
     }
     work->area_count = work->item_count;
@@ -337,6 +349,14 @@ static void add_back_drill(CpRouteBoard *work, const CpRouteItem *hole, const Cp
     cp_route_put_item(work, &item);
 }
 
+/* The clearance of a hole. When KiCad can remove the copper around it, the hole has the net class too:
+ * then it is all that KiCad has on this layer, and it can be wider than the copper. */
+static int32_t hole_clearance(const CpRouteBoard *work, uint32_t net, bool unused)
+{
+    const int32_t least = work->job.hole_clearance;
+    return unused ? larger(least, cp_route_net_clearance(work, net)) : least;
+}
+
 /* The hole of a pad: a point, or a line for an oval hole. The clearance of the pad is also for its
  * hole. A slot without plating is an edge of the board. */
 static void add_pad_hole(CpRouteBoard *work, uint32_t record)
@@ -360,7 +380,8 @@ static void add_pad_hole(CpRouteBoard *work, uint32_t record)
     item.shape.count = half.x == 0 && half.y == 0 ? 1U : 2U;
     item.shape.radius = narrow / 2 + narrow % 2;
     item.slot = (bool)(item.shape.count == 2U);
-    item.clearance = larger(work->job.hole_clearance,
+    item.clearance = larger(hole_clearance(work, pad->net, pad->type == CP_BOARD_PAD_THRU_HOLE
+                                                                && pad->unused != CP_BOARD_UNUSED_ALWAYS),
                             work->source.board->pad_clearances[record]);
     if (item.slot && pad->type == CP_BOARD_PAD_NP_THRU_HOLE) {
         item.clearance = larger(item.clearance, work->job.edge_clearance);
@@ -391,7 +412,7 @@ static void add_holes(CpRouteBoard *work)
         item.shape.points = &via->position;
         item.shape.count = 1U;
         item.shape.radius = via->drill / 2 + via->drill % 2;
-        item.clearance = work->job.hole_clearance;
+        item.clearance = hole_clearance(work, via->net, via->unused != CP_BOARD_UNUSED_ALWAYS);
         cp_route_put_item(work, &item);
         add_back_drill(work, &item, &via->position, &via->drills);
     }
@@ -485,6 +506,7 @@ bool cp_route_board_open(CpRouteBoard *work, const CpRouteBoardSource *source,
     work->job = source->board->job;
     /* All new copper must be on the board. */
     work->job.drop_outside = false;
+    set_least_distances(&work->job);
     work->step_limit = (uint64_t)CP_ROUTE_WORK;
     if (!can_open(work, error) || !cp_route_board_trial(work, scratch, error)
         || !reserve_all(work, memory, &list, error) || !read_nets(work, error)) {
@@ -500,6 +522,7 @@ bool cp_route_board_open(CpRouteBoard *work, const CpRouteBoardSource *source,
     add_wires(work);
     add_vias(work);
     add_holes(work);
+    cp_route_add_arcs(work);
     add_fills(work);
     if (work->full || !distances_fit(work)) {
         return cp_route_refuse(error, "limit_exceeded",

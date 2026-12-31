@@ -9,7 +9,8 @@
  * the route, the track is connected to its own net too, and then KiCad reports the short circuit.
  * So a net with such a contact is never complete.
  *
- * A floating track, and a drawing without a net, get the net of a pad that they touch. Then they
+ * A floating track, and a drawing without a net, get the net of a pad or via that they touch. Its hole
+ * is sufficient: KiCad looks only at the hole on a layer where it can remove the copper. Then they
  * also have the clearance of that net. The router does not follow the exact rule of KiCad. Each
  * piece of a group of copper that touches has the largest clearance of all nets in the group.
  *
@@ -69,7 +70,7 @@ static bool is_solid(const CpRouteBoard *work, uint32_t index)
         return (bool)(work->job.keepouts[index].clearance > 0
                       && kind != (uint32_t)CP_BOARD_KIND_LABEL);
     }
-    if (item->kind == CP_ROUTE_COPPER) {
+    if (item->kind == CP_ROUTE_COPPER && item->opening == 0) {
         return kind != (uint32_t)CP_BOARD_KIND_ZONE
             || work->source.index->zones[record].teardrop;
     }
@@ -143,6 +144,47 @@ static void start_groups(const Contacts *contacts)
     }
 }
 
+static int compare_object(const void *context, size_t left, size_t right)
+{
+    const Contacts *contacts = context;
+    const uint32_t first = contacts->work->items[left].object;
+    const uint32_t second = contacts->work->items[right].object;
+    if (first != second) {
+        return first < second ? -1 : 1;
+    }
+    return (left > right) - (left < right);
+}
+
+/* Raise the openings at these places of the order to this clearance. */
+static void raise_object(const Contacts *contacts, size_t start, size_t end, int32_t most) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (size_t i = start; i < end; ++i) {
+        CpRouteItem *item = &contacts->work->items[contacts->order[i]];
+        if (item->opening > 0 && item->kind == CP_ROUTE_COPPER && item->clearance < most) {
+            item->clearance = most;
+        }
+    }
+}
+
+/* The line across the opening of an arc has the clearance of the arc. The items of an object follow each
+ * other in the order here. */
+static void raise_openings(const Contacts *contacts)
+{
+    CpRouteBoard *work = contacts->work;
+    size_t end = 0U;
+    cp_index_order(contacts->order, work->item_count, compare_object, contacts);
+    for (size_t start = 0U; start < work->item_count; start = end) {
+        const uint32_t object = work->items[contacts->order[start]].object;
+        int32_t most = 0;
+        for (end = start; end < work->item_count && work->items[contacts->order[end]].object == object; ++end) {
+            const uint32_t item = (uint32_t)contacts->order[end];
+            const int32_t one = contacts->largest[first_of(contacts->group, item)];
+            most = is_solid(work, item) && one > most ? one : most;
+        }
+        raise_object(contacts, start, end, most);
+    }
+}
+
 /* The items of pads can have a larger distance than that of their net. */
 static void raise_clearances(const Contacts *contacts)
 {
@@ -151,7 +193,8 @@ static void raise_clearances(const Contacts *contacts)
         const int32_t least = contacts->largest[first_of(contacts->group, i)];
         int32_t *clearance = i < work->area_count ? &work->area_clearances[i]
                                                   : &work->items[i].clearance;
-        if (is_solid(work, i) && work->items[i].kind != CP_ROUTE_HOLE && *clearance < least) {
+        if (is_solid(work, i) && work->items[i].kind != CP_ROUTE_HOLE && *clearance >= 0
+            && *clearance < least) {
             *clearance = least;
         }
     }
@@ -164,7 +207,7 @@ static void mark_net(CpRouteBoard *work, uint32_t net)
     }
 }
 
-/* These two items touch. A hole is not a connection. */
+/* These two items touch. A hole without a net joins them too: that is only stricter. */
 static void note_contact(const Contacts *contacts, uint32_t first, uint32_t second)
 {
     CpRouteBoard *work = contacts->work;
@@ -174,9 +217,7 @@ static void note_contact(const Contacts *contacts, uint32_t first, uint32_t seco
         mark_net(work, net);
         mark_net(work, other);
     }
-    if (work->items[first].kind != CP_ROUTE_HOLE && work->items[second].kind != CP_ROUTE_HOLE) {
-        join(contacts, first, second);
-    }
+    join(contacts, first, second);
 }
 
 /* Compare the item at this place of the order with those that start before its right end. */
@@ -224,5 +265,6 @@ bool cp_route_mark_contacts(CpRouteBoard *work, const CpRouteMemory *scratch, Cp
         compare_next(&contacts, i);
     }
     raise_clearances(&contacts);
+    raise_openings(&contacts);
     return true;
 }

@@ -51,7 +51,10 @@ static bool keeps(const Work *work, const Body *body, uint32_t index, int32_t ne
 {
     const CpRouteItem *item = &work->scene->items[index];
     CpGeomGap gap = {0};
-    if ((body->layers & item->layers) == 0U || is_far(body, &item->shape, needed)) {
+    /* The opening of an arc is only closed for copper that needs more space than it has. */
+    const bool open = (bool)(item->opening > 0
+                             && (int64_t)2 * needed + body->width <= (int64_t)2 * item->opening);
+    if (open || (body->layers & item->layers) == 0U || is_far(body, &item->shape, needed)) {
         return true;
     }
     if (cp_geom_distance(&body->middle, &item->shape, &gap) != CP_GEOM_OK) {

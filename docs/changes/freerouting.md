@@ -9,7 +9,8 @@
 
 ## Changed
 
-- A drawing without a net that touches copper of a net has the clearance of that net in the job. Before, it had the clearance of the class `Default`, and KiCad reported a clearance error for a track beside it.
+- A drawing that touches copper of a net, or the hole of a pad or via on a layer without its copper, has the clearance of that net in the job. Before, it had the clearance of the class `Default`, and KiCad reported a clearance error for a track beside it.
+- A curve and a filled rectangle with round corners are wider in the job by the error of the lines that KiCad draws for them (`max_error`). An arc with equal ends is a complete circle, as in KiCad.
 - Copper of one net is connected when it overlaps, as in KiCad. Before, the end of a track had to be in the other copper.
 - For a job from a KiCad board, Copperline does not use a track or via of the router that leaves the board, and counts it. Such a result is never complete. `drop_outside = false` refuses the complete session, as before.
 - Copperline does not use a track that Freerouting draws in the zone of its own net on a power layer, and counts it. Before, Freerouting could stop with an error on a board with such a zone.

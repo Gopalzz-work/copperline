@@ -574,9 +574,8 @@ static void test_ring_work(void)
     check(closed_layers("A", CP_BOARD_KIND_PAD) == 6U && work.steps >= steps / 2U && work.steps < steps,
           "ring: the places after the limit");
     work.step_limit = 1U;
-    /* Each pair of pieces of the net is a step. */
-    const uint64_t pairs = (uint64_t)work.piece_count * (work.piece_count - 1U) / 2U;
-    check(closed_layers("A", CP_BOARD_KIND_PAD) == 6U && work.steps == pairs && pairs > 0U,
+    /* The first pair of pieces of the net is a step. */
+    check(closed_layers("A", CP_BOARD_KIND_PAD) == 6U && work.steps == 1U,
           "ring: nothing is measured after the limit");
     work.step_limit = (uint64_t)CP_ROUTE_WORK;
     check(closed_layers("A", CP_BOARD_KIND_PAD) == 2U && work.steps == steps, "ring: the usual limit");
@@ -586,9 +585,17 @@ static void test_ring_work(void)
                              .via_capacity = VIAS, .work_limit = limit};
         check(cp_route_board_run(&work, &net, &scratch, &one, &error) == CP_ROUTE_PARTIAL
               && one.reason == CP_ROUTE_WORK_LIMIT && one.work >= limit && one.work_limit == limit
-              && one.track_count == 0U && work.steps <= steps && !one.blockers_known
-              && (limit > pairs || work.steps == pairs),
+              && one.track_count == 0U && work.steps <= steps && !one.blockers_known,
               "ring: the limit of the work");
+    }
+    /* The unused copper is one circle, and the track has two ends. A track that is far away is one step
+     * less for each side: only its box is compared. */
+    if (open_board(PART("10 15",
+            "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8) (layers \"*.Cu\")"
+            " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))" SMD("2", "20 0", "1 1", "A"))
+            TRACK("35 10", "35 20", "0.2", "In1.Cu", "B", UUID("01")))) {
+        check(closed_layers("A", CP_BOARD_KIND_PAD) == 0U
+              && work.steps + 2U * (uint64_t)CP_ROUTE_STEPS_PER_PAIR == steps, "ring: each side is counted");
     }
     /* No layer of 20 more tracks has unused copper, so only their layers are compared. */
     static char more[8192];
@@ -607,6 +614,108 @@ static void test_ring_work(void)
                           .via_capacity = VIAS, .work_limit = all + 1U};
     check(cp_route_board_run(&work, &net, &scratch, &last, &error) == CP_ROUTE_COMPLETE
           && last.work == all, "ring: a limit that is sufficient");
+}
+
+/* Two zones of A that are in each other, but do not touch. Each one has 4 teeth. */
+#define TEETH(id, points) "(zone (net \"A\") (layer \"F.Cu\") (uuid \"" UUID(id) "\") (hatch edge 0.5)" \
+    " (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5)" \
+    " (thermal_bridge_width 0.5)) (polygon (pts " points ")) (filled_polygon (layer \"F.Cu\") (pts " \
+    points ")))"
+#define LEFT_TEETH TEETH("f1", "(xy 18 5) (xy 23 5) (xy 23 6) (xy 19 6) (xy 19 9) (xy 23 9) (xy 23 10)" \
+    " (xy 19 10) (xy 19 13) (xy 23 13) (xy 23 14) (xy 18 14)")
+#define RIGHT_TEETH TEETH("f2", "(xy 25 7) (xy 20 7) (xy 20 8) (xy 24 8) (xy 24 11) (xy 20 11) (xy 20 12)" \
+    " (xy 25 12)")
+
+/* The work to join the copper of a net is a part of the work of the call too. */
+static void test_join_work(void)
+{
+    static const char apart[] = PAIR LEFT_TEETH TEETH("f2", "(xy 33 7) (xy 28 7) (xy 28 8) (xy 32 8)"
+        " (xy 32 11) (xy 28 11) (xy 28 12) (xy 33 12)");
+    static const uint64_t pair = (uint64_t)CP_ROUTE_STEPS_PER_PAIR;
+    const CpRouteBoardNet net = {0};
+    if (!open_board(apart)) {
+        return;
+    }
+    CpRouteBoardNet wanted = net;
+    wanted.net = cp_board_net_find(&board_index, "A");
+    check(cp_route_board_net(&work, &wanted, &error) && work.steps == 6U && work.scene.end_count == 2U,
+          "join: the boxes of 4 pieces");
+    if (!open_board(PAIR LEFT_TEETH RIGHT_TEETH)) {
+        return;
+    }
+    /* 6 pairs, 12 and 8 corners, 2 corners in the other box with 8 sides, and 4 with 12 sides. */
+    check(cp_route_board_net(&work, &wanted, &error)
+          && work.steps == 6U + 12U + 8U + pair * (2U * 8U + 4U * 12U), "join: each corner and side");
+    const uint64_t steps = work.steps;
+    for (uint64_t limit = 1U; limit < steps; limit += 5U) {
+        CpRouteResult part = {.tracks = tracks, .track_capacity = TRACKS, .vias = vias,
+                              .via_capacity = VIAS, .work_limit = limit};
+        check(cp_route_board_run(&work, &wanted, &scratch, &part, &error) == CP_ROUTE_PARTIAL
+              && part.reason == CP_ROUTE_WORK_LIMIT && part.track_count == 0U && work.copper_count == 0U
+              && work.steps >= limit && work.steps < limit + 12U + pair * 12U, "join: the limit of the work");
+    }
+    /* A track and a zone. */
+    if (open_board(PAIR LEFT_TEETH TRACK("20.5 7.5", "22 7.5", "0.2", "F.Cu", "A", UUID("01")))) {
+        check(cp_route_board_net(&work, &wanted, &error) && work.steps == 6U + pair * 2U * 12U,
+              "join: a track and a zone");
+    }
+    /* Each mask opening is compared with the copper of the net below it. This one has 8 corners. The second pad is far away. */
+    if (open_board(PAIR "(gr_rect (start 8 13) (end 12 17) (stroke (width 0) (type solid)) (fill yes)"
+                   " (layer \"F.Mask\"))")) {
+        check(cp_route_board_net(&work, &wanted, &error) && work.steps == 1U + pair * 4U * 8U,
+              "join: a mask opening");
+    }
+    /* This net has too many parts. When the work is at its limit before that is known, the reason is the
+     * limit of the work. */
+    static char many[16384];
+    size_t length = 0U;
+    for (uint32_t i = 0U; i < 80U; ++i) {
+        length += (size_t)snprintf(&many[length], sizeof many - length, "(segment (start %u %u) (end %u.5 %u)"
+            " (width 0.2) (layer \"F.Cu\") (net \"A\") (uuid \"" UUID("%02u") "\"))", 2U + 2U * (i % 16U),
+            2U + 2U * (i / 16U), 2U + 2U * (i % 16U), 2U + 2U * (i / 16U), i + 10U);
+    }
+    char body[20000];
+    (void)snprintf(body, sizeof body, "%s%s", PAIR, many);
+    if (open_board(body)) {
+        CpRouteResult part = {.tracks = tracks, .track_capacity = TRACKS, .vias = vias, .via_capacity = VIAS};
+        check(cp_route_board_run(&work, &wanted, &scratch, &part, &error) == CP_ROUTE_REFUSED
+              && cp_text_is(error.reason, "limit_exceeded"), "join: too many parts");
+        part.work_limit = 100U;
+        check(cp_route_board_run(&work, &wanted, &scratch, &part, &error) == CP_ROUTE_PARTIAL
+              && part.reason == CP_ROUTE_WORK_LIMIT, "join: too many parts at the limit of the work");
+    }
+}
+
+/* Each arc that is almost a circle needs one more item and two more points, and so does a mask opening. */
+static void test_many_arcs(void)
+{
+    static char body[60000];
+    for (uint32_t kind = 0U; kind < 3U; ++kind) {
+        CpText out;
+        cp_text_init(&out, body, sizeof body);
+        cp_text_add(&out, PAIR);
+        for (uint32_t i = 0U; i < 200U; ++i) {
+            char arc[256];
+            const double x = 2.0 + (double)(i % 50U) * 0.7;
+            const double y = 20.0 + (double)(i / 50U) * 2.0;
+            if (kind == 2U) {
+                (void)snprintf(arc, sizeof arc, "(gr_line (start %.4f %.4f) (end %.4f %.4f) (stroke (width 0.1)"
+                    " (type solid)) (layer \"B.Mask\"))", x, y, x + 0.1, y);
+                cp_text_add(&out, arc);
+                continue;
+            }
+            (void)snprintf(arc, sizeof arc, "(%s (start %.4f %.4f) (mid %.4f %.4f) (end %.4f %.4f) %s (layer \"F.Cu\")"
+                " (net \"B\"))", kind == 0U ? "arc" : "gr_arc", x + 0.1, y - 0.1732, x - 0.2, y, x + 0.1, y + 0.1732,
+                kind == 0U ? "(width 0.1)" : "(stroke (width 0.1) (type solid))");
+            cp_text_add(&out, arc);
+        }
+        uint32_t openings = 0U;
+        const bool opened = !out.failed && open_board(body);
+        for (uint32_t i = 0U; opened && i < work.item_count; ++i) {
+            openings += work.items[i].opening > 0 ? 1U : 0U;
+        }
+        check(opened && openings + work.mask_count == 200U && run_net("A") == CP_ROUTE_COMPLETE && check_all(), "many arcs");
+    }
 }
 
 /* ---- Copper that the check refuses ---------------------------------------------------- */
@@ -807,6 +916,12 @@ static void test_clearance_of_group(void)
 {
 #define DRAWN(from, to, layer, id) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
         " (type solid)) (layer \"" layer "\") (uuid \"" UUID(id) "\"))"
+#define HOLE_VIA(ends) "(via (at 13 15) (size 2) (drill 0.8) (layers \"F.Cu\" \"B.Cu\")" \
+        " (remove_unused_layers yes) (keep_end_layers " ends ") (net \"HV\") (uuid \"" UUID("a7") "\"))"
+#define DRILLED_VIA "(via (at 13 15) (size 2) (drill 0.4) (backdrill (size 1) (layers \"B.Cu\" \"In2.Cu\"))" \
+        " (layers \"F.Cu\" \"B.Cu\") (net \"HV\") (uuid \"" UUID("a7") "\"))"
+#define HOLE_PAD(ends) PART("13 15", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8)" \
+        " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers " ends ") (net \"HV\"))")
 #define GROUP(more) PART("20 15", SMD("1", "-10 0", "1 1", "HV") SMD("2", "-10 10", "1 1", "HV") \
                          SMD("3", "-8 -10", "1 1", "A") SMD("4", "8 -10", "1 1", "A")) more
     static const struct {
@@ -851,11 +966,39 @@ static void test_clearance_of_group(void)
                "(gr_line (start 15 14) (end 15 16) (stroke (width 0.2) (type solid))"
                " (layer \"F.Cu\") (net \"HV\") (uuid \"" UUID("a5") "\"))"), 14.0, 0U, MM(1.0),
          "group: a drawing of the net"},
-        {GROUP(DRAWN("13 15", "15 15", "In1.Cu", "a4")
-               PART("13 15", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.8)"
-                             " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes)"
-                             " (net \"HV\"))")), 14.5, 1U, MM(0.2),
-         "group: a hole does not give its net"},
+        /* The hole of HV goes from x = 12.6 to 13.4, and its unused copper to 14. KiCad: a drawing on the
+         * hole gets the net, and one on the unused copper does not. */
+        {GROUP(DRAWN("13.2 15", "15 15", "F.Cu", "a4") HOLE_VIA("no")), 14.5, 0U, MM(1.0),
+         "group: on the hole of a via, front"},
+        {GROUP(DRAWN("13.2 15", "15 15", "In1.Cu", "a4") HOLE_VIA("no")), 14.5, 1U, MM(1.0),
+         "group: on the hole of a via, inside"},
+        {GROUP(DRAWN("13.2 15", "15 15", "In2.Cu", "a4") HOLE_VIA("yes")), 14.5, 2U, MM(1.0),
+         "group: on the hole of a via, ends stay"},
+        {GROUP(DRAWN("13.2 15", "15 15", "B.Cu", "a4") HOLE_VIA("no")), 14.5, 3U, MM(1.0),
+         "group: on the hole of a via, back"},
+        {GROUP(DRAWN("13.7 15", "15 15", "F.Cu", "a4") HOLE_VIA("no")), 14.5, 0U, MM(0.2),
+         "group: on the unused copper of a via, front"},
+        {GROUP(DRAWN("13.7 15", "15 15", "In1.Cu", "a4") HOLE_VIA("yes")), 14.5, 1U, MM(0.2),
+         "group: on the unused copper of a via, inside"},
+        {GROUP(DRAWN("13.2 15", "15 15", "F.Cu", "a4") HOLE_PAD("no")), 14.5, 0U, MM(1.0),
+         "group: on the hole of a pad, front"},
+        {GROUP(DRAWN("13.2 15", "15 15", "In1.Cu", "a4") HOLE_PAD("yes")), 14.5, 1U, MM(1.0),
+         "group: on the hole of a pad, inside"},
+        {GROUP(DRAWN("13.2 15", "15 15", "B.Cu", "a4") HOLE_PAD("no")), 14.5, 3U, MM(1.0),
+         "group: on the hole of a pad, back"},
+        {GROUP(DRAWN("13.7 15", "15 15", "In1.Cu", "a4") HOLE_PAD("yes")), 14.5, 1U, MM(0.2),
+         "group: on the unused copper of a pad"},
+        /* The hole of the back drill goes from x = 12.5 to 13.5. */
+        {GROUP(DRAWN("13.55 15", "15 15", "B.Cu", "a4") DRILLED_VIA), 14.5, 3U, MM(1.0),
+         "group: on the back drill of a via"},
+        {GROUP(DRAWN("13.7 15", "15 15", "B.Cu", "a4") DRILLED_VIA), 14.5, 3U, MM(0.2),
+         "group: beside the back drill of a via"},
+        {GROUP(DRAWN("13.2 15", "15 15", "In1.Cu", "a4") PART("13 15", "(pad \"\" np_thru_hole circle"
+               " (at 0 0) (size 0.8 0.8) (drill 0.8) (layers \"*.Cu\"))")), 14.5, 1U, MM(0.2),
+         "group: on a hole without plating"},
+        /* The pad is in the opening of this arc, but does not touch it. */
+        {GROUP("(gr_arc (start 10 14.2) (mid 13.2 15) (end 10 15.8) (stroke (width 0.2) (type solid))"
+               " (layer \"F.Cu\") (uuid \"" UUID("a4") "\"))"), 13.2, 0U, MM(0.2), "group: a pad in an opening"},
         {GROUP("(gr_text \"TTTTTTT\" (at 12 15) (layer \"F.Cu\") (uuid \"" UUID("04") "\")"
                " (effects (font (size 1 1) (thickness 0.2))))"), 12.0, 0U, MM(0.2), "group: a text"}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -882,6 +1025,9 @@ static void test_clearance_of_group(void)
         check(far && check_all() && is_complete("A"), "group: a route beside the drawing");
     }
 #undef GROUP
+#undef HOLE_PAD
+#undef DRILLED_VIA
+#undef HOLE_VIA
 #undef DRAWN
 }
 
@@ -1155,6 +1301,8 @@ void test_answers(void)
     test_ring_memory();
     test_ring_route();
     test_ring_work();
+    test_join_work();
+    test_many_arcs();
     test_refused_copper();
     test_track_in_plane();
     test_complete_with_doubt();

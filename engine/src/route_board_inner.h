@@ -12,6 +12,7 @@
  *   route_board.c         read the board, and add new copper
  *   route_board_contact.c copper of two nets that touches before the route
  *   route_board_net.c     the connected parts of one net, and its scene
+ *   route_board_arc.c     arcs that are a circle for KiCad
  *   route_board_ring.c    the unused copper that KiCad brings back
  *   route_board_mask.c    the openings of the solder mask
  *   route_board_check.c   the check of the new copper, and the answer
@@ -26,7 +27,11 @@ enum {
     CP_ROUTE_OBJECT_EDGE = 17,
     CP_ROUTE_OBJECT_NEW = 18,
     /* The corners of the area around a pad with unused copper. */
-    CP_ROUTE_RING_POINTS = 4
+    CP_ROUTE_RING_POINTS = 4,
+    /* The work to compare one side of a shape with one side of another one. */
+    CP_ROUTE_STEPS_PER_PAIR = 4,
+    /* In area_clearances: new copper of each net can be at the side of this area. */
+    CP_ROUTE_ONLY_AREA = -1
 };
 
 uint32_t cp_route_object_number(uint32_t kind, uint32_t index);
@@ -51,6 +56,11 @@ bool cp_route_boxes_touch(const CpBoardBox *first, const CpBoardBox *second);
 
 /* Add an item. When there is no space, full is set. */
 void cp_route_put_item(CpRouteBoard *work, const CpRouteItem *item);
+
+/* The number of arcs of the board, and the lines across the openings of those that are almost a
+ * circle. Each line is one item with two points. */
+uint32_t cp_route_arc_count(const CpBoardIndex *index);
+void cp_route_add_arcs(CpRouteBoard *work);
 
 /* The number of shapes that the openings of the solder mask have at most. */
 uint32_t cp_route_mask_shapes(const CpBoardIndex *index);

@@ -134,6 +134,10 @@ void cp_dsn_outline(CpDsnBuild *build, const CpBoardCopper *copper, double angle
     } else {
         add_block(build, &place, copper, (bool)(outline == CP_BOARD_OUTLINE_ROUNDRECT));
     }
+    /* KiCad draws the round corners of this form with lines inside it. With a large error of KiCad,
+     * they are too far from the outline here. */
+    build->has_curve = (bool)(build->has_curve
+        || (copper->chamfer != 0U && build->curve_error > (int32_t)CP_DSN_OUTLINE_ERROR_NM / 2));
     for (uint32_t i = 0U; custom && i < copper->primitive_count; ++i) {
         cp_dsn_graphic(build, &build->index->shapes[copper->first_primitive + i]);
     }
@@ -180,6 +184,10 @@ static void add_rectangle(CpDsnBuild *build, const CpBoardShape *shape,
                           const CpBoardPoint *points)
 {
     CpBoardPoint start = {0, 0};
+    if (shape->corner_radius > 0) {
+        /* KiCad fills a polygon with the lines of the corners. */
+        build->path_error = build->curve_error + (int32_t)CP_DSN_ARC_ERROR_NM;
+    }
     for (size_t i = 0U; i < (size_t)CORNERS; ++i) {
         CpBoardPoint before = points[(i + 3U) % (size_t)CORNERS];
         CpBoardPoint after = points[(i + 1U) % (size_t)CORNERS];
@@ -282,15 +290,14 @@ void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *drawn)
                        && (shape.kind == CP_BOARD_SHAPE_RECT
                            || shape.kind == CP_BOARD_SHAPE_POLYGON));
     build->has_curve = (bool)(build->has_curve || has_arc(&shape));
+    build->path_error = 0;
     if (!cp_dsn_graphic_path(build, &shape)) {
         return;
     }
     if (area) {
         cp_dsn_path_area(build);
     }
-    if (!area || shape.width > 0) {
-        /* The straight parts of an arc are inside the arc. */
-        double wider = has_arc(&shape) ? 2.0 * (double)CP_DSN_ARC_ERROR_NM : 0.0;
-        cp_dsn_path_lines(build, cp_dsn_whole((double)shape.width + wider));
+    if (!area || shape.width > 0 || build->path_error > 0) {
+        cp_dsn_path_lines(build, cp_dsn_whole((double)shape.width + 2.0 * (double)build->path_error));
     }
 }

@@ -156,54 +156,65 @@ static bool can_touch(const CpRoutePiece *first, const CpRoutePiece *second)
                   && !(fill && (first->no_zone || second->no_zone)));
 }
 
-/* Is a corner of the first fill in the second one? */
-static bool has_corner_in(const CpRoutePiece *first, const CpRoutePiece *second)
+static bool has_work(const CpRouteBoard *work)
+{
+    return (bool)(work->steps < work->step_limit);
+}
+
+/* Is a corner of the first fill in the second one? Each corner is compared with each side. */
+static bool has_corner_in(CpRouteBoard *work, const CpRoutePiece *first, const CpRoutePiece *second)
 {
     bool found = false;
-    for (uint32_t i = 0U; i < first->shape.count && !found; ++i) {
+    work->steps += first->shape.count;
+    for (uint32_t i = 0U; i < first->shape.count && !found && has_work(work); ++i) {
         const CpBoardPoint corner = first->shape.points[i];
         const CpBoardBox at = {corner, corner};
         int64_t depth = -1;
-        found = (bool)(cp_route_boxes_touch(&at, &second->box)
-                       && cp_geom_depth(&second->shape, corner, &depth) == CP_GEOM_OK
-                       && depth >= 0);
+        if (cp_route_boxes_touch(&at, &second->box)) {
+            work->steps += (uint64_t)CP_ROUTE_STEPS_PER_PAIR * second->shape.count;
+            found = (bool)(cp_geom_depth(&second->shape, corner, &depth) == CP_GEOM_OK && depth >= 0);
+        }
     }
     return found;
 }
 
 /* KiCad connects two zones when a corner of one is in the other. This also is much faster
  * than the distance between two large outlines. */
-static bool is_touching(const CpRoutePiece *first, const CpRoutePiece *second)
+static bool is_touching(CpRouteBoard *work, const CpRoutePiece *first, const CpRoutePiece *second)
 {
     CpGeomGap gap = {0};
     if (first->fill && second->fill) {
-        return has_corner_in(first, second) || has_corner_in(second, first);
+        return has_corner_in(work, first, second) || has_corner_in(work, second, first);
     }
+    work->steps += (uint64_t)CP_ROUTE_STEPS_PER_PAIR * first->shape.count * second->shape.count;
     return (bool)(cp_geom_distance(&first->shape, &second->shape, &gap) == CP_GEOM_OK
                   && gap.distance == 0);
 }
 
 /* Join two pieces if they touch. */
-static void join_pieces(CpRoutePiece *pieces, uint32_t first, uint32_t second)
+static void join_pieces(CpRouteBoard *work, uint32_t first, uint32_t second)
 {
+    CpRoutePiece *pieces = work->pieces;
     if (!can_touch(&pieces[first], &pieces[second])) {
         return;
     }
     const uint32_t one = root_of(pieces, first);
     const uint32_t other = root_of(pieces, second);
-    if (one != other && is_touching(&pieces[first], &pieces[second])) {
+    if (one != other && is_touching(work, &pieces[first], &pieces[second])) {
         /* The smaller number is the root, so that the order of the parts is fixed. */
         pieces[one < other ? other : one].parent = one < other ? one : other;
     }
 }
 
+/* At the limit of the work, some pieces are not compared. The net then has too many parts, and the
+ * search has no work left. So the result is CP_ROUTE_WORK_LIMIT. */
 static void join_all(CpRouteBoard *work)
 {
-    for (uint32_t i = 1U; i < work->piece_count; ++i) {
-        for (uint32_t k = 0U; k < i; ++k) {
-            join_pieces(work->pieces, i, k);
+    for (uint32_t i = 1U; i < work->piece_count && has_work(work); ++i) {
+        for (uint32_t k = 0U; k < i && has_work(work); ++k) {
+            work->steps++;
+            join_pieces(work, i, k);
         }
-        work->steps += i;
     }
 }
 
@@ -290,7 +301,7 @@ static bool find_groups(CpRouteBoard *work, const CpRouteBoardNet *net, Groups *
             add_group(groups, root_of(work->pieces, i));
         }
     }
-    return !groups->full || cp_route_refuse(error, "limit_exceeded",
+    return !groups->full || !has_work(work) || cp_route_refuse(error, "limit_exceeded",
         "The net has too many parts that are not connected. Name the pads to connect.");
 }
 
@@ -464,13 +475,16 @@ static bool make_rule(CpRouteBoard *work, const CpRouteBoardNet *net, CpError *e
     return widths_are_good(work, &rule, error) && layers_are_good(work, &rule, error);
 }
 
-/* New copper needs the clearance of its net class to an area of the job. The area for a hole
- * already has its distance. */
+/* New copper needs the clearance of its net class to an area of the job. For the area of a hole, the
+ * item of the hole has it. */
 static void set_areas(CpRouteBoard *work)
 {
+    /* A rule area can have arcs, and a net class can have the clearance 0. */
+    const int32_t arcs = (int32_t)CP_DSN_POLYGON_ARC_ERROR_NM;
+    const int32_t usual = work->rule.clearance > arcs ? work->rule.clearance : arcs;
     for (uint32_t i = 0U; i < work->area_count; ++i) {
-        const int32_t own = work->job.keepouts[i].drill > 0 ? 0 : work->rule.clearance;
         const int32_t least = work->area_clearances[i];
+        const int32_t own = least == CP_ROUTE_ONLY_AREA ? 0 : usual;
         work->items[i].clearance = least > own ? least : own;
     }
 }

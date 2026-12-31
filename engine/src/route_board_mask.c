@@ -16,9 +16,7 @@
 enum {
     /* The two masks. The layer Margin is the last one of all sides. */
     MASKS = 2,
-    SIDES = 3,
-    /* KiCad makes an arc of straight lines, with a deviation of up to 5 um. */
-    ARC_ERROR_NM = 5000
+    SIDES = 3
 };
 
 /* One mask layer and the copper below it, or the layer Margin. */
@@ -125,12 +123,13 @@ static bool add_opening(CpRouteBoard *work, CpGeomShapes *list, CpBoardRef ref, 
     if (cp_geom_board_shapes(&view, ref, side.mask, list) != CP_GEOM_OK) {
         return false;
     }
+    /* KiCad makes lines of a curve, and the geometry makes others. Each has its error. */
     item.kind = edge ? CP_ROUTE_EDGE : CP_ROUTE_AREA;
     item.layers = edge ? cp_route_all_layers(work) : 1U << side.copper;
     item.net = CP_BOARD_NONE;
     item.object = cp_route_object_number((uint32_t)ref.kind, ref.index);
     item.clearance = (edge ? work->job.edge_clearance : work->options.mask_clearance)
-        + (int32_t)ARC_ERROR_NM;
+        + work->source.board->curve_error + (int32_t)CP_GEOM_ROUND_ERROR_NM;
     for (uint32_t i = first; i < list->shape_count; ++i) {
         item.shape = list->shapes[i];
         cp_route_put_item(work, &item);
@@ -158,20 +157,22 @@ bool cp_route_add_openings(CpRouteBoard *work, CpGeomShapes *list, CpError *erro
         "An opening of the solder mask is too large, or there is no memory for it.");
 }
 
-static bool has_copper(const CpRouteBoard *work, const CpRouteItem *opening)
+/* At the limit of the work, the opening stays closed. */
+static bool has_copper(CpRouteBoard *work, const CpRouteItem *opening)
 {
     CpBoardBox box = {{0, 0}, {0, 0}};
     bool found = false;
     if (cp_geom_box(&opening->shape, &box) != CP_GEOM_OK) {
         return false;
     }
-    for (uint32_t i = 0U; !found && i < work->piece_count; ++i) {
+    for (uint32_t i = 0U; !found && i < work->piece_count && work->steps < work->step_limit; ++i) {
         const CpRoutePiece *piece = &work->pieces[i];
         CpGeomGap gap = {0};
-        found = (bool)((piece->layers & opening->layers) != 0U
-                       && cp_route_boxes_touch(&piece->box, &box)
-                       && cp_geom_distance(&piece->shape, &opening->shape, &gap) == CP_GEOM_OK
-                       && gap.distance == 0);
+        if ((piece->layers & opening->layers) != 0U && cp_route_boxes_touch(&piece->box, &box)) {
+            work->steps += (uint64_t)CP_ROUTE_STEPS_PER_PAIR * piece->shape.count * opening->shape.count;
+            found = (bool)(cp_geom_distance(&piece->shape, &opening->shape, &gap) == CP_GEOM_OK
+                           && gap.distance == 0);
+        }
     }
     return found;
 }

@@ -13,11 +13,6 @@
  * connection. The unused copper of the pads of other nets is in the scene as copper that is
  * there. */
 
-enum {
-    /* The work to compare one side of a pad with one side of an item. */
-    STEPS_PER_PAIR = 4
-};
-
 static int32_t larger(int32_t first, int32_t second)
 {
     return first > second ? first : second;
@@ -77,7 +72,7 @@ static bool is_too_near(CpRouteBoard *work, const CpDsnPad *pad, const Ring *rin
     if (space < 0 || is_far(&ring->box, &work->boxes[index], space)) {
         return false;
     }
-    work->steps += (uint64_t)STEPS_PER_PAIR * ring->shape.count * work->items[index].shape.count;
+    work->steps += (uint64_t)CP_ROUTE_STEPS_PER_PAIR * ring->shape.count * work->items[index].shape.count;
     return (bool)(cp_geom_distance(&ring->shape, &work->items[index].shape, &gap) != CP_GEOM_OK
                   || gap.distance < space);
 }

@@ -13,6 +13,7 @@ enum {
     FILE_NEW = 16384,
     FILE_TEXT = 1048576,
     FILE_PATH = 4096,
+    FILE_BLOCKS = 16,
     MANY_BYTES = 268435456
 };
 
@@ -33,13 +34,30 @@ static int stop(const char *where)
     return 0;
 }
 
+static void *blocks[FILE_BLOCKS];
+static size_t block_count;
+
+static void free_blocks(void)
+{
+    while (block_count > 0U) {
+        block_count--;
+        free(blocks[block_count]);
+    }
+}
+
+/* The memory is free at the end of the program, so that a search for lost memory has no report. */
 static void *memory_of(size_t size)
 {
-    void *bytes = malloc(size);
+    void *bytes = block_count < (size_t)FILE_BLOCKS ? malloc(size) : NULL;
     if (bytes == NULL) {
         fputs("no memory\n", stderr);
         exit(3);
     }
+    if (block_count == 0U) {
+        (void)atexit(free_blocks);
+    }
+    blocks[block_count] = bytes;
+    block_count++;
     return bytes;
 }
 

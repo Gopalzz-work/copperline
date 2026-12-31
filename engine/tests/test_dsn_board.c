@@ -940,14 +940,23 @@ static void test_touching_drawings(void)
 {
 #define DRAW(from, to, layer) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
         " (type solid)) (layer \"" layer "\"))"
+#define UNUSED_VIA(ends) "(via (at 20 10) (size 2) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" \
+        " (remove_unused_layers yes) (keep_end_layers " ends ") (net \"HV\"))"
+#define UNUSED_PAD PART("20 10", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.4)" \
+        " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes) (net \"HV\"))")
+#define DRILLED_VIA "(via (at 20 10) (size 2) (drill 0.4) (backdrill (size 1) (layers \"B.Cu\" \"In2.Cu\"))" \
+        " (layers \"F.Cu\" \"B.Cu\") (net \"HV\"))"
+#define DRILLED_PAD PART("20 10", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.4)" \
+        " (backdrill (size 1) (layers \"B.Cu\" \"In2.Cu\")) (layers \"*.Cu\") (net \"HV\"))")
 #define ON_PAD(net) PART("20 10", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"" net \
         "\"))")
     static const char project[] = "{\"net_settings\":{\"meta\":{\"version\":5},\"classes\":["
         "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.2,\"via_diameter\":0.8,"
         "\"via_drill\":0.3,\"priority\":2147483647},"
         "{\"name\":\"HV\",\"clearance\":1.0,\"priority\":0},"
+        "{\"name\":\"LV\",\"clearance\":0.1,\"priority\":2},"
         "{\"name\":\"MV\",\"clearance\":0.5,\"priority\":1}],\"netclass_patterns\":["
-        "{\"netclass\":\"HV\",\"pattern\":\"HV\"},{\"netclass\":\"MV\",\"pattern\":\"MV\"}]}}";
+        "{\"netclass\":\"LV\",\"pattern\":\"LV\"},{\"netclass\":\"HV\",\"pattern\":\"HV\"},{\"netclass\":\"MV\",\"pattern\":\"MV\"}]}}";
     static const struct {
         const char *body;
         uint32_t layer;
@@ -973,8 +982,41 @@ static void test_touching_drawings(void)
          " (net \"HV\"))", 0U, 23, MM(1.0), "touch: a track"},
         {DRAW("20 10", "24 10", "In1.Cu") "(via (at 20 10) (size 0.8) (drill 0.4)"
          " (layers \"F.Cu\" \"B.Cu\") (net \"HV\"))", 1U, 23, MM(1.0), "touch: a via"},
+        /* The hole goes from x = 19.8 to 20.2, and its unused copper to 21. */
+        {DRAW("20.2 10", "24 10", "F.Cu") UNUSED_VIA("no"), 0U, 23, MM(1.0), "touch: the hole of a via, front"},
+        {DRAW("20.2 10", "24 10", "In1.Cu") UNUSED_VIA("yes"), 1U, 23, MM(1.0),
+         "touch: the hole of a via, inside"},
+        {DRAW("20.2 10", "24 10", "B.Cu") UNUSED_VIA("no"), 3U, 23, MM(1.0), "touch: the hole of a via, back"},
+        {DRAW("20.7 10", "24 10", "In1.Cu") UNUSED_VIA("yes"), 1U, 23, MM(0.2), "touch: unused copper of a via"},
+        {DRAW("20.7 10", "24 10", "F.Cu") UNUSED_VIA("yes"), 0U, 23, MM(1.0), "touch: the end copper of a via"},
+        /* On the layers of a back drill, its hole gives the net. It goes from x = 19.5 to 20.5. */
+        {DRAW("20.2 10", "24 10", "B.Cu") DRILLED_VIA, 3U, 23, MM(1.0), "touch: a hole with a back drill"},
+        {DRAW("20.6 10", "24 10", "B.Cu") DRILLED_VIA, 3U, 23, MM(1.0), "touch: only the back drill"},
+        {DRAW("20.7 10", "24 10", "B.Cu") DRILLED_VIA, 3U, 23, MM(0.2), "touch: beside the back drill"},
+        /* On the front, KiCad removed the copper, and there is only the usual hole. */
+        {DRAW("20.7 10", "24 10", "F.Cu") "(via (at 20 10) (size 2) (drill 0.4) (backdrill (size 1)"
+         " (layers \"B.Cu\" \"In2.Cu\")) (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes) (keep_end_layers no)"
+         " (net \"HV\"))", 0U, 23, MM(0.2), "touch: the front of a via with a back drill"},
+        {DRAW("20.2 10", "24 10", "B.Cu") DRILLED_PAD, 3U, 23, MM(1.0), "touch: a pad with a back drill"},
+        {DRAW("20.6 10", "24 10", "B.Cu") DRILLED_PAD, 3U, 23, MM(1.0), "touch: only the back drill of a pad"},
+        {DRAW("20.7 10", "24 10", "B.Cu") DRILLED_PAD, 3U, 23, MM(0.2), "touch: beside the back drill of a pad"},
+        {DRAW("20.2 10", "24 10", "In1.Cu") UNUSED_PAD, 1U, 23, MM(1.0), "touch: the hole of a pad"},
+        {DRAW("20.7 10", "24 10", "In1.Cu") UNUSED_PAD, 1U, 23, MM(0.2), "touch: unused copper of a pad"},
+        /* The copper of this pad is only on the front. */
+        {DRAW("20.2 10", "24 10", "B.Cu") PART("20 10", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2)"
+         " (drill 0.4) (layers \"F.Cu\") (net \"MV\"))") PART("5 20", "(pad \"1\" smd rect (at 0 0)"
+         " (size 1 1) (layers \"F.Cu\") (net \"HV\"))"), 3U, 23, MM(0.5), "touch: a hole without copper"},
+        {DRAW("20.2 10", "24 10", "In1.Cu") PART("20 10", "(pad \"\" np_thru_hole circle (at 0 0)"
+         " (size 0.4 0.4) (drill 0.4) (layers \"*.Cu\"))"), 1U, 23, MM(0.2), "touch: a hole without plating"},
         {DRAW("20 10", "24 10", "F.Cu") "(gr_line (start 20 9) (end 20 11) (stroke (width 0.2)"
          " (type solid)) (layer \"F.Cu\") (net \"HV\"))", 0U, 23, MM(1.0), "touch: a drawing of a net"},
+        {"(gr_line (start 20 10) (end 24 10) (stroke (width 0.2) (type solid)) (layer \"F.Cu\") (net \"A\"))"
+         ON_PAD("HV"), 0U, 23, MM(1.0), "touch: a drawing with another net"},
+        /* The class LV needs less than copper without a net. */
+        {"(gr_line (start 20 10) (end 24 10) (stroke (width 0.2) (type solid)) (layer \"F.Cu\") (net \"LV\"))"
+         ON_PAD("A"), 0U, 23, MM(0.2), "touch: a drawing with a small clearance"},
+        {"(gr_line (start 22 10) (end 24 10) (stroke (width 0.2) (type solid)) (layer \"F.Cu\") (net \"LV\"))"
+         ON_PAD("A"), 0U, 23, MM(0.1), "touch: a small clearance alone"},
         {ON_PAD("HV") "(gr_text \"ABC\" (at 20 10) (layer \"F.Cu\") (effects (font (size 1 1)"
          " (thickness 0.2))))", 0U, 20, MM(0.2), "touch: a text has no net"},
         /* Ten contacts in the wrong order are too many. Each drawing gets the largest clearance. */
@@ -995,9 +1037,139 @@ static void test_touching_drawings(void)
             (void)printf("clearance %d\n", (int)found);
         }
     }
+    /* The area of the hole needs 0.7 mm, but the net gives the drawing only 0.5 mm. */
+    static const char holes[] = "{\"board\":{\"design_settings\":{\"rules\":{\"min_hole_clearance\":0.7}}},"
+        "\"net_settings\":{\"meta\":{\"version\":5},\"classes\":[{\"name\":\"Default\",\"clearance\":0.2,"
+        "\"track_width\":0.2,\"via_diameter\":0.8,\"via_drill\":0.3,\"priority\":2147483647},"
+        "{\"name\":\"MV\",\"clearance\":0.5,\"priority\":1}],\"netclass_patterns\":["
+        "{\"netclass\":\"MV\",\"pattern\":\"MV\"}]}}";
+    check(cp_dsn_rules_read(&rules, holes, sizeof holes - 1U, &error)
+          && make(OUTLINE DRAW("20.2 10", "24 10", "In1.Cu") "(via (at 20 10) (size 2) (drill 0.4)"
+                  " (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes) (start_end_only yes) (net \"MV\"))")
+          && area_clearance_at(1U, 23.0, 10.0) == MM(0.5), "touch: the clearance of the net, not of the hole");
+    check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "touch: the project again");
+    /* Each circle has about 1,410 lines, and each line of HV is compared with each one without a net.
+     * Three circles for each are below the limit of the work, and seven are above it. Then the drawing at
+     * (23, 10) has the largest clearance, but it touches nothing. */
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        static char body[16384];
+        CpText out;
+        cp_text_init(&out, body, sizeof body);
+        cp_text_add(&out, OUTLINE DRAW("22 10", "24 10", "F.Cu"));
+        for (uint32_t k = 0U; k < 2U; ++k) {
+            cp_text_add(&out, "(gr_poly (pts");
+            for (uint32_t c = 0U; c < (i == 0U ? 3U : 7U); ++c) {
+                cp_text_add(&out, k == 0U ? "(arc (start -200 -300) (mid 0 -500) (end 200 -300))"
+                    "(arc (start 200 -300) (mid 0 -100) (end -200 -300))"
+                    : "(arc (start -200 350) (mid 0 150) (end 200 350))"
+                      "(arc (start 200 350) (mid 0 550) (end -200 350))");
+            }
+            cp_text_add(&out, ") (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\")");
+            cp_text_add(&out, k == 0U ? " (net \"HV\"))" : ")");
+        }
+        const bool made = (bool)(!out.failed && make(body));
+        const int32_t found = made ? area_clearance_at(0U, 23.0, 10.0) : -2;
+        check(found == (i == 0U ? MM(0.2) : MM(1.0)), i == 0U ? "touch: below the limit of the work"
+                                                              : "touch: above the limit of the work");
+        if (found != (i == 0U ? MM(0.2) : MM(1.0))) {
+            (void)printf("clearance %d %s\n", (int)found, made ? "" : error.reason);
+        }
+    }
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "the values of a new project");
+#undef DRILLED_PAD
+#undef DRILLED_VIA
+#undef UNUSED_PAD
+#undef UNUSED_VIA
 #undef ON_PAD
 #undef DRAW
+}
+
+/* The rules of a project with this largest error of the lines of KiCad. */
+static void read_error(const char *value)
+{
+    char project[256];
+    (void)snprintf(project, sizeof project, "{\"board\":{\"design_settings\":{\"rules\":{\"max_error\":%s}}},"
+        "\"net_settings\":{\"meta\":{\"version\":5}}}", value);
+    check(cp_dsn_rules_read(&rules, project, strlen(project), &error), "curve: the project");
+}
+
+/* KiCad makes lines from a curve, up to this error from it. The project has the error, and also the
+ * setup of a board. A value outside the range of KiCad is the usual value. */
+static void test_curve_error(void)
+{
+#define CURVED_EDGE "(gr_curve (pts (xy 0 0) (xy 0 -9) (xy 40 -9) (xy 40 0)) (stroke (width 0.1)" \
+        " (type solid)) (layer \"Edge.Cuts\"))" EDGE_LINE(40, 0, 40, 30) EDGE_LINE(40, 30, 0, 30) \
+        EDGE_LINE(0, 0, 0, 30)
+    static const struct {
+        const char *project;
+        const char *setup;
+        double expected;
+    } cases[] = {
+        {"0.005", "", 0.005}, {"0.0002", "", 0.005}, {"0.1", "", 0.1}, {"1.0", "", 1.0}, {"1.1", "", 0.005},
+        {"0.005", "(setup (max_error 0.02))", 0.02}, {"0.005", "(setup (max_error 0.002))", 0.005},
+        {"0.1", "(setup (max_error 0.02))", 0.1}, {"0.005", "(setup (max_error 200))", 100.0},
+        {"0.005", "(setup (pad_to_mask_clearance 0))", 0.005}};
+    char body[2048];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        read_error(cases[i].project);
+        (void)snprintf(body, sizeof body, "%s%s", cases[i].setup, CURVED_EDGE);
+        check((bool)(make(body) && board.curve_error == MM(cases[i].expected)
+                     && board.job.edge_clearance == MM(0.5) + MM(cases[i].expected) + CP_DSN_ARC_ERROR_NM),
+              "curve: the distance to a curve of the edge");
+        /* The curve is only on copper, thus the edge has its usual distance. */
+        (void)snprintf(body, sizeof body, "%s%s", cases[i].setup, OUTLINE "(gr_curve (pts (xy 10 10) (xy 10 20)"
+            " (xy 20 20) (xy 20 10)) (stroke (width 0.1) (type solid)) (layer \"F.Cu\"))");
+        check((bool)(make(body) && board.job.edge_clearance == MM(0.5)), "curve: the distance to a straight edge");
+    }
+    /* KiCad draws the round corner of a pad with chamfers inside this outline. */
+    static const char *const values[] = {"0.005", "0.01", "0.0101", "0.1"};
+    for (size_t i = 0U; i < sizeof values / sizeof values[0]; ++i) {
+        read_error(values[i]);
+        check((bool)(make(OUTLINE PAD("thru_hole roundrect (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\")"
+                                      " (net \"A\") (roundrect_rratio 0.25) (chamfer_ratio 0.2) (chamfer top_left)"))
+                     && board.job.pads[0].vague == (i >= 2U)), "curve: a pad with a chamfer");
+    }
+    check(cp_dsn_rules_read(&rules, "", 0U, &error), "curve: the values of a new project");
+    /* The margin of a curve is only for the curve: the side of the rectangle is at x = 30. */
+    check((bool)(make(OUTLINE "(gr_curve (pts (xy 10 10) (xy 10 20) (xy 20 20) (xy 20 10)) (stroke (width 0.1)"
+                      " (type solid)) (layer \"F.Cu\"))(gr_rect (start 25 10) (end 30 15) (stroke (width 0)"
+                      " (type solid)) (fill yes) (layer \"F.Cu\"))")
+                 && area_clearance_at(0U, 29.9999, 12.0) > 0 && area_clearance_at(0U, 30.001, 12.0) == -1),
+          "curve: a rectangle after a curve");
+#undef CURVED_EDGE
+}
+
+/* A long curve needs more lines, so that they are not farther from it than their margin. */
+static void test_long_curves(void)
+{
+    static const double curves[][8] = {
+        {0, 0, 0, -240, 240, -240, 480, -240}, {480, -240, 240, -240, 0, -240, 0, 0},
+        {0, 0, 300, -450, -300, -450, 0, 0}};
+    for (size_t i = 0U; i < sizeof curves / sizeof curves[0]; ++i) {
+        const double *p = curves[i];
+        /* This place is between two of 128 lines, near the end with the larger bend. */
+        const double t = i == 1U ? 1.0 - 1.0 / 256.0 : 1.0 / 256.0;
+        const double s = 1.0 - t;
+        double at[2] = {0.0, 0.0};
+        double bend[2] = {0.0, 0.0};
+        double way[2] = {0.0, 0.0};
+        for (size_t k = 0U; k < 2U; ++k) {
+            at[k] = s * s * s * p[k] + 3.0 * s * s * t * p[k + 2U] + 3.0 * s * t * t * p[k + 4U] + t * t * t * p[k + 6U];
+            way[k] = s * s * (p[k + 2U] - p[k]) + 2.0 * s * t * (p[k + 4U] - p[k + 2U])
+                + t * t * (p[k + 6U] - p[k + 4U]);
+            bend[k] = s * (p[k] - 2.0 * p[k + 2U] + p[k + 4U]) + t * (p[k + 2U] - 2.0 * p[k + 4U] + p[k + 6U]);
+        }
+        const double size = sqrt(way[0] * way[0] + way[1] * way[1]);
+        const double side = way[0] * bend[1] - way[1] * bend[0] > 0.0 ? 1.0 : -1.0;
+        /* The outer side of the curve, and 3 um more. */
+        const double out = (0.05 + 0.003) * side / size;
+        char body[1024];
+        (void)snprintf(body, sizeof body, "%s(gr_curve (pts (xy %.0f %.0f) (xy %.0f %.0f) (xy %.0f %.0f)"
+            " (xy %.0f %.0f)) (stroke (width 0.1) (type solid)) (layer \"F.Cu\"))", OUTLINE, p[0], p[1], p[2],
+            p[3], p[4], p[5], p[6], p[7]);
+        check((bool)(make(body) && area_clearance_at(0U, at[0] + way[1] * out, at[1] - way[0] * out) > 0),
+              "curve: the lines of a long curve");
+    }
 }
 
 #define COPPER_TEXT(words, at, effects) "(gr_text \"" words "\" (at " at ") (layer \"F.Cu\")" \
@@ -2504,6 +2676,8 @@ int main(void)
     test_pad_areas();
     test_drawings();
     test_touching_drawings();
+    test_curve_error();
+    test_long_curves();
     test_texts();
     test_copper_on_pads();
     test_no_connection();

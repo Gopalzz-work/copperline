@@ -89,7 +89,7 @@ static double via_reach(const CpRouteRule *rule, const CpRouteItem *item)
     }
 }
 
-double cp_route_reach(const CpRouteRule *rule, const CpRouteItem *item, CpRouteUse use)
+static double reach_of(const CpRouteRule *rule, const CpRouteItem *item, CpRouteUse use)
 {
     if (use == CP_ROUTE_USE_VIA) {
         return via_reach(rule, item);
@@ -107,6 +107,12 @@ double cp_route_reach(const CpRouteRule *rule, const CpRouteItem *item, CpRouteU
     default:
         return half + (double)item->clearance;
     }
+}
+
+double cp_route_reach(const CpRouteRule *rule, const CpRouteItem *item, CpRouteUse use)
+{
+    const double reach = reach_of(rule, item, use);
+    return item->opening > 0 && reach <= (double)item->opening ? -1.0 : reach;
 }
 
 /* ---- Distances --------------------------------------------------------- */

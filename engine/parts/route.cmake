@@ -9,6 +9,7 @@ copperline_part(route
     engine/src/route_board_net.c
     engine/src/route_board_object.c
     engine/src/route_board_ring.c
+    engine/src/route_board_arc.c
     engine/src/route_check.c
     engine/src/route_flood.c
     engine/src/route_grid.c

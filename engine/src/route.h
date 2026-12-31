@@ -100,6 +100,10 @@ typedef struct {
     /* Only for a hole: a new hole must not overlap it, but it needs no distance. KiCad does not
      * compare a slot with other holes. */
     bool slot;
+    /* 0, or the item is a line across the opening of an arc that is almost a circle. The value is the
+     * width of the opening. Copper needs the distance to this item only when the distance from its
+     * middle line is larger than the opening: then KiCad uses the complete circle. */
+    int32_t opening;
     /* The caller can move this item. It is in the way as each other one, but the search for
      * the objects in the way goes through such items first. */
     bool movable;
