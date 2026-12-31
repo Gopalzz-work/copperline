@@ -649,9 +649,13 @@ static bool prepare_destination(const CpContext *context,
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the original project directory.");
     }
+    /* cp_guard_opened needs the check of the parent, so this one is first. */
+    if (!cp_guard_temporary(&context->toolchain, error)) {
+        return false;
+    }
     if (cp_guard_in_libraries(&context->toolchain, parent_path)) {
         return rt_set_input(error, "invalid_destination",
-            "The copy destination must be outside the installed KiCad libraries. A library directory or table that cannot be read gives the same result.");
+            "The copy destination must be outside the installed KiCad libraries. A library directory that cannot be examined gives the same result.");
     }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
         rt_set_staging_exists(error, staging);

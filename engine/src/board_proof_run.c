@@ -3,6 +3,7 @@
 #include "board.h"
 #include "board_workspace.h"
 #include "check.h"
+#include "library_guard.h"
 #include "text.h"
 
 enum {
@@ -519,6 +520,8 @@ static bool prepare(CpProofRun *r, size_t index, const char *name)
     r->side = index;
     return (bool)(make_directories(r, side, name)
         && open_project(r, side, &schematic)
+        /* The private copies must not be in the libraries of an installed KiCad. */
+        && cp_guard_private(&r->context.toolchain, r->kicad.path, &r->error)
         && cp_kicad_use(&r->kicad, &r->context, &r->error)
         && (!schematic || copy_sheets(r, side))
         && copy_project(r, side)

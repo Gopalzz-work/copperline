@@ -8,6 +8,7 @@
 #include "sim_tool.h"
 #include "system_omc.h"
 #include "system_sim.h"
+#include "toolchain.h"
 
 /* copperline simulate system: compile a reviewed model one time, run it for
  * each corner of each operating point and compare the measured values with the
@@ -45,6 +46,8 @@ typedef struct {
     CpOmc omc;
     CpOmcResult step;
     CpSimStage output;
+    /* The installations of KiCad whose libraries get no file. */
+    CpToolchain tools;
     CpSystemSeries series;
     CpSystemValue value;
     unsigned long long stored;

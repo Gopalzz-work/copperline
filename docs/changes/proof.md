@@ -14,6 +14,8 @@
 
 - Copperline can start a program with 12 arguments, not 8, and a design rules check of KiCad has up to 30 minutes.
 
+- `copperline check board` makes no private copy in the libraries of an installed KiCad (`invalid_destination`). It stops with `limit_exceeded` if [the search for installations](../inspect-cli.md#commands-that-need-the-complete-search) reached a limit. This is the rule of version 1.0.0 for the other checks. [Issue #140](https://github.com/Gopalzz-work/copperline/issues/140).
+
 ## Not verified
 
 - The proof ran with KiCad 10.0.9 on Linux only.

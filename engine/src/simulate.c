@@ -323,13 +323,15 @@ static bool is_complete(const CpSimulateRequest *request)
                   && request->output != NULL);
 }
 
-/* The simulator and KiCad refuse such a directory too, but without its name. */
-static bool check_temporary(CpSimulation *s)
+/* The simulator and KiCad refuse such a directory too, but without its name. The
+ * simulator starts before the check of the design does the complete search. */
+static bool check_temporary(CpSimulation *s, CpToolchain *tools)
 {
     char temporary[CP_PATH_CAP];
     if (!cp_platform_temp_directory(temporary)
         || !cp_guard_is_inside(s->project_root, temporary)) {
-        return true;
+        cp_toolchain_search(tools);
+        return cp_sim_temporary_ok(tools, &s->report.error);
     }
     cp_error_set(&s->report.error, CP_STATUS_INPUT, "invalid_input",
         "temporary_in_project",
@@ -348,9 +350,9 @@ bool cp_simulate_open(const CpSimulateRequest *request, CpContext *context,
     return (bool)(is_complete(request) && context != NULL && s->check != NULL
         && read_inputs(s, request)
         && find_project(s, request->project)
-        && check_temporary(s) && cp_simulate_solver(s)
+        && check_temporary(s, &context->toolchain) && cp_simulate_solver(s)
         && cp_sim_stage_output(&s->stage, request->output, s->project_root,
-                               &s->report.error)
+                               &context->toolchain, &s->report.error)
         && read_design(s, request, context) && add_tests(s)
         && cp_simulate_environment(s));
 }

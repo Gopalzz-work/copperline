@@ -309,8 +309,16 @@ static void test_refusals(void)
     batch.base_len = len;
     check(cp_copy(toolchain.candidates[0].library_root,
                   sizeof toolchain.candidates[0].library_root, root), "path");
+    toolchain.has_explicit_share = true;
     refused("invalid_preview");
+    toolchain.has_explicit_share = false;
     toolchain.candidates[0].library_root[0] = '\0';
+    toolchain.limit_exceeded = true;
+    refused("limit_exceeded");
+    toolchain.limit_exceeded = false;
+    toolchain.search_failed = true;
+    refused("unreadable_directory");
+    toolchain.search_failed = false;
     put_text("p.copperline/pending/journal.json", "{}\n");
     refused("transaction_pending");
     check(cp_path_join(inside, root, "p.copperline"), "path");

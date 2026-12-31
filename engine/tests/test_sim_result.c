@@ -426,7 +426,7 @@ static void test_stage(void)
     char path[CP_PATH_CAP];
     size_t length = 0U;
     cp_error_clear(&error);
-    if (!cp_sim_stage_private(&stage, &error)) {
+    if (!cp_sim_stage_private(&stage, NULL, &error)) {
         check(false, "stage", error.message);
         return;
     }
@@ -449,28 +449,69 @@ static void test_stage(void)
           "removed");
 }
 
+/* The libraries of an installed KiCad get no directory. An installation that is
+ * not in the list, and an empty list, refuse nothing. */
+static void test_stage_libraries(void)
+{
+    static CpToolchain tools;
+    CpSimStage outer;
+    CpSimStage stage;
+    char path[CP_PATH_CAP];
+    char *share = tools.candidates[0].library_root;
+    cp_error_clear(&error);
+    tools.has_explicit_share = true;
+    if (!cp_sim_stage_private(&outer, &tools, &error)
+        || !cp_sim_stage_path(&outer, "result", path, &error)
+        || !cp_copy(share, CP_PATH_CAP, outer.path)) {
+        check(false, "libraries", error.message);
+        return;
+    }
+    check((bool)(cp_sim_stage_output(&stage, path, NULL, &tools, &error)
+                 && cp_sim_stage_close(&stage, &error)), "libraries",
+          "an empty list");
+    tools.candidate_count = 1U;
+    check((bool)(!cp_sim_stage_output(&stage, path, NULL, &tools, &error)
+                 && cp_text_is(error.reason, "invalid_destination")
+                 && !stage.open), "libraries", "output");
+    cp_error_clear(&error);
+    check((bool)(cp_sim_temporary_ok(&tools, &error)
+                 && cp_sim_temporary_ok(NULL, &error)), "libraries",
+          "another directory");
+    check((bool)(cp_copy(share, CP_PATH_CAP, outer.parent_path)
+                 && !cp_sim_stage_private(&stage, &tools, &error)
+                 && cp_text_is(error.reason, "invalid_destination")
+                 && !stage.open), "libraries", "private directory");
+    cp_error_clear(&error);
+    /* The search is not complete, but this installation is known. */
+    tools.limit_exceeded = true;
+    check(!cp_sim_temporary_ok(&tools, &error), "libraries", "known");
+    cp_error_clear(&error);
+    check(cp_sim_stage_close(&outer, &error), "libraries", "removed");
+}
+
 static void test_output(void)
 {
     CpSimStage outer;
     CpSimStage stage;
     char path[CP_PATH_CAP];
     cp_error_clear(&error);
-    if (!cp_sim_stage_private(&outer, &error)
+    if (!cp_sim_stage_private(&outer, NULL, &error)
         || !cp_sim_stage_path(&outer, "result", path, &error)) {
         check(false, "output", error.message);
         return;
     }
-    check((bool)(!cp_sim_stage_output(&stage, path, outer.path, &error)
+    check((bool)(!cp_sim_stage_output(&stage, path, outer.path, NULL,
+                                      &error)
                  && cp_text_is(error.reason, "invalid_destination")), "output",
           "inside the project");
     cp_error_clear(&error);
-    check((bool)(cp_sim_stage_output(&stage, path, NULL, &error)
+    check((bool)(cp_sim_stage_output(&stage, path, NULL, NULL, &error)
                  && cp_platform_entry_kind(path) == CP_ENTRY_NONE
                  && cp_sim_stage_publish(&stage, &error)
                  && cp_sim_stage_close(&stage, &error)
                  && cp_platform_entry_kind(path) == CP_ENTRY_DIR), "output",
           "publish");
-    check((bool)(!cp_sim_stage_output(&stage, path, NULL, &error)
+    check((bool)(!cp_sim_stage_output(&stage, path, NULL, NULL, &error)
                  && cp_text_is(error.reason, "destination_exists")), "output",
           "exists");
     cp_error_clear(&error);
@@ -603,9 +644,9 @@ static void test_publish_close(void)
     CpSimStage stage;
     char path[CP_PATH_CAP];
     cp_error_clear(&error);
-    if (!cp_sim_stage_private(&outer, &error)
+    if (!cp_sim_stage_private(&outer, NULL, &error)
         || !cp_sim_stage_path(&outer, "result", path, &error)
-        || !cp_sim_stage_output(&stage, path, NULL, &error)) {
+        || !cp_sim_stage_output(&stage, path, NULL, NULL, &error)) {
         check(false, "publish close", error.message);
         return;
     }
@@ -635,6 +676,7 @@ int main(void)
     test_units();
     test_report();
     test_stage();
+    test_stage_libraries();
     test_output();
     test_tool();
     test_environment_limit();

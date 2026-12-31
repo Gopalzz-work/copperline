@@ -340,7 +340,7 @@ static void open_stub(const char *label)
     cp_platform_operation_begin();
     cp_error_clear(&error);
     cp_zero_bytes(&result, sizeof result);
-    check(cp_omc_open(&omc, &error), label, error.message);
+    check(cp_omc_open(&omc, NULL, &error), label, error.message);
 }
 
 static void close_stub(const char *label)
@@ -581,7 +581,7 @@ static void refuse_open(const char *label, CpStatus status, const char *reason) 
 {
     cp_platform_operation_begin();
     cp_error_clear(&error);
-    check((bool)(!cp_omc_open(&omc, &error) && error.status == status
+    check((bool)(!cp_omc_open(&omc, NULL, &error) && error.status == status
                  && cp_text_is(error.reason, reason)), label, error.reason);
     check(cp_omc_close(&omc, &error), label, "close");
 }

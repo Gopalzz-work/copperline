@@ -52,6 +52,7 @@ endfunction()
 # finding, and the result is still an error.
 fresh()
 file(READ "${source}/answers/rules.json" text)
+cp_beside_old("review" 3 generate review "${base}/project" --output OUTPUT)
 review("recorded" 3)
 results("recorded" errors errors no_findings TRUE)
 cp_json_assert_eq("${out}" "1" "recorded: errors" electrical errors)
@@ -316,6 +317,27 @@ foreach(member IN ITEMS open_pins unfitted_parts unfitted_problem
 endforeach()
 page_has("missing sheet" index.html "FILE MISSING")
 cp_assert_absent("${base}/out/drawings/sheet-02.svg" "missing sheet: drawing")
+
+# This review makes its private copy without the copy of a project. The copy must
+# not be in the libraries of another KiCad, and all libraries must be known (#140).
+cp_beside_old("missing sheet" 3 generate review "${base}/project" --output OUTPUT)
+set(workdir "${base}/cwd")
+set(search_share "")
+cp_install_stub("${base}/hidden-kicad" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_unread_searches("${base}" "${base}/hidden-kicad/bin")
+foreach(name IN LISTS UNREAD_NAMES)
+  foreach(temporary "${base}/tmp" "${base}/hidden-kicad/share/kicad")
+    set(label "missing sheet, search ${name}, temporary files in ${temporary}")
+    cp_refuse_search("${label}" "${UNREAD_${name}}"
+      "${base}/stub/bin/kicad-cli${EXE_SUFFIX}" generate review
+      "${base}/project" --output "${base}/unread")
+    file(GLOB left "${temporary}/copperline*")
+    cp_assert_eq("${left}" "" "${label}: private copies")
+    cp_assert_absent("${base}/unread" "${label}")
+  endforeach()
+endforeach()
+set(temporary "${base}/tmp")
 file(REMOVE "${base}/bias.kicad_sch")
 
 # What a person states. A hostile text stays a text.
