@@ -3,7 +3,9 @@
 #include <math.h>
 
 enum {
-    CURVE_PARTS = 128
+    /* The numbers of straight parts of a curve. */
+    CURVE_PARTS = 128,
+    CURVE_PARTS_MAX = 1024
 };
 
 static const double PI = 3.14159265358979323846;
@@ -32,6 +34,9 @@ void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record)
         to = &to[(size_t)list->count * size];
         for (size_t i = 0U; i < size; ++i) {
             to[i] = from[i];
+        }
+        if (build->sources[kind] != NULL) {
+            build->sources[kind][list->count] = build->source;
         }
     }
     list->count++;
@@ -77,6 +82,13 @@ static bool find_circle(const CpBoardPoint arc[3], Circle *circle)
     double c_square = cx * cx + cy * cy;
     double x = 0.0;
     double y = 0.0;
+    if (arc[0].x == arc[2].x && arc[0].y == arc[2].y) {
+        /* For KiCad, equal ends are a complete circle. The middle point is on its other side. */
+        const Circle complete = {(double)arc[0].x + bx / 2.0, (double)arc[0].y + by / 2.0,
+                                 sqrt(b_square) / 2.0, atan2(-by, -bx), 2.0 * PI};
+        *circle = complete;
+        return (bool)(b_square > 0.0);
+    }
     if (fabs(twice) < 1.0) {
         return false;
     }
@@ -164,10 +176,15 @@ int32_t cp_dsn_whole(double value)
     return value <= (double)INT32_MIN ? INT32_MIN : (int32_t)floor(value + 0.5);
 }
 
+static void note_error(CpDsnBuild *build, int32_t error)
+{
+    build->path_error = error > build->path_error ? error : build->path_error;
+}
+
 void cp_dsn_path_arc(CpDsnBuild *build, const CpBoardPoint arc[3])
 {
     Circle circle;
-    build->has_arcs = true;
+    note_error(build, (int32_t)CP_DSN_ARC_ERROR_NM);
     cp_dsn_path_line(build, arc[0]);
     /* A job with so many points is refused, so make no more of them. */
     bool full = (bool)(build->lists[CP_DSN_LIST_POINTS].count > (uint32_t)CP_DSN_DRAFT_POINTS);
@@ -185,13 +202,37 @@ void cp_dsn_path_arc(CpDsnBuild *build, const CpBoardPoint arc[3])
     cp_dsn_path_line(build, arc[2]);
 }
 
-/* A curve with four control points. The weights are whole numbers. */
+/* The size of the second difference of three control points. */
+static double bend_of(const CpBoardPoint points[3])
+{
+    return hypot((double)points[0].x - 2.0 * (double)points[1].x + (double)points[2].x,
+                 (double)points[0].y - 2.0 * (double)points[1].y + (double)points[2].y);
+}
+
+/* The number of straight parts for a curve. The second derivative is at most 6 times the bend, and a
+ * line is at most an eighth of it, divided by the square of the number, from the curve. */
+static int64_t curve_parts(const CpBoardPoint points[4])
+{
+    const double first = bend_of(&points[0]);
+    const double second = bend_of(&points[1]);
+    const double bend = first > second ? first : second;
+    const double wanted = ceil(sqrt(0.75 * bend / (double)CP_DSN_ARC_ERROR_NM));
+    if (wanted >= (double)CURVE_PARTS_MAX) {
+        return (int64_t)CURVE_PARTS_MAX;
+    }
+    return wanted > (double)CURVE_PARTS ? (int64_t)wanted : (int64_t)CURVE_PARTS;
+}
+
+/* A curve with four control points. The weights are whole numbers. KiCad uses other points for its
+ * lines, so its copper can be on each side of these. */
 void cp_dsn_path_curve(CpDsnBuild *build, const CpBoardPoint points[4])
 {
-    const int64_t total = (int64_t)CURVE_PARTS * CURVE_PARTS * CURVE_PARTS;
+    const int64_t parts = curve_parts(points);
+    const int64_t total = parts * parts * parts;
+    note_error(build, build->curve_error + (int32_t)CP_DSN_ARC_ERROR_NM);
     cp_dsn_path_line(build, points[0]);
-    for (int64_t t = 1; t <= CURVE_PARTS; ++t) {
-        int64_t s = CURVE_PARTS - t;
+    for (int64_t t = 1; t <= parts; ++t) {
+        int64_t s = parts - t;
         const int64_t weights[4] = {s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t};
         int64_t x = 0;
         int64_t y = 0;
@@ -220,6 +261,9 @@ void cp_dsn_path_closed(CpDsnBuild *build, const CpBoardPoint *points, uint32_t 
 {
     uint32_t arc = 0U;
     cp_dsn_path_start(build, points[0]);
+    if (arc_count > 0U) {
+        note_error(build, (int32_t)CP_DSN_POLYGON_ARC_ERROR_NM);
+    }
     for (uint32_t i = 0U; i < count; ++i) {
         if (arc < arc_count && arcs[arc] == i && i + 2U < count) {
             cp_dsn_path_arc(build, &points[i]);

@@ -55,9 +55,10 @@ static uint32_t count_unlocked(const CpDsnJob *job)
 /* The via stays, so new vias must keep a distance from its hole. */
 static void lock_via(CpDsnBuild *build, CpDsnJob *job, CpDsnVia *via, uint32_t index)
 {
-    const CpBoardVia *source = &build->index->vias[build->job_vias[index]];
+    build->source = build->sources[CP_DSN_LIST_VIAS][index];
+    const CpBoardVia *source = &build->index->vias[build->source.index];
     via->locked = true;
-    build->kept_vias[build->job_vias[index]] = true;
+    build->kept_vias[build->source.index] = true;
     if (source->drill > 0) {
         cp_dsn_via_area(build, source->position, source->drill);
         job->keepout_count = build->lists[CP_DSN_LIST_KEEPOUTS].count;
@@ -103,7 +104,7 @@ bool cp_dsn_keep_fixed(CpDsnBuild *build, CpDsnJob *job)
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
         if (!wires[i].locked) {
             wires[i].locked = wire_stays(job, &wires[i]);
-            build->kept_tracks[build->wire_tracks[i]] = wires[i].locked;
+            build->kept_tracks[build->sources[CP_DSN_LIST_WIRES][i].index] = wires[i].locked;
         }
     }
     lock_vias(build, job, &before);

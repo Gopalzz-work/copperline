@@ -1,8 +1,8 @@
-#include "route.h"
-#include "geom_math.h"
+#include "route_inner.h"
 
 /* Measure new copper against a scene. This is the second calculation: it uses
- * neither the grid nor the distances of the search, but those of geom.h. */
+ * neither the grid nor the distances of the search, but those of geom.h
+ * (cp_route_item_gap). */
 
 /* Copper or the hole of a new track or via: its middle line and its complete width, so
  * that an odd width has no error. */
@@ -50,18 +50,21 @@ static bool is_far(const Body *body, const CpGeomShape *shape, int64_t needed)
 static bool keeps(const Work *work, const Body *body, uint32_t index, int32_t needed) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRouteItem *item = &work->scene->items[index];
-    CpGeomGap gap = {0};
+    int64_t gap = 0;
     if ((body->layers & item->layers) == 0U || is_far(body, &item->shape, needed)) {
         return true;
     }
-    if (cp_geom_distance(&body->middle, &item->shape, &gap) != CP_GEOM_OK) {
+    if (cp_route_item_gap(&body->middle, item, (double)needed + (double)body->width / 2.0, &gap) != CP_GEOM_OK) {
         return report(work, CP_ROUTE_FAULT_MEASURE, index);
+    }
+    if (gap == CP_ROUTE_NO_ITEM) {
+        return true;
     }
     work->check->checked++;
     /* The distance is rounded to 1 nm, so two times the distance can be 1 nm less. But a
      * middle line on the item is always an overlap. */
-    const int64_t space = 2 * gap.distance - body->width;
-    if (gap.distance == 0 || space + 1 < (int64_t)2 * needed) {
+    const int64_t space = 2 * gap - body->width;
+    if (gap == 0 || space + 1 < (int64_t)2 * needed) {
         work->check->distance = space / 2;
         work->check->needed = needed;
         return report(work, CP_ROUTE_FAULT_CLEARANCE, index);
@@ -96,10 +99,19 @@ static bool copper_keeps(const Work *work, const Body *body, uint32_t index)
 static bool hole_keeps(const Work *work, const Body *hole, uint32_t index)
 {
     const CpRouteItem *item = &work->scene->items[index];
-    if (item->kind == CP_ROUTE_COPPER) {
+    switch (item->kind) {
+    case CP_ROUTE_COPPER:
         return is_same_net(work, item) || keeps(work, hole, index, work->rule->hole_clearance);
+    case CP_ROUTE_HOLE:
+        return keeps(work, hole, index, item->slot ? 0 : work->rule->hole_to_hole);
+    case CP_ROUTE_AREA:
+        return !item->copper || !item->no_vias
+            || keeps(work, hole, index, work->rule->hole_clearance);
+    case CP_ROUTE_EDGE:
+    default:
+        /* The copper of the via is around its hole. */
+        return true;
     }
-    return item->kind != CP_ROUTE_HOLE || keeps(work, hole, index, work->rule->hole_to_hole);
 }
 
 static bool in_region(const Work *work, CpBoardPoint at)

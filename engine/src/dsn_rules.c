@@ -132,7 +132,8 @@ static const MinimumRow MINIMUMS[] = {
     {"min_hole_clearance", 250000, 250000, 0,
      100000000},
     {"min_copper_edge_clearance", 500000, 500000,
-     -10000, 25000000}
+     -10000, 25000000},
+    {"max_error", 5000, 5000, 100, 1000000}
 };
 
 /* The class "Default" of a new project. */
@@ -168,7 +169,7 @@ static void set_minimum(CpDsnMinimums *minimums, const MinimumRow *row, int32_t 
     int32_t *const values[] = {
         &minimums->clearance, &minimums->track_width, &minimums->via_ring,
         &minimums->via_size, &minimums->hole_size, &minimums->hole_to_hole,
-        &minimums->hole_clearance, &minimums->edge_clearance
+        &minimums->hole_clearance, &minimums->edge_clearance, &minimums->max_error
     };
     *values[row - MINIMUMS] = value;
 }

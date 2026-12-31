@@ -6,7 +6,7 @@ Copperline sends the ordinary nets of a board to Freerouting 2.6.0 and checks th
 
 | Files in `engine/src` | Function |
 | --- | --- |
-| `dsn_board`, `dsn_build`, `dsn_edge`, `dsn_pad`, `dsn_shape`, `dsn_area` | Make the job from a KiCad board |
+| `dsn_board`, `dsn_build`, `dsn_edge`, `dsn_pad`, `dsn_shape`, `dsn_area`, `dsn_touch` | Make the job from a KiCad board |
 | `dsn_rules`, `dsn_match` | Read the net classes of the KiCad project and find the class of a net |
 | `dsn_job` | The data that the router gets, and its limits |
 | `dsn_write` | Write the design file (DSN) |
@@ -38,7 +38,7 @@ The request names the nets that the router must not get, and the layers for new 
 
 A command must show each value except `CP_DSN_CUSTOM_NONE` to the user. Only the DRC of KiCad checks the custom rules.
 
-`cp_dsn_board_job` changes nothing on the board. Its result has the job, the use of each net and the number of zones that are not in the job.
+`cp_dsn_board_job` changes nothing on the board. Its result has the job, the use of each net and the number of zones that are not in the job. `pad_sources`, `wire_sources`, `via_sources` and `area_sources` have the object of the board for each pad, wire, via and area of the job.
 
 ### Net classes
 
@@ -46,7 +46,9 @@ The values are those of KiCad 10.0.9 for the same project: the order of the clas
 
 A pad or footprint can have a clearance of its own. The job uses it when it is larger than the clearance of the net class. It also applies to a hole without plating. When the copper ring of a pad or via is narrow, or a part of the hole is outside the copper, the clearance is large enough for the hole.
 
-Some copper is an area in the job, not a pad or track: drawn copper, a pad without a position for a track, a locked track outside the board, and a hole in a layer without copper. New copper has the clearance of the net class of that copper to it, or its own clearance if that is larger. Copper without a net has the class `Default`.
+Some copper is an area in the job, not a pad or track: drawn copper, a pad without a position for a track, a locked track outside the board, and a hole in a layer without copper. New copper has the clearance of the net class of that copper to it, or its own clearance if that is larger. Copper without a net has the class `Default`. A drawing that touches copper of a net has at least the clearance of that net, also through other drawings, because KiCad gives it this net. This also applies to a drawing with a different net in the file. On a layer where KiCad can remove the copper of a pad or via, only the hole gives the net ([Copper that gets a net](local-router.md#copper-that-gets-a-net)). When a chain has more than 8 contacts in the wrong order, or the comparison reaches its limit of 268,435,456 steps, each drawing gets the largest clearance of the board, also when it touches nothing. The job is then stricter than necessary, and it does not say it.
+
+KiCad draws a curve or a round corner with straight lines that can be on both sides of it. The outline of such a shape is wider in the job by this error: `max_error` of the project, at least 5 µm, and 0.5 µm more. When the board edge has such a shape, the edge clearance is larger by the same value. [Shapes that are not exact](local-router.md#shapes-that-are-not-exact) has the table for all shapes.
 
 ### Locked tracks and vias
 
@@ -167,7 +169,7 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | `session_net` | Has an unknown net, or new copper on a net that is not for the router |
 | `session_short` | Connects two nets, also through unused copper that KiCad brings back |
 | `session_layer` | Has an unknown layer, or a track on a layer without routing where its net has no zone |
-| `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted |
+| `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted. The [local router](local-router.md) can permit a smaller width for a net (`cp_ses_check_permitted`). Without this permission, the check stays strict |
 | `session_keepout` | Has a track or via in an area where it is not permitted. A track can go over an area with a clearance, such as the box of a copper text, while it is completely in a pad of its own net |
 | `session_outline` | Has copper outside the board, when `drop_outside` is `false` |
 | `session_placement`, `session_pins` | Moves a footprint or swaps pins |

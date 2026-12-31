@@ -400,23 +400,27 @@ static void test_pads_on_two_grids(void)
 }
 
 /* The first search names only the wall between the pads. The second run of the router must see each
- * wall of the box, also when it is the last item of the scene, and then the list gets one more. */
+ * wall of the box, also when it is the first or the last item of the scene, and then the list gets
+ * one more. */
 static void test_last_item(void)
 {
-    for (uint32_t last = 0U; last < 5U; ++last) {
+    for (uint32_t i = 0U; i < 10U; ++i) {
+        /* First, each wall of the box is the last item, and then each one is the first item. */
+        const bool first = i >= 5U;
         start_two_grids(10012500);
-        const uint32_t between = add_thin_wall(box_walls[5]);
+        uint32_t between = first ? 0U : add_thin_wall(box_walls[5]);
         for (uint32_t k = 1U; k <= 5U; ++k) {
-            (void)add_thin_wall(box_walls[(last + k) % 5U]);
+            (void)add_thin_wall(box_walls[(i + k) % 5U]);
         }
+        between = first ? add_thin_wall(box_walls[5]) : between;
         route_board();
         CHECK(is_open(CP_ROUTE_NO_WAY) && names(between) && board.result.blocker_count == 2U
-                  && blockers_are_real(), "a list that needs the last item of the scene");
+                  && blockers_are_real(), "a list that needs the first or the last item of the scene");
     }
 }
 
-/* Two walls with the same opening. A search that starts at the first pad sees only the second
- * wall. The list grows until the router has a way, or it is not known. */
+/* Two walls with a very small opening. The first and the second wall can have the opening at
+ * different places of the grid. Each list that is known is a correct one. */
 static void test_walls_on_two_grids(void)
 {
     for (int32_t i = 0; i < 8; ++i) {

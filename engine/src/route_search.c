@@ -28,7 +28,10 @@ enum {
     DIRECTION_BITS = 15,
     /* The smallest number of queue entries for each point of the grid. */
     ENTRIES_EACH = 2,
-    SHORT_SEARCH = 4096
+    SHORT_SEARCH = 4096,
+    /* The work for one state, and to prepare one state of the grid. */
+    STEPS_PER_STATE = 64,
+    STEPS_TO_PREPARE = 1
 };
 
 static const uint32_t cost_mask = 0xFFFFFFU;
@@ -406,7 +409,8 @@ bool cp_route_search_memory(CpRouteRun *run)
     search->buckets = cp_route_reserve(arena, BUCKETS, sizeof *search->buckets);
     search->roots = cp_route_reserve(arena, CP_ROUTE_MAX_ROOTS, sizeof *search->roots);
     search->links = cp_route_reserve(arena, CP_ROUTE_MAX_LINKS, sizeof *search->links);
-    if (arena->full) {
+    cp_route_spend(run, (uint64_t)STEPS_TO_PREPARE * states);
+    if (arena->full || !cp_route_has_work(run)) {
         return false;
     }
     for (size_t i = 0U; i < states; ++i) {
@@ -628,9 +632,10 @@ static bool take_states(CpRouteRun *run, uint64_t count)
     uint32_t state = 0U;
     bool more = true;
     push_roots(run);
-    for (uint64_t i = 0U; i < count && more; ++i) {
+    for (uint64_t i = 0U; i < count && more && cp_route_has_work(run); ++i) {
         more = (bool)(next_state(run, &state) && expand(run, state));
         run->result->searched++;
+        cp_route_spend(run, (uint64_t)STEPS_PER_STATE);
     }
     return more;
 }

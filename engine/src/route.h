@@ -61,7 +61,9 @@ enum {
      * CP_ROUTE_MIN_MEMORY, a long connection gets a coarser grid, and a search that
      * needs more memory ends with CP_ROUTE_WORK_LIMIT. */
     CP_ROUTE_MEMORY = 67108864,
-    CP_ROUTE_MIN_MEMORY = 8388608
+    CP_ROUTE_MIN_MEMORY = 8388608,
+    /* The largest work of one call. A step needs about 2 to 5 nanoseconds. */
+    CP_ROUTE_WORK = 1073741824
 };
 
 typedef enum {
@@ -92,6 +94,16 @@ typedef struct {
     /* Only for an area. */
     bool no_tracks;
     bool no_vias;
+    /* Only for an area without vias: it is around copper, so the hole of a new via needs
+     * hole_clearance of the rule. */
+    bool copper;
+    /* Only for a hole: a new hole must not overlap it, but it needs no distance. KiCad does not
+     * compare a slot with other holes. */
+    bool slot;
+    /* 0, or the item is a line across the opening of an arc that is almost a circle. The value is the
+     * width of the opening. Copper needs the distance to this item only when the distance from its
+     * middle line is larger than the opening: then KiCad uses the complete circle. */
+    int32_t opening;
     /* The caller can move this item. It is in the way as each other one, but the search for
      * the objects in the way goes through such items first. */
     bool movable;
@@ -192,7 +204,8 @@ typedef enum {
     CP_ROUTE_REGION = 5,
     /* There can be a way, but the search could not find it. Its memory is too small: when
      * step is not 0, all ways are closed on this grid, but there can be a way through a
-     * narrow place that only a finer grid has. Or the array for the tracks or vias of the
+     * narrow place that only a finer grid has. Or the work is at its limit: then work is not less
+     * than work_limit. Or the array for the tracks or vias of the
      * result is full. Or each way that the search found has two vias too near to each
      * other. */
     CP_ROUTE_WORK_LIMIT = 6,
@@ -204,7 +217,11 @@ typedef enum {
     CP_ROUTE_NO_LAYER = 8
 } CpRouteReason;
 
-/* The caller sets the arrays and their capacities.
+/* The caller sets the arrays and their capacities. work_limit is the largest work of this call,
+ * or 0 for CP_ROUTE_WORK. A larger value has no effect. work is the work that was made: a
+ * number of steps that does not depend on the computer or its load. It can be larger than the
+ * limit: it then also has the next part of the work, which the router did not start. After the
+ * limit, the result has the connections that are complete.
  *
  * connections is the number that the net needs: its groups minus 1. missing is
  * the number that it still needs. It is CP_BOARD_NONE when the router did not start.
@@ -242,7 +259,9 @@ typedef struct {
     uint32_t track_capacity;
     CpRouteVia *vias;
     uint32_t via_capacity;
+    uint64_t work_limit;
 
+    uint64_t work;
     CpRouteOutcome outcome;
     CpRouteReason reason;
     const char *detail;

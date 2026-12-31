@@ -63,7 +63,11 @@ typedef struct {
     CpBoardLayerSet layers;
     /* New copper of the pad is only connected by its hole. */
     bool hole_only;
-    bool has_arcs;
+    /* The largest distance of the copper or edge in KiCad outside the lines of the paths since
+     * the last start with 0. An arc and a curve have such a distance. */
+    int32_t path_error;
+    /* The largest distance between a curve and the lines of KiCad. */
+    int32_t curve_error;
     bool keep_tracks;
     /* The box of the board outline, in the second pass. */
     CpBoardBox outline;
@@ -96,10 +100,12 @@ typedef struct {
     /* One value for each track and via of the index: true when it stays. */
     bool *kept_tracks;
     bool *kept_vias;
-    /* The track or via of the index for each unlocked wire and via of the job, in
-     * the second pass. */
-    uint32_t *wire_tracks;
-    uint32_t *job_vias;
+    /* The clearance of each pad of the index in the file, or 0. */
+    int32_t *pad_clearances;
+    /* The object of the board that the open record comes from, and that of each pad, wire,
+     * via and area of the job, in the second pass. The other lists have none. */
+    CpBoardRef source;
+    CpBoardRef *sources[CP_DSN_LIST_COUNT];
     uint32_t via_type_count;
     /* The shapes on "Edge.Cuts" that are not used yet. */
     uint32_t *edges;
@@ -112,7 +118,8 @@ typedef struct {
 } CpDsnBuild;
 
 enum {
-    CP_DSN_ARC_PARTS = 1024,
+    /* Sufficient for a circle with the largest radius on a board. */
+    CP_DSN_ARC_PARTS = 4096,
     /* The first pass counts some points that the job does not have. */
     CP_DSN_DRAFT_POINTS = 4 * CP_DSN_MAX_RECORDS,
     /* A step is about 5 nanoseconds. */
@@ -144,7 +151,7 @@ const CpBoardPoint *cp_dsn_points(const CpDsnBuild *build);
 int32_t cp_dsn_whole(double value);
 
 size_t cp_dsn_record_size(CpDsnListKind kind);
-/* Copy one record to the end of its list. */
+/* Copy one record to the end of its list, with its source. */
 void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record);
 
 void cp_dsn_path_start(CpDsnBuild *build, CpBoardPoint point);
@@ -161,6 +168,10 @@ void cp_dsn_path_closed(CpDsnBuild *build, const CpBoardPoint *points, uint32_t 
 /* The number of points of the path as a closed line, without its first point at
  * the end. */
 uint32_t cp_dsn_path_corners(const CpDsnBuild *build);
+
+/* Give each drawing without a net the clearance of the nets that it touches. Use it after all other
+ * copper of the job. */
+void cp_dsn_touching_drawings(CpDsnBuild *build);
 
 /* A list in the text of an object, such as (clearance 0.5) in a pad. value is the
  * last word of the last list with this name, as in KiCad, or empty. */

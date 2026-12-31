@@ -1,5 +1,5 @@
 /* The local router on small boards with a known result.
- * Usage: copperline-route-tests cases|check|ends|failed|narrow|same|sizes|speed
+ * Usage: copperline-route-tests cases|check|ends|failed|narrow|same|sizes|speed|work
  *        copperline-route-tests random|lists FIRST LAST */
 #include "route_testing.h"
 
@@ -690,6 +690,8 @@ int main(int argc, char **argv)
         test_narrow_ways();
     } else if (strcmp(group, "sizes") == 0) {
         test_sizes();
+    } else if (strcmp(group, "work") == 0) {
+        test_work();
     } else if (strcmp(group, "around") == 0) {
         test_turned(TURN_AROUND);
     } else if (strcmp(group, "mirror") == 0) {
@@ -704,7 +706,7 @@ int main(int argc, char **argv)
         test_same_everywhere();
     } else {
         fputs("usage: copperline-route-tests "
-              "again|around|cases|check|ends|failed|inner|mirror|narrow|same|sizes|speed|"
+              "again|around|cases|check|ends|failed|inner|mirror|narrow|same|sizes|speed|work|"
               "random FIRST LAST|lists FIRST LAST\n", stderr);
         return 2;
     }
