@@ -15,6 +15,9 @@ enum {
     /* The distances of the line around the pad. */
     RING_STEP = 100000,
     RING_STEPS = 20,
+    /* A little more, so that the line is never exactly on the edge of a relief with a usual gap, such as 0.3 mm. Each place of a line on
+     * an edge is in the copper or not by a rounding error. KiCad makes round edges up to 5 um away from the circle. */
+    RING_MORE = 10000,
     WIDER = 100000,
     /* Two widths of one spoke can differ by this. */
     SAME = 2 * CP_GEOM_ROUND_ERROR_NM + 2 * CP_GEOM_GRID_ERROR_NM
@@ -216,7 +219,7 @@ static bool look_at_spokes(CpMeasure *m, Connection *connection)
         return false;
     }
     for (int32_t i = 1; i <= RING_STEPS && sum > connection->narrow.width; ++i) {
-        CpGeomRing ring = {m->ports[0], (uint32_t)CP_GEOM_MAX_PORTS, 0U, i * RING_STEP};
+        CpGeomRing ring = {m->ports[0], (uint32_t)CP_GEOM_MAX_PORTS, 0U, i * RING_STEP + RING_MORE};
         CpMeasureNarrow next;
         uint32_t counts[2] = {0U, 0U};
         const CpGeomStatus status = cp_geom_board_ring(m->index, connection->pad, layer, mesh,

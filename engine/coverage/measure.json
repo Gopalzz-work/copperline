@@ -97,6 +97,8 @@
     "engine/src/measure_protection_ground.c": {"line_percent": 95.0, "branch_percent": 82.0, "measured_line_percent": 97.03, "measured_branch_percent": 86.72},
     "engine/src/measure_protection_path.c": {"line_percent": 93.0, "branch_percent": 84.0, "measured_line_percent": 99.22, "measured_branch_percent": 89.61},
     "engine/src/measure_protection_route.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 97.62, "measured_branch_percent": 90.81},
+    "engine/src/measure_protection_touch.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 99.15, "measured_branch_percent": 92.47},
+    "engine/src/measure_protection_ways.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.19},
     "engine/src/measure_protection_width.c": {"line_percent": 88.0, "branch_percent": 75.0, "measured_line_percent": 89.23, "measured_branch_percent": 77.38},
     "engine/src/measure_refs.c": {"line_percent": 95.0, "branch_percent": 86.0, "measured_line_percent": 96.96, "measured_branch_percent": 88.16},
     "engine/src/measure_relief.c": {"line_percent": 95.0, "branch_percent": 74.0, "measured_line_percent": 97.30, "measured_branch_percent": 83.87},

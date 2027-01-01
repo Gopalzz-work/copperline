@@ -5,8 +5,8 @@
  * the ground plane. */
 
 enum {
-    /* A ring around a pad that is a little larger than a usual thermal relief. */
-    RING = 600000,
+    /* A ring around a pad that is a little larger than a usual thermal relief, and not exactly as large as one of 0.6 mm. */
+    RING = 610000,
     RING_PORTS = 128
 };
 

@@ -11,7 +11,8 @@
 # installed_fab_limits, installed_fab_limits_kicad, installed_fab_mutations_cuts,
 # installed_fab_mutations_moves and installed_fab_pieces have estimated times, from a local run and the tests near them.
 # The times of unit_dsn_board, unit_dsn_changes, unit_dsn_rules, unit_freerouting and unit_ses
-# are estimates from local runs with GCC, ASan and MSVC. The Linux times of unit_review are also from
+# are estimates from local runs with GCC, ASan and MSVC. So are those of unit_measure_necks,
+# unit_measure_touch, unit_measure_triangles and unit_measure_ways. The Linux times of unit_review are also from
 # local runs, with its directory in memory.
 # "production" is the time multiplied by the processors that ctest reserves.
 # The times of the layout measurements (unit_measure_ and installed_measure_) are from run
@@ -324,6 +325,7 @@ unit_measure_matching 1 1 2 2 1 1 1 1 1 1
 unit_measure_mechanics 1 1 2 2 1 1 1 1 1 1
 unit_measure_missing 24 10 75 54 60 12 24 10 48 11
 unit_measure_missing_two_layers 16 6 106 79 16 9 17 7 30 6
+unit_measure_necks 1 1 1 1 1 1 1 1 4 1
 unit_measure_order 27 9 31 27 41 9 28 11 72 10
 unit_measure_oscillator 2 1 4 5 2 1 2 1 4 1
 unit_measure_own 11 3 58 50 14 4 12 3 29 5
@@ -344,6 +346,8 @@ unit_measure_speed 6 5 28 27 7 10 5 7 19 9
 unit_measure_speed_nets 9 4 62 46 11 7 9 4 27 7
 unit_measure_stackup 1 1 1 1 1 1 1 1 1 1
 unit_measure_switching 1 1 1 1 1 1 1 1 1 1
+unit_measure_touch 24 8 28 24 36 8 24 10 62 9
+unit_measure_triangles 20 7 40 30 30 7 20 8 50 8
 unit_measure_unknown 5 1 32 28 6 2 5 1 10 2
 unit_measure_usual 2 1 12 9 2 2 2 1 12 2
 unit_measure_valid 8 3 23 20 10 4 6 2 22 4
@@ -356,6 +360,7 @@ unit_measure_voltage_drop 8 4 60 51 12 4 10 4 18 5
 unit_measure_voltage_nets 11 4 75 61 13 6 12 5 19 6
 unit_measure_voltage_none 2 1 10 8 3 2 2 1 5 1
 unit_measure_voltage_pour 7 3 43 32 9 4 8 4 10 3
+unit_measure_ways 15 5 40 35 20 5 15 6 36 6
 unit_measure_worst 3 1 20 20 4 1 3 1 10 2
 unit_measure_zones 1 1 2 2 1 1 1 1 1 1
 unit_net_members 1 1 3 6 1 1 1 1 2 1

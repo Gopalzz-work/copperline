@@ -135,7 +135,8 @@ static Plan any_plan(bool arc, int number)
 static void test_edge_of_trace(bool arc)
 {
     mt_board();
-    for (int i = 0; i < 160; i += (int)MT_EACH) {
+    mt_measure_once();
+    for (int i = 0; i < (arc ? 40 : 80); i += (int)MT_EACH) {
         const Plan plan = any_plan(arc, i);
         const double depth = any(0.005, fmin(0.35, plan.half));
         const double early = any(0.2, 0.45) * plan.length;

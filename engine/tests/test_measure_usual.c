@@ -712,10 +712,12 @@ static void test_discs_beneath_vias(void)
     static const Pad connector[] = {{"1", 5, 10, 2, 2, "VIN"}, {"2", 5, 15, 2, 2, "SHIELD"}};
     static const Pad diode[] = {{"1", 20, 10, 1.4, 1.4, "VIN"}, {"2", 20, 14, 1.4, 1.4, "GND"}};
     static const Pad capacitor[] = {{"1", 30, 10, 1.4, 1.4, "VIN"}, {"2", 30, 14, 1.4, 1.4, "GND"}};
-    static const double sizes[4] = {0.0, 0.4, 0.48, 0.52};
+    static const double sizes[5] = {0.0, 0.4, 0.48, 0.52, 0.4};
     mt_board();
-    for (int i = 0; i < 4; ++i) {
-        const bool plane = (bool)(i == 3);
+    for (int i = 0; i < 5; ++i) {
+        /* The last area goes from one via to another one. Its corners are beneath the rings, but its middle is not. */
+        const double more = i == 4 ? 1.5 : 0.0;
+        const bool plane = (bool)(i >= 3);
         mt_again();
         part("J1", connector, 2U, true);
         part("D1", diode, 2U, false);
@@ -725,8 +727,11 @@ static void test_discs_beneath_vias(void)
             const double x = 20 + 10 * k;
             line("GND", 500 * UM, (const Corner[]){{x, 14}, {x, 16}}, 2U);
             mt_via(k == 0 ? "V1" : "V2", at(x, 16), "GND");
+            if (i == 4) {
+                mt_via(k == 0 ? "V3" : "V4", at(x + more, 16), "GND");
+            }
             if (sizes[i] > 0.0) {
-                const CpBoardBox fill = box(x - 0.5 * sizes[i], 16 - 0.5 * sizes[i], x + 0.5 * sizes[i], 16 + 0.5 * sizes[i]);
+                const CpBoardBox fill = box(x - 0.5 * sizes[i], 16 - 0.5 * sizes[i], x + more + 0.5 * sizes[i], 16 + 0.5 * sizes[i]);
                 mt_zone("GND", "B.Cu", box(1, 1, 99, 79), &fill, NULL, 0U);
             }
         }

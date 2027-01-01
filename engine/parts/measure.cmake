@@ -542,6 +542,10 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "order" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_triangles
+    RUN copperline-measure-tests
+    ARGS "triangles" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_current_random
     RUN copperline-measure-tests
     ARGS "current_random" "@WORK@/board.kicad_pcb"

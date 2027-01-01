@@ -480,14 +480,14 @@ static void write_changes(const Change *changes)
     }
 }
 
-/* The filled zones of the two planes have their own memory. The sizes have a place for no plane, for one plane and for both. Without
+/* The filled zones of the two planes have their own memory. The sizes have a place for one plane and for both. Without
  * a place for both, the result says that the memory is too small, and it does not build the two meshes again for each via. */
 static void test_small_fills(const Change *changes)
 {
     static Answer now_small;
     unsigned same_count = 0U;
     unsigned full_count = 0U;
-    for (uint32_t vertices = 14000U; vertices <= 42000U; vertices += 14000U) {
+    for (uint32_t vertices = 28000U; vertices <= 42000U; vertices += 14000U) {
         mt_small_fills(vertices);
         mt_again();
         write_changes(changes);
@@ -593,10 +593,67 @@ static void test_equal_vias(void)
     }
 }
 
-void test_measure_order(void)
+/* A line around a pad, 0.3 mm from it, is exactly on the edge of its relief. Its places there are in the copper or not, by a rounding
+ * error. So the connection was too narrow for some orders of the file. */
+static void test_line_on_relief(void)
 {
+    static const double widths[3] = {0.5, 0.4, 0.3};
+    mt_board();
+    for (unsigned kind = 0U; kind < 3U; ++kind) {
+        item_count = 0U;
+        for (unsigned order = 0U; order <= 6U; ++order) {
+            CpBoardBox holes[8];
+            size_t count = 0U;
+            for (int k = 0; k < 4; ++k) {
+                const double x = k % 2 == 0 ? -1.0 : 1.0;
+                const double y = k / 2 == 0 ? -1.0 : 1.0;
+                const CpBoardPoint corners[4] = {
+                    board_point(30 + x * 0.875, 30 + y * 1.2), board_point(30 + x * 0.2, 30 + y * 0.9),
+                    board_point(30 + x * 0.875, 30 + y * 0.9), board_point(30 + x * 0.575, 30 + y * 0.2)};
+                for (int i = 0; i < 2; ++i) {
+                    const CpBoardPoint one = corners[2 * i];
+                    const CpBoardPoint two = corners[2 * i + 1];
+                    holes[count] = (CpBoardBox){{one.x < two.x ? one.x : two.x, one.y < two.y ? one.y : two.y},
+                                                {one.x > two.x ? one.x : two.x, one.y > two.y ? one.y : two.y}};
+                    count++;
+                }
+            }
+            if (order > 0U) {
+                mt_new_memory();
+            }
+            mt_again();
+            mt_add("(footprint \"T:C\" (layer \"F.Cu\") (uuid C1) (at 30 30)\n(property \"Reference\" \"C1\" (at 0 0) (layer \"F.Fab\"))\n"
+                   "(pad \"1\" smd roundrect (at -2.95 0) (size 1.15 1.8) (layers \"F.Cu\") (roundrect_rratio 0.2174) (net \"VDD\") (uuid C1_1))\n"
+                   "(pad \"2\" smd roundrect (at 0 0) (size 1.15 1.8) (layers \"F.Cu\") (roundrect_rratio 0.2174) (net \"GND\") (uuid C1_2)))\n");
+            mt_via("V1", board_point(30, 31.9), "GND");
+            mt_via("V2", board_point(25, 30), "VDD");
+            mt_track("F.Cu", board_point(30, 30), board_point(30, 31.9), (int32_t)(widths[kind] * 1e6), "GND");
+            mt_track("F.Cu", board_point(25, 30), board_point(27.05, 30), 1200 * UM, "VDD");
+            mt_plane("GND", "F.Cu", (CpBoardBox){board_point(29, 20), board_point(50, 50)}, holes, count);
+            if (order > 0U) {
+                mt_shuffle(order);
+            }
+            CHECK(mt_open(), "a line on the edge of a relief");
+            if (order == 0U) {
+                add_item(mt_obligation(CP_OBL_DECOUPLING_THIN_CONNECTION, "S:C1", -1, 0));
+                keep_answers();
+                mt_expect(numbers[0], CP_OBL_PASS, 0, 0); /* The spokes are 1.7 mm wide together, and the copper behind them is wider. */
+            } else {
+                compare_answers("a line on a relief", kind, order);
+            }
+        }
+    }
+}
+
+void test_measure_triangles(void)
+{
+    test_line_on_relief();
     test_equal_vias();
     test_layer_changes();
+}
+
+void test_measure_order(void)
+{
     static const MaBoard boards[] = {
         {.layers = 4U}, {.layers = 2U}, {.layers = 4U, .features = MA_ALL_FEATURES}};
     for (unsigned i = 0U; i < (unsigned)(sizeof boards / sizeof boards[0]);

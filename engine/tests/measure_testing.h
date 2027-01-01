@@ -231,6 +231,7 @@ void test_measure_valid_rest(void);
 void test_measure_valid_drop(const char *fixtures);
 void test_measure_missing(void);
 void test_measure_order(void);
+void test_measure_triangles(void);
 void test_measure_account(void);
 void test_measure_worst(void);
 void test_measure_samples(void);
