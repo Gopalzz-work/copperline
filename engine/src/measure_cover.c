@@ -191,17 +191,6 @@ void cp_measure_reads_hole(CpMeasure *m, const CpMeasureCover *cover, uint32_t h
     cp_measure_reads_area(m, all, cover->holes->wide[hole]);
 }
 
-static void look_into(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole)
-{
-    CpMeasureHoles *holes = cover->holes;
-    const CpMeasureLook look = cp_measure_look_into(m, cover, hole);
-    holes->known[hole] = look.hatched ? (uint8_t)CP_MEASURE_HOLE_HATCHED : (uint8_t)CP_MEASURE_HOLE_KNOWN;
-    holes->closed[hole] = look.closed ? 1U : 0U;
-    holes->large[hole] = look.large ? 1U : 0U;
-    holes->owner[hole] = look.owner;
-    holes->wide[hole] = look.whole != 0U ? m->fill_holes.boxes[look.whole - 1U] : holes->boxes[hole];
-}
-
 /* ---- Questions ------------------------------------------------------------------------- */
 
 bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
@@ -211,7 +200,7 @@ bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t par
         return false;
     }
     if (cover->holes->known[hole] == (uint8_t)CP_MEASURE_HOLE_NOT_KNOWN) {
-        look_into(m, cover, (uint32_t)hole);
+        cp_measure_look_into(m, cover, (uint32_t)hole);
     }
     cp_measure_reads_hole(m, cover, (uint32_t)hole);
     say_unknown(m, cover, (uint32_t)hole);
@@ -367,7 +356,7 @@ static void look_near(CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box,
     for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
         if (cover->holes->known[i] == (uint8_t)CP_MEASURE_HOLE_NOT_KNOWN
             && cp_measure_boxes_near(box, cover->holes->boxes[i], distance + (int64_t)LOOK_MORE)) {
-            look_into(m, cover, i);
+            cp_measure_look_into(m, cover, i);
         }
     }
 }

@@ -19,6 +19,9 @@ enum {
     SIDES = 3,
     /* Widths that are nearer than their error are equal. */
     SAME = 2 * CP_GEOM_ROUND_ERROR_NM + 2 * CP_GEOM_GRID_ERROR_NM,
+    /* The outline of a filled hole goes this far into the copper, so that no gap stays open. A shape with a radius does this too,
+     * but it makes more than ten corners from each one. */
+    OVERLAP = 100,
     /* KiCad makes a round relief and the copper around it with straight sides, each up to 5 um away from the circle. The filled
      * ring of a pad must touch all of this copper, and not only a spoke. */
     ROUND_GAP = 20000
@@ -51,9 +54,47 @@ static CpGeomEdge next_rim(const CpGeomMesh *mesh, CpGeomEdge edge)
     return next;
 }
 
+/* The corner of the hole between these two others, moved away from the hole. */
+static CpBoardPoint moved_out(CpBoardPoint before, CpBoardPoint at, CpBoardPoint after)
+{
+    const double one[2] = {(double)at.x - (double)before.x, (double)at.y - (double)before.y};
+    const double two[2] = {(double)after.x - (double)at.x, (double)after.y - (double)at.y};
+    const double length[2] = {hypot(one[0], one[1]), hypot(two[0], two[1])};
+    if (length[0] <= 0.0 || length[1] <= 0.0) {
+        return at;
+    }
+    const double right[2] = {one[1] / length[0] + two[1] / length[1], -one[0] / length[0] - two[0] / length[1]};
+    const double turn = 1.0 + (one[0] * two[0] + one[1] * two[1]) / (length[0] * length[1]);
+    const double by = (double)OVERLAP / fmax(turn, 0.5); /* At a sharp corner, up to two times the distance. */
+    const CpBoardPoint out = {(int32_t)lround(by * right[0]), (int32_t)lround(by * right[1])};
+    return cp_measure_moved(at, out);
+}
+
+/* Make the outline of a hole a little larger. Corners that are very near each other become one. */
+static void widen(CpGeomShapes *list)
+{
+    CpBoardPoint *points = list->points;
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < list->point_count; ++i) {
+        const CpGeomSide step = {points[count > 0U ? count - 1U : 0U], points[i]};
+        if (count == 0U || cp_geom_span(step) > 0.5 * (double)OVERLAP) {
+            points[count] = points[i];
+            count++;
+        }
+    }
+    const CpBoardPoint first = points[0];
+    CpBoardPoint before = points[count - 1U];
+    for (uint32_t i = 0U; i < count; ++i) {
+        const CpBoardPoint at = points[i];
+        points[i] = moved_out(before, at, i + 1U < count ? points[i + 1U] : first);
+        before = at;
+    }
+    list->point_count = count;
+    list->shapes[0].count = count;
+}
+
 /* Copy one outline of a hole to CpMeasure.others, and mark its sides. outer is true for the outline around the hole, and false
- * for that of copper in it. Its corners are those of the copper, and the mesh closes the gaps from rounding. So the outline
- * needs no distance, which makes more than ten corners from each one. */
+ * for that of copper in it. */
 static bool read_rim(CpMeasure *m, const CpGeomMesh *mesh, CpGeomEdge start, bool *outer)
 {
     CpGeomShapes *list = &m->others;
@@ -92,6 +133,7 @@ static CpGeomStatus fill_rim(CpMeasure *m, const CpGeomMesh *fills, CpGeomEdge s
     if (!outer || cp_geom_part_at(&solid->bare->mesh, m->others.points[0], &part) != CP_GEOM_OK || part != solid->part) {
         return CP_GEOM_OK;
     }
+    widen(&m->others);
     return cp_geom_mesh_add(&solid->mesh, &m->others.shapes[0]);
 }
 

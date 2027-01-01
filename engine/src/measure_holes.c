@@ -58,6 +58,16 @@ typedef struct {
     bool own;     /* Copper of the plane that is no zone is near. */
 } Look;
 
+/* What is in the hole. */
+typedef struct {
+    bool closed;     /* It is the clearance hole or the thermal relief of one via or pad. */
+    bool large;      /* It is such a clearance hole, but larger than the limit. */
+    bool hatched;
+    bool own;        /* As in Look. */
+    uint32_t owner;  /* The net of the via or pad. */
+    CpBoardBox wide; /* That of the complete hole. */
+} Answer;
+
 static bool is_in_hole(const Look *look, CpBoardPoint at)
 {
     int32_t part = 0;
@@ -431,29 +441,39 @@ static bool is_relief(CpMeasure *m, Look *look, const CpBoardSearch *search)
 
 /* ---- The answer ------------------------------------------------------------------------------------- */
 
-static void look_into(CpMeasure *m, Look *look, CpMeasureLook *answer)
+/* Look only at this opening. */
+static Answer look_at_opening(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole)
 {
+    Look look = {.cover = cover, .holes = cover->holes, .hole = (int32_t)hole};
+    Answer answer = {.owner = cover->net, .wide = cover->holes->boxes[hole]};
     const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
-    const CpBoardSearch search = {all, look->holes->boxes[look->hole]};
+    const CpBoardSearch search = {all, answer.wide};
     cp_geom_shapes_clear(&m->others);
-    look_at_drills(m, look, &search);
-    mark_covered(m, look);
-    look_at_islands(m, look, &search);
-    answer->owner = look->cover->net;
-    if (look->count > 0U) {
-        const bool single = is_single(look, &answer->owner);
-        const Rim rim = single ? rim_of(m, look) : (Rim){-1.0, 0.0, false};
+    look_at_drills(m, &look, &search);
+    mark_covered(m, &look);
+    look_at_islands(m, &look, &search);
+    if (look.count > 0U) {
+        const bool single = is_single(&look, &answer.owner);
+        const Rim rim = single ? rim_of(m, &look) : (Rim){-1.0, 0.0, false};
         const bool even = (bool)(single && !rim.touched && is_even(rim));
-        const bool small = (bool)(even && is_small(look));
-        answer->closed = small;
-        answer->large = (bool)(even && !small && rim.high <= (double)RELIEF_MAX);
-    } else if (!look->strange) {
-        answer->closed = is_relief(m, look, &search);
+        const bool small = (bool)(even && is_small(&look));
+        answer.closed = small;
+        answer.large = (bool)(even && !small && rim.high <= (double)RELIEF_MAX);
     } else {
-        answer->closed = false;
+        answer.closed = (bool)(!look.strange && is_relief(m, &look, &search));
     }
-    answer->hatched = (bool)(answer->hatched || look->hatched);
-    answer->own = look->own;
+    answer.hatched = look.hatched;
+    answer.own = look.own;
+    return answer;
+}
+
+static void keep_answer(CpMeasureHoles *holes, uint32_t hole, const Answer *answer)
+{
+    holes->known[hole] = answer->hatched ? (uint8_t)CP_MEASURE_HOLE_HATCHED : (uint8_t)CP_MEASURE_HOLE_KNOWN;
+    holes->closed[hole] = answer->closed ? 1U : 0U;
+    holes->large[hole] = answer->large ? 1U : 0U;
+    holes->owner[hole] = answer->owner;
+    holes->wide[hole] = answer->wide;
 }
 
 /* A point in the triangle. */
@@ -467,7 +487,7 @@ static CpBoardPoint middle_of(const CpGeomMesh *mesh, int32_t index)
 
 /* Copper of the plane makes the hole smaller or divides it. Use the answer for the complete hole in the filled zones. If the
  * opening is no hole there, for example at the outer edge of a zone, the answer stays. */
-static void look_at_fills(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole, CpMeasureLook *answer)
+static void look_at_fills(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole, Answer *answer)
 {
     CpMeasureCover fills;
     int32_t part = 0;
@@ -476,20 +496,24 @@ static void look_at_fills(CpMeasure *m, const CpMeasureCover *cover, uint32_t ho
         || cp_geom_part_at(fills.mesh, middle_of(cover->mesh, first), &part) != CP_GEOM_OK || part >= 0) {
         return;
     }
-    answer->closed = cp_measure_is_closed(m, &fills, part);
-    answer->whole = (uint32_t)-part;
-    answer->large = (bool)(m->fill_holes.large[answer->whole - 1U] != 0U);
-    answer->owner = m->fill_holes.owner[answer->whole - 1U];
-    answer->hatched = (bool)(answer->hatched || cp_measure_hole_hatched(&fills, answer->whole - 1U));
+    const uint32_t whole = (uint32_t)-part - 1U;
+    if (fills.holes->known[whole] == (uint8_t)CP_MEASURE_HOLE_NOT_KNOWN) {
+        const Answer complete = look_at_opening(m, &fills, whole);
+        keep_answer(fills.holes, whole, &complete);
+    }
+    cp_measure_reads_hole(m, &fills, whole);
+    answer->closed = (bool)(fills.holes->closed[whole] != 0U);
+    answer->large = (bool)(fills.holes->large[whole] != 0U);
+    answer->owner = fills.holes->owner[whole];
+    answer->hatched = (bool)(answer->hatched || cp_measure_hole_hatched(&fills, whole));
+    answer->wide = fills.holes->boxes[whole];
 }
 
-CpMeasureLook cp_measure_look_into(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole)
+void cp_measure_look_into(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole)
 {
-    Look look = {.cover = cover, .holes = cover->holes, .hole = (int32_t)hole};
-    CpMeasureLook answer = {.closed = false};
-    look_into(m, &look, &answer);
+    Answer answer = look_at_opening(m, cover, hole);
     if (answer.own && cover->holes == &m->holes) {
         look_at_fills(m, cover, hole, &answer);
     }
-    return answer;
+    keep_answer(cover->holes, hole, &answer);
 }
