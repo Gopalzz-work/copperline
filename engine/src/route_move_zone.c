@@ -21,8 +21,9 @@
  * A zone changes when such copper is nearer than the distance, or when its net has other copper. KiCad removes
  * an area without a connection to a pad, and that connection can be far away.
  * A zone can lose copper when such copper is nearer than the distance. There are two exceptions:
- *   - A new track of the net of the zone. KiCad keeps no distance between them. This is not true for a via: in
- *     a zone with a hatch, KiCad makes a thermal gap around it.
+ *   - A new track of the net of the zone. KiCad keeps no distance between them, but a custom rule
+ *     (physical_clearance) can have one. This is also not true for a via: in a zone with a hatch, KiCad makes
+ *     a thermal gap around it.
  *   - Another zone with a lower priority. KiCad never cuts a zone for it. */
 
 enum {
@@ -232,7 +233,7 @@ typedef struct {
     CpGeomShape shape;
     uint32_t net;
     uint32_t layers;
-    /* A new track, which cuts no zone of its net. */
+    /* A new track, which cuts no zone of its net without custom rules. */
     bool joins;
 } Change;
 
@@ -279,7 +280,7 @@ static void compare_zones(CpRoutePlan *plan, const Change *change)
     const CpBoardIndex *index = plan->source.index;
     for (uint32_t i = 0U; i < index->counts.zones; ++i) {
         const CpBoardZone *zone = &index->zones[i];
-        const bool loses = (bool)(!change->joins || change->net != zone->net);
+        const bool loses = (bool)(!change->joins || change->net != zone->net || plan->margin == (int32_t)NO_MARGIN);
         if (is_filled(zone) && !is_known(plan, i, loses) && is_near(plan, zone, change)) {
             note_zone(plan, i, loses);
         }

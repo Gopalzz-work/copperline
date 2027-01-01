@@ -628,7 +628,7 @@ static void test_custom_rules(void)
         tasks[0] = front_task("B");
         const bool none = (bool)(kinds[i] == CP_DSN_CUSTOM_NONE);
         check(run_tasks(1U) && plan.work.copper_count == 1U && plan.cut[cp_board_net_find(&board_index, "Z")] == !none
-              && !plan.cut[cp_board_net_find(&board_index, "Y")], "custom rules: the zones");
+              && plan.cut[tasks[0].net.net] == !none && !plan.cut[cp_board_net_find(&board_index, "Y")], "custom rules: the zones");
         check(tasks[0].answer.state == (none ? CP_ROUTE_NET_COMPLETE : CP_ROUTE_NOT_CHECKED)
               && tasks[0].answer.doubt == (none ? CP_ROUTE_DOUBT_NONE : CP_ROUTE_DOUBT_RULES), "custom rules: the answer");
         const CpRouteBoardNet net = net_named("B");
