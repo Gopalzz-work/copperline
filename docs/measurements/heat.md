@@ -49,6 +49,8 @@ So a spoke of the thermal pad is no neck, also if its relief joins the hole of t
 **Known limits**
 
 - A plane that is narrower than the thermal pad at each via gives 0. If it is filled copper, the error is its area, but at most the square of the width of the pad, so the result is usually not decided.
+- If the pour on the back is only some tenths of a millimetre larger than the pad there, the contact with a plane is 0. The area is then only the pad itself, so no usual limit gives another result.
+- The reliefs of a pin header beside a tab, or of other pads near each other, can make a wide range. Example: ten pins with a pitch of 2.54 mm and a clearance of 0.5 mm beside a TO-263 give 1,734 mm² with an error of 510 mm². A limit in this range is `not_checked`.
 - The drill holes are not subtracted, and the vias in an area count as copper.
 - The gap of a relief comes from the pad or the zone. A rule in the `.kicad_dru` file can give another gap, and the engine does not read this file. A larger gap that joins another opening is then possibly a neck, so the area is too small.
 - The smaller side of a pad with a special shape is that of its box, but not more than the largest circle in it.
