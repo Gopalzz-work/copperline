@@ -223,6 +223,25 @@ static void test_pad_on_both_sides(void)
     }
 }
 
+/* The pad on the back has nine vias in it, and the zone is only a little larger than the pad. The copper of the vias is in the pad,
+ * so it does not count two times, and the filled copper is seen. */
+static void test_vias_in_back_pad(void)
+{
+    mt_board();
+    mt_add("(footprint \"T:EP\" (layer \"F.Cu\") (uuid U1) (at 30 30)\n"
+           "(property \"Reference\" \"U1\" (at 0 0) (layer \"F.Fab\"))\n"
+           "(pad \"9\" smd rect (at 0 0) (size 3 3) (layers \"F.Cu\") (net \"GND\") (zone_connect 2) (uuid U1_f))\n"
+           "(pad \"9\" smd rect (at 0 0) (size 3 3) (layers \"B.Cu\") (net \"GND\") (zone_connect 2) (uuid U1_b))\n");
+    for (int k = 0; k < 9; ++k) {
+        mt_add("(pad \"9\" thru_hole circle (at %d %d) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (net \"GND\")"
+               " (zone_connect 2) (uuid U1_%d))\n", k % 3 - 1, k / 3 - 1, k);
+    }
+    mt_add(")\n");
+    mt_plane("GND", "B.Cu", box(28.35, 28.35, 31.65, 31.65), NULL, 0U);
+    CHECK(mt_open(), "a pad on the back with vias");
+    mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 10 * MM, -1), CP_OBL_PASS, 10890 * UM, 50 * UM);
+}
+
 static const CpOblRuleId line_rules[4] = {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, CP_OBL_PROTECTION_SIDE_BRANCH,
                                           CP_OBL_PROTECTION_TRACE_WIDTH, CP_OBL_PROTECTION_PATH_ORDER};
 
@@ -286,22 +305,30 @@ static void test_ways_around_part(void)
     }
 }
 
-/* A capacitor from each side of a fuse to ground is no second way. */
+/* A capacitor from each side of a fuse to ground is no second way, also with a resistor before the first one. */
 static void test_capacitors_to_ground(void)
 {
-    static const Pad before[] = {{"1", 14, 10, 1, 1, "A1"}, {"2", 14, 6, 1, 1, "GND"}};
+    static const Pad before[2][2] = {{{"1", 14, 10, 1, 1, "A1"}, {"2", 14, 6, 1, 1, "GND"}}, {{"1", 14, 3, 1, 1, "MID"}, {"2", 18, 3, 1, 1, "GND"}}};
+    static const Pad resistor[] = {{"1", 14, 10, 1, 1, "A1"}, {"2", 14, 6, 1, 1, "MID"}};
     static const Pad behind[] = {{"1", 40, 10, 1, 1, "LINE"}, {"2", 40, 6, 1, 1, "GND"}};
     mt_board();
-    end_line("A1", "A1");
-    part("C1", before, 2U, false);
-    part("C2", behind, 2U, false);
-    line("A1", MM, (const Corner[]){{5, 10}, {33, 10}}, 2U);
-    mt_via("V2", at(14, 6), "GND");
-    mt_via("V3", at(40, 6), "GND");
-    CHECK(mt_open(), "capacitors before and behind a fuse");
-    for (size_t k = 0U; k < 4U; ++k) {
-        const uint32_t item = mt_obligation(line_rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 60 * MM));
-        CHECK(mt_judge(item)->state == CP_OBL_PASS, cp_obl_rule(line_rules[k])->name);
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        end_line("A1", "A1");
+        part("C1", before[i], 2U, false);
+        part("C2", behind, 2U, false);
+        if (i == 1) {
+            part("R1", resistor, 2U, false);
+            line("MID", 500 * UM, (const Corner[]){{14, 6}, {14, 3}}, 2U);
+        }
+        line("A1", MM, (const Corner[]){{5, 10}, {33, 10}}, 2U);
+        mt_via("V2", i == 0 ? at(14, 6) : at(18, 3), "GND");
+        mt_via("V3", at(40, 6), "GND");
+        CHECK(mt_open(), "capacitors before and behind a fuse");
+        for (size_t k = 0U; k < (i == 0 ? 4U : 3U); ++k) {
+            const uint32_t item = mt_obligation(line_rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 60 * MM));
+            CHECK(mt_judge(item)->state == CP_OBL_PASS, cp_obl_rule(line_rules[k])->name);
+        }
     }
 }
 
@@ -323,11 +350,11 @@ static void test_choke_with_one_line(void)
  * where the branch to the protection part starts. */
 static void test_pad_on_wide_trace(void)
 {
-    static const double places[4] = {15.0, 24.0, 26.5, 32.0};
+    static const double places[5] = {15.0, 24.0, 25.2, 26.5, 32.0};
     static const Pad connector[] = {{"1", 5, 10, 2, 2, "LINE"}, {"2", 5, 15, 2, 2, "GND"}};
     static const Pad diode[] = {{"1", 25, 5, 1, 1, "LINE"}, {"2", 25, 2.5, 1, 1, "GND"}};
     mt_board();
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const Pad resistor[] = {{"1", places[i], 11, 0.6, 0.6, "LINE"}, {"2", places[i], 13, 0.6, 0.6, "OUT"}};
         mt_again();
         part("J1", connector, 2U, true);
@@ -345,8 +372,8 @@ static void test_pad_on_wide_trace(void)
 
 /* The relief of a diode is between two strips of the plane that are narrower than the thermal pad. A relief is no neck, also if
  * the ring of a via beside the pad goes into the gap. Two traces from the pad divide the gap, and one part of it does not touch
- * the pad. With a via of another net in the gap, it is not
- * clear if the opening is a neck. */
+ * the pad. With a via of another net in the gap, it is not clear if the opening is a neck. The same is true for the plane that a
+ * thermal pad on the back reaches with its via. */
 static void test_via_at_relief(void)
 {
     static const Pad thermal[] = {{"1", 10, 5, 3, 3, "GND"}, {"2", 10, 20, 1, 1, "OUT"}};
@@ -368,10 +395,17 @@ static void test_via_at_relief(void)
         for (int k = 0; i == 3 && k < 2; ++k) {
             line("GND", 200000, forks[k], 4U);
         }
+        mt_add("(footprint \"T:EP\" (layer \"B.Cu\") (uuid U2) (at 18 5)\n"
+               "(property \"Reference\" \"U2\" (at 0 0) (layer \"B.Fab\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 3 3) (layers \"B.Cu\") (net \"GND\") (uuid U2_1)))\n");
+        mt_via("V3", at(18, 5), "GND");
         CHECK(mt_open(), "a via beside a pad with a relief");
-        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 450 * MM, -1);
-        CHECK(mt_judge(item)->state == (i == 2 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), i == 2 ? "an opening" : "a relief is no neck");
-        CHECK(i != 2 || mt_note_has(item, "It is not clear if this copper is a neck"), "the note says why");
+        const uint32_t items[2] = {mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 450 * MM, -1),
+                                   mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U2.1", 450 * MM, -1)};
+        for (size_t k = 0U; k < 2U; ++k) {
+            CHECK(mt_judge(items[k])->state == (i == 2 ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), i == 2 ? "an opening" : "a relief is no neck");
+            CHECK(i != 2 || mt_note_has(items[k], "It is not clear if this copper is a neck"), "the note says why");
+        }
     }
 }
 
@@ -601,6 +635,7 @@ void test_measure_usual(void)
     test_pad_on_wide_trace();
     test_choke_with_one_line();
     test_pad_on_both_sides();
+    test_vias_in_back_pad();
     test_via_at_relief();
     test_traces_across_relief();
     test_gap_between_traces();

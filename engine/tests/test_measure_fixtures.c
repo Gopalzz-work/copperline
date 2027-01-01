@@ -48,6 +48,8 @@ static void test_library_pads(const char *fixtures)
         mt_expect(vias, rows[i].vias > 0 ? CP_OBL_PASS : CP_OBL_FAIL, rows[i].vias * (int64_t)MM, 0);
         mt_expect(contact, rows[i].vias > 0 ? CP_OBL_PASS : CP_OBL_FAIL, (int64_t)(rows[i].contact * 1e6), MM / 2);
     }
+    /* The copper gets narrower along a way, so the place of a neck has an error of about W * W / 5. */
+    CHECK(mt_judge(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U10.9", 9 * MM, -1))->state == CP_OBL_NOT_CHECKED, "a limit near the value");
 }
 
 /* ---- Clearance holes, for each rule that uses them ------------------------------------------- */

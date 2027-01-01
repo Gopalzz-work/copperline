@@ -79,9 +79,15 @@ bool cp_measure_find_contact(CpMeasure *m, bool count, CpMeasureThermal *worst)
 }
 
 /* Three digits after the point are enough for a person. */
+/* The area with three digits behind the point, as cp_measure_say_mm needs it. */
+static int64_t shown_area(int64_t area)
+{
+    return (area / AREA_UNIT + 500) / 1000 * 1000;
+}
+
 static void say_area(CpMeasure *m, int64_t area)
 {
-    cp_measure_say_mm(m, (area / AREA_UNIT + 500) / 1000 * 1000);
+    cp_measure_say_mm(m, shown_area(area));
     cp_measure_say(m, "2");
 }
 
@@ -98,7 +104,7 @@ static void say_neck(CpMeasure *m, const CpMeasureAreaSize *size)
 
 static void say_between(CpMeasure *m, const int64_t between[2])
 {
-    if (between[0] != between[1]) {
+    if (shown_area(between[0]) != shown_area(between[1])) {
         cp_measure_say(m, " It is not clear if this copper is a neck: the relief of another pad joins an opening there, or a "
                           "clearance hole is large. So the area is from ");
         say_area(m, between[0]);

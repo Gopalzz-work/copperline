@@ -67,6 +67,26 @@ static void test_wide_relief(void)
     expect_open(beside(3000, 3000, 3000, 3000), "2.5 mm around a pad of the plane");
 }
 
+/* A via in the pad of a pin adds no copper to it, so the hole around the pad has one object. A via that goes out of the pad has a hole
+ * of its own there. */
+static void test_via_in_pin(void)
+{
+    static const int32_t places[2] = {300, 700};
+    const CpBoardBox hole = beside(1300, 1300, 1300, 1300);
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        trace_at(1200);
+        mt_add("(footprint \"T:Pin\" (layer \"F.Cu\") (uuid J1) (at 40 30)\n"
+               "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" thru_hole rect (at 0 0) (size 1.6 1.6) (drill 0.5) (layers \"*.Cu\") (net \"AGND\") (uuid J1_1)))\n");
+        mt_via("V1", at_um(middle.x / UM + places[i], middle.y / UM), "AGND");
+        mt_plane("GND", "In1.Cu", most, &hole, 1U);
+        CHECK(mt_open(), "a via in the pad of a pin");
+        mt_expect(mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0), i == 0 ? CP_OBL_PASS : CP_OBL_FAIL, i == 0 ? 0 : ONE, 0);
+    }
+}
+
 /* A filled zone of another net in the hole is no clearance of the via. */
 static void test_island_in_hole(void)
 {
@@ -248,6 +268,7 @@ void test_measure_holes(void)
 {
     test_uneven_hole();
     test_wide_relief();
+    test_via_in_pin();
     test_island_in_hole();
     test_open_zone_in_slot();
     test_two_branches();
