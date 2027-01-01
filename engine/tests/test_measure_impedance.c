@@ -1741,26 +1741,33 @@ static void test_single(void)
     test_arc_and_pad(item);
 }
 
-/* The line D+ goes across the edge of the clearance hole of a via. A ground via in this hole changes nothing, but a second signal via
- * makes the hole a gap. */
+/* A line of the pair beside or above the clearance hole of a via. A ground via in this hole changes nothing, but a second signal via
+ * makes the hole a gap. Above the hole, more than 1 mm of the line has no plane. This counts for the via of another net, and not
+ * for a via of the pair. */
 static void test_pair_beside_hole(void)
 {
-    static const char *const nets[3] = {NULL, "GND", "B"};
-    const CpBoardPoint middle = {30 * MM, SIGNAL_Y + 1200 * UM};
-    const CpBoardBox hole = {{middle.x - 1600 * UM, middle.y - 800 * UM}, {middle.x + 800 * UM, middle.y + 800 * UM}};
-    const CpBoardBox round = {{middle.x - 800 * UM, middle.y - 800 * UM}, {middle.x + 800 * UM, middle.y + 800 * UM}};
+    static const struct {
+        const char *first;
+        const char *second;
+        int32_t away; /* Of the first via from the middle of the pair. */
+        CpOblState state;
+    } rows[6] = {{"A", NULL, 1200 * UM, CP_OBL_PASS},   {"A", "GND", 1200 * UM, CP_OBL_PASS},
+                 {"A", "B", 1200 * UM, CP_OBL_NOT_CHECKED}, {"A", NULL, 1050 * UM, CP_OBL_NOT_CHECKED},
+                 {"D-", NULL, 1050 * UM, CP_OBL_PASS},  {"D+", NULL, -1050 * UM, CP_OBL_PASS}};
     mt_board();
     const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 50, 200);
-    for (size_t i = 0U; i < 3U; ++i) {
+    for (size_t i = 0U; i < 6U; ++i) {
+        const CpBoardPoint middle = {30 * MM, SIGNAL_Y + rows[i].away};
+        const CpBoardBox hole = {{middle.x - (i == 2U ? 1600 : 800) * UM, middle.y - 800 * UM}, {middle.x + 800 * UM, middle.y + 800 * UM}};
         mt_again();
         pair_traces(400 * UM, 200 * UM);
-        mt_via("V1", middle, "A");
-        if (nets[i] != NULL) {
-            mt_via("V2", (CpBoardPoint){middle.x - 750 * UM, middle.y}, nets[i]);
+        mt_via("V1", middle, rows[i].first);
+        if (rows[i].second != NULL) {
+            mt_via("V2", (CpBoardPoint){middle.x - 750 * UM, middle.y}, rows[i].second);
         }
-        mt_plane("GND", "In1.Cu", most, i == 2U ? &hole : &round, 1U);
+        mt_plane("GND", "In1.Cu", most, &hole, 1U);
         CHECK(mt_open(), "a pair beside the hole of a via");
-        CHECK(mt_judge(item)->state == (i == 2U ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), i == 2U ? "two signal vias" : "one signal via");
+        CHECK(mt_judge(item)->state == rows[i].state, i == 2U ? "two signal vias" : "one via");
     }
 }
 

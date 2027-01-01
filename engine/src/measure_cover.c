@@ -265,6 +265,15 @@ bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoi
     return (bool)(cp_measure_cover_piece(m, cover, at) != 0U);
 }
 
+static bool is_of_pair(const CpMeasureCover *cover, uint32_t net)
+{
+    bool found = false;
+    for (size_t i = 0U; i < sizeof cover->pair / sizeof cover->pair[0]; ++i) {
+        found = (bool)(found || cover->pair[i] == net);
+    }
+    return found;
+}
+
 /* The opening is no closed hole, or the caller wants the closed ones too. The hole of a via or a pad of the
  * trace itself is where the trace goes to another layer. */
 static bool is_wanted(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
@@ -273,8 +282,7 @@ static bool is_wanted(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
         return true;
     }
     const uint32_t owner = cover->holes->owner[-(part + 1)];
-    return (bool)(cover->every != CP_BOARD_NONE && owner != cover->every
-                  && owner != cover->pair[0] && owner != cover->pair[1]);
+    return (bool)(cover->every != CP_BOARD_NONE && owner != cover->every && !is_of_pair(cover, owner));
 }
 
 /* Join the openings of a straight line to those before them. kept is their number, and open is true if the

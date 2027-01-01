@@ -78,18 +78,17 @@ static void look_along(Look *look, uint32_t ray)
 bool cp_measure_has_spokes(CpMeasure *m, CpBoardRef pad, CpBoardLayer layer, bool *spokes)
 {
     const CpBoardCopper *copper = cp_board_copper_at(m->index, pad, layer);
-    CpBoardFacts facts;
+    CpBoardFacts facts = {.net = CP_BOARD_NONE};
     Look look = {.pad = m->shapes};
     *spokes = false;
-    if (copper == NULL || !cp_board_facts(m->index, pad, &facts)) {
-        return true;
-    }
     cp_geom_shapes_clear(&look.pad);
-    look.mesh = cp_measure_mesh(m, facts.net, layer);
+    if (copper != NULL && cp_board_facts(m->index, pad, &facts)) {
+        look.mesh = cp_measure_mesh(m, facts.net, layer);
+        look.from = copper->center;
+    }
     if (look.mesh == NULL || !cp_measure_shapes(m, pad, layer, &look.pad)) {
         return false;
     }
-    look.from = copper->center;
     look.far = hypot((double)facts.box.max.x - (double)facts.box.min.x,
                      (double)facts.box.max.y - (double)facts.box.min.y)
         + (double)CP_MEASURE_RELIEF_MAX;
