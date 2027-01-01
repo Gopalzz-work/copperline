@@ -135,7 +135,7 @@ static bool reserve_all(CpRouteBoard *work, const CpRouteMemory *memory, CpGeomS
 static bool read_nets(CpRouteBoard *work, CpError *error)
 {
     const CpBoardIndex *index = work->source.index;
-    const CpRouteNetFacts empty = {CP_BOARD_NONE, CP_BOARD_NONE, 0, 0, 0U, false};
+    const CpRouteNetFacts empty = {CP_BOARD_NONE, CP_BOARD_NONE, 0, 0, 0U, false, false};
     char name[NAME_CAP] = "";
     CpDsnNetRule rule;
     uint64_t steps = (uint64_t)RULE_STEPS;

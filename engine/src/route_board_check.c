@@ -195,7 +195,7 @@ CpRouteBoardAnswer cp_route_board_answer(const CpRouteBoard *work, const CpRoute
     answer.doubt = find_doubt(&work->facts, facts->contact);
     if (facts->open > 0U && !joined) {
         answer.state = CP_ROUTE_NET_OPEN;
-    } else if (facts->alone > 0U && !joined) {
+    } else if ((facts->alone > 0U && !joined) || facts->cut) {
         answer.doubt = answer.doubt == CP_ROUTE_DOUBT_NONE ? CP_ROUTE_DOUBT_ZONES : answer.doubt;
     } else if (answer.doubt == CP_ROUTE_DOUBT_NONE) {
         answer.state = facts->alone == 0U ? CP_ROUTE_NET_COMPLETE : CP_ROUTE_NET_JOINED;

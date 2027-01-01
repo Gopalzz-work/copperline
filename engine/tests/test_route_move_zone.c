@@ -12,6 +12,8 @@
 #define FILL(layer, outline) " (filled_polygon (layer \"" layer "\") " outline ")"
 #define FRONT "\"F.Cu\""
 #define BACK "\"B.Cu\""
+/* A zone with a priority on the front. */
+#define OVER(end, net, priority, outline) ZONE(end, net, FRONT ") (priority " priority, "0.2", outline, "")
 #define LINE(net) " (gr_line (start 7 7) (end 7 9) (stroke (width 0.2) (type solid)) (layer \"F.Cu\") " net \
     " (uuid \"" UUID("e1") "\"))"
 /* On the own track of A: a straight line from (5, 8) to (15, 8) with a width of 0.25. */
@@ -43,6 +45,13 @@ static const struct {
     {ZONE("f1", "A", FRONT " " BACK, "0.2", OFF, FILL("F.Cu", OFF) FILL("B.Cu", ON)),
      "zones: a filled area on another layer", true},
     {ZONE("f1", "A", FRONT, "0.2", OFF, "") ZONE("f2", "A", FRONT, "0.2", ALSO_ON, ""), "zones: the second zone", false},
+    {ZONE("f1", "A", FRONT, "0.2", OFF ") (polygon " ON, ""), "zones: the second outline", false},
+    /* Only a track of the person is at the zone. */
+    {TRACK("7 8", "7 11", "0.25", "F.Cu", "A", UUID("e1")) ZONE("f1", "A", FRONT, "0.2", BOX("6.5", "10.5", "7.5", "12"), ""),
+     "zones: on a track of a person", true},
+    {" (zone (net \"A\") (layer \"F.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (attr (teardrop (type padvia)))"
+     " (connect_pads yes (clearance 0)) (min_thickness 0.1) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+     " (polygon " OFF "))", "zones: a teardrop that is not on the track", false},
     /* One zone is on a pad, and only the track joins the other one to it. */
     {ZONE("f1", "A", FRONT, "0.2", BOX("4.8", "7.5", "6.5", "8.5"), "")
      ZONE("f2", "A", FRONT, "0.2", BOX("7.5", "7.5", "9", "8.5"), ""), "zones: two zones", false},
@@ -118,6 +127,64 @@ static void test_vias(void)
     }
 }
 
+/* An outline that goes around an own via two times, or one time in each direction. KiCad fills the place in the
+ * first case, and not in the second one. */
+static void test_double_outline(void)
+{
+    static const char body[] = PADS("RB", "B", "10 4", "10 12")
+        PART("0 0", "(pad \"1\" smd rect (at 5 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))"
+             "(pad \"2\" smd rect (at 15 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))")
+        TRACK("10 0.6", "10 15.4", "0.15", "B.Cu", "W", UUID("01"))
+        TRACK("8.6 0.6", "8.6 15.4", "0.15", "F.Cu", "W", UUID("02")) TRACK("11.4 0.6", "11.4 15.4", "0.15", "F.Cu", "W", UUID("03"));
+    for (uint32_t kind = 0U; kind < 3U; ++kind) {
+        char text[1024];
+        size_t used = 0U;
+        if (!start_board(body)) {
+            return;
+        }
+        tasks[0] = any_task("A");
+        tasks[0].net.layers = 9U;
+        check(run_tasks(1U) && apply_plan() && board_index.counts.vias == 2U, "double outline: the first net");
+        const CpBoardPoint via = board_index.vias[1].position;
+        used = (size_t)snprintf(text, sizeof text, " (zone (net \"A\") (layer \"In1.Cu\") (uuid \"" UUID("f1") "\")"
+            " (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)"
+            " (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts");
+        for (uint32_t i = 0U; i < 10U; ++i) {
+            /* The large square, and then the small one. kind 1 turns the small one, and kind 2 turns both. */
+            static const double x[] = {-1.0, 1.0, 1.0, -1.0, -1.0};
+            static const double y[] = {-1.0, -1.0, 1.0, 1.0, -1.0};
+            const double half = i < 5U ? 0.7 : 0.6;
+            const bool turned = kind == 2U || (kind == 1U && i >= 5U);
+            const uint32_t k = turned ? 4U - i % 5U : i % 5U;
+            used += (size_t)snprintf(&text[used], sizeof text - used, " (xy %.6f %.6f)", via.x / 1e6 + x[k] * half,
+                                     via.y / 1e6 + y[k] * half);
+        }
+        (void)snprintf(&text[used], sizeof text - used, ")))");
+        check(add_text(text), "double outline: the zone");
+        keep_text();
+        tasks[0] = front_task("B");
+        check(run_tasks(1U) && tasks[0].moved == (kind == 1U ? 1U : 0U) && (kind == 1U || is_unchanged()),
+              "double outline: the move");
+    }
+}
+
+/* After the limit of the corners, and only then, copper in the box of the zone counts as copper at the zone. */
+static void test_steps(void)
+{
+    static const char zone[] = ZONE("f1", "A", FRONT, "0.2", "(pts (xy 13 8.5989) (xy 18 7.5989) (xy 18 9.5))", "");
+    const uint64_t most = 67108864U;
+    if (!start_board(CROSS) || !route_own("A") || !add_text(zone)) {
+        check(false, "steps: the first net");
+        return;
+    }
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && plan.zone_steps > 0U && plan.zone_steps < 100U, "steps: they count");
+    plan.zone_steps = most - 3U;
+    check(!cp_route_plan_holds_zone(&plan, &board_index.zones[0]), "steps: at the limit");
+    plan.zone_steps = most - 2U;
+    check(cp_route_plan_holds_zone(&plan, &board_index.zones[0]), "steps: after the limit");
+}
+
 /* B goes straight from (10, 3) to (10, 13). Its left edge is at 9.875. The clearance is 0.2, and 1 for HV. */
 static void test_cuts(void)
 {
@@ -166,6 +233,198 @@ static void test_cuts(void)
         check(named == zones[i].count && !plan.cut[tasks[0].net.net], zones[i].label);
     }
     plan_options.board.through_zones = false;
+}
+
+/* Z is on the new track of B, from (9, 5) to (11, 6). The other zones are not at new copper. Each of them can lose
+ * copper when a zone with the same or a higher priority changes beside it. */
+static void test_next_zones(void)
+{
+#define MAIN(priority) OVER("f1", "Z", priority, BOX("9", "5", "11", "6"))
+#define FAR BOX("15", "5", "17", "6")
+#define AT_FAR BOX("16", "5", "18", "6")
+    static const struct {
+        const char *text;
+        const char *label;
+        uint32_t count;
+    } zones[] = {
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "5", "13", "6")), "next zones: a lower priority", 2U},
+        {MAIN("1") OVER("f2", "Y", "1", BOX("10.5", "5", "13", "6")), "next zones: the same priority", 2U},
+        {MAIN("1") OVER("f2", "Y", "2", BOX("10.5", "5", "13", "6")), "next zones: a higher priority", 1U},
+        {MAIN("1") ZONE("f2", "Y", BACK, "0.2", BOX("10.5", "5", "13", "6"), ""), "next zones: another layer", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("11.21", "5", "13", "6")), "next zones: near the right side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("11.23", "5", "13", "6")), "next zones: beyond the right side", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("7", "5", "8.79", "6")), "next zones: near the left side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("7", "5", "8.77", "6")), "next zones: beyond the left side", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "4", "11", "4.79")), "next zones: near the upper side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "4", "11", "4.77")), "next zones: beyond the upper side", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "6.21", "11", "7")), "next zones: near the lower side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "6.23", "11", "7")), "next zones: beyond the lower side", 1U},
+        {MAIN("1") ZONE("f2", "Y", FRONT, "0.5", BOX("11.51", "5", "13", "6"), ""), "next zones: the clearance of the zone", 2U},
+        {MAIN("1") OVER("f2", "HV", "0", BOX("12.01", "5", "13", "6")), "next zones: the clearance of the net", 2U},
+        /* Y is beside Z, and X beside Y. */
+        {MAIN("2") OVER("f3", "X", "0", BOX("12.5", "5", "15", "6")) OVER("f2", "Y", "1", BOX("10.5", "5", "13", "6")),
+         "next zones: the third zone", 3U},
+        /* Another zone of Z is far away. It can lose its connection, and then X can change. */
+        {MAIN("1") OVER("f2", "Z", "1", FAR) OVER("f3", "X", "0", AT_FAR), "next zones: two zones of a net", 2U},
+        {MAIN("1") OVER("f2", "X", "1", FAR) OVER("f3", "Y", "0", AT_FAR), "next zones: nothing changes far away", 1U},
+        /* The zone of B can get a connection, and then it takes the place of X. */
+        {OVER("f2", "B", "1", FAR) OVER("f3", "X", "0", AT_FAR), "next zones: a zone of the routed net", 1U},
+        {OVER("f2", "B", "1", FAR) OVER("f3", "B", "1", BOX("15", "9", "17", "10")), "next zones: two zones of the routed net", 0U},
+        /* No copper of the call is at M. */
+        {" (via (at 4 8) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"V\") (uuid \"" UUID("e1") "\"))"
+         OVER("f1", "M", "1", BOX("3", "7", "5", "9")) OVER("f2", "N", "0", BOX("4.5", "7", "6", "9")),
+         "next zones: a via that stays", 0U},
+        /* A rule area does not change, and KiCad makes a teardrop from its own track. */
+        {" (zone (net \"\") (layers \"F.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (priority 1) (connect_pads (clearance 0))"
+         " (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed)"
+         " (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon " BOX("9", "5", "11", "6") "))"
+         OVER("f2", "Y", "0", BOX("10.5", "5", "13", "6")), "next zones: a rule area", 0U},
+        {MAIN("1") " (zone (net \"Y\") (layer \"F.Cu\") (uuid \"" UUID("f2") "\") (hatch edge 0.5) (attr (teardrop (type padvia)))"
+         " (connect_pads yes (clearance 0)) (min_thickness 0.1) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+         " (polygon " BOX("10.5", "5", "13", "6") "))", "next zones: a teardrop", 1U},
+        {OVER("f2", "", "1", BOX("9", "5", "11", "6")) OVER("f3", "X", "0", BOX("10.5", "5", "13", "6")),
+         "next zones: a zone without a net", 1U}
+    };
+    for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
+        check(start_board(PADS("RB", "B", "10 3", "10 13")) && add_text(zones[i].text), zones[i].label);
+        tasks[0] = front_task("B");
+        check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && plan.work.copper_count == 1U
+              && plan.cut_count == zones[i].count, zones[i].label);
+    }
+}
+
+/* M has the place of an own track or via that goes away, and N is beside it with a lower priority. So N can lose
+ * copper, although no new copper is near it. */
+static void test_removed(void)
+{
+    static const char body[] = PADS("RB", "B", "10 4", "10 12")
+        PART("0 0", "(pad \"1\" smd rect (at 5 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))"
+             "(pad \"2\" smd rect (at 15 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))")
+        TRACK("10 0.6", "10 15.4", "0.15", "B.Cu", "W", UUID("01"))
+        TRACK("8.6 0.6", "8.6 15.4", "0.15", "F.Cu", "W", UUID("02")) TRACK("11.4 0.6", "11.4 15.4", "0.15", "F.Cu", "W", UUID("03"));
+    static const char zones[] = OVER("f1", "M", "1", BOX("9", "7.6", "9.5", "8.4")) OVER("f2", "N", "0", BOX("9", "8.5", "9.5", "9.5"));
+    char text[1024];
+    check(start_board(CROSS) && route_own("A") && add_text(zones), "removed: the zones");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "N")]
+          && !plan.cut[cp_board_net_find(&board_index, "M")] && plan.cut_count == 1U, "removed: a track");
+    if (!start_board(body)) {
+        return;
+    }
+    tasks[0] = any_task("A");
+    tasks[0].net.layers = 9U;
+    check(run_tasks(1U) && apply_plan() && board_index.counts.vias == 2U, "removed: the first net");
+    const double x = board_index.vias[0].position.x / 1e6;
+    const double y = board_index.vias[0].position.y / 1e6;
+    (void)snprintf(text, sizeof text, " (zone (net \"M\") (layer \"In1.Cu\") (priority 1) (uuid \"" UUID("f1") "\")"
+        " (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5)"
+        " (thermal_bridge_width 0.5)) (polygon (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))"
+        " (zone (net \"N\") (layer \"In1.Cu\") (uuid \"" UUID("f2") "\")"
+        " (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5)"
+        " (thermal_bridge_width 0.5)) (polygon (pts (xy 1 1) (xy 1.5 1) (xy %.6f %.6f))))",
+        x - 0.1, y - 0.1, x + 0.1, y - 0.1, x, y + 0.1, x - 0.2, y - 0.2);
+    check(add_text(text), "removed: the zones on an inner layer");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "N")], "removed: a via");
+}
+
+/* The pads of B have a diameter of 2.4 mm, and KiCad removed their copper on the front. The new track brings it
+ * back. So a zone beside the pad loses copper, at 1.2 + 0.25 from the middle of the pad. */
+static void test_rings(void)
+{
+#define WIDE(name, at) "(pad \"" name "\" thru_hole circle (at " at ") (size 2.4 2.4) (drill 0.8)" \
+    " (remove_unused_layers yes) (keep_end_layers no) (layers \"*.Cu\") (net \"B\"))"
+#define WIDE_VIA "(via (at 10 8) (size 2.4) (drill 0.8) (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes)" \
+    " (keep_end_layers no) (net \"B\") (uuid \"" UUID("e1") "\"))"
+    static const struct {
+        const char *text;
+        const char *label;
+        uint32_t count;
+    } zones[] = {
+        {ZONE("f1", "Z", FRONT, "0.2", BOX("11.46", "2.5", "12", "3.5"), ""), "rings: near the pad", 1U},
+        {ZONE("f1", "Z", FRONT, "0.2", BOX("11.48", "2.5", "12", "3.5"), ""), "rings: beyond the pad", 0U},
+        {ZONE("f1", "Z", BACK, "0.2", BOX("11.46", "2.5", "12", "3.5"), ""), "rings: another layer", 0U},
+        {WIDE_VIA ZONE("f1", "Z", FRONT, "0.2", BOX("11.46", "7.5", "12", "8.5"), ""), "rings: near a via", 1U},
+        {WIDE_VIA ZONE("f1", "Z", FRONT, "0.2", BOX("11.48", "7.5", "12", "8.5"), ""), "rings: beyond a via", 0U}
+    };
+    for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
+        check(start_board(PART("0 0", WIDE("1", "10 3") WIDE("2", "10 13"))) && add_text(zones[i].text), zones[i].label);
+        tasks[0] = front_task("B");
+        check(run_tasks(1U) && plan.work.copper_count > 0U && plan.cut_count == zones[i].count, zones[i].label);
+    }
+    /* The new track does not touch this via of B, so its copper does not come back. */
+    uint32_t pads[2] = {0U, 1U};
+    check(start_board(PART("0 0", WIDE("1", "10 3") WIDE("2", "10 13")))
+          && add_text("(via (at 4 8) (size 2.4) (drill 0.8) (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes)"
+                      " (keep_end_layers no) (net \"B\") (uuid \"" UUID("e1") "\"))"
+                      ZONE("f1", "Z", FRONT, "0.2", BOX("5.3", "7", "6", "9"), "")), "rings: a far via");
+    tasks[0] = front_task("B");
+    tasks[0].net.pads = pads;
+    tasks[0].net.pad_count = 2U;
+    check(run_tasks(1U) && plan.work.copper_count > 0U && plan.cut_count == 0U, "rings: a via that stays");
+}
+
+static bool is_by_zones(const CpRouteBoardAnswer *answer)
+{
+    return answer->state == CP_ROUTE_NOT_CHECKED && answer->doubt == CP_ROUTE_DOUBT_ZONES;
+}
+
+/* H cuts the zone of A from the pad of A at (15, 8). All copper of A is connected without the zone, and A is not
+ * complete: as a net of the same call, as a moved net, and as a net that the call does not route. */
+static void test_complete_nets(void)
+{
+#define H_PADS "(footprint \"T:P\" (layer \"F.Cu\") (at 0 0) (property \"Reference\" \"RH\" (at 0 0)" \
+    " (layer \"F.SilkS\"))" SMD("1", "13.3 6.9", "0.6 0.6", "H") SMD("2", "19.2 6.9", "0.6 0.6", "H") ")"
+#define A_ZONE ZONE("f1", "A", FRONT, "0.2", BOX("14.2", "4.5", "18.5", "7.7"), "")
+    static const char *const orders[][2] = {{"H", "B"}, {"B", "H"}};
+    CpRouteBoardAnswer answer = {0};
+    check(start_board(CROSS H_PADS) && add_text(A_ZONE), "complete nets: the board");
+    CpRouteBoardNet net = net_named("A");
+    tasks[0] = front_task("A");
+    tasks[1] = front_task("H");
+    check(run_tasks(2U) && tasks[1].answer.state == CP_ROUTE_NET_COMPLETE && plan.cut[net.net]
+          && is_by_zones(&tasks[0].answer) && tasks[0].answer.missing == 0U && tasks[0].answer.by_zones == 0U
+          && tasks[0].limit == CP_ROUTE_LIMIT_NONE, "complete nets: an earlier net of the call");
+    /* A is open, and stays open. */
+    tasks[0] = front_task("H");
+    check(run_tasks(1U) && plan.cut[net.net], "complete nets: an open net");
+    answer = cp_route_board_answer(&plan.work, &net);
+    check(answer.state == CP_ROUTE_NET_OPEN, "complete nets: an open net stays open");
+    check(start_board(CROSS H_PADS) && route_own("A") && add_text(A_ZONE), "complete nets: the first net");
+    net = net_named("A");
+    tasks[0] = front_task("H");
+    check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && plan.moved_count == 0U, "complete nets: only H");
+    answer = cp_route_board_answer(&plan.work, &net);
+    check(is_by_zones(&answer), "complete nets: a net that is not routed");
+    for (size_t i = 0U; i < 2U; ++i) {
+        tasks[0] = front_task(orders[i][0]);
+        tasks[1] = front_task(orders[i][1]);
+        check(run_tasks(2U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE
+              && tasks[1].answer.state == CP_ROUTE_NET_COMPLETE && plan.moved[net.net] && plan.cut[net.net],
+              "complete nets: a move");
+        answer = cp_route_board_answer(&plan.work, &net);
+        check(is_by_zones(&answer), "complete nets: a moved net");
+    }
+    /* Only the two named pads of A are connected. */
+    check(start_board(CROSS H_PADS PADS("RE", "A", "2 2", "2 14")) && add_text(A_ZONE), "complete nets: more pads");
+    uint32_t pads[2] = {0U, 1U};
+    tasks[0] = front_task("A");
+    tasks[0].net.pads = pads;
+    tasks[0].net.pad_count = 2U;
+    tasks[1] = front_task("H");
+    check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_JOINED, "complete nets: the named pads");
+    check(run_tasks(2U) && is_by_zones(&tasks[0].answer), "complete nets: the named pads with a cut zone");
+}
+
+/* The board of the review: C grows where A goes away, and cuts D. */
+static void test_growth(void)
+{
+    static const char more[] = PART("0 0", SMD("1", "12.3 5.2", "0.6 0.6", "C") SMD("2", "10.7 9.5", "0.6 0.6", "D")
+                                    SMD("3", "14.2 9.5", "0.6 0.6", "D"))
+        OVER("f1", "C", "5", BOX("11.2", "4.6", "13.6", "9.9")) OVER("f2", "D", "0", BOX("10.7", "8.7", "14.4", "9.9"));
+    check(start_board(CROSS) && route_own("A") && add_text(more), "growth: the board");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "D")], "growth: D is named");
 }
 
 /* The net of the task has the clearance of 1 mm. The left edge of its track is at 9.75. */
@@ -224,6 +483,20 @@ void test_move_cuts(void)
     test_cuts();
     test_own_clearance();
     test_other_cuts();
+    test_next_zones();
+    test_rings();
+    outline_corner = NULL;
+}
+
+/* The answers of the nets whose zone can lose copper. */
+void test_move_answers(void)
+{
+    outline_corner = "20 16";
+    test_complete_nets();
+    test_removed();
+    test_growth();
+    test_double_outline();
+    test_steps();
     outline_corner = NULL;
 }
 

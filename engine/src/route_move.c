@@ -59,6 +59,8 @@ static bool reserve_all(CpRoutePlan *plan, CpError *error)
     plan->places = cp_route_reserve(&arena, index->net_count, sizeof *plan->places);
     plan->moved = cp_route_reserve(&arena, index->net_count, sizeof *plan->moved);
     plan->cut = cp_route_reserve(&arena, index->net_count, sizeof *plan->cut);
+    plan->changed = cp_route_reserve(&arena, index->counts.zones, sizeof *plan->changed);
+    plan->queue = cp_route_reserve(&arena, index->counts.zones, sizeof *plan->queue);
     plan->patches = cp_route_reserve(&arena, added, sizeof *plan->patches);
     reserve_stand(&arena, index, added, &plan->now);
     reserve_stand(&arena, index, added, &plan->good);
@@ -111,9 +113,8 @@ static void note_limit(CpRoutePlan *plan, CpRouteMoveLimit limit)
     plan->limit = plan->limit == CP_ROUTE_LIMIT_NONE ? limit : plan->limit;
 }
 
-static uint32_t most_opens(const CpRoutePlan *plan)
+static uint32_t find_most_opens(uint32_t limit)
 {
-    const uint32_t limit = plan->options.open_limit;
     return limit == 0U || limit > (uint32_t)CP_ROUTE_MOVE_OPENS ? (uint32_t)CP_ROUTE_MOVE_OPENS : limit;
 }
 
@@ -123,7 +124,7 @@ static bool open_board(CpRoutePlan *plan, CpError *error)
     const CpDsnBoardRequest request = {plan->options.reserved, plan->options.routed_layers, true};
     const CpRouteBoardSource source = {&plan->view.index, plan->source.rules, &plan->board};
     const CpRoutePlanMemory *memory = &plan->memory;
-    if (plan->opens >= most_opens(plan)) {
+    if (plan->opens >= plan->most_opens) {
         note_limit(plan, CP_ROUTE_LIMIT_OPENS);
         return cp_route_refuse(error, "limit_exceeded", "The call needs too many changes.");
     }
@@ -152,8 +153,8 @@ static void go_back(CpRoutePlan *plan)
     CpError ignored;
     cp_error_clear(&ignored);
     copy_stand(plan, &plan->good, &plan->now);
-    if (plan->opens >= most_opens(plan)) {
-        plan->opens = most_opens(plan) - 1U;
+    if (plan->opens >= plan->most_opens) {
+        plan->opens = plan->most_opens - 1U;
     }
     plan->lost = (bool)(plan->lost || !open_board(plan, &ignored));
 }
@@ -532,18 +533,21 @@ static bool finish(CpRoutePlan *plan, CpError *error)
         return cp_route_refuse(error, "not_checked",
                                "A net has fewer connections than before the route.");
     }
+    /* The answers look at this. */
+    cp_route_plan_name_cuts(plan);
     for (uint32_t i = 0U; i < plan->task_count; ++i) {
         CpRouteTask *task = &plan->tasks[i];
         if (!is_double(plan, i)) {
             task->answer = cp_route_board_answer(&plan->work, &task->net);
             task->added = has_request(plan, plan->source.record->route_count + i);
-            task->limit = task->answer.state == CP_ROUTE_NET_COMPLETE ? CP_ROUTE_LIMIT_NONE : task->limit;
+            /* All copper of the net is connected without a zone. */
+            const bool whole = (bool)(task->answer.missing == 0U && task->answer.by_zones == 0U);
+            task->limit = whole ? CP_ROUTE_LIMIT_NONE : task->limit;
         }
     }
     for (uint32_t i = 0U; i < plan->source.index->net_count; ++i) {
         plan->moved_count += plan->moved[i] ? 1U : 0U;
     }
-    cp_route_plan_name_cuts(plan);
     plan->done = true;
     return true;
 }
@@ -572,6 +576,7 @@ bool cp_route_plan_run(CpRoutePlan *plan, const CpRoutePlanSource *source,
     plan->memory = *memory;
     plan->tasks = tasks;
     plan->task_count = count;
+    plan->most_opens = find_most_opens(options->open_limit);
     for (uint32_t i = 0U; i < count; ++i) {
         clear_task(&tasks[i]);
     }

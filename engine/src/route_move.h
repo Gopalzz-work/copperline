@@ -27,8 +27,8 @@
  * with its requests from the record. All its connections must be certain before: an own net that is
  * open here stays, because KiCad can see a connection in it that the check does not see. For the same
  * reason, a net stays when own copper is at a zone of the net, or when its copper touches copper without
- * a net or of another net. The outline of the zone counts, also without filled copper. An outline that
- * crosses itself is only certain when it is filled. The change stays only when all of this is true:
+ * a net or of another net. The outline of the zone counts, also without filled copper. The
+ * change stays only when all of this is true:
  *   - the check of route_board.h accepts all new and moved copper together with the board,
  *   - for each net of the board, no more connections are missing than before, and two pads that
  *     were connected are still connected,
@@ -40,9 +40,11 @@
  * doubt is not kept.
  *
  * New copper can cut the zone of another net: with through_zones, or where the zone is not filled in the
- * file. A net that only the zone connects can then lose a connection when KiCad fills the zone again, and the
- * change is still kept. CpRoutePlan.cut names each net with such a zone. To see what the check knows of
- * one of them, call cp_route_board_answer(&plan.work, &net).
+ * file. Also, a zone can grow where own copper goes away, and then take the place of a zone with a lower
+ * priority. The change is still kept, but each net with a zone that can lose copper is in CpRoutePlan.cut,
+ * and no such net is complete: its answer is "not checked" with CP_ROUTE_DOUBT_ZONES, or "open". This is so for
+ * a net of this call, a moved net and each other net of the board. For a net without a task, call
+ * cp_route_board_answer(&plan.work, &net).
  *
  * The same board, record and tasks give the same result. A step that is above a limit moves nothing.
  * As for route_board.h, fill the zones and run the DRC of KiCad after the edits. */
@@ -171,14 +173,19 @@ typedef struct {
     /* The nets that were moved: one entry for each net of the index. */
     bool *moved;
     uint32_t moved_count;
-    /* The nets with a zone that new copper of another net can cut: one entry for each net of the index. A
-     * zone is in the list when copper is on its layer, in its outline or nearer to it than the clearance.
-     * So a net can be here although its zone stays in one part. */
+    /* The nets with a zone that can lose copper when KiCad fills the zones again: one entry for each net of
+     * the index. route_move_zone.c has the rule. It is wide, so a net can be here although its zone stays as
+     * it is. */
     bool *cut;
     uint32_t cut_count;
+    /* The zones that can have other copper after the call, one entry for each zone, and a list of them. */
+    bool *changed;
+    uint32_t *queue;
+    uint32_t queue_count;
     uint64_t steps;
     uint64_t task_steps;
     uint32_t opens;
+    uint32_t most_opens;
 
     CpRouteBoard work;
     CpRoutePlanSource source;

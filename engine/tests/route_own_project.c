@@ -223,6 +223,13 @@ static void print_plan(uint32_t count)
     }
     print_nets("moved", plan.moved);
     print_nets("cut", plan.cut);
+    /* Each net of the board, also without a request. */
+    for (uint32_t i = 0U; i < board_index.net_count; ++i) {
+        const CpRouteBoardNet net = {.net = i};
+        if (cp_route_board_answer(&plan.work, &net).state == CP_ROUTE_NET_COMPLETE) {
+            printf("complete %.*s\n", (int)board_index.nets[i].name.len, &board_index.text[board_index.nets[i].name.start]);
+        }
+    }
     printf("plan new %u opens %u work %.0f\n", plan.work.copper_count, plan.opens, (double)plan.steps);
 }
 

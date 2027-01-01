@@ -86,6 +86,7 @@ void test_move_counts(void);
 /* through is the option through_zones. */
 void test_move_zones(bool through);
 void test_move_cuts(void);
+void test_move_answers(void);
 void test_random_moves(uint32_t first_seed);
 
 /* "list" prints the own objects of a project directory. "preview" routes nets and makes a preview with

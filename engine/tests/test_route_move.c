@@ -225,6 +225,24 @@ static void test_uncertain(void)
           && is_unchanged(), "uncertain: the net stays");
 }
 
+/* A net that is not complete does not move: the two named pads of A are connected, and the other ones are not. */
+static void test_not_complete(void)
+{
+    uint32_t pads[2] = {0U, 1U};
+    if (!start_board(CROSS PADS("RE", "A", "2 2", "2 14"))) {
+        return;
+    }
+    tasks[0] = front_task("A");
+    tasks[0].net.pads = pads;
+    tasks[0].net.pad_count = 2U;
+    check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_JOINED && apply_plan() && own_of("A") == 1U,
+          "not complete: the first net");
+    keep_text();
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_OPEN && tasks[0].moved == 0U && is_unchanged(),
+          "not complete: the net stays");
+}
+
 /* The request of the moved net stays: its layers, its widths and its pads. */
 static void test_request(void)
 {
@@ -728,7 +746,8 @@ void test_random_moves(uint32_t first_seed)
         check(good, "random: a board");
     }
     outline_corner = NULL;
-    check(moved >= 5U && stayed >= 2U && disturbed >= 5U, "random: too few cases");
+    /* One half of the boards. Both halves together had 10, 5 and 10 as their smallest numbers. */
+    check(moved >= 8U && stayed >= 3U && disturbed >= 8U, "random: too few cases");
     (void)printf("random moves %u open %u disturbed %u\n", moved, stayed, disturbed);
 }
 
@@ -864,6 +883,7 @@ static void test_opens(void)
         tasks[0] = front_task("B");
         tasks[1] = front_task("D");
         check(run_tasks(2U) && plan.moved_count == cases[i].good, "opens: the number of changes");
+        check(plan.most_opens == (cases[i].limit == 0U || cases[i].limit > 512U ? 512U : cases[i].limit), "opens: the largest limit");
         for (uint32_t k = 0U; k < 2U; ++k) {
             const bool good = k < cases[i].good;
             check((tasks[k].answer.state == CP_ROUTE_NET_COMPLETE) == good && tasks[k].moved == (good ? 1U : 0U)
@@ -958,6 +978,7 @@ void test_moves(void)
     test_no_way_back();
     test_new_copper();
     test_uncertain();
+    test_not_complete();
     test_blockers();
     outline_corner = NULL;
 }
