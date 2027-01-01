@@ -254,18 +254,15 @@ static bool can_take(const CpRoutePlan *plan, const CpBoardZone *first, const Cp
                   && (int64_t)second->box.min.y - margin <= first->box.max.y);
 }
 
-/* Each zone is in the queue at most one time. */
-static void follow_zones(CpRoutePlan *plan)
+/* This zone changes. Find the others that then change too. */
+static void follow_zone(CpRoutePlan *plan, uint32_t first)
 {
     const CpBoardIndex *index = plan->source.index;
-    for (uint32_t i = 0U; i < plan->queue_count; ++i) {
-        const uint32_t first = plan->queue[i];
-        for (uint32_t k = 0U; k < index->counts.zones; ++k) {
-            const bool loses = can_take(plan, &index->zones[first], &index->zones[k]);
-            const bool same = (bool)(index->zones[k].net == index->zones[first].net);
-            if (k != first && is_filled(&index->zones[k]) && (loses || same)) {
-                note_zone(plan, k, loses);
-            }
+    for (uint32_t i = 0U; i < index->counts.zones; ++i) {
+        const bool loses = can_take(plan, &index->zones[first], &index->zones[i]);
+        const bool same = (bool)(index->zones[i].net == index->zones[first].net);
+        if (i != first && is_filled(&index->zones[i]) && (loses || same)) {
+            note_zone(plan, i, loses);
         }
     }
 }
@@ -295,5 +292,8 @@ void cp_route_plan_name_cuts(CpRoutePlan *plan)
             compare_via(plan, &index->vias[i]);
         }
     }
-    follow_zones(plan);
+    /* Each zone is in the queue at most one time. */
+    for (uint32_t i = 0U; i < plan->queue_count; ++i) {
+        follow_zone(plan, plan->queue[i]);
+    }
 }
