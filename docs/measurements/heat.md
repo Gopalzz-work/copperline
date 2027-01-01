@@ -16,7 +16,7 @@ The thermal pad is the pad of the subject pin on the side of the part, or the la
 2. *Solid copper* is the bare copper with these openings filled:
    - the complete ring of each thermal relief of the subject pin, with its spokes. This is each place that is not farther from a pad or plated hole of this pin than the gap in the board file plus a half of the smallest width of the zone, because KiCad makes the corners of an opening round with this width. An opening of at most two gaps between two such rings is also filled.
    - the [clearance hole](../layout-measurements.md#words) of each via or pin of another net.
-3. A circle with the diameter W starts in the middle of the pad and moves in the solid copper as far as it can. Where it cannot go on, the shortest line from edge to edge at this place is the *neck*, and the area ends there. A corner that only gets narrower is no neck.
+3. A circle with the diameter W starts where it covers the middle of the pad, or for another layer the middle of the via, and moves in the solid copper as far as it can. If the circle does not go from the via into filled copper, a start at the ring of the via is sufficient. Where it cannot go on, the shortest line from edge to edge at this place is the *neck*, and the area ends there. A corner that only gets narrower is no neck.
 4. The area is the bare copper before the necks. The filled openings do not count as area.
 
 The copper gets narrower along a way, so the exact place of a neck is not clear. Each neck adds W²/5 to the error, but all of them together add at most the copper behind them.

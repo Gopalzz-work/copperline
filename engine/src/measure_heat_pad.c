@@ -159,12 +159,23 @@ bool cp_measure_pin_next(const CpMeasure *m, uint32_t pin, uint32_t *pad)
     return false;
 }
 
+/* A plated hole of the part in a pad of the pin, for example a thermal via with another number. A mesh can be open here, so this
+ * does not read the area of the pad. */
 static bool is_own_hole(CpMeasure *m, uint32_t pin, const CpBoardPad *hole)
 {
-    CpMeasurePad own;
-    return (bool)(hole->type == CP_BOARD_PAD_THRU_HOLE && hole->net == m->index->pads[pin].net
-                  && cp_measure_read_pad(m, pin, cp_measure_pad_side(m, pin), &own)
-                  && cp_measure_in_pad(m, &own, hole->position));
+    const CpBoardLayer side = cp_measure_pad_side(m, pin);
+    bool found = false;
+    if (hole->type != CP_BOARD_PAD_THRU_HOLE || hole->net != m->index->pads[pin].net) {
+        return false;
+    }
+    for (uint32_t i = 0U; !found && cp_measure_pin_next(m, pin, &i); ++i) {
+        const CpBoardRef ref = {CP_BOARD_KIND_PAD, i};
+        cp_geom_shapes_clear(&m->others);
+        found = (bool)(cp_measure_box_has(cp_measure_larger_box(m->index->pads[i].box, 1), hole->position)
+                       && cp_measure_shapes(m, ref, side, &m->others)
+                       && m->others.shape_count > 0U && cp_measure_from_pad(&m->others, hole->position) == 0);
+    }
+    return found;
 }
 
 bool cp_measure_own_next(CpMeasure *m, uint32_t pin, uint32_t *pad)

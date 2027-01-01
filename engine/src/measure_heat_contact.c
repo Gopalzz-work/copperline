@@ -87,25 +87,47 @@ static bool count_vias(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasur
     return true;
 }
 
-/* The ring of a via can touch a plane that its center does not reach. This is the only area at the ring, or CP_BOARD_NONE. */
-static uint32_t area_at_ring(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVia *via)
+/* The ring of a via on this layer, or NULL. */
+static const CpBoardCopper *ring_of(const CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVia *via)
+{
+    return via->ref.kind == CP_BOARD_KIND_NONE ? NULL : cp_board_copper_at(m->index, via->ref, areas->layer);
+}
+
+/* The ring of a via can touch a plane that its center does not reach. This is the only area at the ring apart from the one at the
+ * center, or CP_BOARD_NONE. */
+static uint32_t area_at_ring(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVia *via, uint32_t center)
 {
     enum { PLACES = 16 };
     static const double turn = 6.283185307179586;
-    const CpBoardCopper *ring = via->ref.kind == CP_BOARD_KIND_NONE ? NULL
-        : cp_board_copper_at(m->index, via->ref, areas->layer);
+    const CpBoardCopper *ring = ring_of(m, areas, via);
     uint32_t found = CP_BOARD_NONE;
     for (int i = 0; ring != NULL && i < (int)PLACES; ++i) {
         const double angle = turn * (double)i / (double)PLACES;
         const double radius = 0.5 * (double)(ring->size.x < ring->size.y ? ring->size.x : ring->size.y);
         const CpBoardPoint by = {(int32_t)lround(radius * cos(angle)), (int32_t)lround(radius * sin(angle))};
-        const uint32_t next = cp_measure_area_at(m, areas, cp_measure_moved(via->at, by));
+        uint32_t next = cp_measure_area_at(m, areas, cp_measure_moved(via->at, by));
+        next = next == center ? CP_BOARD_NONE : next;
         if (next != CP_BOARD_NONE && found != CP_BOARD_NONE && next != found) {
             return CP_BOARD_NONE;
         }
         found = next != CP_BOARD_NONE ? next : found;
     }
     return found;
+}
+
+/* The area that a via reaches. If the ring is as wide as the thermal pad, the area at its center can be this ring alone. */
+static uint32_t area_of_via(CpMeasure *m, const CpMeasureAreas *areas, const CpMeasureHeatVia *via)
+{
+    const uint32_t center = cp_measure_area_at(m, areas, via->at);
+    const CpBoardCopper *ring = ring_of(m, areas, via);
+    CpMeasureAreaSize size = {.filled = true};
+    if (center != CP_BOARD_NONE
+        && (ring == NULL || ring->size.x < areas->width || ring->size.y < areas->width
+            || !cp_measure_area_size(m, areas, center, &size) || size.filled)) {
+        return center;
+    }
+    const uint32_t beside = area_at_ring(m, areas, via, center);
+    return beside != CP_BOARD_NONE ? beside : center;
 }
 
 /* The vias of a thermal pad on one layer. part has the piece of bare copper at each one. */
@@ -124,8 +146,7 @@ static void find_areas(CpMeasure *m, const CpMeasureAreas *areas, Reached *reach
         if (reached->part[i] != areas->part) {
             continue;
         }
-        reached->area[i] = cp_measure_area_at(m, areas, via->at);
-        reached->area[i] = reached->area[i] == CP_BOARD_NONE ? area_at_ring(m, areas, via) : reached->area[i];
+        reached->area[i] = area_of_via(m, areas, via);
         if (reached->area[i] == CP_BOARD_NONE) {
             const int64_t area = cp_measure_narrow_area(m, areas, via->at);
             *narrow = area > *narrow ? area : *narrow;

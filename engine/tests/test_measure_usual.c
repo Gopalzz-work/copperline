@@ -242,6 +242,45 @@ static void test_vias_in_back_pad(void)
     mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 10 * MM, -1), CP_OBL_PASS, 10890 * UM, 50 * UM);
 }
 
+/* A thermal via with the number of the pad or another one, in a pad with a usual or a special shape. The relief around the via is no neck
+ * for the plane on the back. */
+static void test_via_in_special_pad(void)
+{
+    static const char *const shapes[2] = {
+        "rect (at 0 0) (size 3 3)",
+        "custom (at 0 0) (size 1 1) (options (clearance outline) (anchor rect)) (primitives (gr_poly (pts (xy -1.5 -1.5) (xy 1.5 -1.5)"
+        " (xy 1.5 1.5) (xy -1.5 1.5)) (width 0) (fill yes)))"};
+    const CpBoardBox gaps[4] = {box(29.75, 29.4, 30.25, 29.7), box(29.75, 30.3, 30.25, 30.6), box(29.4, 29.75, 29.7, 30.25),
+                                box(30.3, 29.75, 30.6, 30.25)};
+    mt_board();
+    for (int i = 0; i < 4; ++i) {
+        mt_again();
+        mt_add("(footprint \"T:EP\" (layer \"F.Cu\") (uuid U1) (at 30 30)\n"
+               "(property \"Reference\" \"U1\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(pad \"9\" smd %s (layers \"F.Cu\") (net \"GND\") (uuid U1_9))\n"
+               "(pad \"%s\" thru_hole circle (at 0 0) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (net \"GND\") (uuid U1_v)))\n",
+               shapes[i / 2], i % 2 == 0 ? "9" : "1");
+        mt_plane("GND", "B.Cu", box(10, 10, 50, 50), gaps, 4U);
+        CHECK(mt_open(), "a thermal via in a pad with a special shape");
+        mt_expect(mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1.9", MM, -1), CP_OBL_PASS, MM, 0);
+        mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 1500 * MM, -1), CP_OBL_PASS, 1599400 * UM, MM);
+    }
+}
+
+/* The ring of the via is as wide as the thermal pad, and it is on the edge of the plane. Its ring on the plane is sufficient. */
+static void test_ring_at_edge(void)
+{
+    static const Pad pads[] = {{"1", 30, 30, 1, 0.6, "GND"}, {"2", 30, 33, 1, 0.6, "OUT"}};
+    const CpBoardBox opening = box(29.8, 29, 31.5, 31);
+    mt_board();
+    part("U1", pads, 2U, false);
+    mt_via("V1", at(30, 30), "GND");
+    mt_plane("GND", "B.Cu", box(10, 10, 50, 50), &opening, 1U);
+    CHECK(mt_open(), "a via on the edge of the plane");
+    mt_expect(mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1.1", MM, -1), CP_OBL_PASS, MM, 0);
+    mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.1", 1500 * MM, -1), CP_OBL_PASS, 1596800 * UM, MM);
+}
+
 static const CpOblRuleId line_rules[4] = {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, CP_OBL_PROTECTION_SIDE_BRANCH,
                                           CP_OBL_PROTECTION_TRACE_WIDTH, CP_OBL_PROTECTION_PATH_ORDER};
 
@@ -636,6 +675,8 @@ void test_measure_usual(void)
     test_choke_with_one_line();
     test_pad_on_both_sides();
     test_vias_in_back_pad();
+    test_via_in_special_pad();
+    test_ring_at_edge();
     test_via_at_relief();
     test_traces_across_relief();
     test_gap_between_traces();
