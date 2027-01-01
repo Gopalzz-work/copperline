@@ -21,7 +21,7 @@ Reviewed files: `measure*.c` and their headers. No human review is recorded.
 
 | Subject | Review result |
 | --- | --- |
-| Memory (rule 3) | No function allocates. The caller gives one `CpMeasure` of about 583 MiB in static storage. All stores in it have a fixed size. If one is full, the measurement has no value, or the store starts again. |
+| Memory (rule 3) | No function allocates. The caller gives one `CpMeasure` of about 597 MiB in static storage. All stores in it have a fixed size. If one is full, the measurement has no value, or the store starts again. |
 | Stack | The largest frame has 9,808 bytes. The deepest path from `cp_measure_judge` needs 20,912 bytes, so a caller has less than 11,856 bytes for its own path. Each path of the program is below 32,768 bytes (GCC, `-O3`, `stack-use.sh`). |
 | Recursion and loops (rules 1 and 2) | No function calls itself. Each loop has a limit from a count of the board or a constant. |
 | Function pointers (rule 9) | None. A switch selects the checker of a rule. |

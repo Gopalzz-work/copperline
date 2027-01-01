@@ -19,8 +19,6 @@ enum {
     SIDES = 3,
     /* Widths that are nearer than their error are equal. */
     SAME = 2 * CP_GEOM_ROUND_ERROR_NM + 2 * CP_GEOM_GRID_ERROR_NM,
-    /* The filled holes go this far into the copper, so that no gap stays open. */
-    OVERLAP = 3 * CP_GEOM_ROUND_ERROR_NM,
     /* KiCad makes a round relief and the copper around it with straight sides, each up to 5 um away from the circle. The filled
      * ring of a pad must touch all of this copper, and not only a spoke. */
     ROUND_GAP = 20000
@@ -54,7 +52,8 @@ static CpGeomEdge next_rim(const CpGeomMesh *mesh, CpGeomEdge edge)
 }
 
 /* Copy one outline of a hole to CpMeasure.others, and mark its sides. outer is true for the outline around the hole, and false
- * for that of copper in it. */
+ * for that of copper in it. Its corners are those of the copper, and the mesh closes the gaps from rounding. So the outline
+ * needs no distance, which makes more than ten corners from each one. */
 static bool read_rim(CpMeasure *m, const CpGeomMesh *mesh, CpGeomEdge start, bool *outer)
 {
     CpGeomShapes *list = &m->others;
@@ -75,7 +74,7 @@ static bool read_rim(CpMeasure *m, const CpGeomMesh *mesh, CpGeomEdge start, boo
         *mark_of(m, edge) |= 1U << edge.side;
         edge = next_rim(mesh, edge);
     }
-    const CpGeomShape shape = {list->points, list->point_count, OVERLAP, true};
+    const CpGeomShape shape = {list->points, list->point_count, 0, true};
     list->shapes[0] = shape;
     list->shape_count = 1U;
     *outer = (bool)(twice > 0);

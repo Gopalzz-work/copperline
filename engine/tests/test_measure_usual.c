@@ -267,6 +267,27 @@ static void test_via_in_special_pad(void)
     }
 }
 
+/* A plane with many clearance holes needs memory for about the corners of its copper, and not for many times more. */
+static void test_many_holes(void)
+{
+    enum { HOLES = 400, IN_ROW = 20, VERTICES = 12000 };
+    static const Pad pads[] = {{"1", 5, 5, 3, 3, "GND"}, {"2", 5, 8, 1, 1, "OUT"}};
+    static CpBoardBox holes[HOLES];
+    mt_board();
+    part("U1", pads, 2U, false);
+    for (int i = 0; i < (int)HOLES; ++i) {
+        const CpBoardPoint via = at(10 + 2 * (i % (int)IN_ROW), 10 + 1.25 * (i / (int)IN_ROW));
+        char name[16];
+        (void)snprintf(name, sizeof name, "V%d", i);
+        mt_via(name, via, "SIG");
+        holes[i] = (CpBoardBox){{via.x - 500 * UM, via.y - 500 * UM}, {via.x + 500 * UM, via.y + 500 * UM}};
+    }
+    mt_plane("GND", "F.Cu", box(1, 1, 59, 39), holes, HOLES);
+    mt_small_memory(VERTICES);
+    CHECK(mt_open(), "a plane with many holes");
+    mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 1000 * MM, -1), CP_OBL_PASS, 1804 * MM, MM);
+}
+
 /* The ring of the via is as wide as the thermal pad, and it is on the edge of the plane. Its ring on the plane is sufficient. */
 static void test_ring_at_edge(void)
 {
@@ -677,6 +698,7 @@ void test_measure_usual(void)
     test_vias_in_back_pad();
     test_via_in_special_pad();
     test_ring_at_edge();
+    test_many_holes();
     test_via_at_relief();
     test_traces_across_relief();
     test_gap_between_traces();

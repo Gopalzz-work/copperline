@@ -70,7 +70,7 @@ ok = cp_measure_board(&measure, &index, &revision, &error);
 cp_measure_judge(&measure, &set, item, profile, &result);
 ```
 
-`CpMeasure` needs about 583 MiB, so it must be in the storage that the commands share. `CpMeasureRevision` has values that are not in the board file:
+`CpMeasure` needs about 597 MiB, so it must be in the storage that the commands share. `CpMeasureRevision` has values that are not in the board file:
 
 | Field | Meaning |
 | --- | --- |
