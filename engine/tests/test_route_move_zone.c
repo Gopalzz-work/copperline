@@ -168,6 +168,36 @@ static void test_double_outline(void)
     }
 }
 
+/* An own via in an outline with two corners at the height of the via, in each direction. */
+static void test_corners(void)
+{
+    static const char body[] = PADS("RB", "B", "10 4", "10 12")
+        PART("0 0", "(pad \"1\" smd rect (at 5 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))"
+             "(pad \"2\" smd rect (at 15 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))")
+        TRACK("10 0.6", "10 15.4", "0.15", "B.Cu", "W", UUID("01"))
+        TRACK("8.6 0.6", "8.6 15.4", "0.15", "F.Cu", "W", UUID("02")) TRACK("11.4 0.6", "11.4 15.4", "0.15", "F.Cu", "W", UUID("03"));
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        char text[512];
+        if (!start_board(body)) {
+            return;
+        }
+        tasks[0] = any_task("A");
+        tasks[0].net.layers = 9U;
+        check(run_tasks(1U) && apply_plan() && board_index.counts.vias == 2U, "corners: the first net");
+        const double x = board_index.vias[1].position.x / 1e6;
+        const double y = board_index.vias[1].position.y / 1e6;
+        const double turn = i == 0U ? 1.0 : -1.0;
+        (void)snprintf(text, sizeof text, " (zone (net \"A\") (layer \"In1.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5)"
+            " (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+            " (polygon (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))",
+            x - 1.5, y, x, y - 1.5 * turn, x + 1.5, y, x, y + 1.5 * turn);
+        check(add_text(text), "corners: the zone");
+        keep_text();
+        tasks[0] = front_task("B");
+        check(run_tasks(1U) && tasks[0].moved == 0U && is_unchanged(), "corners: the via stays");
+    }
+}
+
 /* After the limit of the corners, and only then, copper in the box of the zone counts as copper at the zone. */
 static void test_steps(void)
 {
@@ -185,7 +215,8 @@ static void test_steps(void)
     check(cp_route_plan_holds_zone(&plan, &board_index.zones[0]), "steps: after the limit");
 }
 
-/* B goes straight from (10, 3) to (10, 13). Its left edge is at 9.875. The clearance is 0.2, and 1 for HV. */
+/* B goes straight from (10, 3) to (10, 13). Its left edge is at 9.875. The margin is 0.785: the thermal gap of 0.5,
+ * the minimum width of 0.25, three times the curve error of 0.005, and 0.02. */
 static void test_cuts(void)
 {
     static const struct {
@@ -202,12 +233,12 @@ static void test_cuts(void)
         {ZONE("f1", "Z", FRONT " " BACK, "0.2", BOX("9", "5", "11", "6"), ""), "cuts: two layers", 1U, false},
         {ZONE("f1", "B", FRONT, "0.2", BOX("9", "5", "11", "6"), ""), "cuts: the same net", 0U, false},
         {ZONE("f1", "", FRONT, "0.2", BOX("9", "5", "11", "6"), ""), "cuts: no net", 0U, false},
-        {ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "9.665", "6"), ""), "cuts: at the clearance", 1U, false},
-        {ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "9.645", "6"), ""), "cuts: beyond the clearance", 0U, false},
-        {ZONE("f1", "Z", FRONT, "0.5", BOX("5", "5", "9.365", "6"), ""), "cuts: at the clearance of the zone", 1U, false},
-        {ZONE("f1", "Z", FRONT, "0.5", BOX("5", "5", "9.345", "6"), ""), "cuts: beyond the clearance of the zone", 0U, false},
-        {ZONE("f1", "HV", FRONT, "0.2", BOX("5", "5", "8.865", "6"), ""), "cuts: at the clearance of the net", 1U, false},
-        {ZONE("f1", "HV", FRONT, "0.2", BOX("5", "5", "8.845", "6"), ""), "cuts: beyond the clearance of the net", 0U, false},
+        {ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "9.095", "6"), ""), "cuts: at the margin", 1U, false},
+        {ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "9.085", "6"), ""), "cuts: beyond the margin", 0U, false},
+        {ZONE("f1", "Z", FRONT, "0.7", BOX("5", "5", "8.895", "6"), ""), "cuts: at the clearance of the zone", 1U, false},
+        {ZONE("f1", "Z", FRONT, "0.7", BOX("5", "5", "8.885", "6"), ""), "cuts: beyond the clearance of the zone", 0U, false},
+        {ZONE("f1", "HV", FRONT, "0.2", BOX("5", "5", "8.595", "6"), ""), "cuts: at the clearance of the net", 1U, false},
+        {ZONE("f1", "HV", FRONT, "0.2", BOX("5", "5", "8.585", "6"), ""), "cuts: beyond the clearance of the net", 0U, false},
         /* KiCad makes the teardrop again from the track of its own net. */
         {" (zone (net \"Z\") (layer \"F.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (attr (teardrop (type padvia)))"
          " (connect_pads yes (clearance 0)) (min_thickness 0.1) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
@@ -247,22 +278,24 @@ static void test_next_zones(void)
         const char *label;
         uint32_t count;
     } zones[] = {
-        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "5", "13", "6")), "next zones: a lower priority", 2U},
-        {MAIN("1") OVER("f2", "Y", "1", BOX("10.5", "5", "13", "6")), "next zones: the same priority", 2U},
-        {MAIN("1") OVER("f2", "Y", "2", BOX("10.5", "5", "13", "6")), "next zones: a higher priority", 1U},
-        {MAIN("1") ZONE("f2", "Y", BACK, "0.2", BOX("10.5", "5", "13", "6"), ""), "next zones: another layer", 1U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("11.21", "5", "13", "6")), "next zones: near the right side", 2U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("11.23", "5", "13", "6")), "next zones: beyond the right side", 1U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("7", "5", "8.79", "6")), "next zones: near the left side", 2U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("7", "5", "8.77", "6")), "next zones: beyond the left side", 1U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "4", "11", "4.79")), "next zones: near the upper side", 2U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "4", "11", "4.77")), "next zones: beyond the upper side", 1U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "6.21", "11", "7")), "next zones: near the lower side", 2U},
-        {MAIN("1") OVER("f2", "Y", "0", BOX("10.5", "6.23", "11", "7")), "next zones: beyond the lower side", 1U},
-        {MAIN("1") ZONE("f2", "Y", FRONT, "0.5", BOX("11.51", "5", "13", "6"), ""), "next zones: the clearance of the zone", 2U},
-        {MAIN("1") OVER("f2", "HV", "0", BOX("12.01", "5", "13", "6")), "next zones: the clearance of the net", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.95", "5", "13", "6")), "next zones: a lower priority", 2U},
+        {MAIN("1") OVER("f2", "Y", "1", BOX("10.95", "5", "13", "6")), "next zones: the same priority", 2U},
+        {MAIN("1") OVER("f2", "Y", "2", BOX("10.95", "5", "13", "6")), "next zones: a higher priority", 1U},
+        {MAIN("1") ZONE("f2", "Y", BACK, "0.2", BOX("10.95", "5", "13", "6"), ""), "next zones: another layer", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("11.78", "5", "13", "6")), "next zones: near the right side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("11.79", "5", "13", "6")), "next zones: beyond the right side", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("7", "5", "8.22", "6")), "next zones: near the left side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("7", "5", "8.21", "6")), "next zones: beyond the left side", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.95", "4", "11.5", "4.22")), "next zones: near the upper side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.95", "4", "11.5", "4.21")), "next zones: beyond the upper side", 1U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.95", "6.78", "11.5", "7")), "next zones: near the lower side", 2U},
+        {MAIN("1") OVER("f2", "Y", "0", BOX("10.95", "6.79", "11.5", "7")), "next zones: beyond the lower side", 1U},
+        {MAIN("1") ZONE("f2", "Y", FRONT, "0.9", BOX("12.18", "5", "13", "6"), ""), "next zones: the clearance of the zone", 2U},
+        {MAIN("1") OVER("f2", "HV", "0", BOX("12.28", "5", "13", "6")), "next zones: the clearance of the net", 2U},
+        /* Two zones of B, one beside the other. Both change, and one can take copper of the other. */
+        {OVER("f2", "B", "1", FAR) OVER("f3", "B", "1", AT_FAR), "next zones: two zones of the routed net at one place", 1U},
         /* Y is beside Z, and X beside Y. */
-        {MAIN("2") OVER("f3", "X", "0", BOX("12.5", "5", "15", "6")) OVER("f2", "Y", "1", BOX("10.5", "5", "13", "6")),
+        {MAIN("2") OVER("f3", "X", "0", BOX("12.5", "5", "15", "6")) OVER("f2", "Y", "1", BOX("10.95", "5", "13", "6")),
          "next zones: the third zone", 3U},
         /* Another zone of Z is far away. It can lose its connection, and then X can change. */
         {MAIN("1") OVER("f2", "Z", "1", FAR) OVER("f3", "X", "0", AT_FAR), "next zones: two zones of a net", 2U},
@@ -278,18 +311,18 @@ static void test_next_zones(void)
         {" (zone (net \"\") (layers \"F.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (priority 1) (connect_pads (clearance 0))"
          " (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed)"
          " (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon " BOX("9", "5", "11", "6") "))"
-         OVER("f2", "Y", "0", BOX("10.5", "5", "13", "6")), "next zones: a rule area", 0U},
+         OVER("f2", "Y", "0", BOX("10.95", "5", "13", "6")), "next zones: a rule area", 0U},
         {MAIN("1") " (zone (net \"Y\") (layer \"F.Cu\") (uuid \"" UUID("f2") "\") (hatch edge 0.5) (attr (teardrop (type padvia)))"
          " (connect_pads yes (clearance 0)) (min_thickness 0.1) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
-         " (polygon " BOX("10.5", "5", "13", "6") "))", "next zones: a teardrop", 1U},
-        {OVER("f2", "", "1", BOX("9", "5", "11", "6")) OVER("f3", "X", "0", BOX("10.5", "5", "13", "6")),
+         " (polygon " BOX("10.95", "5", "13", "6") "))", "next zones: a teardrop", 1U},
+        {OVER("f2", "", "1", BOX("9", "5", "11", "6")) OVER("f3", "X", "0", BOX("10.95", "5", "13", "6")),
          "next zones: a zone without a net", 1U}
     };
     for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
         check(start_board(PADS("RB", "B", "10 3", "10 13")) && add_text(zones[i].text), zones[i].label);
         tasks[0] = front_task("B");
-        check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && plan.work.copper_count == 1U
-              && plan.cut_count == zones[i].count, zones[i].label);
+        check(run_tasks(1U) && plan.work.copper_count == 1U && plan.cut_count == zones[i].count
+              && (tasks[0].answer.state == CP_ROUTE_NET_COMPLETE) == !plan.cut[tasks[0].net.net], zones[i].label);
     }
 }
 
@@ -307,29 +340,30 @@ static void test_removed(void)
     check(start_board(CROSS) && route_own("A") && add_text(zones), "removed: the zones");
     tasks[0] = front_task("B");
     check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "N")]
-          && !plan.cut[cp_board_net_find(&board_index, "M")] && plan.cut_count == 1U, "removed: a track");
-    if (!start_board(body)) {
-        return;
+          && plan.cut[cp_board_net_find(&board_index, "M")] && plan.cut_count == 2U, "removed: a track");
+    /* Each of the two vias. */
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        if (!start_board(body)) {
+            return;
+        }
+        tasks[0] = any_task("A");
+        tasks[0].net.layers = 9U;
+        check(run_tasks(1U) && apply_plan() && board_index.counts.vias == 2U, "removed: the first net");
+        const double x = board_index.vias[i].position.x / 1e6;
+        const double y = board_index.vias[i].position.y / 1e6;
+        (void)snprintf(text, sizeof text, " (zone (net \"M\") (layer \"In1.Cu\") (uuid \"" UUID("f1") "\")"
+            " (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5)"
+            " (thermal_bridge_width 0.5)) (polygon (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))",
+            x - 0.1, y - 0.1, x + 0.1, y - 0.1, x, y + 0.1);
+        check(add_text(text), "removed: the zone on an inner layer");
+        tasks[0] = front_task("B");
+        check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "M")], "removed: a via");
     }
-    tasks[0] = any_task("A");
-    tasks[0].net.layers = 9U;
-    check(run_tasks(1U) && apply_plan() && board_index.counts.vias == 2U, "removed: the first net");
-    const double x = board_index.vias[0].position.x / 1e6;
-    const double y = board_index.vias[0].position.y / 1e6;
-    (void)snprintf(text, sizeof text, " (zone (net \"M\") (layer \"In1.Cu\") (priority 1) (uuid \"" UUID("f1") "\")"
-        " (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5)"
-        " (thermal_bridge_width 0.5)) (polygon (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))"
-        " (zone (net \"N\") (layer \"In1.Cu\") (uuid \"" UUID("f2") "\")"
-        " (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5)"
-        " (thermal_bridge_width 0.5)) (polygon (pts (xy 1 1) (xy 1.5 1) (xy %.6f %.6f))))",
-        x - 0.1, y - 0.1, x + 0.1, y - 0.1, x, y + 0.1, x - 0.2, y - 0.2);
-    check(add_text(text), "removed: the zones on an inner layer");
-    tasks[0] = front_task("B");
-    check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "N")], "removed: a via");
 }
 
 /* The pads of B have a diameter of 2.4 mm, and KiCad removed their copper on the front. The new track brings it
- * back. So a zone beside the pad loses copper, at 1.2 + 0.25 from the middle of the pad. */
+ * back. So a zone beside the pad loses copper. The rule uses all layers of each pad and via of the net, and the
+ * margin of 0.785 from the edge of the copper at 11.2. */
 static void test_rings(void)
 {
 #define WIDE(name, at) "(pad \"" name "\" thru_hole circle (at " at ") (size 2.4 2.4) (drill 0.8)" \
@@ -341,18 +375,18 @@ static void test_rings(void)
         const char *label;
         uint32_t count;
     } zones[] = {
-        {ZONE("f1", "Z", FRONT, "0.2", BOX("11.46", "2.5", "12", "3.5"), ""), "rings: near the pad", 1U},
-        {ZONE("f1", "Z", FRONT, "0.2", BOX("11.48", "2.5", "12", "3.5"), ""), "rings: beyond the pad", 0U},
-        {ZONE("f1", "Z", BACK, "0.2", BOX("11.46", "2.5", "12", "3.5"), ""), "rings: another layer", 0U},
-        {WIDE_VIA ZONE("f1", "Z", FRONT, "0.2", BOX("11.46", "7.5", "12", "8.5"), ""), "rings: near a via", 1U},
-        {WIDE_VIA ZONE("f1", "Z", FRONT, "0.2", BOX("11.48", "7.5", "12", "8.5"), ""), "rings: beyond a via", 0U}
+        {ZONE("f1", "Z", FRONT, "0.2", BOX("11.98", "2.5", "13", "3.5"), ""), "rings: near the pad", 1U},
+        {ZONE("f1", "Z", FRONT, "0.2", BOX("11.99", "2.5", "13", "3.5"), ""), "rings: beyond the pad", 0U},
+        {ZONE("f1", "Z", BACK, "0.2", BOX("11.98", "2.5", "13", "3.5"), ""), "rings: another layer", 1U},
+        {WIDE_VIA ZONE("f1", "Z", FRONT, "0.2", BOX("11.98", "7.5", "13", "8.5"), ""), "rings: near a via", 1U},
+        {WIDE_VIA ZONE("f1", "Z", FRONT, "0.2", BOX("11.99", "7.5", "13", "8.5"), ""), "rings: beyond a via", 0U}
     };
     for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
         check(start_board(PART("0 0", WIDE("1", "10 3") WIDE("2", "10 13"))) && add_text(zones[i].text), zones[i].label);
         tasks[0] = front_task("B");
         check(run_tasks(1U) && plan.work.copper_count > 0U && plan.cut_count == zones[i].count, zones[i].label);
     }
-    /* The new track does not touch this via of B, so its copper does not come back. */
+    /* The new track does not touch this via of B. Its copper counts all the same. */
     uint32_t pads[2] = {0U, 1U};
     check(start_board(PART("0 0", WIDE("1", "10 3") WIDE("2", "10 13")))
           && add_text("(via (at 4 8) (size 2.4) (drill 0.8) (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes)"
@@ -361,7 +395,15 @@ static void test_rings(void)
     tasks[0] = front_task("B");
     tasks[0].net.pads = pads;
     tasks[0].net.pad_count = 2U;
-    check(run_tasks(1U) && plan.work.copper_count > 0U && plan.cut_count == 0U, "rings: a via that stays");
+    check(run_tasks(1U) && plan.work.copper_count > 0U && plan.cut_count == 1U, "rings: a far via");
+    /* B goes from (4, 13) to (16, 13), away from the pad of Z at (10, 3). The zone of Z changes at the track, and
+     * then the copper of this pad. Y is beside it, and its zone has the higher priority. */
+    check(start_board(PADS("RB", "B", "4 13", "16 13") PART("0 0", "(pad \"1\" thru_hole circle (at 10 3) (size 2.4 2.4)"
+              " (drill 0.8) (remove_unused_layers yes) (keep_end_layers no) (layers \"*.Cu\") (net \"Z\"))"))
+          && add_text(ZONE("f1", "Z", FRONT, "0.2", BOX("9", "12", "11", "14"), "")
+                      OVER("f2", "Y", "1", BOX("11.9", "2.5", "13", "3.5"))), "rings: the next net");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && plan.cut_count == 2U && plan.cut[cp_board_net_find(&board_index, "Y")], "rings: a pad of a zone that changes");
 }
 
 static bool is_by_zones(const CpRouteBoardAnswer *answer)
@@ -427,11 +469,65 @@ static void test_growth(void)
     check(run_tasks(1U) && tasks[0].moved == 1U && plan.cut[cp_board_net_find(&board_index, "D")], "growth: D is named");
 }
 
+static bool is_cut(const char *net)
+{
+    const CpRouteBoardNet one = net_named(net);
+    return plan.cut[one.net] && cp_route_board_answer(&plan.work, &one).state != CP_ROUTE_NET_COMPLETE;
+}
+
+/* Three boards of a review. In KiCad 10.0.9, each zone has copper at a pad before the call, and no copper after it. */
+static void test_lost_zones(void)
+{
+#define RING(name, at, more) "(pad \"" name "\" thru_hole circle (at " at ") (size 2.4 2.4) (drill 0.8)" \
+    " (remove_unused_layers yes) (keep_end_layers no) (layers \"*.Cu\") (net \"B\") " more ")"
+#define SMALL(net, connect, clearance, width, outline) " (zone (net \"" net "\") (layer \"F.Cu\") (uuid \"" UUID("f1") \
+    "\") (hatch edge 0.5) (connect_pads " connect "(clearance " clearance ")) (min_thickness " width ")" \
+    " (fill yes (thermal_gap 0.2) (thermal_bridge_width 0.5)) (polygon " outline "))"
+    char text[1024];
+    /* The copper of the pad comes back with the clearance of the pad. */
+    check(start_board(PART("0 0", RING("1", "10 3", "(clearance 1)") RING("2", "10 13", "(clearance 1)"))
+                      PART("0 0", SMD("1", "12.75 3", "0.6 0.6", "Z") SMD("2", "16 3", "0.6 0.6", "Z"))
+                      TRACK("12.75 3", "16 3", "0.25", "F.Cu", "Z", UUID("e1")))
+          && add_text(SMALL("Z", "yes ", "0.2", "0.35", BOX("11.6", "2.6", "12.5", "3.4"))), "lost zones: the clearance of a pad");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && is_cut("Z"), "lost zones: the clearance of a pad");
+    /* The copper that comes back cuts a zone of its own net. */
+    check(start_board(PART("0 0", RING("1", "10 3", "") RING("2", "10 13", "") SMD("3", "11.95 3", "0.5 0.5", "B")
+                                      SMD("4", "16 3", "0.6 0.6", "B")))
+          && add_text(SMALL("B", "", "0.2", "0.4", BOX("11.05", "2.7", "11.75", "3.3"))), "lost zones: the same net");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].answer.missing == 0U && is_cut("B"), "lost zones: the same net");
+    /* KiCad makes the circle around a via with lines outside of it. The zone is 0.31 mm wide, at 22.5 degrees. */
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        static const char body[] = PART("6 8", SMD("1", "0 0", "1 1", "B")
+            "(pad \"2\" smd rect (at 8 0) (size 1 1) (layers \"B.Cu\") (net \"B\"))");
+        rules.minimums.max_error = 100000;
+        check(start_board(body), "lost zones: a via");
+        tasks[0] = any_task("B");
+        tasks[0].net.layers = 9U;
+        check(run_tasks(1U) && apply_plan() && board_index.counts.vias == 1U, "lost zones: a via");
+        const double c = 0.9238795325;
+        const double s = i == 0U ? -0.3826834324 : 0.3826834324;
+        const double x = board_index.vias[0].position.x / 1e6;
+        const double y = board_index.vias[0].position.y / 1e6;
+        (void)snprintf(text, sizeof text, " (zone (net \"Z\") (layer \"In1.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5)"
+            " (connect_pads yes (clearance 1)) (min_thickness 0.299) (fill yes (thermal_gap 0.2) (thermal_bridge_width 0.5))"
+            " (polygon (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))",
+            x + 1.43 * c - 0.4 * s, y + 1.43 * s + 0.4 * c, x + 1.43 * c + 0.4 * s, y + 1.43 * s - 0.4 * c,
+            x + 1.74 * c + 0.4 * s, y + 1.74 * s - 0.4 * c, x + 1.74 * c - 0.4 * s, y + 1.74 * s + 0.4 * c);
+        check(start_board(body) && add_text(text), "lost zones: a via");
+        tasks[0] = any_task("B");
+        tasks[0].net.layers = 9U;
+        check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && is_cut("Z"), "lost zones: the error of a curve");
+    }
+    read_project();
+}
+
 /* The net of the task has the clearance of 1 mm. The left edge of its track is at 9.75. */
 static void test_own_clearance(void)
 {
-    static const char *const zones[] = {ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "8.74", "6"), ""),
-                                        ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "8.72", "6"), "")};
+    static const char *const zones[] = {ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "8.47", "6"), ""),
+                                        ZONE("f1", "Z", FRONT, "0.2", BOX("5", "5", "8.46", "6"), "")};
     for (uint32_t i = 0U; i < 2U; ++i) {
         check(start_board(PADS("RB", "HV", "10 3", "10 13")) && add_text(zones[i]), "own clearance: the board");
         tasks[0] = front_task("HV");
@@ -456,8 +552,8 @@ static void test_other_cuts(void)
     for (uint32_t kind = 0U; kind < 2U; ++kind) {
         static const char body[] = PART("5 8", SMD("1", "0 0", "1 1", "A")
             "(pad \"2\" smd rect (at 10 0) (size 1 1) (layers \"B.Cu\") (net \"A\"))");
-        /* The right edge of the zone is 0.25 or 0.28 from the copper of the via: the clearance to a hole is 0.25. */
-        const double gap = kind == 0U ? 0.25 : 0.28;
+        /* The right edge of the zone is 0.78 or 0.79 from the copper of the via. The margin is 0.785. */
+        const double gap = kind == 0U ? 0.78 : 0.79;
         if (!start_board(body)) {
             return;
         }
@@ -476,6 +572,92 @@ static void test_other_cuts(void)
     }
 }
 
+/* Each value in the margin. The left edge of the track is at 9.875, and the margin is the sum in test_cuts with one
+ * other value. */
+static void test_margin(void)
+{
+#define VALUES(clearance, width, fill, outline) " (zone (net \"Z\") (layer \"F.Cu\") (uuid \"" UUID("f1") \
+    "\") (hatch edge 0.5) (connect_pads (clearance " clearance ")) (min_thickness " width ") (fill yes " fill ") (polygon " outline "))"
+#define THERMAL(gap) "(thermal_gap " gap ") (thermal_bridge_width 0.5)"
+#define LEFT(right) BOX("5", "5", right, "6")
+/* A pad that is far away. */
+#define AWAY(more) PART("0 0", "(pad \"1\" smd rect (at 18 14) (size 1 1) (layers \"F.Cu\") (net \"P\") " more ")")
+    static const struct {
+        const char *text;
+        const char *label;
+        int32_t margin;
+        /* 0.005 or more. */
+        int32_t curve;
+    } rows[] = {
+        {VALUES("0.2", "0.25", THERMAL("0.5"), LEFT("9")), "margin: usual", 785000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")), "margin: the clearance of a hole", 535000, 5000},
+        {VALUES("0.3", "0.25", THERMAL("0.1"), LEFT("9")), "margin: the clearance of a zone", 585000, 5000},
+        {VALUES("0.2", "0.4", THERMAL("0.1"), LEFT("9")), "margin: the minimum width", 685000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")), "margin: the curve error", 820000, 100000},
+        {VALUES("0.2", "0.25", "(thermal_bridge_width 0.5)", LEFT("9")), "margin: no thermal gap in the file", 785000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1") " (smoothing fillet) (radius 0.3)", LEFT("9")), "margin: the radius of the corners", 1135000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")) AWAY("(clearance 0.9)"), "margin: the clearance of a pad", 1185000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")) "(footprint \"T:P\" (layer \"F.Cu\") (at 0 0) (clearance 0.8) " SMD("1", "18 14", "1 1", "P") ")",
+         "margin: the clearance of a footprint", 1085000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")) AWAY("(thermal_gap 0.7)"), "margin: the thermal gap of a pad", 985000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")) PADS("RH", "HV", "17 2", "17 14"), "margin: the clearance of a net", 1285000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("yes"), LEFT("9")), "margin: a value that is not a length", -1, 5000},
+        {VALUES("0.2", "0.25", THERMAL("1100"), LEFT("9")), "margin: more than the limit", -1, 5000},
+        {VALUES("0.2", "0.25", THERMAL("999.715"), LEFT("9")), "margin: at the limit", 1000000000, 5000}
+    };
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        rules.minimums.max_error = rows[i].curve;
+        check(start_board(PADS("RB", "B", "10 3", "10 13")) && add_text(rows[i].text), rows[i].label);
+        tasks[0] = front_task("B");
+        check(run_tasks(1U) && plan.margin == rows[i].margin, rows[i].label);
+        check(plan.cut[cp_board_net_find(&board_index, "Z")] == (rows[i].margin < 0 || rows[i].margin > 875000), rows[i].label);
+    }
+    read_project();
+}
+
+/* Custom rules can have each distance. So each zone on a layer with new copper is in the list, also with the
+ * usual answer for such rules. */
+static void test_custom_rules(void)
+{
+    static const char zones[] = ZONE("f1", "Z", FRONT, "0.2", BOX("1", "5", "2", "6"), "")
+        ZONE("f2", "Y", BACK, "0.2", BOX("1", "5", "2", "6"), "") ZONE("f3", "B", FRONT, "0.2", BOX("1", "9", "2", "10"), "");
+    static const CpDsnCustomRules kinds[] = {CP_DSN_CUSTOM_UNKNOWN, CP_DSN_CUSTOM_NOT_USED, CP_DSN_CUSTOM_NONE};
+    for (size_t i = 0U; i < 3U; ++i) {
+        rules.custom = kinds[i];
+        check(start_board(PADS("RB", "B", "10 3", "10 13")) && add_text(zones), "custom rules: the board");
+        tasks[0] = front_task("B");
+        const bool none = (bool)(kinds[i] == CP_DSN_CUSTOM_NONE);
+        check(run_tasks(1U) && plan.work.copper_count == 1U && plan.cut[cp_board_net_find(&board_index, "Z")] == !none
+              && !plan.cut[cp_board_net_find(&board_index, "Y")], "custom rules: the zones");
+        check(tasks[0].answer.state == (none ? CP_ROUTE_NET_COMPLETE : CP_ROUTE_NOT_CHECKED)
+              && tasks[0].answer.doubt == (none ? CP_ROUTE_DOUBT_NONE : CP_ROUTE_DOUBT_RULES), "custom rules: the answer");
+        const CpRouteBoardNet net = net_named("B");
+        plan.work.nets[net.net].cut = true;
+        check(cp_route_board_answer(&plan.work, &net).doubt == (none ? CP_ROUTE_DOUBT_ZONES : CP_ROUTE_DOUBT_RULES),
+              "custom rules: the first doubt stays");
+    }
+    read_project();
+}
+
+/* B comes from the front to the back with a new via. A new track of B does not cut a zone of B, and a new via does. */
+static void test_own_zone(void)
+{
+    static const char body[] = PART("5 8", SMD("1", "0 0", "1 1", "B")
+        "(pad \"2\" smd rect (at 10 0) (size 1 1) (layers \"B.Cu\") (net \"B\"))");
+    static const char *const layers[] = {"\"In1.Cu\"", FRONT};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        char text[512];
+        (void)snprintf(text, sizeof text, " (zone (net \"B\") (layers %s) (uuid \"" UUID("f1") "\") (hatch edge 0.5)"
+            " (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (mode hatch) (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+            " (polygon " BOX("1", "1", "19", "15") "))", layers[i]);
+        check(start_board(i == 0U ? body : PADS("RB", "B", "10 3", "10 13")) && add_text(text), "own zone: the board");
+        tasks[0] = i == 0U ? any_task("B") : front_task("B");
+        tasks[0].net.layers = i == 0U ? 9U : 1U;
+        check(run_tasks(1U) && tasks[0].answer.missing == 0U && plan.cut[tasks[0].net.net] == (i == 0U)
+              && (tasks[0].answer.state == CP_ROUTE_NET_COMPLETE) == (i == 1U), "own zone: the answer");
+    }
+}
+
 void test_move_cuts(void)
 {
     outline_corner = "20 16";
@@ -485,6 +667,9 @@ void test_move_cuts(void)
     test_other_cuts();
     test_next_zones();
     test_rings();
+    test_margin();
+    test_custom_rules();
+    test_own_zone();
     outline_corner = NULL;
 }
 
@@ -495,6 +680,8 @@ void test_move_answers(void)
     test_complete_nets();
     test_removed();
     test_growth();
+    test_lost_zones();
+    test_corners();
     test_double_outline();
     test_steps();
     outline_corner = NULL;

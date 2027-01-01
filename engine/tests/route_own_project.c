@@ -100,7 +100,9 @@ static bool open_project(const char *directory, const char *name, char *project,
         || !cp_dsn_rules_read(&rules, project, *project_size, &error)) {
         return false;
     }
-    cp_dsn_rules_custom(&rules, NULL, 0U);
+    (void)snprintf(path, sizeof path, "%s/%s.kicad_dru", directory, name);
+    const size_t custom = read_file(path, text.bytes, text.size);
+    cp_dsn_rules_custom(&rules, custom == 0U ? NULL : text.bytes, custom);
     const CpRouteRecordPlace place = {root, file, text.bytes, text.size};
     const CpRouteRecordState state = cp_route_record_load(&record, &place, &space, record_hash);
     if (!cp_route_own_find(&record, &board_index, &marks, &own, &error)) {
