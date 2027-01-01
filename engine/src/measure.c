@@ -26,6 +26,11 @@ void cp_measure_init(CpMeasure *measure)
     measure->memory.line_capacity = (uint32_t)CP_MEASURE_VERTICES;
     measure->memory.steps = measure->steps;
     measure->memory.step_capacity = 2U * (uint32_t)CP_MEASURE_VERTICES;
+    measure->fill_memory = measure->memory;
+    measure->fill_memory.vertices = measure->fill_vertices;
+    measure->fill_memory.vertex_capacity = (uint32_t)CP_MEASURE_FILL_VERTICES;
+    measure->fill_memory.triangles = measure->fill_triangles;
+    measure->fill_memory.triangle_capacity = 2U * (uint32_t)CP_MEASURE_FILL_VERTICES;
     measure->holes.mesh = NULL;
     measure->fill_holes.mesh = NULL;
     cp_measure_join_forget(&measure->join);
@@ -41,7 +46,7 @@ void cp_measure_init(CpMeasure *measure)
     measure->parts_moved = false;
     measure->trial_on = false;
     measure->trial_kept = false;
-    cp_measure_copper_reset(measure);
+    cp_measure_copper_start(measure);
     cp_measure_history_start(&measure->history);
     const CpGeomShapes shapes = {
         .shapes = measure->shape_store, .shape_capacity = (uint32_t)CP_MEASURE_SHAPES,
@@ -188,6 +193,7 @@ void cp_measure_answer_start(CpMeasure *measure)
     cp_measure_prove_start(measure, measure->item->rule);
     cp_text_init(&measure->note, answer->note, sizeof answer->note);
     measure->full = false;
+    measure->fills_again = false;
     measure->alone = false;
     measure->unchecked = false;
     measure->quiet = false;

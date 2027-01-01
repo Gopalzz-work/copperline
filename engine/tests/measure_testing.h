@@ -68,6 +68,8 @@ void mt_new_memory(void);
 /* Before mt_open: start the engine again with a memory for this number of vertices of copper. The
  * obligations stay. The next comparison with a new measurement takes the complete memory. */
 void mt_small_memory(uint32_t vertices);
+/* The same, but only the memory for the meshes of the filled zones is small. */
+void mt_small_fills(uint32_t vertices);
 /* Start the text of the same board again, with another content. */
 void mt_again(void);
 /* The same without the edge, for a board with another shape. */
@@ -248,6 +250,9 @@ void test_measure_small_planes(void);
 void test_measure_sequence(void);
 void test_measure_zones(void);
 void test_measure_usual(void);
+void test_measure_ways(void);
+void test_measure_necks(void);
+void test_measure_touch(void);
 void test_measure_filled(unsigned part);
 void test_measure_series(void);
 void test_measure_exact(void);

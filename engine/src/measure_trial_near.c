@@ -68,15 +68,15 @@ static bool look_on_layer(CpMeasure *m, const Search *search, CpMeasureOwnVia *n
     Link link = {{CP_BOARD_KIND_NONE, 0U}, -1, 0U};
     for (uint32_t i = 0U; i < m->trial_geom.link_count && next_link(m, search, &link); ++i) {
         CpMeasureWay way;
-        if (near->found && link.distance >= near->distance) {
+        if (near->found && link.distance > near->distance + (int64_t)CP_MEASURE_EQUAL_WAYS) {
             break;
         }
         if (!cp_measure_trial_way(m, search->pad, link.ref, search->layer, &way)) {
             return false;
         }
-        if (way.found && (!near->found || way.length < near->distance)) {
-            const CpMeasureOwnVia next = {true, link.ref, search->layer, way.length, way.error};
-            *near = next;
+        if (way.found) {
+            const CpMeasureOwnVia next = {true, link.ref, search->layer, way.length, way.error, m->trial_geom.links[link.place].at};
+            cp_measure_keep_nearer(near, &next);
         }
     }
     return true;
@@ -87,7 +87,7 @@ bool cp_measure_trial_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near
     const CpBoardPad *record = &m->index->pads[pad];
     const CpMeasureCopper *copper = &m->coppers[m->copper_of[record->net] - 1U];
     const CpMeasureOwnVia none = {
-        false, {CP_BOARD_KIND_NONE, 0U}, (CpBoardLayer)CP_BOARD_NO_LAYER, 0, 0};
+        false, {CP_BOARD_KIND_NONE, 0U}, (CpBoardLayer)CP_BOARD_NO_LAYER, 0, 0, {0, 0}};
     Search search = {{CP_BOARD_KIND_PAD, pad}, record->box, record->net, 0U, copper->link_count,
                      copper->first_link};
     CpGeomLink own;

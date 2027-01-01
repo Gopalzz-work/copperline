@@ -640,7 +640,7 @@ static bool find_via(CpMeasure *m, const Search *search, uint32_t place)
 bool cp_measure_own_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *result)
 {
     const CpMeasureOwnVia none = {
-        false, {CP_BOARD_KIND_NONE, 0U}, (CpBoardLayer)CP_BOARD_NO_LAYER, 0, 0};
+        false, {CP_BOARD_KIND_NONE, 0U}, (CpBoardLayer)CP_BOARD_NO_LAYER, 0, 0, {0, 0}};
     CpMeasureOwn *own = &m->own;
     Search search = {NULL, m->index->pads[pad].net, 0U};
     CpMeasureGround ground;
@@ -739,6 +739,15 @@ static void near_reads(CpMeasure *m, const CpMeasureNear *near, const CpMeasureO
                             found->found ? &area : NULL);
 }
 
+void cp_measure_keep_nearer(CpMeasureOwnVia *best, const CpMeasureOwnVia *next)
+{
+    const int64_t more = next->distance - best->distance;
+    if (!best->found || more < -(int64_t)CP_MEASURE_EQUAL_WAYS
+        || (more <= (int64_t)CP_MEASURE_EQUAL_WAYS && cp_measure_is_before(next->at, best->at))) {
+        *best = *next;
+    }
+}
+
 /* Look at the vias of one layer until each other one is farther in a straight line. */
 static bool near_on_layer(CpMeasure *m, uint32_t pad, CpMeasureNear near, CpMeasureOwnVia *result)
 {
@@ -752,15 +761,15 @@ static bool near_on_layer(CpMeasure *m, uint32_t pad, CpMeasureNear near, CpMeas
     for (uint32_t i = 0U; i < count && cp_measure_near_next(m, geom, &near); ++i) {
         const CpBoardRef to = cp_measure_link_ref(m, near.net, near.link);
         CpMeasureWay way;
-        if (result->found && near.distance >= result->distance) {
+        if (result->found && near.distance > result->distance + (int64_t)CP_MEASURE_EQUAL_WAYS) {
             break;
         }
         if (!cp_measure_layer_way(m, from, to, near.layer, &way)) {
             return false;
         }
-        if (way.found && (!result->found || way.length < result->distance)) {
-            const CpMeasureOwnVia next = {true, to, near.layer, way.length, way.error};
-            *result = next;
+        if (way.found) {
+            const CpMeasureOwnVia next = {true, to, near.layer, way.length, way.error, geom->links[near.link].at};
+            cp_measure_keep_nearer(result, &next);
         }
     }
     return true;
@@ -782,7 +791,7 @@ static bool near_on_layers(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near)
 bool cp_measure_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near)
 {
     const CpMeasureOwnVia none = {
-        false, {CP_BOARD_KIND_NONE, 0U}, (CpBoardLayer)CP_BOARD_NO_LAYER, 0, 0};
+        false, {CP_BOARD_KIND_NONE, 0U}, (CpBoardLayer)CP_BOARD_NO_LAYER, 0, 0, {0, 0}};
     const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
     const uint32_t net = m->index->pads[pad].net;
     const bool alone = m->alone;

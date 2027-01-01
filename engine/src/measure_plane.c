@@ -1,11 +1,14 @@
 #include "measure_work.h"
 #include <math.h>
 #include "geom_math.h"
+#include "measure_box.h"
 
 /* The planes of the board, and the vias that reach them. */
 
 enum {
-    PLANE_PARTS = 4 /* A plane layer has copper on one of four parts of the board. */
+    PLANE_PARTS = 4,  /* A plane layer has copper on one of four parts of the board. */
+    COVERS_MAX = 16,  /* A fill beneath more rings and pads is an area. */
+    BENEATH = 50000   /* A fill that goes out of a ring by less than this is beneath it, as in measure_holes.c. */
 };
 
 /* Two areas are equally large with this part. The corners of a fill are whole nanometres. */
@@ -335,6 +338,71 @@ static bool number_areas(CpMeasurePlanes *planes, const CpGeomNet *net, uint32_t
     return true;
 }
 
+/* ---- A fill beneath a ring ---------------------------------------------------------------- */
+
+/* The rings and the pads of a net that are near a fill. */
+typedef struct {
+    CpBoardRef refs[COVERS_MAX];
+    uint32_t count;
+    bool many; /* There are more of them. */
+} Covers;
+
+static void find_covers(const CpMeasure *m, uint32_t net, const CpBoardPolygon *polygon, Covers *covers)
+{
+    const CpBoardNet *record = &m->index->nets[net];
+    const CpBoardRef *items = &m->index->net_items[record->first_item];
+    const uint32_t vias = record->pad_count + record->track_count;
+    covers->count = 0U;
+    covers->many = false;
+    for (uint32_t i = 0U; !covers->many && i < vias + record->via_count; i = i + 1U == record->pad_count ? vias : i + 1U) {
+        const CpBoardCopper *copper = cp_board_copper_at(m->index, items[i], polygon->layer);
+        if (copper == NULL || !cp_measure_boxes_touch(copper->box, polygon->box)) {
+            continue;
+        }
+        covers->many = (bool)(covers->count >= (uint32_t)COVERS_MAX);
+        covers->refs[covers->many ? 0U : covers->count] = items[i];
+        covers->count += covers->many ? 0U : 1U;
+    }
+}
+
+/* One of these shapes is above each place on this side of the outline. */
+static bool is_side_beneath(const CpGeomShape *shapes, uint32_t count, CpGeomSide side)
+{
+    const uint32_t steps = (uint32_t)(cp_geom_span(side) / (double)BENEATH) + 1U;
+    bool beneath = true;
+    for (uint32_t k = 0U; beneath && k < steps; ++k) {
+        const CpBoardPoint at = cp_geom_at(side, (double)k / (double)steps);
+        beneath = false;
+        for (uint32_t i = 0U; !beneath && i < count; ++i) {
+            int64_t depth = 0;
+            beneath = (bool)(cp_geom_depth(&shapes[i], at, &depth) == CP_GEOM_OK && depth + (int64_t)BENEATH >= 0);
+        }
+    }
+    return beneath;
+}
+
+/* The complete fill is beneath rings and pads of its net. So it adds no copper, and it is no area of a plane. KiCad fills such a
+ * disc around each via if the zone has a lower priority than the zone of another net around the via. */
+static bool is_fill_beneath(CpMeasure *m, uint32_t net, const CpBoardPolygon *polygon)
+{
+    const CpGeomShapes mark = m->others;
+    const CpBoardPoint *points = &m->index->points[polygon->first_point];
+    Covers covers;
+    bool beneath = true;
+    find_covers(m, net, polygon, &covers);
+    for (uint32_t i = 0U; beneath && i < covers.count; ++i) {
+        beneath = cp_measure_shapes(m, covers.refs[i], polygon->layer, &m->others);
+    }
+    const uint32_t count = m->others.shape_count - mark.shape_count;
+    beneath = (bool)(beneath && !covers.many && count > 0U);
+    for (uint32_t i = 0U; beneath && i < polygon->point_count; ++i) {
+        const CpGeomSide side = {points[i], points[i + 1U < polygon->point_count ? i + 1U : 0U]};
+        beneath = is_side_beneath(&m->others.shapes[mark.shape_count], count, side);
+    }
+    m->others = mark;
+    return beneath;
+}
+
 /* The piece with this filled copper is an area of a plane. */
 static void mark_polygon(CpMeasure *m, const CpGeomNet *net, const CpBoardPolygon *polygon)
 {
@@ -354,7 +422,8 @@ static void mark_zone(CpMeasure *m, const CpGeomNet *net, const CpBoardZone *zon
     const CpBoardPolygon *fills = &m->index->polygons[zone->first_polygon + zone->outline_count];
     for (uint32_t i = 0U; !zone->teardrop && i < zone->fill_count; ++i) {
         const CpBoardLayer layer = fills[i].layer;
-        if (layer < (CpBoardLayer)net->layer_count && (layers & (1U << layer)) != 0U) {
+        if (layer < (CpBoardLayer)net->layer_count && (layers & (1U << layer)) != 0U
+            && !is_fill_beneath(m, zone->net, &fills[i])) {
             mark_polygon(m, net, &fills[i]);
         }
     }

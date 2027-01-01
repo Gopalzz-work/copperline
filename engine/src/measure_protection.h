@@ -63,13 +63,15 @@ bool cp_protect_pad_next(const CpMeasure *m, const CpProtectPins *pins, CpMeasur
 /* The pads of the protection part on a net, without those on ground. */
 void cp_protect_subject(CpMeasure *m, const CpProtectPins *pins, uint32_t net,
                         CpProtectPads *pads);
+/* The net has a pad of the protection part, and it is not ground. */
+bool cp_protect_is_line(const CpMeasure *m, const CpProtectPins *pins, uint32_t net);
 /* The pads of the part of this pad on the net of this pad. */
 void cp_protect_same_pads(CpMeasure *m, uint32_t pad, CpProtectPads *pads);
 /* The shortest route from this pin, with at most CP_PROTECT_HOPS - 1 parts in series. */
 void cp_protect_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
                       CpProtectRoute *route);
-/* Give up if another part is in parallel with a part of the route. The path of the current is then not known. */
-void cp_protect_one_way(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route);
+/* The number of parts in series that the route has, up to the first net without a way. */
+uint32_t cp_protect_series_count(const CpProtectRoute *route);
 /* The shortest way between two groups of pads of one net. hop gets the best two pads. */
 bool cp_protect_way(CpMeasure *m, const CpProtectPads groups[2], CpProtectHop *hop,
                     CpMeasureWay *way);
@@ -82,6 +84,11 @@ CpBoardPoint cp_protect_on_track(const CpMeasure *m, uint32_t net, CpGeomStop at
 bool cp_protect_is_circuit(const CpMeasure *m, const CpProtectPins *pins,
                            const CpProtectRoute *route, uint32_t pad);
 
+/* ---- measure_protection_ways.c ------------------------------------------------------- */
+
+/* Give up if the line can have more than one way to the protection part. It uses CpMeasure.passages. */
+void cp_protect_one_way(CpMeasure *m, const CpProtectPins *pins, const CpProtectRoute *route);
+
 /* ---- measure_protection_path.c ------------------------------------------------------- */
 
 /* The stops of a way, for example those in CpMeasure.stops. */
@@ -89,6 +96,8 @@ typedef struct {
     const CpGeomStop *stops;
     uint32_t count;
 } CpProtectPath;
+/* The distance from a shape to the copper of the pad on this layer, or INT64_MAX without such copper. */
+int64_t cp_protect_gap(CpMeasure *m, const CpGeomShape *shape, CpBoardLayer layer, uint32_t pad);
 /* The path goes over the copper of the pad. */
 bool cp_protect_goes_over(CpMeasure *m, const CpProtectPath *path, uint32_t pad);
 /* The length without the depth of the vias, and the place at a distance from the start. */
@@ -98,11 +107,18 @@ CpGeomStop cp_protect_path_at(const CpProtectPath *path, double along);
 void cp_protect_keep_path(CpMeasure *m, uint32_t net, uint32_t count);
 /* The error of a place on a path that goes along an arc. */
 int64_t cp_protect_arc_error(CpMeasure *m, uint32_t net, CpGeomStop at);
-/* The pad touches a trace of the path, but not only its middle line. */
-bool cp_protect_touches_trace(CpMeasure *m, uint32_t net, const CpProtectPath *path,
-                              uint32_t pad);
-/* The path comes to the pad before its end: it goes across the pad, or the pad touches a trace of the path. */
-bool cp_protect_comes_first(CpMeasure *m, uint32_t net, const CpProtectPath *path, uint32_t pad);
+
+/* ---- measure_protection_touch.c ------------------------------------------------------ */
+
+/* In this order, the last one is the best answer. */
+typedef enum {
+    CP_PROTECT_APART = 0,
+    CP_PROTECT_MAYBE, /* The error does not decide it. */
+    CP_PROTECT_TOUCHES
+} CpProtectTouch;
+/* The path goes across the pad, or the pad touches a trace that the path goes along. With before, the place must be before the
+ * one where the path leaves this trace. */
+CpProtectTouch cp_protect_touches(CpMeasure *m, const CpProtectPath *path, uint32_t pad, bool before);
 
 /* ---- measure_protection_branch.c ----------------------------------------------------- */
 

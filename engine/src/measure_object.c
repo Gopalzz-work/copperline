@@ -381,10 +381,10 @@ static bool is_supply(const CpMeasure *m, uint32_t net, uint32_t ground)
     return (bool)(power && capacitor);
 }
 
-bool cp_measure_is_supply(CpMeasure *m, uint32_t net)
+bool cp_measure_is_supply(CpMeasure *m, uint32_t net, uint32_t ground)
 {
     cp_measure_reads_pins(m, net);
-    return (bool)(net < m->index->net_count && is_supply(m, net, cp_measure_ground(m)));
+    return (bool)(net < m->index->net_count && is_supply(m, net, ground));
 }
 
 CpMeasureNetKind cp_measure_net_kind(CpMeasure *m, uint32_t net)

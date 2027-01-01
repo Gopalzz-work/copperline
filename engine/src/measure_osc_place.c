@@ -88,18 +88,13 @@ static CpBoardPoint outer_point(const CpGeomShape *shape, uint32_t i)
     return cp_measure_moved(shape->points[i / (uint32_t)ROUND_SIDES], by);
 }
 
-static bool is_before(CpBoardPoint one, CpBoardPoint two)
-{
-    return (bool)(one.x < two.x || (one.x == two.x && one.y < two.y));
-}
-
 static CpBoardPoint first_point(const CpGeomShapes *list)
 {
     CpBoardPoint first = outer_point(&list->shapes[0], 0U);
     for (uint32_t i = 0U; i < list->shape_count; ++i) {
         for (uint32_t k = 0U; k < outer_count(&list->shapes[i]); ++k) {
             const CpBoardPoint next = outer_point(&list->shapes[i], k);
-            first = is_before(next, first) ? next : first;
+            first = cp_measure_is_before(next, first) ? next : first;
         }
     }
     return first;

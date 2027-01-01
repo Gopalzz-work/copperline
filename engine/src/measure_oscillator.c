@@ -68,7 +68,7 @@ static bool has_power_pin(const CpMeasure *m, uint32_t net)
 static bool is_power(CpMeasure *m, uint32_t net)
 {
     const uint32_t ground = cp_measure_ground(m);
-    return (bool)(net == ground || cp_measure_is_supply(m, net)
+    return (bool)(net == ground || cp_measure_is_supply(m, net, ground)
                   || (ground == CP_BOARD_NONE && has_power_pin(m, net)));
 }
 

@@ -564,7 +564,7 @@ static void test_more_chains(void)
             const int64_t value = judged->measured.low;
             if (lanes != 1U && lanes != 2U && lanes != 4U) {
                 CHECK(judged->state == CP_OBL_NOT_CHECKED && !judged->measured.has_value, "more than one chain");
-                CHECK(mt_note_has(item, " is in parallel with a part in the line"), "the note names a part");
+                CHECK(mt_note_has(item, "The line can also go through "), "the note names a part");
                 continue;
             }
             CHECK(judged->state == (lanes == 1U ? CP_OBL_PASS : CP_OBL_FAIL) && value > before, "the longer chain");
@@ -600,7 +600,7 @@ static void test_shared_part(void)
         if (long_way == 0) {
             mt_expect(item, CP_OBL_PASS, 44 * MM, MM);
         } else {
-            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED && mt_note_has(item, "R1 is in parallel"), "two ways");
+            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED && mt_note_has(item, "can also go through R1"), "two ways");
         }
     }
 }

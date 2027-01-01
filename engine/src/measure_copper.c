@@ -72,6 +72,19 @@ void cp_measure_copper_reset(CpMeasure *m)
     cp_geom_memory_reset(&m->memory);
 }
 
+static void forget_fills(CpMeasure *m)
+{
+    m->fill_count = 0U;
+    m->fill_holes.mesh = NULL;
+    cp_geom_memory_reset(&m->fill_memory);
+}
+
+void cp_measure_copper_start(CpMeasure *m)
+{
+    forget_fills(m);
+    cp_measure_copper_reset(m);
+}
+
 static uint64_t text_of(const CpMeasure *m, uint64_t name)
 {
     const CpMeasureNetSlot *slot = cp_measure_net_slot(&m->history, name);
@@ -87,7 +100,6 @@ static void check_layers(CpMeasure *m, CpMeasureCopper *copper)
         const uint32_t bit = copper->texts[i] == text && text != 0U ? 0U : 1U << i;
         copper->texts[i] = text;
         copper->built &= ~bit;
-        copper->filled &= ~bit;
         copper->broken &= ~bit;
         copper->bored &= ~bit;
     }
@@ -102,7 +114,7 @@ void cp_measure_copper_round(CpMeasure *m)
     if (m->history.reads[0] == m->history.round) {
         /* The same text can be on other layers of the board now. */
         cp_measure_join_forget(&m->join);
-        cp_measure_copper_reset(m);
+        cp_measure_copper_start(m);
         return;
     }
     for (uint32_t i = 0U; i < m->copper_count; ++i) {
@@ -248,16 +260,16 @@ const CpGeomMesh *cp_measure_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer
     return copper != NULL && read_layer(m, copper, layer) ? &m->meshes[copper->first_mesh + layer] : NULL;
 }
 
-/* Only the filled zones of the net. */
-static bool build_fills(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer layer, CpGeomMesh *mesh)
+/* ---- Meshes of the filled zones --------------------------------------------------- */
+
+/* Add only the filled zones of the net, without teardrops. */
+static CpGeomStatus build_fills(CpMeasure *m, CpMeasureLayerOf of, CpGeomMesh *mesh)
 {
-    const CpBoardNet *record = &m->index->nets[copper->net];
+    const CpBoardNet *record = &m->index->nets[of.net];
     const uint32_t first = record->first_item + record->pad_count + record->track_count + record->via_count;
-    cp_measure_trial_keep(m);
-    CpGeomStatus status = cp_geom_mesh_begin(mesh, &m->memory);
+    CpGeomStatus status = cp_geom_mesh_begin(mesh, &m->fill_memory);
     if (status != CP_GEOM_OK) {
-        cp_measure_geom_failed(m, status);
-        return false;
+        return status;
     }
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < record->zone_count; ++i) {
         const CpBoardRef ref = m->index->net_items[first + i];
@@ -265,31 +277,60 @@ static bool build_fills(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLaye
             continue;
         }
         cp_geom_shapes_clear(&m->others);
-        status = cp_geom_board_shapes(m->index, ref, layer, &m->others);
+        status = cp_geom_board_shapes(m->index, ref, of.layer, &m->others);
         for (uint32_t k = 0U; status == CP_GEOM_OK && k < m->others.shape_count; ++k) {
             status = cp_geom_mesh_add(mesh, &m->others.shapes[k]);
         }
     }
     const CpGeomStatus last = cp_geom_mesh_finish(mesh);
-    status = status == CP_GEOM_OK ? last : status;
-    if (status != CP_GEOM_OK) {
-        cp_measure_geom_failed(m, status);
-    }
-    return (bool)(status == CP_GEOM_OK);
+    return status == CP_GEOM_OK ? last : status;
 }
 
+/* The mesh from before. Without a text, the net has nothing on the layer that the history knows. */
+static const CpGeomMesh *known_fills(const CpMeasure *m, uint64_t name, uint64_t text)
+{
+    const CpGeomMesh *mesh = NULL;
+    for (uint32_t i = 0U; text != 0U && mesh == NULL && i < m->fill_count; ++i) {
+        mesh = m->fills[i].name == name && m->fills[i].text == text ? &m->fills[i].mesh : NULL;
+    }
+    return mesh;
+}
+
+static CpGeomStatus add_fills(CpMeasure *m, CpMeasureLayerOf of)
+{
+    return m->fill_count < (uint32_t)CP_MEASURE_FILLS ? build_fills(m, of, &m->fills[m->fill_count].mesh) : CP_GEOM_FULL;
+}
+
+/* These meshes have their own memory. So they do not take the place of the copper, which is slow to read again, and they stay
+ * when the memory of the copper starts again. If their memory is full, they go away one time for each answer. */
 const CpGeomMesh *cp_measure_fill_mesh(CpMeasure *m, uint32_t net, CpBoardLayer layer)
 {
     if (cp_measure_mesh(m, net, layer) == NULL) {
         return NULL;
     }
-    CpMeasureCopper *copper = &m->coppers[m->copper_of[net] - 1U];
-    CpGeomMesh *mesh = &m->fill_meshes[copper->first_mesh + layer];
-    if ((copper->filled & (1U << layer)) == 0U && !build_fills(m, copper, layer, mesh)) {
+    const uint64_t name = cp_measure_layer_name(m->index, net, layer);
+    const uint64_t text = text_of(m, name);
+    const CpGeomMesh *known = known_fills(m, name, text);
+    if (known != NULL || m->full) {
+        return known; /* After a full memory, the answer starts again or has no value. */
+    }
+    const CpMeasureLayerOf of = {net, layer};
+    CpGeomStatus status = add_fills(m, of);
+    if (status == CP_GEOM_FULL && !m->fills_again) {
+        m->fills_again = true;
+        forget_fills(m);
+        status = add_fills(m, of);
+    }
+    if (status != CP_GEOM_OK) {
+        forget_fills(m);
+        cp_measure_geom_failed(m, status);
         return NULL;
     }
-    copper->filled |= 1U << layer;
-    return mesh;
+    CpMeasureFill *fill = &m->fills[m->fill_count];
+    fill->name = name;
+    fill->text = text;
+    m->fill_count++;
+    return &fill->mesh;
 }
 
 /* ---- Nets ----------------------------------------------------------------------- */

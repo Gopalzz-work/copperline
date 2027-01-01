@@ -1583,6 +1583,30 @@ static void test_through_via(void)
     CHECK(mt_note_has(item, "for 3 mm."), "2 mm on F.Cu and 1 mm on B.Cu");
 }
 
+/* A track of the same net on the back is beside the via, in the corner of its box but not on its copper. Or it goes beneath a via that ends on
+ * an inner layer. The two parts without a plane are then two places. */
+static void test_beside_via(void)
+{
+    const CpBoardBox slot = {{28 * MM, 28 * MM}, {32 * MM, 32 * MM}};
+    for (int i = 0; i < 2; ++i) {
+        const int32_t more = i == 0 ? 560 * UM : 0;
+        mt_board();
+        mt_two_pads("R1", "10k", at_mm(10, 30), 0, "GND", "SIG");
+        mt_track("F.Cu", (CpBoardPoint){10800 * UM, 30 * MM}, at_mm(30, 30), 150 * UM, "SIG");
+        mt_add("(via%s (at 30 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"%s\") (net \"SIG\") (uuid V1))\n", i == 0 ? "" : " blind",
+               i == 0 ? "B.Cu" : "In1.Cu");
+        mt_track("B.Cu", (CpBoardPoint){25 * MM, 35 * MM + more}, (CpBoardPoint){35 * MM, 25 * MM + more}, 150 * UM, "SIG");
+        mt_via("V2", (CpBoardPoint){35 * MM, 25 * MM + more}, "SIG");
+        mt_track("F.Cu", (CpBoardPoint){35 * MM, 25 * MM + more}, (CpBoardPoint){20 * MM, 25 * MM + more}, 150 * UM, "SIG");
+        mt_track("F.Cu", (CpBoardPoint){20 * MM, 25 * MM + more}, at_mm(20, 30), 150 * UM, "SIG");
+        const CpBoardBox holes[2] = {slot, around((CpBoardPoint){35 * MM, 25 * MM + more}, 500 * UM)};
+        mt_plane("GND", "In1.Cu", most, holes, 2U);
+        mt_plane("GND", "In2.Cu", most, holes, 2U);
+        CHECK(mt_open(), "a track beside a via");
+        mt_expect(crossing_rule("S:=SIG"), CP_OBL_FAIL, 2 * ONE, 0);
+    }
+}
+
 /* The clearance holes of the two vias of a pair overlap. */
 static void test_vias_of_pair(void)
 {
@@ -1759,6 +1783,7 @@ static void test_crossings(void)
     test_strip_between_openings();
     test_via_place();
     test_through_via();
+    test_beside_via();
     test_vias_of_pair();
     test_names_of_pair();
     test_no_trace();

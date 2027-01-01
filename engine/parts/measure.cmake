@@ -95,6 +95,8 @@ copperline_part(measure
     engine/src/measure_protection_ground.c
     engine/src/measure_protection_path.c
     engine/src/measure_protection_route.c
+    engine/src/measure_protection_touch.c
+    engine/src/measure_protection_ways.c
     engine/src/measure_protection_width.c
     engine/src/measure_refs.c
     engine/src/measure_relief.c
@@ -216,6 +218,9 @@ copperline_part(measure
       engine/tests/test_measure_trial.c
       engine/tests/test_measure_unknown.c
       engine/tests/test_measure_usual.c
+      engine/tests/test_measure_necks.c
+      engine/tests/test_measure_touch.c
+      engine/tests/test_measure_ways.c
       engine/tests/test_measure_valid.c
       engine/tests/test_measure_value.c
       engine/tests/test_measure_voltage_drop.c
@@ -472,6 +477,18 @@ copperline_part(measure
   CASE unit_measure_usual
     RUN copperline-measure-tests
     ARGS "usual" "@WORK@/board.kicad_pcb"
+    TIMEOUT 60
+  CASE unit_measure_necks
+    RUN copperline-measure-tests
+    ARGS "necks" "@WORK@/board.kicad_pcb"
+    TIMEOUT 60
+  CASE unit_measure_touch
+    RUN copperline-measure-tests
+    ARGS "touch" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_ways
+    RUN copperline-measure-tests
+    ARGS "ways" "@WORK@/board.kicad_pcb"
     TIMEOUT 60
   CASE unit_measure_zones
     RUN copperline-measure-tests

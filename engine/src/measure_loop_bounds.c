@@ -152,7 +152,7 @@ static int32_t part_of_link(const CpGeomNet *net, uint32_t link, uint32_t layer)
 }
 
 /* The nearest hole from the copper of a pad to a plane. plane is the piece of copper there: 0
- * for each piece, and then it becomes that of the hole. */
+ * for each piece, and then it becomes that of the hole. If two are equally near, their places decide and not their order. */
 static uint32_t nearest_link(const CpGeomNet *net, const End *pad, uint32_t layer,
                              int32_t *plane)
 {
@@ -168,7 +168,9 @@ static uint32_t nearest_link(const CpGeomNet *net, const End *pad, uint32_t laye
         const int32_t part = part_of_link(net, i, layer);
         const CpGeomSide side = {pad->stop.at, net->links[i].at};
         if (part > 0 && (*plane == 0 || part == *plane)
-            && part_of_link(net, i, pad->stop.layer) == own && cp_geom_span(side) < least) {
+            && part_of_link(net, i, pad->stop.layer) == own
+            && (cp_geom_span(side) < least
+                || (best != CP_BOARD_NONE && !(cp_geom_span(side) > least) && cp_measure_is_before(side.to, net->links[best].at)))) {
             least = cp_geom_span(side);
             best = i;
             found = part;
@@ -315,7 +317,7 @@ static CpBoardBox box_of_pad(const CpMeasure *m, uint32_t number)
         }
         const CpBoardBox via = {at, at};
         const double gap = cp_measure_box_gap(pad->box, via);
-        if (gap < least) {
+        if (gap < least || (!(gap > least) && cp_measure_is_before(at, nearest.min))) {
             least = gap;
             nearest = via;
         }

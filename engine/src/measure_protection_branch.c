@@ -239,11 +239,13 @@ static void find_branch(CpMeasure *m, const CpProtectPads *subject, Known *known
         next.length = 0;
         next.error = 0;
         next.at = m->kept[0];
-        if (cp_protect_touches_trace(m, net, &path, next.pad)) {
+        const CpProtectTouch touch = cp_protect_touches(m, &path, next.pad, false);
+        if (touch == CP_PROTECT_TOUCHES) {
             next.found = true;
         } else {
             branch_way(m, &path, known->longest, &next);
             next.error += next.found ? cp_protect_arc_error(m, net, next.at) : 0;
+            next.error += touch == CP_PROTECT_MAYBE ? next.length : 0; /* The length can be 0. */
         }
         if (next.found && (!branch->found || next.length < branch->length)) {
             *branch = next;

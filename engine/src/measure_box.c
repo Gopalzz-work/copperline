@@ -63,6 +63,11 @@ CpBoardBox cp_measure_line_box(CpGeomSide line)
     return box;
 }
 
+bool cp_measure_is_before(CpBoardPoint one, CpBoardPoint two)
+{
+    return (bool)(one.x < two.x || (one.x == two.x && one.y < two.y));
+}
+
 bool cp_measure_same_point(CpBoardPoint one, CpBoardPoint two)
 {
     return (bool)(one.x == two.x && one.y == two.y);

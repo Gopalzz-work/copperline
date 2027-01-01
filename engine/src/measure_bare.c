@@ -232,10 +232,11 @@ bool cp_measure_bare_filled(CpMeasure *m, const CpMeasureLayerOf *of, int32_t pa
     for (uint32_t i = 0U; bare != NULL && !found && i < fills.mesh->triangle_count; ++i) {
         const CpGeomTriangle *triangle = &fills.mesh->triangles[i];
         int32_t own = 0;
-        if (triangle->part > 0 && triangle->part != last) { /* One corner is sufficient for a connected area. */
+        if (triangle->part > 0 && triangle->part != last
+            && cp_geom_part_at(&bare->mesh, fills.mesh->vertices[triangle->vertex[0]].at, &own) == CP_GEOM_OK && own > 0) {
+            /* One corner is sufficient for a connected area. A rounded corner can be beside the copper: then look at the next one. */
             last = triangle->part;
-            found = (bool)(cp_geom_part_at(&bare->mesh, fills.mesh->vertices[triangle->vertex[0]].at, &own) == CP_GEOM_OK
-                           && own == part);
+            found = (bool)(own == part);
         }
     }
     return found;

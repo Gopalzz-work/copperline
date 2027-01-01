@@ -84,13 +84,18 @@ static void widen(CpGeomShapes *list)
     }
     const CpBoardPoint first = points[0];
     CpBoardPoint before = points[count - 1U];
-    for (uint32_t i = 0U; i < count; ++i) {
+    for (uint32_t i = 0U; count >= (uint32_t)SIDES && i < count; ++i) {
         const CpBoardPoint at = points[i];
         points[i] = moved_out(before, at, i + 1U < count ? points[i + 1U] : first);
         before = at;
     }
     list->point_count = count;
     list->shapes[0].count = count;
+    if (count < (uint32_t)SIDES) {
+        /* The hole is smaller than the error, such as at the crossing of two edges in a hatched zone. A small disc or a line covers it. */
+        list->shapes[0].radius = (int32_t)OVERLAP;
+        list->shapes[0].filled = false;
+    }
 }
 
 /* Copy one outline of a hole to CpMeasure.others, and mark its sides. outer is true for the outline around the hole, and false
@@ -130,7 +135,11 @@ static CpGeomStatus fill_rim(CpMeasure *m, const CpGeomMesh *fills, CpGeomEdge s
     if (!read_rim(m, fills, start, &outer)) {
         return CP_GEOM_FULL;
     }
-    if (!outer || cp_geom_part_at(&solid->bare->mesh, m->others.points[0], &part) != CP_GEOM_OK || part != solid->part) {
+    /* A rounded corner can be beside the copper: then look at the next one. */
+    for (uint32_t i = 0U; outer && part <= 0 && i < m->others.point_count; ++i) {
+        part = cp_geom_part_at(&solid->bare->mesh, m->others.points[i], &part) == CP_GEOM_OK ? part : 0;
+    }
+    if (!outer || part != solid->part) {
         return CP_GEOM_OK;
     }
     widen(&m->others);

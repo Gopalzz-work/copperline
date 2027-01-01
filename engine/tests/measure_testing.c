@@ -235,6 +235,13 @@ void mt_small_memory(uint32_t vertices)
     measure.memory.triangle_capacity = 2U * vertices;
 }
 
+void mt_small_fills(uint32_t vertices)
+{
+    new_measure();
+    measure.fill_memory.vertex_capacity = vertices;
+    measure.fill_memory.triangle_capacity = 2U * vertices;
+}
+
 static double mm(int64_t nm)
 {
     return (double)nm / (double)MM;

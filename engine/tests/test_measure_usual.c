@@ -53,8 +53,8 @@ static void line(const char *net, int32_t width, const Corner *corners, size_t c
 
 /* ---- Parts with more than two nets in a line --------------------------------------------------------- */
 
-/* A connector, a fuse in the line, and a protection diode behind the fuse. A charger has a pin on each side of the fuse. The
- * way from the connector to the diode is through the fuse and not through the charger. */
+/* A connector, a fuse in the line, and a protection diode behind the fuse. A charger has a pin on each side of the fuse. The board
+ * does not say if the charger connects its pins, so the way from the connector to the diode is not known. */
 static void charger_board(bool first)
 {
     static const Pad connector[] = {{"1", 5, 10, 2, 2, "VBUS"}, {"2", 5, 15, 2, 2, "GND"}};
@@ -97,9 +97,11 @@ static void test_charger_beside_fuse(void)
         const uint32_t distance = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.1", -1, 40 * MM);
         const uint32_t width = mt_obligation(CP_OBL_PROTECTION_TRACE_WIDTH, "S:D1.1 V:J1.1", 800 * UM, -1);
         const uint32_t branch = mt_obligation(CP_OBL_PROTECTION_SIDE_BRANCH, "S:D1.1 V:J1.1", -1, 30 * MM);
-        mt_expect(distance, CP_OBL_FAIL, 90302 * UM, 10 * UM);
-        mt_expect(width, CP_OBL_PASS, 800 * UM, UM);
-        CHECK(mt_judge(branch)->state != CP_OBL_PASS, "the way of the current is not through the charger");
+        const uint32_t items[3] = {distance, width, branch};
+        for (size_t i = 0U; i < 3U; ++i) {
+            CHECK(mt_judge(items[i])->state == CP_OBL_NOT_CHECKED && !mt_judge(items[i])->measured.has_value, "a charger beside a fuse");
+            CHECK(mt_note_has(items[i], "can also go through U3"), "the note names the charger");
+        }
     }
 }
 
@@ -182,7 +184,7 @@ static void test_fuses_in_parallel(void)
         for (size_t k = 0U; k < 4U; ++k) {
             const uint32_t item = mt_obligation(rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 60 * MM));
             CHECK(mt_judge(item)->state == (alone ? CP_OBL_PASS : CP_OBL_NOT_CHECKED), cp_obl_rule(rules[k])->name);
-            CHECK(alone || open || mt_note_has(item, " is in parallel with a part in the line"), "the note names a fuse");
+            CHECK(alone || open || mt_note_has(item, "The line can also go through "), "the note names a fuse");
             CHECK(!open || k != 3U || !mt_judge(item)->measured.has_value, "a fuse is no circuit before the protection part");
         }
     }
@@ -344,7 +346,7 @@ static void end_line(const char *first, const char *last)
 static void expect_more_ways(const char *name)
 {
     static char text[64];
-    (void)snprintf(text, sizeof text, "%s is in parallel", name);
+    (void)snprintf(text, sizeof text, "can also go through %s", name);
     for (size_t k = 0U; k < 4U; ++k) {
         const uint32_t item = mt_obligation(line_rules[k], "S:D1.1 V:J1.1", k == 2U ? 100 * UM : -1, k == 2U ? -1 : (k == 3U ? 0 : 90 * MM));
         const CpOblResult *judged = mt_judge(item);
@@ -703,8 +705,46 @@ static void test_heights_of_clock(void)
     }
 }
 
+/* A power area is on the complete back, and the ground zone beneath it has a lower priority. KiCad fills only a disc beneath the ring of
+ * each ground via. Such a disc adds no copper, so the results are those of the board without the ground zone. A larger area is a plane. */
+static void test_discs_beneath_vias(void)
+{
+    static const Pad connector[] = {{"1", 5, 10, 2, 2, "VIN"}, {"2", 5, 15, 2, 2, "SHIELD"}};
+    static const Pad diode[] = {{"1", 20, 10, 1.4, 1.4, "VIN"}, {"2", 20, 14, 1.4, 1.4, "GND"}};
+    static const Pad capacitor[] = {{"1", 30, 10, 1.4, 1.4, "VIN"}, {"2", 30, 14, 1.4, 1.4, "GND"}};
+    static const double sizes[4] = {0.0, 0.4, 0.48, 0.52};
+    mt_board();
+    for (int i = 0; i < 4; ++i) {
+        const bool plane = (bool)(i == 3);
+        mt_again();
+        part("J1", connector, 2U, true);
+        part("D1", diode, 2U, false);
+        part("C1", capacitor, 2U, false);
+        line("VIN", MM, (const Corner[]){{5, 10}, {30, 10}}, 2U);
+        for (int k = 0; k < 2; ++k) {
+            const double x = 20 + 10 * k;
+            line("GND", 500 * UM, (const Corner[]){{x, 14}, {x, 16}}, 2U);
+            mt_via(k == 0 ? "V1" : "V2", at(x, 16), "GND");
+            if (sizes[i] > 0.0) {
+                const CpBoardBox fill = box(x - 0.5 * sizes[i], 16 - 0.5 * sizes[i], x + 0.5 * sizes[i], 16 + 0.5 * sizes[i]);
+                mt_zone("GND", "B.Cu", box(1, 1, 99, 79), &fill, NULL, 0U);
+            }
+        }
+        mt_priority(1U);
+        mt_plane("VIN", "B.Cu", box(1, 1, 99, 79), NULL, 0U);
+        CHECK(mt_open(), "discs of a ground zone beneath vias");
+        const uint32_t own = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", -1, 3 * MM);
+        const uint32_t ground = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, "S:D1.2 R:=GND", -1, 3 * MM);
+        const uint32_t width = mt_obligation(CP_OBL_PROTECTION_TRACE_WIDTH, "S:D1.1 V:J1.1 R:=GND", 300 * UM, -1);
+        CHECK(mt_judge(own)->state == (plane ? CP_OBL_PASS : CP_OBL_FAIL), "the own via of a capacitor");
+        CHECK(mt_judge(ground)->state == (plane ? CP_OBL_PASS : CP_OBL_FAIL), "the ground via of a diode");
+        CHECK(mt_judge(width)->state == (plane ? CP_OBL_PASS : CP_OBL_NOT_CHECKED), "the width to the ground plane");
+    }
+}
+
 void test_measure_usual(void)
 {
+    test_discs_beneath_vias();
     test_charger_beside_fuse();
     test_two_lines_in_a_part();
     test_fuses_in_parallel();

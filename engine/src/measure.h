@@ -51,6 +51,10 @@ enum {
     CP_MEASURE_COPPERS = 8192,
     CP_MEASURE_MESHES = 32768,
     CP_MEASURE_VERTICES = 1048576,
+    /* For the meshes with only the filled zones. Each of them is a part of a mesh with all copper of the same net and layer. So the
+     * meshes that one answer needs have room here if those with all copper have room in the memory of CP_MEASURE_VERTICES. */
+    CP_MEASURE_FILL_VERTICES = CP_MEASURE_VERTICES,
+    CP_MEASURE_FILLS = 256,
     CP_MEASURE_LINKS = 262144,
     CP_MEASURE_STATES = 524288,
     CP_MEASURE_AREAS = 65536,
@@ -200,7 +204,6 @@ typedef struct {
     uint32_t net;
     uint32_t first_mesh;
     uint32_t built;
-    uint32_t filled; /* The same for the mesh with only the filled zones, in CpMeasure.fill_meshes. */
     uint32_t broken;
     uint32_t bored; /* The broken layers with a counterbore. */
     uint32_t first_link;
@@ -213,6 +216,13 @@ typedef struct {
     CpGeomNet single; /* One layer of geom. */
     CpGeomNet planes; /* The meshes and the links, without a search: see measure_plane.c. */
 } CpMeasureCopper;
+
+/* The mesh with only the filled zones of one net on one layer. The names are those of the history. */
+typedef struct {
+    uint64_t name;
+    uint64_t text;
+    CpGeomMesh mesh;
+} CpMeasureFill;
 
 /* The objects of one net on one layer, in groups whose boxes touch: see measure_local.c. They
  * are at first in CpMeasure.piece_items. next is the next entry of a list + 1, or 0. */
@@ -565,7 +575,7 @@ typedef struct {
     bool unfitted; /* A part is not fitted. */
 } CpMeasureChains;
 
-/* Everything that the measurements share: about 580 MiB, so keep it in the static
+/* Everything that the measurements share: about 740 MiB, so keep it in the static
  * storage that the commands share. All fields belong to the measurements. */
 typedef struct {
     const CpBoardIndex *index;
@@ -607,11 +617,14 @@ typedef struct {
 
     /* The copper that was read before, for as long as there is memory. */
     CpGeomMemory memory;
+    CpGeomMemory fill_memory; /* Of fills. It uses the lines and steps of memory. */
+    CpMeasureFill fills[CP_MEASURE_FILLS]; /* They stay when memory is full and starts again. */
+    uint32_t fill_count;
+    bool fills_again; /* The fills of other answers went away for the current answer. */
     CpMeasureCopper coppers[CP_MEASURE_COPPERS];
     uint32_t copper_count;
     uint32_t copper_of[CP_MEASURE_NETS]; /* The place in coppers + 1, or 0. */
     CpGeomMesh meshes[CP_MEASURE_MESHES];
-    CpGeomMesh fill_meshes[CP_MEASURE_MESHES];
     uint32_t mesh_count;
     CpGeomLink links[CP_MEASURE_LINKS];
     CpBoardBox link_boxes[CP_MEASURE_LINKS];
@@ -633,6 +646,8 @@ typedef struct {
     CpGeomTriangle triangles[2 * CP_MEASURE_VERTICES];
     CpGeomLine lines[CP_MEASURE_VERTICES];
     CpGeomStep steps[2 * CP_MEASURE_VERTICES];
+    CpGeomVertex fill_vertices[CP_MEASURE_FILL_VERTICES];
+    CpGeomTriangle fill_triangles[2 * CP_MEASURE_FILL_VERTICES];
 
     CpMeasurePlanes planes; /* Of the last net that a check needed. */
     CpMeasureOwn own;       /* Of the last net with own ground vias. */

@@ -22,6 +22,8 @@ enum {
      * terminal block with a pitch of 5.08 mm: a round pad of 3 mm with a clearance of 0.5 mm. The kind
      * of the pad and its angle have no effect. */
     HOLE_MAX = 4000000,
+    /* A point with this distance to the edge of an opening is in it, also with the error of the corners. */
+    INSIDE = 4 * CP_GEOM_GRID_ERROR_NM,
     /* A pin can have more pads and vias at one place. */
     OBJECTS_MAX = 32,
     /* The most objects of the plane net at one part of a relief: its pad, and vias beside the pad. */
@@ -49,6 +51,7 @@ typedef struct {
 typedef struct {
     const CpMeasureCover *cover;
     const CpMeasureHoles *holes;
+    const CpMeasureCover *fills; /* Not NULL: a side on other copper of the plane than its filled zones does not count for Rim.low. */
     int32_t hole;
     Object objects[OBJECTS_MAX];
     CpMeasureHole drills[OBJECTS_MAX];
@@ -61,6 +64,7 @@ typedef struct {
 /* What is in the hole. */
 typedef struct {
     bool closed;     /* It is the clearance hole or the thermal relief of one via or pad. */
+    bool object;     /* A via or pad of another net is in it. */
     bool large;      /* It is such a clearance hole, but larger than the limit. */
     bool hatched;
     bool own;        /* As in Look. */
@@ -105,7 +109,23 @@ typedef struct {
     bool touched;
 } Rim;
 
-static void add_side(const CpMeasure *m, CpGeomSide side, Rim *rim)
+/* The other side of this line is in the complete hole too. So a trace, a via or a pad of the plane is there. The triangles turn
+ * to the left. */
+static bool is_on_own(const Look *look, CpGeomSide side)
+{
+    const double length = cp_geom_span(side);
+    const double x = (double)side.to.x - (double)side.from.x;
+    const double y = (double)side.to.y - (double)side.from.y;
+    int32_t part = 0;
+    if (look->fills == NULL || length < 1.0) {
+        return false;
+    }
+    const CpBoardPoint by = {(int32_t)cp_geom_round(0.5 * x + (double)TOUCH * y / length),
+                             (int32_t)cp_geom_round(0.5 * y - (double)TOUCH * x / length)};
+    return (bool)(cp_geom_part_at(look->fills->mesh, cp_measure_moved(side.from, by), &part) == CP_GEOM_OK && part < 0);
+}
+
+static void add_side(const CpMeasure *m, const Look *look, CpGeomSide side, Rim *rim)
 {
     const CpGeomShape line = {&side.from, 1U, 0, false};
     const CpBoardPoint ends[2] = {side.from, side.to};
@@ -114,19 +134,20 @@ static void add_side(const CpMeasure *m, CpGeomSide side, Rim *rim)
     const double high = list_gap(&m->others, &line);
     if (low >= 0.0 && low <= (double)TOUCH) {
         rim->touched = true;
-    } else if (low >= 0.0) {
+    } else if (low >= 0.0 && !is_on_own(look, side)) {
         rim->low = rim->low < 0.0 ? low : fmin(rim->low, low);
     }
     rim->high = fmax(rim->high, high);
 }
 
-static void add_triangle(const CpMeasure *m, const CpGeomMesh *mesh, const CpGeomTriangle *triangle, Rim *rim)
+static void add_triangle(const CpMeasure *m, const Look *look, const CpGeomTriangle *triangle, Rim *rim)
 {
+    const CpGeomMesh *mesh = look->cover->mesh;
     for (int32_t i = 0; i < 3; ++i) {
         const CpGeomSide side = {mesh->vertices[triangle->vertex[i]].at,
                                  mesh->vertices[triangle->vertex[cp_geom_after(i)]].at};
         if (is_rim(mesh, triangle, i)) {
-            add_side(m, side, rim);
+            add_side(m, look, side, rim);
         }
     }
 }
@@ -136,7 +157,7 @@ static Rim rim_of(const CpMeasure *m, const Look *look)
     const CpGeomMesh *mesh = look->cover->mesh;
     Rim rim = {-1.0, 0.0, false};
     for (int32_t index = look->holes->first[look->hole]; index >= 0; index = look->holes->next[index]) {
-        add_triangle(m, mesh, &mesh->triangles[index], &rim);
+        add_triangle(m, look, &mesh->triangles[index], &rim);
     }
     return rim;
 }
@@ -357,7 +378,8 @@ static void look_at_drills(CpMeasure *m, Look *look, const CpBoardSearch *search
             continue;
         }
         if (is_own(m, look, ref, facts.net)) {
-            look->own = (bool)(look->own || ref.kind != CP_BOARD_KIND_ZONE);
+            /* A teardrop is a part of a trace, and it is not in the mesh of the filled zones. */
+            look->own = (bool)(look->own || ref.kind != CP_BOARD_KIND_ZONE || m->index->zones[ref.index].teardrop);
         } else if (is_drill(ref)) {
             add_object(m, look, ref, facts.net);
         } else {
@@ -413,6 +435,13 @@ static int32_t gap_of(const CpMeasure *m, const Look *look, CpBoardRef ref)
     return ref.kind == CP_BOARD_KIND_PAD ? cp_measure_relief_gap(m, ref, look->cover->layer) : 0;
 }
 
+/* The hole goes around the object on all sides. */
+static bool is_around(const Look *look, CpBoardBox object)
+{
+    const CpBoardBox hole = cp_measure_larger_box(look->holes->boxes[look->hole], (int64_t)TOUCH);
+    return (bool)(cp_measure_box_has(hole, object.min) && cp_measure_box_has(hole, object.max));
+}
+
 /* The opening is a part of the thermal relief of a pad of the plane, or the hole around one pad or via of the plane without
  * a connection. Where the reliefs of two pads overlap, no pad is near all of the edge. */
 static bool is_relief(CpMeasure *m, Look *look, const CpBoardSearch *search)
@@ -434,17 +463,18 @@ static bool is_relief(CpMeasure *m, Look *look, const CpBoardSearch *search)
         const bool inside = (bool)(rim.touched || is_in_hole(look, m->others.shapes[0].points[0]));
         touched += inside ? 1U : 0U;
         relief = (bool)(inside && gap > 0 && rim.high <= relief_part * (double)gap);
-        single = (bool)(inside && is_even(rim) && rim.high <= (double)RELIEF_MAX);
+        /* Without a relief in the board file, an opening beside the object is no relief, such as a hole of a hatched zone. */
+        single = (bool)(inside && is_even(rim) && rim.high <= (double)RELIEF_MAX && (gap > 0 || is_around(look, facts.box)));
     }
     return (bool)(relief || (touched == 1U && single));
 }
 
 /* ---- The answer ------------------------------------------------------------------------------------- */
 
-/* Look only at this opening. */
-static Answer look_at_opening(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole)
+/* Look only at this opening. fills can be NULL: see Look. */
+static Answer look_at_opening(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole, const CpMeasureCover *fills)
 {
-    Look look = {.cover = cover, .holes = cover->holes, .hole = (int32_t)hole};
+    Look look = {.cover = cover, .holes = cover->holes, .fills = fills, .hole = (int32_t)hole};
     Answer answer = {.owner = cover->net, .wide = cover->holes->boxes[hole]};
     const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
     const CpBoardSearch search = {all, answer.wide};
@@ -452,7 +482,8 @@ static Answer look_at_opening(CpMeasure *m, const CpMeasureCover *cover, uint32_
     look_at_drills(m, &look, &search);
     mark_covered(m, &look);
     look_at_islands(m, &look, &search);
-    if (look.count > 0U) {
+    answer.object = (bool)(look.count > 0U);
+    if (answer.object) {
         const bool single = is_single(&look, &answer.owner);
         const Rim rim = single ? rim_of(m, &look) : (Rim){-1.0, 0.0, false};
         const bool even = (bool)(single && !rim.touched && is_even(rim));
@@ -476,29 +507,64 @@ static void keep_answer(CpMeasureHoles *holes, uint32_t hole, const Answer *answ
     holes->wide[hole] = answer->wide;
 }
 
-/* A point in the triangle. */
-static CpBoardPoint middle_of(const CpGeomMesh *mesh, int32_t index)
+/* The center of the largest circle in a triangle, and its radius. */
+static double circle_in(const CpGeomMesh *mesh, int32_t index, CpBoardPoint *center)
 {
+    double x = 0.0;
+    double y = 0.0;
+    double around = 0.0;
     const int32_t *corner = mesh->triangles[index].vertex;
-    const CpGeomSide side = {mesh->vertices[corner[0]].at, mesh->vertices[corner[1]].at};
-    const CpGeomSide half = {cp_geom_at(side, 0.5), mesh->vertices[corner[2]].at};
-    return cp_geom_at(half, 0.3);
+    const CpBoardPoint origin = mesh->vertices[corner[0]].at;
+    for (int32_t i = 0; i < 3; ++i) {
+        const CpBoardPoint at = cp_measure_apart(origin, mesh->vertices[corner[i]].at);
+        const CpGeomSide side = {mesh->vertices[corner[cp_geom_after(i)]].at, mesh->vertices[corner[cp_geom_before(i)]].at};
+        const double length = cp_geom_span(side);
+        x += length * (double)at.x;
+        y += length * (double)at.y;
+        around += length;
+    }
+    const CpBoardPoint one = cp_measure_apart(origin, mesh->vertices[corner[1]].at);
+    const CpBoardPoint two = cp_measure_apart(origin, mesh->vertices[corner[2]].at);
+    const double twice = fabs((double)one.x * (double)two.y - (double)one.y * (double)two.x);
+    const CpBoardPoint by = {(int32_t)cp_geom_round(x / around), (int32_t)cp_geom_round(y / around)};
+    *center = cp_measure_moved(origin, by);
+    return twice / around;
 }
 
-/* Copper of the plane makes the hole smaller or divides it. Use the answer for the complete hole in the filled zones. If the
- * opening is no hole there, for example at the outer edge of a zone, the answer stays. */
-static void look_at_fills(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole, Answer *answer)
+/* A point that is surely in the opening, also in the mesh of the filled zones: its distance to all copper is larger than the error
+ * of both meshes. The triangles are in another order if the objects in the file are, so each of them counts. Return false for an
+ * opening without such a point: it is only the error of two edges that touch. */
+static bool find_inside(const CpMeasureCover *cover, uint32_t hole, CpBoardPoint *inside)
+{
+    double most = 0.0;
+    for (int32_t index = cover->holes->first[hole]; index >= 0; index = cover->holes->next[index]) {
+        CpBoardPoint center = {0, 0};
+        const double radius = circle_in(cover->mesh, index, &center);
+        if (radius > most) {
+            most = radius;
+            *inside = center;
+        }
+    }
+    return (bool)(most >= (double)INSIDE);
+}
+
+/* Copper of the plane makes the hole smaller or divides it. Use the answer for the complete hole in the filled zones. An opening
+ * that is no hole there is outside of the zone, so the answer stays. A point in the filled copper cannot be in an opening: then
+ * nothing is known. */
+static void look_at_fills(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole, CpBoardPoint inside, Answer *answer)
 {
     CpMeasureCover fills;
     int32_t part = 0;
-    const int32_t first = cover->holes->first[hole];
-    if (first < 0 || !cp_measure_fill_cover(m, cover->net, cover->layer, cover->pair, &fills)
-        || cp_geom_part_at(fills.mesh, middle_of(cover->mesh, first), &part) != CP_GEOM_OK || part >= 0) {
+    if (!cp_measure_fill_cover(m, cover->net, cover->layer, cover->pair, &fills)) {
+        return; /* The rule has no value then. */
+    }
+    answer->hatched = (bool)(cp_geom_part_at(fills.mesh, inside, &part) != CP_GEOM_OK || part > 0 || answer->hatched);
+    if (part >= 0) {
         return;
     }
     const uint32_t whole = (uint32_t)-part - 1U;
     if (fills.holes->known[whole] == (uint8_t)CP_MEASURE_HOLE_NOT_KNOWN) {
-        const Answer complete = look_at_opening(m, &fills, whole);
+        const Answer complete = look_at_opening(m, &fills, whole, NULL);
         keep_answer(fills.holes, whole, &complete);
     }
     cp_measure_reads_hole(m, &fills, whole);
@@ -507,13 +573,26 @@ static void look_at_fills(CpMeasure *m, const CpMeasureCover *cover, uint32_t ho
     answer->owner = fills.holes->owner[whole];
     answer->hatched = (bool)(answer->hatched || cp_measure_hole_hatched(&fills, whole));
     answer->wide = fills.holes->boxes[whole];
+    if (!answer->closed && !answer->large) {
+        /* Copper of the plane can separate holes that overlap. Then each of them is a hole for itself, as with filled copper between
+         * them. */
+        const Answer alone = look_at_opening(m, cover, hole, &fills);
+        answer->closed = (bool)(alone.object && alone.closed);
+        answer->owner = answer->closed ? alone.owner : answer->owner;
+    }
 }
 
 void cp_measure_look_into(CpMeasure *m, const CpMeasureCover *cover, uint32_t hole)
 {
-    Answer answer = look_at_opening(m, cover, hole);
-    if (answer.own && cover->holes == &m->holes) {
-        look_at_fills(m, cover, hole, &answer);
+    CpBoardPoint inside = {0, 0};
+    Answer answer = look_at_opening(m, cover, hole, NULL);
+    if (!find_inside(cover, hole, &inside)) {
+        answer.closed = true;
+        answer.large = false;
+    } else if (answer.own && cover->holes == &m->holes) {
+        look_at_fills(m, cover, hole, inside, &answer);
+    } else {
+        /* The answer is for the complete hole. */
     }
     keep_answer(cover->holes, hole, &answer);
 }

@@ -143,13 +143,15 @@ static void connector_distance(CpMeasure *m)
 /* The pads of the circuit that a way comes to before the protection part. */
 typedef struct {
     CpProtectHop paths[BEHIND_MAX];
+    bool sure[BEHIND_MAX]; /* The error decides that the way comes to this pad. */
     uint32_t count;
 } Early;
 
-static void add_early(CpMeasure *m, Early *early, CpProtectHop path)
+static void add_early(CpMeasure *m, Early *early, CpProtectHop path, bool sure)
 {
     for (uint32_t i = 0U; i < early->count; ++i) {
         if (early->paths[i].to == path.to) {
+            early->sure[i] = (bool)(early->sure[i] || sure);
             return;
         }
     }
@@ -158,6 +160,7 @@ static void add_early(CpMeasure *m, Early *early, CpProtectHop path)
         return;
     }
     early->paths[early->count] = path;
+    early->sure[early->count] = sure;
     early->count++;
 }
 
@@ -177,12 +180,14 @@ static size_t check_net(CpMeasure *m, const CpProtectPins *pins, const CpProtect
             continue;
         }
         examined++;
-        const bool first = way->found
-            ? cp_protect_comes_first(m, m->index->pads[pad].net, &path, pad)
-            : (bool)(cp_measure_way(m, pad_ref(hop->from), pad_ref(pad), &direct)
-                     && direct.found);
-        if (first) {
-            add_early(m, early, early_path);
+        CpProtectTouch first = CP_PROTECT_APART;
+        if (way->found) {
+            first = cp_protect_touches(m, &path, pad, true);
+        } else if (cp_measure_way(m, pad_ref(hop->from), pad_ref(pad), &direct) && direct.found) {
+            first = CP_PROTECT_TOUCHES;
+        }
+        if (first != CP_PROTECT_APART) {
+            add_early(m, early, early_path, (bool)(first == CP_PROTECT_TOUCHES));
         }
     }
     return examined;
@@ -215,6 +220,32 @@ static size_t check_route(CpMeasure *m, const CpProtectPins *pins, uint32_t pin,
     return examined;
 }
 
+/* The number of the pads, and a pad of them: a sure one if there is one. Each pad that is not sure is a half with an error of a half. */
+static void count_early(CpMeasure *m, const Early *early)
+{
+    int64_t value = (int64_t)early->count * (int64_t)CP_OBL_SCALE;
+    int64_t error = 0;
+    uint32_t first = 0U;
+    for (uint32_t i = early->count; i > 0U; --i) {
+        first = early->sure[i - 1U] ? i - 1U : first;
+        error += early->sure[i - 1U] ? 0 : (int64_t)CP_OBL_SCALE / 2;
+    }
+    value -= error;
+    cp_measure_value(m, (CpMeasureRange){value, value, error});
+    for (uint32_t i = 0U; i < early->count; ++i) {
+        place_pad(m, early->paths[i]);
+    }
+    if (early->count == 0U) {
+        cp_measure_say(m, "Each path comes to the protection part or its branch first.");
+        return;
+    }
+    cp_measure_say(m, "The path from ");
+    cp_measure_say_object(m, pad_ref(early->paths[first].from));
+    cp_measure_say(m, early->sure[first] ? " comes to " : " perhaps comes to ");
+    cp_measure_say_object(m, pad_ref(early->paths[first].to));
+    cp_measure_say(m, " before the protection part.");
+}
+
 static void path_order(CpMeasure *m)
 {
     CpProtectPins pins;
@@ -232,19 +263,7 @@ static void path_order(CpMeasure *m)
         cp_measure_say(m, "The line has no pin of a circuit, so there is no path to compare.");
         return;
     }
-    cp_measure_count(m, early.count);
-    for (uint32_t i = 0U; i < early.count; ++i) {
-        place_pad(m, early.paths[i]);
-    }
-    if (early.count == 0U) {
-        cp_measure_say(m, "Each path comes to the protection part or its branch first.");
-        return;
-    }
-    cp_measure_say(m, "The path from ");
-    cp_measure_say_object(m, pad_ref(early.paths[0].from));
-    cp_measure_say(m, " comes to ");
-    cp_measure_say_object(m, pad_ref(early.paths[0].to));
-    cp_measure_say(m, " before the protection part.");
+    count_early(m, &early);
 }
 
 /* ---- The rules ----------------------------------------------------------------------- */

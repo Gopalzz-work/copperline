@@ -22,5 +22,8 @@ CpBoardBox cp_measure_larger_box(CpBoardBox box, int64_t more);
 CpBoardBox cp_measure_both_boxes(CpBoardBox one, CpBoardBox two);
 CpBoardBox cp_measure_line_box(CpGeomSide line);
 bool cp_measure_same_point(CpBoardPoint one, CpBoardPoint two);
+/* The order of two places: the left one first, and then the upper one. Use it where two objects are equally good, because the order
+ * of the objects in the file is no fact of the design. */
+bool cp_measure_is_before(CpBoardPoint one, CpBoardPoint two);
 
 #endif

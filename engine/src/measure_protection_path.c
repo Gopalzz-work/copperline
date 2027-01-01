@@ -12,21 +12,21 @@ static CpBoardRef pad_ref(uint32_t pad)
 
 /* ---- A path -------------------------------------------------------------------------- */
 
-/* The shape touches the copper of the pad on this layer. */
-static bool touches(CpMeasure *m, const CpGeomShape *shape, CpBoardLayer layer, uint32_t pad)
+int64_t cp_protect_gap(CpMeasure *m, const CpGeomShape *shape, CpBoardLayer layer, uint32_t pad)
 {
+    int64_t nearest = INT64_MAX;
     if (!cp_board_layer_has(m->index->pads[pad].layers, layer)) {
-        return false;
+        return nearest;
     }
     cp_geom_shapes_clear(&m->others);
-    bool found = false;
     const bool good = cp_measure_shapes(m, pad_ref(pad), layer, &m->others);
     for (uint32_t i = 0U; good && i < m->others.shape_count; ++i) {
         CpGeomGap gap = {0, {0, 0}, {0, 0}};
-        found = (bool)(found || (cp_geom_distance(shape, &m->others.shapes[i], &gap) == CP_GEOM_OK
-                                 && gap.distance == 0));
+        if (cp_geom_distance(shape, &m->others.shapes[i], &gap) == CP_GEOM_OK && gap.distance < nearest) {
+            nearest = gap.distance;
+        }
     }
-    return found;
+    return nearest;
 }
 
 bool cp_protect_goes_over(CpMeasure *m, const CpProtectPath *path, uint32_t pad)
@@ -36,7 +36,7 @@ bool cp_protect_goes_over(CpMeasure *m, const CpProtectPath *path, uint32_t pad)
         const CpBoardPoint points[2] = {path->stops[i].at, next.at};
         const CpGeomShape line = {points, 2U, 0, false};
         if (next.layer == path->stops[i].layer
-            && touches(m, &line, (CpBoardLayer)next.layer, pad)) {
+            && cp_protect_gap(m, &line, (CpBoardLayer)next.layer, pad) == 0) {
             return true;
         }
     }
@@ -92,8 +92,6 @@ enum {
 
 /* Two lines with a smaller sine of their angle are parallel. */
 static const double PARALLEL = 0.01;
-/* A track with a smaller cosine of the angle to the path crosses the path. */
-static const double ALONG = 0.9;
 
 static uint32_t track_at(const CpMeasure *m, const CpBoardNet *record, uint32_t i)
 {
@@ -300,72 +298,4 @@ int64_t cp_protect_arc_error(CpMeasure *m, uint32_t net, CpGeomStop at)
         }
     }
     return error;
-}
-
-/* The part of a track that goes along a straight part of the path. ends gets its middle line. */
-static bool goes_along(const CpBoardSegment *segment, CpGeomSide part, CpBoardPoint ends[2])
-{
-    ends[0] = cp_geom_nearest(middle_of(segment), part.from);
-    ends[1] = cp_geom_nearest(middle_of(segment), part.to);
-    const double most = 0.5 * (double)segment->width;
-    const double size = apart(ends[0], ends[1]) * cp_geom_span(part);
-    const double dot = ((double)ends[1].x - (double)ends[0].x)
-            * ((double)part.to.x - (double)part.from.x)
-        + ((double)ends[1].y - (double)ends[0].y) * ((double)part.to.y - (double)part.from.y);
-    return (bool)(size > 0.0 && dot >= ALONG * size
-                  && apart(ends[0], cp_geom_nearest(part, ends[0])) <= most
-                  && apart(ends[1], cp_geom_nearest(part, ends[1])) <= most);
-}
-
-/* The point that is this far before the end of the line, or its start. */
-static CpBoardPoint before_end(CpGeomSide side, double distance)
-{
-    const double length = cp_geom_span(side);
-    return length > distance ? cp_geom_at(side, 1.0 - distance / length) : side.from;
-}
-
-/* The pad touches a track of this straight part of the path. With before, the round end of the track does not go farther than
- * the part. */
-static bool touches_part(CpMeasure *m, uint32_t net, const CpGeomStop *stop, uint32_t pad, bool before)
-{
-    const CpBoardNet *record = &m->index->nets[net];
-    const CpGeomSide part = {stop[0].at, stop[1].at};
-    const CpBoardLayer layer = (CpBoardLayer)stop[0].layer;
-    CpBoardPoint ends[2] = {part.from, part.to};
-    const CpGeomShape middle = {ends, 2U, 0, false};
-    bool found = touches(m, &middle, layer, pad);
-    for (uint32_t i = 0U; !found && i < record->track_count; ++i) {
-        const CpBoardSegment *segment = &m->index->tracks[track_at(m, record, i)];
-        const CpGeomShape line = {ends, 2U, segment->width / 2, false};
-        if (segment->layer != layer || segment->arc || !goes_along(segment, part, ends)) {
-            continue;
-        }
-        if (before) {
-            const CpGeomSide side = {ends[0], ends[1]};
-            ends[1] = before_end(side, 0.5 * (double)segment->width);
-        }
-        found = touches(m, &line, layer, pad);
-    }
-    return found;
-}
-
-bool cp_protect_touches_trace(CpMeasure *m, uint32_t net, const CpProtectPath *path,
-                              uint32_t pad)
-{
-    bool found = false;
-    for (uint32_t i = 0U; !found && i + 1U < path->count; ++i) {
-        found = (bool)(path->stops[i].layer == path->stops[i + 1U].layer
-                       && touches_part(m, net, &path->stops[i], pad, false));
-    }
-    return found;
-}
-
-bool cp_protect_comes_first(CpMeasure *m, uint32_t net, const CpProtectPath *path, uint32_t pad)
-{
-    bool found = cp_protect_goes_over(m, path, pad);
-    for (uint32_t i = 0U; !found && i + 1U < path->count; ++i) {
-        found = (bool)(path->stops[i].layer == path->stops[i + 1U].layer
-                       && touches_part(m, net, &path->stops[i], pad, true));
-    }
-    return found;
 }

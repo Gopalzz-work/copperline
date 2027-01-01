@@ -1,4 +1,5 @@
 #include "measure_all.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -395,8 +396,207 @@ static void test_random_board(unsigned number)
     }
 }
 
+/* ---- Many layer changes with round edges ------------------------------------------------------------- */
+
+enum {
+    COLUMNS = 21,
+    ROWS = 24,
+    CHANGES = COLUMNS * ROWS,
+    EDGES = 32
+};
+
+typedef struct {
+    double x;
+    double y;
+} Spot;
+
+/* A signal via with a round clearance hole, and a ground via with its ring in this hole. */
+typedef struct {
+    Spot signal;
+    Spot hole;     /* The middle of the hole. */
+    Spot ground;
+    double ring;   /* The radius of both. */
+    double radius; /* Of the hole. */
+    double turn;
+} Change;
+
+static double part_of(double low, double high)
+{
+    return low + (high - low) * (double)any(1000000) / 1e6;
+}
+
+static CpBoardPoint board_point(double x, double y)
+{
+    const CpBoardPoint at = {(int32_t)floor(x * 1e6 + 0.5), (int32_t)floor(y * 1e6 + 0.5)};
+    return at;
+}
+
+/* The plane in the cell of one change: the two halves beside its hole. */
+static void plane_cell(const Change *change, const char *layer, Spot corner)
+{
+    static const double circle = 6.283185307179586;
+    static const double wide = 4.6;
+    static const double high = 3.2;
+    for (int side = 0; side < 2; ++side) {
+        const double edge = side == 0 ? corner.x + wide : corner.x;
+        mt_add("(filled_polygon (layer \"%s\") (pts (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f)", layer, change->hole.x,
+               corner.y + high, edge, corner.y + high, edge, corner.y, change->hole.x, corner.y);
+        for (int i = 0; i <= (int)EDGES / 2; ++i) {
+            const double angle = circle * ((side == 0 ? (double)i : -(double)i) / (double)EDGES - 0.25);
+            const bool end = (bool)(i % ((int)EDGES / 2) == 0);
+            /* KiCad gives up to three corners at a place, 1 nm to 3 nm from each other. */
+            for (int k = 0; k < (end ? 1 : 1 + any(3)); ++k) {
+                const double more = (side == 0 ? 1.5e-6 : -1.5e-6) * (double)k;
+                mt_add(" (xy %.6f %.6f)", change->hole.x + (end ? 0.0 : change->radius * cos(angle) - more * sin(angle)),
+                       change->hole.y + change->radius * sin(angle) + more * cos(angle));
+            }
+        }
+        mt_add("))\n");
+    }
+}
+
+static void write_changes(const Change *changes)
+{
+    static const char *const layers[2] = {"In1.Cu", "In2.Cu"};
+    now = 11U; /* The same corners in each order. */
+    for (int layer = 0; layer < 2; ++layer) {
+        mt_add("(zone (net \"GND\") (layer \"%s\") (uuid fill%d) (hatch edge 0.5) (connect_pads yes (clearance 0.2)) (min_thickness 0.2)\n"
+               "(fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 1 1) (xy 97.6 1) (xy 97.6 77.8) (xy 1 77.8)))\n",
+               layers[layer], layer);
+        for (int i = 0; i < (int)CHANGES; ++i) {
+            const Spot corner = {1.0 + 4.6 * (double)(i % (int)COLUMNS), 1.0 + 3.2 * (double)(i / (int)COLUMNS)};
+            plane_cell(&changes[i], layers[layer], corner);
+        }
+        mt_add(")\n");
+    }
+    for (int i = 0; i < (int)CHANGES; ++i) {
+        const Change *change = &changes[i];
+        const CpBoardPoint at = board_point(change->signal.x, change->signal.y);
+        mt_add("(via (at %.6f %.6f) (size %.6f) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"SIG\") (uuid S%d))\n"
+               "(via (at %.6f %.6f) (size %.6f) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"GND\") (uuid G%d))\n",
+               change->signal.x, change->signal.y, 2.0 * change->ring, i, change->ground.x, change->ground.y, 2.0 * change->ring, i);
+        mt_track("F.Cu", board_point(change->signal.x, change->signal.y - 1.3), at, 150 * UM, "SIG");
+        mt_track("B.Cu", at, board_point(change->signal.x + 0.1, change->signal.y + 1.3), 150 * UM, "SIG");
+    }
+}
+
+/* The filled zones of the two planes have their own memory. The sizes have a place for no plane, for one plane and for both. Without
+ * a place for both, the result says that the memory is too small, and it does not build the two meshes again for each via. */
+static void test_small_fills(const Change *changes)
+{
+    static Answer now_small;
+    unsigned same_count = 0U;
+    unsigned full_count = 0U;
+    for (uint32_t vertices = 14000U; vertices <= 42000U; vertices += 14000U) {
+        mt_small_fills(vertices);
+        mt_again();
+        write_changes(changes);
+        CHECK(mt_open(), "a small memory for the filled zones");
+        read_answer(numbers[0], &now_small);
+        const bool full = (bool)(now_small.state == CP_OBL_NOT_CHECKED && !now_small.value.has_value);
+        CHECK(full || same(&first[0], &now_small), "a small memory gives the same result or none");
+        same_count += full ? 0U : 1U;
+        full_count += full ? 1U : 0U;
+    }
+    CHECK(same_count > 0U && full_count > 0U, "one size is too small, and another one is large enough");
+}
+
+/* KiCad makes round edges from straight lines with rounded corners, so the ring of a ground via and the edge of the hole make very thin
+ * triangles. The first triangle of a hole is another one in each order of the file. Each sixteenth hole is much wider on one side of its
+ * via, so it is a gap in each order. The other ones are none. */
+static void test_layer_changes(void)
+{
+    static const double rings[2] = {0.3, 0.4};
+    static const double gaps[3] = {0.25, 0.3, 0.5};
+    static Change changes[CHANGES];
+    int64_t gaps_count = 0;
+    now = 7U;
+    for (int i = 0; i < (int)CHANGES; ++i) {
+        Change *change = &changes[i];
+        change->ring = rings[any(2)];
+        change->radius = change->ring + gaps[any(3)];
+        change->signal = (Spot){1.0 + 4.6 * (double)(i % (int)COLUMNS) + 2.3, 1.0 + 3.2 * (double)(i / (int)COLUMNS) + 1.6};
+        const double away = part_of(2.0 * change->ring + 0.1, change->radius + change->ring - 0.02);
+        const double angle = i % 2 == 0 ? 1.5707963267948966 * (double)any(4) : part_of(0.0, 6.28);
+        change->ground = (Spot){change->signal.x + away * cos(angle), change->signal.y + away * sin(angle)};
+        change->hole = change->signal;
+        if (i % 16 == 5) {
+            change->hole.x += 0.3;
+            change->ground = (Spot){change->signal.x - away, change->signal.y}; /* Not beneath the trace. */
+            change->radius += 0.35;
+            gaps_count++;
+        }
+    }
+    mt_board();
+    mt_measure_once();
+    item_count = 0U;
+    for (unsigned order = 0U; order <= (unsigned)ORDERS; ++order) {
+        if (order > 0U) {
+            mt_new_memory();
+            mt_again();
+        }
+        write_changes(changes);
+        if (order > 0U) {
+            mt_shuffle(order);
+        }
+        CHECK(mt_open(), "many layer changes");
+        if (order == 0U) {
+            add_item(mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0));
+            add_item(mt_obligation(CP_OBL_RETURN_GROUND_VIA_DISTANCE, "S:=SIG R:=GND", -1, 2 * MM));
+            add_item(mt_obligation(CP_OBL_RETURN_MISSING_GROUND_VIA, "S:=SIG R:=GND", -1, 0));
+            keep_answers();
+            mt_expect(numbers[0], CP_OBL_FAIL, gaps_count * MM, 0);
+        } else {
+            compare_answers("many layer changes", 0U, order);
+        }
+    }
+    test_small_fills(changes);
+}
+
+/* Two ground vias are equally far from the capacitor, one with a narrow track and one with a wide track. Their places decide which of them
+ * counts, and not their order in the file. */
+static void test_equal_vias(void)
+{
+    const CpBoardBox all = {{MM, MM}, {99 * MM, 79 * MM}};
+    mt_board();
+    item_count = 0U;
+    for (unsigned order = 0U; order <= 6U; ++order) {
+        const bool first_left = (bool)(order % 2U == 0U);
+        if (order > 0U) {
+            mt_new_memory();
+            mt_again();
+        }
+        mt_two_pads("C1", "100n", (CpBoardPoint){30 * MM, 30 * MM}, 0, "VDD", "GND");
+        mt_two_pads("U1", "U", (CpBoardPoint){20 * MM, 30 * MM}, 0, "GND", "VDD");
+        mt_track("F.Cu", (CpBoardPoint){20800 * UM, 30 * MM}, (CpBoardPoint){29200 * UM, 30 * MM}, 300 * UM, "VDD");
+        for (int i = 0; i < 2; ++i) {
+            const bool left = (bool)((i == 0) == first_left);
+            const CpBoardPoint at = {30800 * UM, left ? 28500 * UM : 31500 * UM};
+            mt_via(left ? "V1" : "V2", at, "GND");
+            mt_track("F.Cu", (CpBoardPoint){30800 * UM, 30 * MM}, at, left ? 100 * UM : 1000 * UM, "GND");
+        }
+        mt_via("V3", (CpBoardPoint){19200 * UM, 32 * MM}, "GND");
+        mt_track("F.Cu", (CpBoardPoint){19200 * UM, 30 * MM}, (CpBoardPoint){19200 * UM, 32 * MM}, 600 * UM, "GND");
+        mt_plane("GND", "In1.Cu", all, NULL, 0U);
+        if (order > 1U) {
+            mt_shuffle(order);
+        }
+        CHECK(mt_open(), "two vias with equal distances");
+        if (order == 0U) {
+            add_item(mt_obligation(CP_OBL_DECOUPLING_THIN_CONNECTION, "S:C1", -1, 0));
+            add_item(mt_obligation(CP_OBL_DECOUPLING_LOOP_INDUCTANCE, "S:C1.1 V:U1.2 R:=GND", -1, 20 * MM));
+            add_item(mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1.2 R:=GND", -1, 2 * MM));
+            keep_answers();
+        } else {
+            compare_answers("two equal vias", 0U, order);
+        }
+    }
+}
+
 void test_measure_order(void)
 {
+    test_equal_vias();
+    test_layer_changes();
     static const MaBoard boards[] = {
         {.layers = 4U}, {.layers = 2U}, {.layers = 4U, .features = MA_ALL_FEATURES}};
     for (unsigned i = 0U; i < (unsigned)(sizeof boards / sizeof boards[0]);

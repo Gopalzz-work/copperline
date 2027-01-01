@@ -129,6 +129,12 @@ static bool run_boards(const char *group)
         test_measure_zones();
     } else if (strcmp(group, "usual") == 0) {
         test_measure_usual();
+    } else if (strcmp(group, "ways") == 0) {
+        test_measure_ways();
+    } else if (strcmp(group, "necks") == 0) {
+        test_measure_necks();
+    } else if (strcmp(group, "touch") == 0) {
+        test_measure_touch();
     } else if (strcmp(group, "sequence") == 0) {
         test_measure_sequence();
     } else if (strcmp(group, "dropped") == 0) {

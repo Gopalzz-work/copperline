@@ -14,8 +14,10 @@
 
 /* ---- A new board ------------------------------------------------------------- */
 
-/* Forget all copper that was read. */
+/* Forget all copper that was read, but not the meshes of the filled zones. */
 void cp_measure_copper_reset(CpMeasure *m);
+/* The same, and forget the meshes of the filled zones too. */
+void cp_measure_copper_start(CpMeasure *m);
 /* The results of measure_kept.h are old. */
 void cp_measure_kept_reset(CpMeasure *m);
 /* Keep the copper of the nets that did not change. */
@@ -321,8 +323,8 @@ uint32_t cp_measure_ground(const CpMeasure *m);
 /* See "a signal" and "a supply net" in layout_obligation.h. Reads the net. */
 CpMeasureNetKind cp_measure_net_kind(CpMeasure *m, uint32_t net);
 
-/* The net has the pads of a supply net, also if it is a net of the obligation. */
-bool cp_measure_is_supply(CpMeasure *m, uint32_t net);
+/* The net has the pads of a supply net for this ground net, also if it is a net of the obligation. */
+bool cp_measure_is_supply(CpMeasure *m, uint32_t net, uint32_t ground);
 
 /* The part is not marked as "do not populate". A part that is not fitted has pads, and nothing else: no
  * signal goes through it, it has no body and no height, and it is no connector and no circuit. */
@@ -667,11 +669,18 @@ typedef struct {
     CpBoardLayer layer;
     int64_t distance;
     int64_t error;
+    CpBoardPoint at; /* Only from the two functions for the nearest via. */
 } CpMeasureOwnVia;
 bool cp_measure_own_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *own);
 /* The nearest via or plated hole of the net of a pad along the copper of its layer. Other
  * pads can also use it. */
 bool cp_measure_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near);
+/* Two ways that are equally long can differ by this error. */
+enum {
+    CP_MEASURE_EQUAL_WAYS = 2 * CP_GEOM_GRID_ERROR_NM
+};
+/* Keep the nearer via. If both are equally near, their places decide. */
+void cp_measure_keep_nearer(CpMeasureOwnVia *best, const CpMeasureOwnVia *next);
 /* The same after cp_measure_trial for the net of the pad, if the edits only add copper. The via can
  * be a new one: see cp_measure_trial_new_via. (measure_trial_near.c) */
 bool cp_measure_trial_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near);
