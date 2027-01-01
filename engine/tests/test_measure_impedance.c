@@ -1113,7 +1113,7 @@ static uint32_t pair_rule(const char *objects, int64_t low, int64_t high)
 
 /* D+ and D- go from two pads with a pitch of 1.6 mm to a parallel part with this gap from
  * x = 15 mm to 45 mm, and to two other pads. */
-static void pair_board(int32_t gap, int32_t width)
+static void pair_traces(int32_t gap, int32_t width)
 {
     const int32_t half = (gap + 200 * UM) / 2;
     const CpBoardPoint one[4] = {{10 * MM, 19200 * UM}, {15 * MM, SIGNAL_Y - half},
@@ -1126,6 +1126,11 @@ static void pair_board(int32_t gap, int32_t width)
         mt_track("F.Cu", one[i], one[i + 1], 200 * UM, "D-");
         mt_track("F.Cu", two[i], two[i + 1], width, "D+");
     }
+}
+
+static void pair_board(int32_t gap, int32_t width)
+{
+    pair_traces(gap, width);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
 }
 
@@ -1736,6 +1741,29 @@ static void test_single(void)
     test_arc_and_pad(item);
 }
 
+/* The line D+ goes across the edge of the clearance hole of a via. A ground via in this hole changes nothing, but a second signal via
+ * makes the hole a gap. */
+static void test_pair_beside_hole(void)
+{
+    static const char *const nets[3] = {NULL, "GND", "B"};
+    const CpBoardPoint middle = {30 * MM, SIGNAL_Y + 1200 * UM};
+    const CpBoardBox hole = {{middle.x - 1600 * UM, middle.y - 800 * UM}, {middle.x + 800 * UM, middle.y + 800 * UM}};
+    const CpBoardBox round = {{middle.x - 800 * UM, middle.y - 800 * UM}, {middle.x + 800 * UM, middle.y + 800 * UM}};
+    mt_board();
+    const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 50, 200);
+    for (size_t i = 0U; i < 3U; ++i) {
+        mt_again();
+        pair_traces(400 * UM, 200 * UM);
+        mt_via("V1", middle, "A");
+        if (nets[i] != NULL) {
+            mt_via("V2", (CpBoardPoint){middle.x - 750 * UM, middle.y}, nets[i]);
+        }
+        mt_plane("GND", "In1.Cu", most, i == 2U ? &hole : &round, 1U);
+        CHECK(mt_open(), "a pair beside the hole of a via");
+        CHECK(mt_judge(item)->state == (i == 2U ? CP_OBL_NOT_CHECKED : CP_OBL_PASS), i == 2U ? "two signal vias" : "one signal via");
+    }
+}
+
 static void test_differential(void)
 {
     mt_board();
@@ -1752,6 +1780,7 @@ static void test_differential(void)
     test_three_sections();
     test_partners();
     test_partners_in_middle();
+    test_pair_beside_hole();
 }
 
 void test_measure_impedance(void)
