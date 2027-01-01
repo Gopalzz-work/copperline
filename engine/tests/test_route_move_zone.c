@@ -231,9 +231,16 @@ static void test_curves(void)
         /* A corner of 90 degrees with a radius of 25 at (30, 30). The pads are at 24.95, at 22.5 degrees. */
         {"60 60", PART("0 0", SMD("1", "53.241978 39.085909", "0.2 0.2", "B") SMD("2", "52.859295 40.009788", "0.2 0.2", "B")),
          "(pts (xy 5 5) (xy 55 5) (arc (start 55 30) (mid 47.67767 47.67767) (end 30 55)) (xy 5 55))", "curves: a round corner", 1U},
-        /* The arc goes into the zone: the place at (10, 8) is free, 3 mm from the arc. */
+        /* A zone before this one has an arc at a different place of its outline. */
+        {"20 16", PART("0 0", SMD("1", "12.295109 13.982113", "0.25 0.25", "B") SMD("2", "14.982113 11.295109", "0.25 0.25", "B"))
+         ZONE("f2", "Y", BACK, "0.2", "(pts (xy 1 1) (xy 19 1) (arc (start 19 10) (mid 17.535534 13.535534) (end 14 15)) (xy 1 15))", ""),
+         ROUND("2", "9", "16", "1", "8", "15"), "curves: two zones with arcs", 1U},
+        /* The arc goes into the zone, with a radius of 5: the place at (10, 8) is free. */
         {"20 16", PART("0 0", SMD("1", "10 7.8", "0.2 0.2", "B") SMD("2", "10 8.2", "0.2 0.2", "B")),
-         "(pts (xy 1 1) (xy 19 1) (xy 19 8) (arc (start 15 8) (mid 10 3) (end 5 8)) (xy 1 8))", "curves: an arc into the zone", 0U}
+         "(pts (xy 1 1) (xy 19 1) (xy 19 8) (arc (start 15 8) (mid 10 3) (end 5 8)) (xy 1 8))", "curves: an arc into the zone", 0U},
+        /* The copper is near the line between two of the three points, and 1.48 from the arc. */
+        {"20 16", PART("0 0", SMD("1", "7.4 5.8", "0.2 0.2", "B") SMD("2", "7.8 5.4", "0.2 0.2", "B")),
+         "(pts (xy 1 1) (xy 19 1) (xy 19 8) (arc (start 15 8) (mid 10 3) (end 5 8)) (xy 1 8))", "curves: near the line", 0U}
     };
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
         outline_corner = rows[i].corner;
@@ -246,6 +253,17 @@ static void test_curves(void)
         check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && plan.cut_count == rows[i].count, rows[i].label);
     }
     outline_corner = "20 16";
+}
+
+/* The number of points for the arc at this corner of the first outline. */
+static size_t arc_points(uint32_t corner)
+{
+    static CpBoardPoint points[1024];
+    const CpBoardPoint *from = &board_index.points[board_index.polygons[board_index.zones[0].first_polygon].first_point + corner];
+    const CpGeomArc arc = {from[0], from[1], from[2]};
+    uint32_t count = 0U;
+    check(cp_geom_arc(&arc, points, 1024U, &count) == CP_GEOM_OK, "curved zone: the arc");
+    return count;
 }
 
 /* An own via is in the curved part of a zone of its net, 0.45 from the arc. It keeps the net in its place. Without memory
@@ -273,8 +291,8 @@ static void test_curved_zone(void)
         const double y = board_index.vias[right].position.y / 1e6 + places[i] * 0.70710678;
         (void)snprintf(text, sizeof text, " (zone (net \"A\") (layer \"In1.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5)"
             " (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
-            " (polygon (pts (arc (start %.6f %.6f) (mid %.6f %.6f) (end %.6f %.6f)) (arc (start %.6f %.6f) (mid %.6f %.6f) (end %.6f %.6f)))))",
-            x - 6.0, y, x, y - 6.0, x + 6.0, y, x + 6.0, y, x, y + 6.0, x - 6.0, y);
+            " (polygon (pts (arc (start %.6f %.6f) (mid %.6f %.6f) (end %.6f %.6f)) (arc (start %.6f %.6f) (mid %.6f %.6f) (end %.6f %.6f))"
+            " (xy %.6f %.6f))))", x - 6.0, y, x, y - 6.0, x + 6.0, y, x + 6.0, y, x, y + 6.0, x - 6.0, y, x - 6.0, y);
         check(add_text(text), "curved zone: the zone");
         keep_text();
         tasks[0] = front_task("B");
@@ -282,9 +300,12 @@ static void test_curved_zone(void)
         if (i == 1U) {
             plan.kinds[board_index.zones[0].net] = (uint8_t)CP_ROUTE_OWN_MOVES;
             check(!cp_route_plan_holds_zone(&plan, &board_index.zones[0]), "curved zone: the memory is sufficient");
-            for (size_t size = 0U; size < 64U; size += 8U) {
+            /* The points of both arcs, and one corner. */
+            const size_t need = (arc_points(0U) + arc_points(3U) + 1U) * sizeof(CpBoardPoint);
+            check(need > 100U * sizeof(CpBoardPoint), "curved zone: the points");
+            for (size_t size = 0U; size <= need; size += sizeof(CpBoardPoint)) {
                 plan.memory.scratch.size = size;
-                check(cp_route_plan_holds_zone(&plan, &board_index.zones[0]), "curved zone: no memory");
+                check(cp_route_plan_holds_zone(&plan, &board_index.zones[0]) == (size < need), "curved zone: no memory");
             }
         }
     }
@@ -752,12 +773,17 @@ static void test_margin(void)
         {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("8.5")) AWAY("(thermal_bridge_width 0.8)"), "margin: the thermal width of a pad", 1335000, 5000},
         {VALUES("0.2", "0.8", THERMAL("0.1"), LEFT("8.5")) ZONE("f2", "Y", BACK, "0.2", BOX("1", "1", "2", "2"), ""),
          "margin: the minimum width of the first zone", 1835000, 5000},
+        {ZONE("f2", "Y", BACK, "0.2", BOX("1", "1", "2", "2"), "") VALUES("0.2", "0.8", THERMAL("0.1"), LEFT("8.5")),
+         "margin: the minimum width of the last zone", 1835000, 5000},
         {VALUES("0.2", "0.25", "(smoothing fillet) (radius 0.3)", LEFT("8.5")), "margin: a radius and no thermal gap", 1885000, 5000},
         {VALUES("0.2", "0.25", THERMAL("0.1") " (smoothing fillet) (radius 0.3)", LEFT("8.5")), "margin: the radius of the corners", 1635000, 5000},
         {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("8.5")) AWAY("(clearance 0.9)"), "margin: the clearance of a pad", 1685000, 5000},
         {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("8.5")) "(footprint \"T:P\" (layer \"F.Cu\") (at 0 0) (clearance 0.8) " SMD("1", "18 14", "1 1", "P") ")",
          "margin: the clearance of a footprint", 1585000, 5000},
         {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("8.5")) AWAY("(thermal_gap 0.7)"), "margin: the thermal gap of a pad", 1485000, 5000},
+        {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("8.5")) PART("0 0", "(pad \"1\" thru_hole circle (at 18 14) (size 1 1) (drill 0.5)"
+         " (layers \"*.Cu\") (net \"P\") (thermal_gap 0.7) (padstack (mode front_inner_back) (layer \"Inner\" (shape circle) (size 1 1)"
+         " (thermal_gap 0.3)) (layer \"B.Cu\" (shape circle) (size 1 1))))"), "margin: the largest thermal gap of a pad", 1485000, 5000},
         {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("8.5")) PADS("RH", "HV", "17 2", "17 14"), "margin: the clearance of a net", 1785000, 5000},
         {VALUES("0.2", "0.25", THERMAL("yes"), LEFT("8.5")), "margin: a value that is not a length", -1, 5000},
         {VALUES("0.2", "0.25", THERMAL("1100"), LEFT("8.5")), "margin: more than the limit", -1, 5000},
