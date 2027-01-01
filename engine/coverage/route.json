@@ -21,7 +21,7 @@
     "engine/src/route_move_facts.c": {"line_percent": 98.0, "branch_percent": 98.0, "measured_line_percent": 100.00, "measured_branch_percent": 100.00},
     "engine/src/route_move_out.c": {"line_percent": 96.0, "branch_percent": 84.0, "measured_line_percent": 97.74, "measured_branch_percent": 86.14},
     "engine/src/route_move_request.c": {"line_percent": 95.0, "branch_percent": 90.0, "measured_line_percent": 97.32, "measured_branch_percent": 92.22},
-    "engine/src/route_move_zone.c": {"line_percent": 98.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 96.67},
+    "engine/src/route_move_zone.c": {"line_percent": 98.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.87},
     "engine/src/route_own.c": {"line_percent": 98.0, "branch_percent": 89.0, "measured_line_percent": 99.07, "measured_branch_percent": 90.63},
     "engine/src/route_pairs.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 99.31, "measured_branch_percent": 96.53},
     "engine/src/route_path.c": {"line_percent": 94.0, "branch_percent": 90.0, "measured_line_percent": 95.13, "measured_branch_percent": 91.28},
