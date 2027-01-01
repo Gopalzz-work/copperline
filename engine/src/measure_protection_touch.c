@@ -353,6 +353,46 @@ static CpProtectTouch touches_part(CpMeasure *m, uint32_t net, CpGeomSide part, 
     return best;
 }
 
+/* The path goes over the ring of a via, or it changes its layer there, and the pad touches this ring. So the path comes to both at the
+ * same time. */
+static CpProtectTouch touches_ring(CpMeasure *m, CpGeomSide part, const Target *target)
+{
+    const CpBoardNet *record = &m->index->nets[m->index->pads[target->pad].net];
+    const CpBoardBox box = cp_measure_larger_box(m->index->pads[target->pad].box, (int64_t)APART);
+    const CpBoardPoint line[2] = {part.from, part.to};
+    const CpGeomShape way = {line, 2U, 0, false};
+    CpProtectTouch best = CP_PROTECT_APART;
+    for (uint32_t i = 0U; best != CP_PROTECT_TOUCHES && i < record->via_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + record->pad_count + record->track_count + i];
+        const CpBoardCopper *copper = cp_board_copper_at(m->index, ref, target->layer);
+        CpGeomGap gap = {0, {0, 0}, {0, 0}};
+        if (copper == NULL) {
+            continue;
+        }
+        const CpGeomShape ring = {&copper->center, 1U, copper->size.x / 2, false};
+        const CpBoardBox around = cp_measure_larger_box((CpBoardBox){copper->center, copper->center}, ring.radius);
+        if (!cp_measure_boxes_touch(around, box) || cp_geom_distance(&way, &ring, &gap) != CP_GEOM_OK || gap.distance > 0) {
+            continue;
+        }
+        const double space = (double)cp_protect_gap(m, &ring, target->layer, target->pad);
+        const CpProtectTouch near = space <= (double)APART ? CP_PROTECT_MAYBE : CP_PROTECT_APART;
+        const CpProtectTouch touch = space <= (double)FLUSH ? CP_PROTECT_TOUCHES : near;
+        best = touch > best ? touch : best;
+    }
+    return best;
+}
+
+/* The pad touches a trace or a ring on this straight part of the path. */
+static CpProtectTouch touches_copper(CpMeasure *m, CpGeomSide part, const Target *target)
+{
+    const CpProtectTouch trace = touches_part(m, m->index->pads[target->pad].net, part, target);
+    const CpProtectTouch ring = touches_ring(m, part, target);
+    if (trace == CP_PROTECT_TOUCHES || ring == CP_PROTECT_TOUCHES) {
+        return CP_PROTECT_TOUCHES;
+    }
+    return trace == CP_PROTECT_MAYBE || ring == CP_PROTECT_MAYBE ? CP_PROTECT_MAYBE : CP_PROTECT_APART;
+}
+
 CpProtectTouch cp_protect_touches(CpMeasure *m, const CpProtectPath *path, uint32_t pad, bool before)
 {
     CpProtectTouch best = cp_protect_goes_over(m, path, pad) ? CP_PROTECT_TOUCHES : CP_PROTECT_APART;
@@ -360,7 +400,7 @@ CpProtectTouch cp_protect_touches(CpMeasure *m, const CpProtectPath *path, uint3
         const CpGeomSide part = {path->stops[i].at, path->stops[i + 1U].at};
         const Target target = {(CpBoardLayer)path->stops[i].layer, pad, before};
         if (path->stops[i].layer == path->stops[i + 1U].layer) {
-            const CpProtectTouch touch = touches_part(m, m->index->pads[pad].net, part, &target);
+            const CpProtectTouch touch = touches_copper(m, part, &target);
             best = touch > best ? touch : best;
         }
     }

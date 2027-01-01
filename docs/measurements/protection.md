@@ -23,7 +23,7 @@ So a supply is a part of another way if the route goes through a capacitor or a 
 
 *What to do.* Name the pin of the last part in series before the protection part as the pin of the connector. The route then starts there.
 
-**Edge of a trace.** For the order of the path and the side branch, a pad touches a trace, straight or an arc, if no space is between them. A trace counts from the place where the route comes to it up to the place where the route leaves it. In these cases the error does not decide it, and the pad counts as a half with an error of a half. So a limit between the two numbers is not checked:
+**Edge of a trace.** For the order of the path and the side branch, a pad touches a trace, straight or an arc, if no space is between them. A trace counts from the place where the route comes to it up to the place where the route leaves it. A pad that touches the ring of a via on the route counts too, also if the route changes its layer or leaves the trace there, because the pulse comes to both at the same time. In these cases the error does not decide it, and the pad counts as a half with an error of a half. So a limit between the two numbers is not checked:
 
 - The pad is less than 1 µm beside the trace. For an arc, the error of the straight lines in its place adds to this, and it is usually below 2 µm.
 - The pad starts less than 0.05 mm before or behind the place where the route leaves the trace.
