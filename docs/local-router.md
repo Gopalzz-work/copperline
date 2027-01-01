@@ -260,14 +260,38 @@ If a person changes, locks, groups or copies an own track, it is the work of tha
 
 "Not worse" has these parts. No net has more missing connections, with and without the zones. Two pads that were connected are still connected. There is no new doubt about holes or unused copper. At the end, the plan compares the board one more time with the board before the call. If that comparison fails, there are no edits (`not_checked`).
 
-A new track can still cut the zone of another net, with `through_zones` or when the zone has no filling in the file. A move can have the same effect without a new track near the zone: where own copper goes away, a zone can grow and take the place of a zone with a lower priority. KiCad fills all zones again after the call, and the check cannot say which copper they then have. So `CpRoutePlan.cut` names each net with a zone that can lose copper:
+A new track can still cut a zone, with `through_zones` or when the zone has no filling in the file. A move can have the same effect without a new track near the zone: where own copper goes away, a zone can grow and take the place of another zone. KiCad fills all zones again after the call, and the check cannot say which copper they then have. So `CpRoutePlan.cut` names each net with a zone that can lose copper.
 
-- New copper of another net is on the layer of the zone, in its outline or nearer to it than the clearance. The copper that KiCad brings back at a pad or via of this net counts too.
-- A zone that changes has the same or a higher priority, a common layer, and a box that touches the box of this zone. A zone changes when new or removed copper is at it, when its net has new or removed copper, or when another zone of its net changes.
+The rule for this list is an upper bound. It does not calculate the filling of KiCad. It has one distance for the complete board, the margin. Copper that is farther from a zone than the margin cannot change the filling. The margin is the sum of these values:
 
-This rule is wide: most of these zones stay as they are. But no net in the list is complete. Its answer is "not checked" with the doubt `CP_ROUTE_DOUBT_ZONES`, or "open". This is so for a net of this call, also an earlier one, for a moved net, and for each other net of the board. `cp_route_board_answer(&plan.work, &net)` gives the answer for a net without a request. Fill the zones in KiCad and look at these nets, also for the warning `isolated_copper`.
+| Value | Reason |
+| --- | --- |
+| The largest of all clearances and thermal gaps of the board: net classes, minimum of the board, pads, footprints, zones, holes | KiCad keeps one of these distances between a zone and copper. A zone without a thermal gap in the file counts as 0.5 mm |
+| The largest minimum width of a zone | KiCad uses it in its own test for two zones |
+| Two times the largest corner radius of a zone | With a setting of the project, the filling can go outside of the outline at a corner |
+| Three times `max_error`, at least 5 µm each | KiCad makes lines outside of a curve |
+| 0.02 mm | Rounding |
 
-`cp_route_board_run` and `cp_route_board_check` without a plan do not have this list. There, the answer for a net does not look at its zones when tracks connect all its pads.
+When the project has custom rules, or a value cannot be read, there is no margin. Then each zone on a layer with changed copper is in the list.
+
+Changed copper is:
+
+- Each new track and via, and each own track and via that goes away.
+- The copper of each pad and via with `remove_unused_layers`, on all its layers, when its net has other changed copper. KiCad can bring this copper back or remove it.
+- The box of each zone that changes. A zone changes when changed copper is nearer than the margin, or when its net has other changed copper.
+
+A net is in the list when changed copper is nearer to one of its zones than the margin, also when the copper has the same net. There are two exceptions. A new track does not cut a zone of its own net, when the project has no custom rules. A zone with a lower priority does not cut one with a higher priority. A new via has no exception, because KiCad makes a thermal gap around it in a zone with a hatch.
+
+This rule is wide: most of these zones stay as they are. But no net in the list is complete. Its answer is "not checked" or "open". The doubt is `CP_ROUTE_DOUBT_ZONES` when there is no other doubt. This is so for a net of this call, also an earlier one, for a moved net, and for each other net of the board. `cp_route_board_answer(&plan.work, &net)` gives the answer for a net without a request. Fill the zones in KiCad and look at these nets, also for the warning `isolated_copper`. A net without a zone is never in the list.
+
+After `cp_route_plan_run`, "complete" promises two things:
+
+- Tracks and vias connect all pads of the net.
+- No zone of the net loses a connection to a pad because of the call, when KiCad fills the zones.
+
+A part of a zone without a connection to a pad is not in this promise. KiCad keeps all parts of a zone when none of them has a connection. When new copper of the net connects one part, KiCad can remove the others. A via in such a part then loses its zone, and the net can be missing in `cut`. The net is not complete before or after the call, because this via has no connection to a pad.
+
+`cp_route_board_run` and `cp_route_board_check` without a plan do not have this list, and `CpRouteNetFacts.cut` is always false there. So a net can be "complete" although new copper cuts its zone. This is so with `through_zones`, and also for a zone without a filling in the file.
 
 The router never moves these objects: the tracks and vias of a person, locked objects, zones, drawings and footprints. The own copper of a net also stays in these cases:
 
@@ -485,18 +509,31 @@ A script made random boards and called the router two times on each board. Betwe
 
 After each fifth board, the script repeated the second call. The board and the record were the same each time. In the first test runs, the script found two boards where a move made a net worse in KiCad. The net had a track without a net, which the check does not see as a connection. Since then, a net moves only when all its connections are certain.
 
-A second script put zones of a person on own tracks, on vias and around pads: on each copper layer, with six priorities, with and without a filling, for the own net and for other nets. It calculated the pads, tracks, vias and filled areas that are connected in KiCad, before and after the call, for all nets of the board. It also read the DRC.
+A second script put zones of a person at the distance where KiCad starts to cut them: beside new tracks and vias, beside own tracks that go away, and beside pads whose copper comes back. Most zones are narrow, only 0.001 to 0.1 mm wider than the minimum width, with one or two connections to a pad. The boards have one to ten such zones, priorities from 0 to 4, zones with and without a filling, and zones that touch or are 0.2 mm apart. The script calculated the pads, tracks, vias and filled areas that are connected in KiCad 10.0.9, before and after the call, for all nets of the board. For 609 boards it also read the DRC.
 
-| Program | Boards | Moved nets | Nets that lost a connection | Of these, with the answer "complete" | Of these, not in `cut` |
-| --- | --- | --- | --- | --- | --- |
-| Before the rule for the answers | 720 | 82 | 19 | 13 | 1 |
-| This version, the same boards | 720 | 82 | 19 | 0 | 0 |
-| This version, all boards, of which 250 are of the fourth kind | 2,345 | 245 | 74 | 0 | 0 |
+| Program | Boards compared | Moved nets | Nets that lost a connection | Of these, with the answer "complete" | Of these, not in `cut` | Complete nets |
+| --- | --- | --- | --- | --- | --- | --- |
+| With the exact rule (`e8437746`) | 935 | 235 | 202 | 2 | 12 | 4,115 |
+| This version, the same boards | 935 | 235 | 202 | 0 | 0 | 3,842 |
+| This version, all boards | 4,034 | 1,051 | 827 | 0 | 0 | 16,559 |
 
-KiCad compared 1,836 of these boards. On the others, there was no zone, the call changed nothing or was refused, or the script stopped (11 boards). One of the 74 nets was a moved net. `cut` had 4,278 nets. The boards have five zones on average, so this is an extreme case: on the 720 boards, 2,576 nets are complete now, and 3,529 were before.
+The 4,034 boards have these kinds: 679 with default settings, 673 with `remove_unused_layers`, 662 also with clearances of pads and footprints, 678 with a `max_error` from 0.005 to 0.1 mm, 651 with all of these, and 691 with a custom rule for a clearance. The script made 4,320 boards. On the others there was no new copper, no zone, or the router refused the board. The boards are random and have two copper layers with tracks. They do not have teardrops, zones with a hatch, pads with different copper on each layer, or parts of a real project. So the table shows no fault on these boards, and not that no fault exists. An earlier script, with larger zones at random places, found none of the faults of the exact rule.
 
-Usual boards keep their answers. On 200 boards without zones, on the same boards with a ground plane on the back, and with one on both sides, all 2,022 complete answers of 2,050 stayed complete in each of the three cases. The net of the plane is not complete before or after this rule, because only the plane connects it.
+The comparison found one fault of this rule in its first form: with a custom rule `physical_clearance`, a new track cut a zone of its own net. The table is from the corrected version.
 
-An earlier form of this script did not find the two faults that this rule corrects. It gave all zones the same priority. It compared a cut zone only with `cut`, and not with the answer. And it compared the answer "complete" only with the missing connections of the DRC, where a zone that is cut off does not count.
+Three boards of a review are in `test_lost_zones`. In KiCad 10.0.9, each of their zones has copper at a pad before the call and none after it. The program `e8437746` called their nets "complete", and this version does not.
 
-We also put 417 faults into the first version of this code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. A reviewer found four of the others that a test must find, and these have a test now. The rest change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. We put 76 more faults into the rule for zones, the list `cut`, the limits and the UUIDs, and a test fails for 69. The other 7 change only the work or a reason, or need more than 512 readings or 8 changes. No test reaches these two numbers. A smaller `open_limit` tests the first one. A second reviewer found five of the others that a test must find, and these have a test now. Then we put 60 faults into the rule for the zones that can lose copper, and a test fails for 58. The other 2 change only the work or the limit of a net.
+The next table has complete answers on 100 random boards with two calls each. "Before" is `e8437746`.
+
+| Zones | Answers | Complete before | Complete now |
+| --- | --- | --- | --- |
+| None | 1,034 | 1,023 | 1,023 |
+| Ground plane on the back | 1,034 | 1,023 | 1,023 |
+| Ground plane on both sides | 1,034 | 1,023 | 1,023 |
+| Ground plane on the back, and the ground net is in the call (25 boards) | 288 | 247 | 247 |
+| Ground plane on the back, and a zone for one of the nets | 1,034 | 868 | 866 |
+| Zones for two of the nets, without a plane | 1,034 | 707 | 704 |
+
+A net with its own zone is often not complete when other nets are in the same call, because their new copper is near the zone. That was so before this rule too.
+
+We also put 417 faults into the first version of this code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. A reviewer found four of the others that a test must find, and these have a test now. The rest change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. We put 76 more faults into the rule for zones, the list `cut`, the limits and the UUIDs, and a test fails for 69. The other 7 change only the work or a reason, or need more than 512 readings or 8 changes. No test reaches these two numbers. A smaller `open_limit` tests the first one. A second reviewer found five of the others that a test must find, and these have a test now. Then we put 60 faults into the exact rule for the zones that can lose copper, and a test found 58. The margin replaced that rule. We put 54 faults into the new rule and the answers, and a test fails for 50. Two of the other 4 change only the work. One is for a text that the index refuses. The last one is for a class Default with a larger clearance than each net of the board.
