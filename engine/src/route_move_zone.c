@@ -64,6 +64,21 @@ static bool goes_around(const CpGeomShape *area, CpBoardPoint point)
     return turns != 0;
 }
 
+/* Add the corner, or the points of the arc from here, to the list. 0 when that is not possible. */
+static uint32_t add_part(const CpBoardPoint *from, bool bent, CpBoardPoint *to, uint32_t capacity)
+{
+    uint32_t added = 1U;
+    if (capacity == 0U) {
+        return 0U;
+    }
+    if (!bent) {
+        to[0] = from[0];
+        return added;
+    }
+    const CpGeomArc arc = {from[0], from[1], from[2]};
+    return cp_geom_arc(&arc, to, capacity, &added) == CP_GEOM_OK ? added : 0U;
+}
+
 /* Make the area of an outline. The index has three points for an arc: lines between them can be far from it.
  * Here, an arc gets so many points that the lines are at most CP_GEOM_ROUND_ERROR_NM from it. KiCad has lines
  * too, at most 5 um from the arc. TOUCH_NM is larger than both together. The points are in the scratch memory,
@@ -84,26 +99,20 @@ static bool make_area(const CpRoutePlan *plan, const CpBoardPolygon *polygon, Cp
         return true;
     }
     CpBoardPoint *lines = cp_route_reserve(&arena, capacity, sizeof *lines);
-    for (uint32_t i = 0U; i < polygon->point_count; ++i) {
-        uint32_t added = 1U;
-        if (count >= capacity) {
+    for (uint32_t i = 0U; lines != NULL && i < polygon->point_count; ++i) {
+        const bool bent = (bool)(arc < polygon->arc_count && index->arcs[polygon->first_arc + arc] == i
+                                 && polygon->point_count - i > 2U);
+        const uint32_t added = add_part(&points[i], bent, &lines[count], capacity - count);
+        if (added == 0U) {
             return false;
         }
-        if (arc < polygon->arc_count && index->arcs[polygon->first_arc + arc] == i && polygon->point_count - i > 2U) {
-            const CpGeomArc bent = {points[i], points[i + 1U], points[i + 2U]};
-            if (cp_geom_arc(&bent, &lines[count], capacity - count, &added) != CP_GEOM_OK) {
-                return false;
-            }
-            arc++;
-            i += 2U;
-        } else {
-            lines[count] = points[i];
-        }
         count += added;
+        arc += bent ? 1U : 0U;
+        i += bent ? 2U : 0U;
     }
     area->points = lines;
     area->count = count;
-    return true;
+    return lines != NULL;
 }
 
 /* Has this outline or filled copper no point in the piece? If that is not certain, it is not apart. */
