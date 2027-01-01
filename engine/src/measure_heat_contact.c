@@ -177,7 +177,7 @@ static bool compare_part(CpMeasure *m, const CpMeasureAreas *areas, Reached *rea
             || !count_vias(m, areas, reached->vias, reached->area, &next)) {
             return false;
         }
-        if (!next.size.filled || next.vias == 0U) {
+        if (!next.size.filled) {
             continue;
         }
         if (!add_candidate(m, &next, all)) {
@@ -260,10 +260,15 @@ static bool find_largest(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureH
     return true;
 }
 
+static int64_t smaller(int64_t one, int64_t two)
+{
+    return one < two ? one : two;
+}
+
 CpMeasureRange cp_measure_range_of(CpMeasureRange one, CpMeasureRange two)
 {
-    const int64_t low = one.low - one.error < two.low - two.error ? one.low - one.error : two.low - two.error;
-    const int64_t high = one.high + one.error > two.high + two.error ? one.high + one.error : two.high + two.error;
+    const int64_t low = smaller(one.low - one.error, two.low - two.error);
+    const int64_t high = -smaller(-one.high - one.error, -two.high - two.error);
     const int64_t middle = low + (high - low) / 2;
     const CpMeasureRange range = {middle, middle, high - middle};
     return range;
@@ -291,8 +296,8 @@ bool cp_measure_contact(CpMeasure *m, const CpMeasurePad *pad, const CpMeasureHe
     const CpMeasureContact less = *best;
     *best = less.found ? less : more;
     best->range = cp_measure_range_of(less.range, more.range);
-    best->least = less.least < more.least ? less.least : more.least;
-    best->most = less.most > more.most ? less.most : more.most;
+    best->least = (uint32_t)smaller(less.least, more.least);
+    best->most = (uint32_t)-smaller(-(int64_t)less.most, -(int64_t)more.most);
     best->between[1] = more.size.area;
     best->between[0] = less.size.area;
     return true;

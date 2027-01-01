@@ -39,6 +39,7 @@ static int32_t groove = 0;
 static unsigned track_number = 0U; /* The same object gets the same name in the next revision. */
 static unsigned plane_number = 0U;
 static unsigned next_priority;
+static const char *next_connect = "";
 static CpMeasureHeights via_heights = CP_MEASURE_HEIGHTS_COUNT;
 static double board_time = 0.0;
 static bool once = false; /* See mt_measure_once. */
@@ -364,18 +365,24 @@ void mt_priority(unsigned priority)
     next_priority = priority;
 }
 
+void mt_relief_at_holes(void)
+{
+    next_connect = "thru_hole_only ";
+}
+
 void mt_zone(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *fill, const CpBoardBox *holes,
              size_t hole_count)
 {
     Lines lines[2] = {{{0}, 0U}, {{0}, 0U}};
     plane_number++;
     mt_add("(zone (net \"%s\") (layer \"%s\") (uuid plane%u) (hatch edge 0.5) (priority %u)\n"
-           "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.3)\n"
+           "(connect_pads %s(clearance 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.3)\n"
            " (thermal_bridge_width 0.3))\n(polygon (pts (xy %.6f %.6f) (xy %.6f %.6f)"
-           " (xy %.6f %.6f) (xy %.6f %.6f)))\n", net, layer, plane_number, next_priority,
+           " (xy %.6f %.6f) (xy %.6f %.6f)))\n", net, layer, plane_number, next_priority, next_connect,
            mm(box.min.x), mm(box.min.y), mm(box.max.x), mm(box.min.y),
            mm(box.max.x), mm(box.max.y), mm(box.min.x), mm(box.max.y));
     next_priority = 0U;
+    next_connect = "";
     if (fill == NULL) {
         mt_add(")\n");
         return;

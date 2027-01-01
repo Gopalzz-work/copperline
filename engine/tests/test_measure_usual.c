@@ -243,7 +243,7 @@ static void test_vias_in_back_pad(void)
 }
 
 /* A thermal via with the number of the pad or another one, in a pad with a usual or a special shape. The relief around the via is no neck
- * for the plane on the back. */
+ * for the plane on the back. In some zones, only plated pads have a relief, and the thermal pad on the front has none. */
 static void test_via_in_special_pad(void)
 {
     static const char *const shapes[2] = {
@@ -260,8 +260,17 @@ static void test_via_in_special_pad(void)
                "(pad \"9\" smd %s (layers \"F.Cu\") (net \"GND\") (uuid U1_9))\n"
                "(pad \"%s\" thru_hole circle (at 0 0) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (net \"GND\") (uuid U1_v)))\n",
                shapes[i / 2], i % 2 == 0 ? "9" : "1");
+        if (i % 2 == 1) {
+            mt_relief_at_holes();
+        }
         mt_plane("GND", "B.Cu", box(10, 10, 50, 50), gaps, 4U);
+        if (i % 2 == 1) {
+            mt_relief_at_holes();
+            mt_plane("GND", "F.Cu", box(10, 10, 50, 40), NULL, 0U);
+        }
         CHECK(mt_open(), "a thermal via in a pad with a special shape");
+        mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.9", 1000 * MM, -1), i % 2 == 1 ? CP_OBL_PASS : CP_OBL_FAIL,
+                  (i % 2 == 1 ? 1200 : 9) * MM, 0);
         mt_expect(mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1.9", MM, -1), CP_OBL_PASS, MM, 0);
         mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 1500 * MM, -1), CP_OBL_PASS, 1599400 * UM, MM);
     }
@@ -288,18 +297,27 @@ static void test_many_holes(void)
     mt_expect(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U1.1", 1000 * MM, -1), CP_OBL_PASS, 1804 * MM, MM);
 }
 
-/* The ring of the via is as wide as the thermal pad, and it is on the edge of the plane. Its ring on the plane is sufficient. */
+/* The ring of the via is as wide as the thermal pad, and it is on the edge of the plane. Its ring on the plane is sufficient. The same is
+ * true for an oval ring, and for a via in the plane that has no ring there. */
 static void test_ring_at_edge(void)
 {
+    static const char *const vias[4] = {"(size 0.6 0.6)", "(size 0.5 0.7)", "(size 0.7 0.5)",
+                                        "(size 0.6 0.6) (remove_unused_layers yes) (keep_end_layers no)"};
+    static const int32_t areas[4] = {1596800, 1596800, 1596800, 1600000};
     static const Pad pads[] = {{"1", 30, 30, 1, 0.6, "GND"}, {"2", 30, 33, 1, 0.6, "OUT"}};
     const CpBoardBox opening = box(29.8, 29, 31.5, 31);
     mt_board();
-    part("U1", pads, 2U, false);
-    mt_via("V1", at(30, 30), "GND");
-    mt_plane("GND", "B.Cu", box(10, 10, 50, 50), &opening, 1U);
-    CHECK(mt_open(), "a via on the edge of the plane");
-    mt_expect(mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1.1", MM, -1), CP_OBL_PASS, MM, 0);
-    mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.1", 1500 * MM, -1), CP_OBL_PASS, 1596800 * UM, MM);
+    for (int i = 0; i < 4; ++i) {
+        mt_again();
+        part("U1", pads, 2U, false);
+        mt_add("(footprint \"T:VIA\" (layer \"F.Cu\") (uuid U2) (at 30 30)\n"
+               "(property \"Reference\" \"U2\" (at 0 0) (layer \"F.Fab\"))\n"
+               "(pad \"1\" thru_hole oval (at 0 0) %s (drill 0.3) (layers \"*.Cu\") (net \"GND\") (uuid U2_1)))\n", vias[i]);
+        mt_plane("GND", "B.Cu", box(10, 10, 50, 50), i < 3 ? &opening : NULL, i < 3 ? 1U : 0U);
+        CHECK(mt_open(), "a via on the edge of the plane");
+        mt_expect(mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1.1", MM, -1), CP_OBL_PASS, MM, 0);
+        mt_expect(mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.1", 1500 * MM, -1), CP_OBL_PASS, areas[i] * (int64_t)UM, MM);
+    }
 }
 
 static const CpOblRuleId line_rules[4] = {CP_OBL_PROTECTION_CONNECTOR_DISTANCE, CP_OBL_PROTECTION_SIDE_BRANCH,

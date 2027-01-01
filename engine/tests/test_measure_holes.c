@@ -187,7 +187,15 @@ static void test_counterbore_beside_trace(void)
 
 /* ---- The largest area of a plane ------------------------------------------------------------- */
 
-/* On In1.Cu, GND has only a track with a teardrop. The plane there is VDD. */
+static void add_teardrop(void)
+{
+    mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid drop) (hatch edge 0.5) (priority 9)\n"
+           "(attr (teardrop (type padvia))) (connect_pads yes (clearance 0)) (min_thickness 0.1)\n"
+           "(fill yes) (polygon (pts (xy 40 29.7) (xy 41 29.9) (xy 41 30.1) (xy 40 30.3)))\n"
+           "(filled_polygon (layer \"In1.Cu\") (pts (xy 40 29.7) (xy 41 29.9) (xy 41 30.1) (xy 40 30.3))))\n");
+}
+
+/* On In1.Cu, GND has only a track with a teardrop. The plane there is VDD. A teardrop in an opening of its own plane is also no plane. */
 static void test_teardrop_is_no_plane(void)
 {
     const CpBoardBox hole = beside(4000, 4000, 4000, 4000);
@@ -196,14 +204,16 @@ static void test_teardrop_is_no_plane(void)
     mt_track("F.Cu", at_um(40000, 27800), middle, 300 * UM, "GND");
     mt_via("G1", middle, "GND");
     mt_track("In1.Cu", middle, at_um(42000, 30000), 200 * UM, "GND");
-    mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid drop) (hatch edge 0.5) (priority 9)\n"
-           "(attr (teardrop (type padvia))) (connect_pads yes (clearance 0)) (min_thickness 0.1)\n"
-           "(fill yes) (polygon (pts (xy 40 29.7) (xy 41 29.9) (xy 41 30.1) (xy 40 30.3)))\n"
-           "(filled_polygon (layer \"In1.Cu\") (pts (xy 40 29.7) (xy 41 29.9) (xy 41 30.1) (xy 40 30.3))))\n");
+    add_teardrop();
     mt_plane("VDD", "In1.Cu", most, &hole, 1U);
     CHECK(mt_open(), "a teardrop on the layer of another plane");
     const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C1 R:=GND", -1, 1 * MM);
     mt_expect_reason(item, CP_OBL_FAIL, CP_OBL_REASON_ABSENT);
+    mt_again();
+    trace_at(0);
+    mt_via("G1", middle, "GND");
+    add_teardrop();
+    expect_open(hole, "a teardrop in an opening of its plane");
 }
 
 /* A value that is larger than the area of the check needs the complete board. The edge of the plane is 38.55 mm from

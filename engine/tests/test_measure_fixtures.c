@@ -13,8 +13,16 @@ static bool open_fixture(const char *fixtures, const char *name)
     static char path[1024];
     const int used = snprintf(path, sizeof path, "%s/%s", fixtures, name);
     mt_board();
+    mt_measure_once();
     mt_filled(MT_FILLED_EMPTY);
     return (bool)(used > 0 && (size_t)used < sizeof path && mt_open_file(path));
+}
+
+/* Compare all results of this board with those of a new measurement. */
+static void compare_once(uint32_t item)
+{
+    mt_compare_with_new();
+    CHECK(mt_judge(item)->measured.ran, "the last result");
 }
 
 /* ---- Thermal pads of the library ------------------------------------------------------------- */
@@ -49,7 +57,9 @@ static void test_library_pads(const char *fixtures)
         mt_expect(contact, rows[i].vias > 0 ? CP_OBL_PASS : CP_OBL_FAIL, (int64_t)(rows[i].contact * 1e6), MM / 2);
     }
     /* The copper gets narrower along a way, so the place of a neck has an error of about W * W / 5. */
-    CHECK(mt_judge(mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U10.9", 9 * MM, -1))->state == CP_OBL_NOT_CHECKED, "a limit near the value");
+    const uint32_t near = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:U10.9", 9 * MM, -1);
+    CHECK(mt_judge(near)->state == CP_OBL_NOT_CHECKED, "a limit near the value");
+    compare_once(near);
 }
 
 /* ---- Clearance holes, for each rule that uses them ------------------------------------------- */
@@ -123,6 +133,7 @@ static void test_other_planes(void)
     const uint32_t open = mt_obligation(CP_OBL_SWITCHING_FEEDBACK_DISTANCE, "S:=FB1 A:=SW1 A:L2 R:=GND", 5 * MM, -1);
     CHECK(mt_judge(closed)->state == CP_OBL_PASS, "the planes are between the two traces");
     CHECK(mt_judge(open)->state != CP_OBL_PASS, "a row of holes between the two traces");
+    compare_once(open);
 }
 
 void test_measure_fixtures(const char *fixtures)

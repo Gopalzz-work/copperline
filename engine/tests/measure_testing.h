@@ -87,9 +87,11 @@ void mt_two_pads(const char *name, const char *value, CpBoardPoint at, int angle
 /* A zone with its fill: a rectangle without the holes. Each hole is a rectangle too. */
 void mt_plane(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *holes,
               size_t hole_count);
-/* The same with a fill that is another rectangle, or without a fill for NULL. The holes are in the fill. */
 /* The priority of the next mt_zone only. The others have 0. */
 void mt_priority(unsigned priority);
+/* Only the plated pads have a thermal relief in the next mt_zone. */
+void mt_relief_at_holes(void);
+/* The same with a fill that is another rectangle, or without a fill for NULL. The holes are in the fill. */
 void mt_zone(const char *net, const char *layer, CpBoardBox box, const CpBoardBox *fill, const CpBoardBox *holes,
              size_t hole_count);
 /* A via from the top to the bottom, 0.6 mm wide with a hole of 0.3 mm. */
