@@ -32,8 +32,8 @@ enum {
     /* The largest number of corners of zones that one call compares with copper. After that, all copper
      * counts as copper at the zone. */
     ZONE_STEPS = 67108864,
-    /* The thermal gap of a zone without a value in the file. */
-    THERMAL_GAP_NM = 500000,
+    /* The thermal gap and the width of a thermal connection of a zone without a value in the file. */
+    THERMAL_NM = 500000,
     /* KiCad makes lines from a curve for the copper, for its distance, and for the corners of that. Each
      * time, they can be outside of the curve by max_error. */
     CURVES = 3,
@@ -64,16 +64,60 @@ static bool goes_around(const CpGeomShape *area, CpBoardPoint point)
     return turns != 0;
 }
 
+/* Make the area of an outline. The index has three points for an arc: lines between them can be far from it.
+ * Here, an arc gets so many points that the lines are at most CP_GEOM_ROUND_ERROR_NM from it. KiCad has lines
+ * too, at most 5 um from the arc. TOUCH_NM is larger than both together. The points are in the scratch memory,
+ * which no other function uses now. False when it is too small, or when an arc has no such points. */
+static bool make_area(const CpRoutePlan *plan, const CpBoardPolygon *polygon, CpGeomShape *area)
+{
+    const CpBoardIndex *index = plan->source.index;
+    const CpBoardPoint *points = &index->points[polygon->first_point];
+    const CpRouteMemory *memory = &plan->memory.scratch;
+    const size_t space = memory->size / sizeof *points;
+    const uint32_t capacity = space < (size_t)INT32_MAX ? (uint32_t)space : (uint32_t)INT32_MAX;
+    CpRouteArena arena = {memory->bytes, memory->size, 0U, false};
+    uint32_t count = 0U;
+    uint32_t arc = 0U;
+    area->points = points;
+    area->count = polygon->point_count;
+    if (polygon->arc_count == 0U) {
+        return true;
+    }
+    CpBoardPoint *lines = cp_route_reserve(&arena, capacity, sizeof *lines);
+    for (uint32_t i = 0U; i < polygon->point_count; ++i) {
+        uint32_t added = 1U;
+        if (count >= capacity) {
+            return false;
+        }
+        if (arc < polygon->arc_count && index->arcs[polygon->first_arc + arc] == i && polygon->point_count - i > 2U) {
+            const CpGeomArc bent = {points[i], points[i + 1U], points[i + 2U]};
+            if (cp_geom_arc(&bent, &lines[count], capacity - count, &added) != CP_GEOM_OK) {
+                return false;
+            }
+            arc++;
+            i += 2U;
+        } else {
+            lines[count] = points[i];
+        }
+        count += added;
+    }
+    area->points = lines;
+    area->count = count;
+    return true;
+}
+
 /* Has this outline or filled copper no point in the piece? If that is not certain, it is not apart. */
 static bool is_apart(CpRoutePlan *plan, const CpBoardPolygon *polygon, const Piece *piece)
 {
-    const CpGeomShape area = {&plan->source.index->points[polygon->first_point], polygon->point_count, 0,
-                              true};
+    CpGeomShape area = {NULL, 0U, 0, true};
     CpGeomGap gap = {0};
     if (!cp_route_boxes_touch(&polygon->box, &piece->box)) {
         return true;
     }
-    plan->zone_steps += polygon->point_count;
+    if (!make_area(plan, polygon, &area)) {
+        return false;
+    }
+    plan->zone_steps += area.count;
     return plan->zone_steps <= (uint64_t)ZONE_STEPS
         && cp_geom_distance(&area, &piece->shape, &gap) == CP_GEOM_OK && gap.distance > 0
         && !goes_around(&area, piece->shape.points[0]);
@@ -149,6 +193,7 @@ static bool is_filled(const CpBoardZone *zone)
 /* The values of the file that the index does not have. known is false when one of them has no length. */
 typedef struct {
     int32_t thermal_gap;
+    int32_t thermal_width;
     int32_t radius;
     bool known;
 } ZoneFacts;
@@ -159,70 +204,99 @@ static bool is_word(const char *text, const CpBoardToken *token, const char *wor
     return token->kind == CP_BOARD_SYMBOL && token->len == length && memcmp(&text[token->start], word, length) == 0;
 }
 
-/* Take the lists (thermal_gap X) and (radius X) of a zone or pad. True when it has a thermal gap. */
-static bool read_facts(const CpBoardIndex *index, const CpBoardSource *source, ZoneFacts *facts)
+/* The place for the value of a list with this name, or NULL. */
+static int32_t *fact_of(const char *text, const CpBoardToken *name, ZoneFacts *facts)
+{
+    if (is_word(text, name, "thermal_gap")) {
+        return &facts->thermal_gap;
+    }
+    if (is_word(text, name, "thermal_bridge_width")) {
+        return &facts->thermal_width;
+    }
+    return is_word(text, name, "radius") ? &facts->radius : NULL;
+}
+
+/* Take the lists (thermal_gap X), (thermal_bridge_width X) and (radius X) of a zone or pad. A value that is not
+ * there is negative. */
+static ZoneFacts read_facts(const CpBoardIndex *index, const CpBoardSource *source)
 {
     const char *text = &index->text[source->start];
+    ZoneFacts facts = {-1, -1, -1, true};
     CpBoardToken name = {CP_BOARD_END, 0U, 0U, 0U, 0U};
     CpBoardToken token = name;
     CpBoardLexer lexer;
-    bool found = false;
     cp_board_lex_init(&lexer, text, (size_t)source->end - source->start);
     cp_board_lex_next(&lexer, &token);
     /* Each pass reads one token of the text. */
     while (token.kind != CP_BOARD_END && token.kind != CP_BOARD_BAD) {
-        const bool gap = is_word(text, &name, "thermal_gap");
-        if (gap || is_word(text, &name, "radius")) {
-            int32_t *most = gap ? &facts->thermal_gap : &facts->radius;
-            int32_t value = 0;
-            facts->known = facts->known && token.kind == CP_BOARD_NUMBER
+        int32_t *most = fact_of(text, &name, &facts);
+        int32_t value = 0;
+        if (most != NULL) {
+            facts.known = facts.known && token.kind == CP_BOARD_NUMBER
                 && cp_board_length_nm(&text[token.start], token.len, &value);
             *most = larger(*most, value);
-            found = found || gap;
         }
         name = token;
         cp_board_lex_next(&lexer, &token);
     }
-    facts->known = facts->known && token.kind == CP_BOARD_END;
-    return found;
+    facts.known = facts.known && token.kind == CP_BOARD_END;
+    return facts;
 }
 
-/* One distance for the complete board: no copper that is farther from a zone can change its filling.
+static void add_facts(ZoneFacts *all, const ZoneFacts *one)
+{
+    all->thermal_gap = larger(all->thermal_gap, one->thermal_gap);
+    all->thermal_width = larger(all->thermal_width, one->thermal_width);
+    all->radius = larger(all->radius, one->radius);
+    all->known = all->known && one->known;
+}
+
+/* One distance for the complete board: no copper that is farther from the outline of a zone can change its filling.
  *
- * KiCad 10 makes the filling from the outline of the zone and the copper around it. Between the two it keeps
- * the largest of these values: the clearance of the board, of a net class, of a zone, and of a pad or its
- * footprint, the clearance of a hole, and the thermal gap of a zone or pad. All of them are in the first sum
- * below, as the largest value of the board. So no pair of objects has a larger one. Then KiCad can go farther by
- * the error of its curves, and by the radius of the corners of the two zones, when the project permits corners
- * outside of the outline. It removes parts that are thinner than the minimum width, but only where the
- * outline or the copper already is at the part. The minimum width is in the sum all the same, as in the test
- * of KiCad for two zones (ZONE_FILLER::zoneKnockoutMayInteract).
+ * The names are those of zone_filler.cpp in KiCad 10.0.9. The margin is the sum of these terms. Each one has the
+ * largest value of the board, so no pair of objects has a larger sum:
+ *   1. The distance from copper or its hole to the filling.
+ *      - buildCopperItemClearances: one of the clearances of the board, a net class, a zone, a pad, a footprint and
+ *        a hole. BOARD::GetMaxClearanceValue has the same list.
+ *      - knockoutThermalReliefs and buildThermalSpokes: the thermal gap of a zone or pad.
+ *   2. The thermal width. buildHatchZoneThermalRings makes a ring of copper around a via, also when the via is outside
+ *      of the zone. The ring starts at the thermal gap, and it has this width.
+ *   3. The minimum width. fillCopperZone fills the zone together with the zones of the same net that touch it (the apron),
+ *      and removes thin parts of all that. So copper beside the apron can remove filling that is up to the minimum
+ *      width farther away. A spoke is longer by half of it. zoneKnockoutMayInteract has this term too.
+ *   4. Two times the corner radius. ZONE::BuildSmoothedPoly can fill the corners outside of the outline, and
+ *      zoneKnockoutMayInteract adds the radius of both zones.
+ *   5. CURVES times max_error, for the lines outside of curves.
+ *   6. TOUCH_NM: the extra clearance of KiCad of 0.5 um, its rounding, and the lines of make_area.
  *
- * The distance to the edge of the board is not in the sum: the edge and the slots without plating do not
- * change. Custom rules can have each value, and the engine does not read them here. Then there is no margin. */
+ * Not in the sum: the distance to the edge of the board, because the edge and the slots without plating do not
+ * change. The size of a hatch, because its holes have fixed places on the board. Custom rules can have each
+ * value, and the engine does not read them here. Then there is no margin. */
 static void find_margin(CpRoutePlan *plan)
 {
     const CpBoardIndex *index = plan->source.index;
     const CpRouteBoard *work = &plan->work;
-    ZoneFacts facts = {0, 0, plan->source.rules->custom == CP_DSN_CUSTOM_NONE};
+    ZoneFacts facts = {0, 0, 0, plan->source.rules->custom == CP_DSN_CUSTOM_NONE};
     int32_t space = work->job.hole_clearance;
     int32_t width = 0;
     for (uint32_t i = 0U; i <= index->net_count; ++i) {
         space = larger(space, work->nets[i].clearance);
     }
     for (uint32_t i = 0U; i < index->counts.pads; ++i) {
+        const ZoneFacts pad = read_facts(index, &index->pads[i].source);
         space = larger(space, plan->board.pad_clearances[i]);
-        (void)read_facts(index, &index->pads[i].source, &facts);
+        add_facts(&facts, &pad);
     }
     for (uint32_t i = 0U; i < index->counts.zones; ++i) {
+        ZoneFacts zone = read_facts(index, &index->zones[i].source);
+        zone.thermal_gap = zone.thermal_gap < 0 ? (int32_t)THERMAL_NM : zone.thermal_gap;
+        zone.thermal_width = zone.thermal_width < 0 ? (int32_t)THERMAL_NM : zone.thermal_width;
         space = larger(space, index->zones[i].clearance);
         width = larger(width, index->zones[i].min_thickness);
-        if (!read_facts(index, &index->zones[i].source, &facts)) {
-            facts.thermal_gap = larger(facts.thermal_gap, (int32_t)THERMAL_GAP_NM);
-        }
+        add_facts(&facts, &zone);
     }
-    const int64_t margin = (int64_t)larger(space, facts.thermal_gap) + width + 2 * (int64_t)facts.radius
-        + (int64_t)CURVES * plan->board.curve_error + (int64_t)TOUCH_NM;
+    const int64_t margin = (int64_t)larger(space, facts.thermal_gap) + facts.thermal_width + width
+        + 2 * (int64_t)facts.radius + (int64_t)CURVES * plan->board.curve_error + (int64_t)TOUCH_NM;
     plan->margin = facts.known && margin <= (int64_t)MOST_MARGIN_NM ? (int32_t)margin : (int32_t)NO_MARGIN;
 }
 
