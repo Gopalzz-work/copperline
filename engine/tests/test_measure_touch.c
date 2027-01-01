@@ -215,6 +215,20 @@ static void test_path_across(void)
     }
 }
 
+/* A wide trace ends with a round end, and the path goes on in a narrow one. A pad touches only the round end, so it is before the protection
+ * part. */
+static void test_round_end(void)
+{
+    mt_board();
+    part("J1", (Spot){20.0, 10.0}, 1.5, 0.0, "rect", "GND");
+    part("D1", (Spot){20.0, 45.0}, 1.5, 0.0, "rect", "GND");
+    part("R1", (Spot){20.55, 30.85}, 0.3, 0.0, "rect", "OUT");
+    mt_track("F.Cu", point((Spot){20.0, 10.0}), point((Spot){20.0, 30.0}), 2 * MM, "LINE");
+    mt_track("F.Cu", point((Spot){20.0, 30.0}), point((Spot){20.0, 45.0}), 300 * UM, "LINE");
+    CHECK(mt_open(), "a pad at the end of a trace");
+    mt_expect(mt_obligation(CP_OBL_PROTECTION_PATH_ORDER, "S:D1.1 V:J1.1", -1, 0), CP_OBL_FAIL, MM, 0);
+}
+
 /* At the corner of two wide traces, the path goes along the inner edge. A pad at the outer side of the corner touches only the copper of
  * the second trace before the path comes to it, so it is not sure. */
 static void test_outer_corner(void)
@@ -287,6 +301,7 @@ static void test_second_connector(void)
 void test_measure_touch(void)
 {
     test_path_across();
+    test_round_end();
     test_outer_corner();
     test_beside_inner_edge();
     test_second_connector();

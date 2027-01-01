@@ -266,7 +266,8 @@ The order of the objects in the board file, and the order of the objects with th
 
 - an impedance and a voltage: some nanounits;
 - `general.trace_length` with arcs: below 1 µm, and its error below 0.3 µm. If short tracks of the net overlap, for example at a via, the order decides which of them count, as in KiCad. The largest difference in the tests was 0.25 mm of 57 mm;
-- `switching.node_area` and `heat.copper_area`: some millionths of a square millimetre;
+- `switching.node_area`: some millionths of a square millimetre, and `heat.copper_area`: below 0.001 mm²;
+- `protection.connector_distance` and `protection.side_branch` along an arc: below 0.02 µm, and the error below 0.06 mm;
 - `decoupling.loop_inductance`: some millionths of a nanohenry. If two ways through different vias are equally short, the way that counts has another limit for its inductance: in one test, the range was 1.21 nH to 7.02 nH or 1.21 nH to 7.67 nH. Both ranges are correct;
 - `isolation.bridges`: the number of examined objects.
 
