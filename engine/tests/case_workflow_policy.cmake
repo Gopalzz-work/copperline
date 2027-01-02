@@ -351,6 +351,21 @@ set(workflow_checks
   "production~~-P .github/checks/production-evidence.cmake"
   "authoring~~bash .github/checks/authoring.sh")
 
+# The first expression in the scripts that a person outside can change, or nothing. Only
+# this file gives the values of a matrix. The complete context has each name and title
+# too, and GitHub does not see a difference between small and capital letters.
+function(cp_script_expression scripts out_var)
+  string(TOLOWER "${scripts}" scripts)
+  # One character for the end of an expression makes the search simple and fast.
+  string(ASCII 1 end)
+  string(REPLACE "}}" "${end}" scripts "${scripts}")
+  set(found "")
+  if(scripts MATCHES "[$]{{([^${end}]*[^a-z0-9_${end}-])?(github|inputs|steps|needs|env|vars)[^a-z0-9_-]")
+    set(found "${CMAKE_MATCH_0}")
+  endif()
+  set(${out_var} "${found}" PARENT_SCOPE)
+endfunction()
+
 function(cp_missing_checks text out_var)
   cp_read_steps("${text}")
   set(missing "")
@@ -461,9 +476,9 @@ function(cp_missing_checks text out_var)
       string(APPEND scripts "${step_${number}_run}\n")
     endif()
   endforeach()
-  # Only this file gives the values of a matrix.
-  if(scripts MATCHES "[$]{{[^}]*(github|inputs|steps|needs|env|vars)[.<][^}]*}}")
-    list(APPEND missing "expression:${CMAKE_MATCH_0}")
+  cp_script_expression("${scripts}" found)
+  if(found)
+    list(APPEND missing "expression:${found}")
   endif()
   # Without a matrix, a job runs one time.
   if(header_windows MATCHES "matrix:")
@@ -724,6 +739,20 @@ cp_policy_proof("a failed selection passes" "engine-baseline \"\$EVENT_BASE\"\n"
 cp_policy_proof("the selection has no test" "bash .github/checks/engine-before-test.sh" "true" "engineering:.*engine-before-test.sh")
 foreach(value IN ITEMS github.ref_name github.head_ref github.event.pull_request.title inputs.base)
   cp_policy_proof("${value} in a script" "engine-baseline \"\$EVENT_BASE\"\n" "engine-baseline \"\${{ ${value} }}\"\n" "expression:")
+endforeach()
+# The other forms of the same values. A value of the matrix is permitted.
+foreach(value IN ITEMS "toJSON(github)" "GitHub['head_ref']" "github" "format('{0}', github.ref)"
+    "matrix.part || github.ref" "ENV.NAME")
+  cp_script_expression("echo \"\${{ ${value} }}\"\n" found)
+  if(NOT found)
+    message(FATAL_ERROR "The expression ${value} in a script is not found.")
+  endif()
+endforeach()
+foreach(value IN ITEMS matrix.part "matrix['github-part']" "format('{0}-{1}', matrix.my_env, matrix.part)")
+  cp_script_expression("github \${{ ${value} }} github.ref }}\n" found)
+  if(found)
+    message(FATAL_ERROR "The permitted expression ${value} is refused: ${found}")
+  endif()
 endforeach()
 # Both modes have a job for each compiler on Linux.
 set(engine_runs "run: [Debug 1/1, Release 1/1]")

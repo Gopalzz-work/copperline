@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# One compile cache for all builds of one job. A test such as unit_cmake_config
-# builds the engine again with the same compiler, flags and sources, and with this
-# cache it gets the objects that this job has compiled.
+# One compile cache for all builds of one job. A build with the same compiler, flags and
+# sources as an earlier one gets the objects that this job has compiled. Tests such as
+# unit_cmake_config need it only if the build has its own flags: without them, they link the
+# core library of their own build (engine/cmake/CopperlineTestCore.cmake).
 #
 # The cache is a new, empty directory in each job. No job reads the objects of
 # another job or run, so an old or a foreign object cannot be in it. The key has the

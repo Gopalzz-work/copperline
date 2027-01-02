@@ -23,6 +23,30 @@ static char content[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-gl
 static char state[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpError error; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+#ifdef COPPERLINE_TEST_FAULTS
+static bool flush_skipped; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void skip_flush(bool skip)
+{
+    flush_skipped = skip;
+}
+
+#ifdef fsync
+#include <fcntl.h>
+/* On Linux, CMakeLists.txt gives this name to each fsync of this program. A flush changes nothing
+ * that another process reads, so a test can leave it out. */
+#undef fsync
+int fsync(int fd);
+int cp_test_fsync(int fd);
+
+int cp_test_fsync(int fd)
+{
+    /* A flush of a descriptor that is not open is still an error. */
+    return flush_skipped ? (fcntl(fd, F_GETFD) < 0 ? -1 : 0) : fsync(fd);
+}
+#endif
+#endif
+
 static void check(bool condition, const char *label, const char *detail)
 {
     if (!condition) {
@@ -737,6 +761,8 @@ static void test_random(void)
     for (unsigned i = 0U; i < (unsigned)RANDOM_CASES; ++i) {
         random_state = 2463534242U + i * 7919U;
         describe(label, "random", i, 0U);
+        /* A part of the cases waits for the disk, as a person does. */
+        skip_flush((bool)(i % 64U != 0U));
         start();
         random_tree(project);
         random_tree(content);
@@ -1427,6 +1453,12 @@ int main(void)
         || !cp_path_join(state, root, "p.copperline")) {
         return 1;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    /* unit_project_tx does the first tests with each flush. Here the tests repeat the same steps
+     * some thousand times, and the flushes were 99% of the time: 419 seconds on a busy disk and
+     * 4 seconds in memory. So on Linux, only a part of test_random waits for the disk. */
+    skip_flush(true);
+#endif
 #ifdef _WIN32
     test_clear();
 #endif
@@ -1445,7 +1477,9 @@ int main(void)
     test_leftover_stops();
     test_flush();
     test_random();
+    skip_flush(true);
     test_renames_during_read();
+    skip_flush(false);
 #endif
     clear(root);
     if (clear_waits > 0U && printf("waits of the clear: %u\n", clear_waits) < 0) {

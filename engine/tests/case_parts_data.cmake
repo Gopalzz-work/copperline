@@ -1,5 +1,7 @@
 # Check the registration in engine/parts: every reader of the lists gets a new
-# part, and each kind of incomplete data stops with its own error.
+# part, and each kind of incomplete data stops with its own error. Each proof starts
+# CMake again, about 250 times. So there are two cases: PROOFS is "readers" for the
+# sections 1, 2, 3 and 5, and "errors" for section 4.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/parts_sample.cmake")
@@ -8,6 +10,9 @@ foreach(required SOURCE_DIR WORK)
     message(FATAL_ERROR "${required} is required")
   endif()
 endforeach()
+if(NOT "${PROOFS}" MATCHES "^(readers|errors)$")
+  message(FATAL_ERROR "PROOFS must be readers or errors, not '${PROOFS}'")
+endif()
 
 set(root "${WORK}/parts-data")
 file(REMOVE_RECURSE "${root}")
@@ -55,6 +60,7 @@ foreach(name IN LISTS names)
   endif()
 endforeach()
 
+if(PROOFS STREQUAL "readers")
 # 2. The shell checks and the workflow read these lists and have no copy.
 foreach(reader "engine-static.sh:LIST=sources" "engine-coverage.sh:LIST=programs"
     "engine-coverage.sh:parts-coverage-gate.cmake" "engine-coverage.sh:coverage_merge"
@@ -276,6 +282,7 @@ file(WRITE "${root}/junit.xml" "<testsuite tests=\"0\"></testsuite>")
 cp_script("no case ran" zero_tests out "-DJUNIT=${root}/junit.xml" -DPLATFORM=posix
   -DPARTS_ONLY=ON -P "${checks}/check-junit.cmake")
 
+else()
 # 4. Each kind of incomplete data has its own error. Each step changes one file
 # and restores it.
 set(part "${root}/engine/parts/zz_sample.cmake")
@@ -527,7 +534,13 @@ file(RENAME "${part}" "${root}/part.off")
 cp_expect_part_error(unregistered_file)
 file(RENAME "${root}/part.off" "${part}")
 cp_script("the restored part" "" out -DLIST=parts -P "${checks}/parts.cmake")
+if(proofs LESS 119)
+  message(FATAL_ERROR "Only ${proofs} registration errors were examined.")
+endif()
+message(STATUS "${proofs} registration errors")
+endif()
 
+if(PROOFS STREQUAL "readers")
 # 5. The coverage gate needs one threshold and one measurement for each source.
 include("${root}/engine/tests/owned_sources.cmake")
 cp_list(sources sources)
@@ -627,6 +640,7 @@ cp_coverage("the part has no coverage file" missing_threshold 90.0 "")
 file(WRITE "${coverage}" "${coverage_text}")
 file(WRITE "${root}/engine/coverage/zz_zz.json" "${coverage_text}")
 cp_coverage("the coverage file has no part" unknown_part 90.0 "")
+endif()
 
 file(REMOVE_RECURSE "${root}")
-message(STATUS "PASS unit_parts_data (${proofs} registration errors)")
+message(STATUS "PASS the ${PROOFS} of engine/parts")

@@ -68,8 +68,8 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 run_logged cmake --build "$build"
-# The Release tests build the engine with the objects of the cache. This check is
-# only in the Release jobs, which have each compiler and are shorter.
+# The Release tests build some programs of the engine with the objects of the cache. This
+# check is only in the Release jobs, which have each compiler and are shorter.
 if [[ "$mode" == Release ]]; then
   run_logged compile_cache_check "$build"
 fi

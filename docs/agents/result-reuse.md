@@ -56,8 +56,8 @@ These are all things of a commit or an event on which a check depends, and which
 | Size | `git fetch`, time limit of a job | At most 50 documents of 1,048,576 bytes change. |
 | Submodules | No check | The repository has none, and a new one is another mode. |
 | Merge commit | `portable` | It must obey the rule itself. |
-| `github.event.pull_request.base.sha` | `performance` | The base must obey the rule itself. Then the benchmark compares equal programs, as the earlier run did. |
-| History and the branches `integration/phase-2` and `main` | `performance` in a run without a base, [engine-before.sh](../../.github/checks/engine-before.sh) | The engine of the change is equal, and the earlier run compared it with an earlier engine. That engine can be another one if a branch moved. The integration branches and `main` always do a complete run. |
+| `github.event.pull_request.base.sha` | `performance` | The base must obey the rule itself. So the head and the base are equal except for documents, and the benchmark would compare equal programs. The earlier run is a manual run or a push, and it compared the engine with another earlier one: see the row about the history. |
+| History and the branches `integration/phase-<n>` and `main` | `performance` in a run without a base, [engine-before.sh](../../.github/checks/engine-before.sh) | The engine of the change is equal, and the earlier run compared it with an earlier engine. That engine can be another one if a branch moved. The integration branches and `main` always do a complete run. |
 | Workflow file | GitHub | It is an input. GitHub takes it from the merge commit or from the branch, and both obey the rule. |
 | Name of the branch | Compiler cache of MSVC | `main` compiles without the cache, but `main` never uses a result. |
 | Number of the run | Random seed of `performance.mjs` | It is different in each run. See "Risks". |

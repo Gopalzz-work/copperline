@@ -1010,6 +1010,10 @@ if(BUILD_TESTING)
     engine/include engine/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(copperline-tx-fault-tests
     PRIVATE COPPERLINE_TEST_FAULTS=1)
+  # The test can leave out the flushes, which are 99% of its time on a busy disk.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(copperline-tx-fault-tests PRIVATE fsync=cp_test_fsync)
+  endif()
   target_link_libraries(copperline-tx-fault-tests PRIVATE copperline_core)
   if(MSVC)
     target_compile_definitions(copperline-tx-fault-tests PRIVATE COPPERLINE_COMPILER_MSVC=1)

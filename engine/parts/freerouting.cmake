@@ -60,6 +60,10 @@ copperline_part(freerouting
   CASE unit_dsn_board
     RUN copperline-dsn-board-tests
     TIMEOUT 60
+  CASE unit_dsn_board_limit
+    RUN copperline-dsn-board-tests
+    ARGS limit
+    TIMEOUT 60
   CASE unit_ses_changes
     RUN copperline-ses-changes
     ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 20000 router
