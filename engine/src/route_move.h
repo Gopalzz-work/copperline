@@ -186,6 +186,8 @@ typedef struct {
     uint32_t cut_count;
     /* The zones that can have other copper after the call, one entry for each zone, and a list of them. */
     bool *changed;
+    /* The zones without a margin, one entry for each zone: all changed copper on their layers counts. */
+    bool *wide;
     uint32_t *queue;
     uint32_t queue_count;
     /* The nets with other copper after the call, one entry for each net of the index. */

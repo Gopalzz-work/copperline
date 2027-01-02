@@ -61,6 +61,7 @@ static bool reserve_all(CpRoutePlan *plan, CpError *error)
     plan->cut = cp_route_reserve(&arena, index->net_count, sizeof *plan->cut);
     plan->touched = cp_route_reserve(&arena, index->net_count, sizeof *plan->touched);
     plan->changed = cp_route_reserve(&arena, index->counts.zones, sizeof *plan->changed);
+    plan->wide = cp_route_reserve(&arena, index->counts.zones, sizeof *plan->wide);
     plan->queue = cp_route_reserve(&arena, index->counts.zones, sizeof *plan->queue);
     plan->patches = cp_route_reserve(&arena, added, sizeof *plan->patches);
     reserve_stand(&arena, index, added, &plan->now);
