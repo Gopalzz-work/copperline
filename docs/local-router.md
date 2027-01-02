@@ -262,18 +262,17 @@ If a person changes, locks, groups or copies an own track, it is the work of tha
 
 A new track can still cut a zone, with `through_zones` or when the zone has no filling in the file. A move can have the same effect without a new track near the zone: where own copper goes away, a zone can grow and take the place of another zone. KiCad fills all zones again after the call, and the check cannot say which copper they then have. So `CpRoutePlan.cut` names each net with a zone that can lose copper.
 
-The rule for this list is an upper bound. It does not calculate the filling of KiCad. It has one distance for the complete board, the margin. We derived it from the zone filler of KiCad 10.0.9: copper that is farther from the outline of a zone than the margin does not change the filling. The outline includes its arcs: the router measures to points on each arc, and the lines between them are at most 1 µm from the arc. The margin is the sum of these values:
+The rule for this list is an upper bound. It does not calculate the filling of KiCad. It has one distance for the complete board, the margin. We derived it from the zone filler of KiCad 10.0.9: copper that is farther from the outline of a zone than the margin does not change the filling. [A zone with a hatch, and an outline with a very flat arc](#zones-without-a-margin), have no margin. The outline includes its arcs: the router measures to points on each arc, and the lines between them are at most 1 µm from the arc. The margin is the sum of these values:
 
 | Value | Reason |
 | --- | --- |
 | The largest of all clearances and thermal gaps of the board: net classes, minimum of the board, pads, footprints, zones, holes | KiCad keeps one of these distances between a zone and copper. A zone without a thermal gap in the file counts as 0.5 mm |
-| The largest thermal width of a zone or pad | In a zone with a hatch, KiCad makes a ring of this width around a via, also when the via is outside of the zone. The ring starts at the thermal gap. A zone without this value in the file counts as 0.5 mm |
 | The largest minimum width of a zone | KiCad removes parts that are thinner. It can remove such a part when copper changes beside it. KiCad also uses this width in its own test for two zones |
 | Two times the largest corner radius of a zone | With a setting of the project, the filling can go outside of the outline at a corner |
 | Three times `max_error`, at least 5 µm each | KiCad makes lines outside of a curve |
 | 0.02 mm | Rounding, and the lines in place of an arc |
 
-With the default values of KiCad and no other value, the margin is about 1.3 mm.
+With the default values of KiCad and no other value, the margin is 0.785 mm.
 
 **One large value on the board has an effect on all zones.** It makes the margin larger for each zone, also for a zone far from the object with this value. Then more nets are in the list, and fewer are complete. A reviewer measured this with the version `961a1793` on 15 boards of 60 x 40 mm. Each board had four nets with their own zone, and the calls were for two other nets, about 3.5 mm or more away from the zones:
 
@@ -287,7 +286,13 @@ With the default values of KiCad and no other value, the margin is about 1.3 mm.
 
 A routed net can also be open because the pad with the large clearance is in its way.
 
-When the project has custom rules, or a value cannot be read, there is no margin. Then each zone on a layer with changed copper is in the list.
+#### Zones without a margin
+
+In these cases, all changed copper on a layer of the zone counts, at each distance. A new track of the net of the zone counts too:
+
+- All zones, when the project has custom rules, or when a value cannot be read.
+- A zone with a hatch. KiCad makes a ring and spokes at a via of its net, also when the via is outside of the zone. They can be the only connection of the zone, and their reach has no simple limit. So own tracks and vias on a layer of such a zone also keep their net in its place, and not only those at the zone.
+- A zone with a very flat arc in its outline. KiCad keeps the center of an arc in 32 bits. When x or y of the center is more than about 2.147 m from the origin, KiCad calculates another outline, some millimetres away. The router uses 2.147 m, which is 0.5 mm less than the exact limit. Three points on a line, and a circle as one arc, count as such an arc too.
 
 Changed copper is:
 
@@ -295,7 +300,7 @@ Changed copper is:
 - The copper of each pad and via with `remove_unused_layers`, on all its layers, when its net has other changed copper. KiCad can bring this copper back or remove it.
 - The box of each zone that changes. A zone changes when changed copper is nearer than the margin, or when its net has other changed copper.
 
-A net is in the list when changed copper is nearer to one of its zones than the margin, also when the copper has the same net. There are two exceptions. A new track does not cut a zone of its own net, when the project has no custom rules. A zone with a lower priority does not cut one with a higher priority. A new via has no exception, because KiCad makes a thermal gap around it in a zone with a hatch.
+A net is in the list when changed copper is nearer to one of its zones than the margin, or at each distance for a zone without a margin, also when the copper has the same net. There are two exceptions. A new track does not cut a zone of its own net, when the project has no custom rules. A zone with a lower priority does not cut one with a higher priority. A new via has no exception.
 
 This rule is wide: most of these zones stay as they are. But no net in the list is complete. Its answer is "not checked" or "open". The doubt is `CP_ROUTE_DOUBT_ZONES` when there is no other doubt. This is so for a net of this call, also an earlier one, for a moved net, and for each other net of the board. `cp_route_board_answer(&plan.work, &net)` gives the answer for a net without a request. Fill the zones in KiCad and look at these nets, also for the warning `isolated_copper`. A net without a zone is never in the list.
 
@@ -313,7 +318,7 @@ The router never moves these objects: the tracks and vias of a person, locked ob
 - The net is not completely connected before the call. The check does not see each connection that KiCad makes. For example, KiCad connects a net through a track without a net. So a move could break a connection, and no answer would show it.
 - A name in one of its requests is not on the board, or two pads of the net have this name.
 - The net has a teardrop. KiCad makes it from the old track.
-- Own copper is at a zone of the same net, on one of its layers. The zone can need this copper for its connection, and the check does not count zones. KiCad would report a zone without a connection only as the warning `isolated_copper`. The complete outline counts, also its holes and the places without filled copper, because the filling can be old. So a net with a plane over its own tracks does not move.
+- Own copper is at a zone of the same net, on one of its layers. The zone can need this copper for its connection, and the check does not count zones. KiCad would report a zone without a connection only as the warning `isolated_copper`. The complete outline counts, also its holes and the places without filled copper, because the filling can be old. So a net with a plane over its own tracks does not move. For [a zone without a margin because of a hatch or a flat arc](#zones-without-a-margin), own copper at each place on its layers counts.
 - Copper of the net touches copper without a net, for example a drawing or a track. KiCad connects it with the net, and the check does not count that. The same is true for copper of another net.
 - No router can connect the net, for example because it has a net tie.
 
@@ -329,7 +334,7 @@ The same board, record and requests give the same edits. A UUID comes from the b
 | Changes for one net | 8 | The net keeps its last good state | `CP_ROUTE_LIMIT_ROUNDS` |
 | Times that a call reads the board | 512, or `open_limit` | The next changes are not kept | `CP_ROUTE_LIMIT_OPENS` |
 | Work for one net with all its changes | 4 times [the limit of a search](#limit-of-the-work), or `work_limit` | The change is not kept | `CP_ROUTE_LIMIT_SEARCH` |
-| Corners of zones that a call compares with copper | 67,108,864 | The nets of the other zones stay, and `cut` can name more nets | |
+| Corners of zones, and points of their arcs, that a call compares with copper | 67,108,864 | The nets of the other zones stay, and `cut` can name more nets | |
 | Size of the record | 16 MiB, 4,096 routes, 65,536 objects and 65,536 names | `limit_exceeded`, and nothing is written | |
 
 An open net with a `limit` can have a way. Call the router again for this net, or give it more work. The limit of 512 is for the complete call, so each later net that needs a change has the same reason. Then use one more call for these nets.
@@ -337,6 +342,8 @@ An open net with a `limit` can have a way. Call the router again for this net, o
 When a net has no way, the answer is "open", and `blockers` has the objects in the way. An old track of a person is then an object of the board, and the router does not touch it.
 
 A move needs more time than a search, because each change reads the board again. A reviewer measured it with 500 parts, 2,000 pads and 200 own nets, on one layer without vias, in WSL while other programs used the computer. A net that moves others needed 0.48 s in the median and 1.1 s at most (13 nets). So a move is above the limit of 100 ms in the [specification](specs/2026-12-22-phase-2-pcb.md). A call with 60 nets needed 51 s, and a call with 240 nets needed 119 s and reached the limit of 512.
+
+Outlines with many arcs need time too, because the router makes the points of each arc again for each new track near the zone. We measured one call for 64 nets beside 10 round zones with 2,000 arcs each, 9 times, in WSL while other programs used the computer. The median of the processor time was 4.7 s for `961a1793`, 5.0 s for `e21b8bd1` and 4.4 s for this version, with values from 3.2 to 6.7 s in each. A reviewer measured another board with such zones: 3.2 to 3.5 s for `961a1793`, and 4.3 to 4.7 s for `e21b8bd1`.
 
 A command that uses this part must stop when a person interrupts it. The functions of the router do not look at `cp_platform_interrupted` yet, and one call can need about two minutes. So the command needs a stop request in the plan, or it must route a few nets in each call.
 
@@ -536,14 +543,27 @@ The 4,034 boards have these kinds: 679 with default settings, 673 with `remove_u
 
 The 691 boards with a custom rule cannot show a wrong "complete", because no net is complete with custom rules. They are only a test for `cut`. So the number of boards for a wrong "complete" is 3,343.
 
-The table shows no fault on these boards, and not that no fault exists. A review then found two faults of `961a1793` that these boards do not have: an outline with an arc, and the ring of a hatch around a via. So we compared this version on new boards with such shapes, all without custom rules:
+The table shows no fault on these boards, and not that no fault exists. A review then found two faults of `961a1793` that these boards do not have: an outline with an arc, and the ring of a hatch around a via. So we compared the version `e21b8bd1` on new boards with such shapes, all without custom rules:
 
 | Boards | Compared | Moved nets | Nets that lost a connection | Of these, with the answer "complete" | Of these, not in `cut` | The same two numbers for `961a1793` |
 | --- | --- | --- | --- | --- | --- | --- |
 | Random boards as above, with new shapes | 1,960 | 252 | 361 | 0 | 0 | 0 and 0 |
-| Variations of the two boards of the review | 1,500 | 1,500 | 666 | 0 | 0 | 395 and 395 |
+| Variations of the two boards of the review | 1,500 | 500 | 666 | 0 | 0 | 395 and 395 |
 
 The random boards are 636 with arcs of 90 and 180 degrees in the outlines, 337 with zones with a hatch, also beside own vias, 338 with pads with different copper on each layer, 330 with teardrops, and 319 with all of these and clearances of pads and footprints. The script made 2,120 boards. It drew the teardrops, and KiCad did not make them again. In 240 of them it also read the DRC. The random boards do not find the two faults in `961a1793`. Only the variations do: 500 round zones, 500 zones with a corner of 90 degrees and a radius of 14 to 30 mm, and 500 zones with a hatch, with different distances, widths and gaps. An earlier script, with larger zones at random places, found none of the faults of the exact rule.
+
+The next review found two more faults: a spoke of a hatch at a via, and a very flat arc. Both are also in `e21b8bd1`. So we compared this version again, on new boards without custom rules:
+
+| Boards | Compared | Moved nets | Nets that lost a connection | Of these, with the answer "complete" | Of these, not in `cut` | The same two numbers for `e21b8bd1` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Zones with a hatch beside a via of their net that can move | 750 | 0 | 0 | 0 | 0 | 125 and 125 |
+| Zones with a hatch beside a new via of their net | 250 | 0 | 0 | 0 | 0 | 0 and 0 |
+| Flat arcs, also the board of the review | 150 | 0 | 26 | 0 | 0 | 26 and 26 |
+| Random boards, all with zones with a hatch | 673 | 51 | 60 | 0 | 0 | 0 and 0 |
+| Random boards with all kinds of the last table | 806 | 113 | 145 | 0 | 0 | 0 and 0 |
+| The 1,500 variations of the last table | 1,500 | 0 | 233 | 0 | 0 | 0 and 0 |
+
+On the 750 boards, `e21b8bd1` moved the net of the via each time, and 560 zones lost their connection. This version does not move this net, so these boards have no new copper, and the routed net stays open. Half of the 1,000 directed boards have the default values of KiCad. The others have other gaps, widths and sizes of the hatch. On the 673 random boards, which have their zones at the limit, 3,357 nets are complete, and 3,521 were complete in `e21b8bd1`. The moved nets are 51 and 52.
 
 The comparison found one fault of this rule in its first form: with a custom rule `physical_clearance`, a new track cut a zone of its own net. The table is from the corrected version.
 
@@ -551,7 +571,7 @@ Three boards of a review are in `test_lost_zones`. In KiCad 10.0.9, each of thei
 
 The next table has complete answers on 100 random boards with two calls each.
 
-| Zones | Answers | `e8437746` | `961a1793` | This version |
+| Zones | Answers | `e8437746` | `961a1793` | `e21b8bd1` |
 | --- | --- | --- | --- | --- |
 | None | 1,034 | 1,023 | 1,023 | 1,023 |
 | Ground plane on the back | 1,034 | 1,023 | 1,023 | 1,023 |
@@ -560,8 +580,19 @@ The next table has complete answers on 100 random boards with two calls each.
 | Ground plane on the back, and a zone for one of the nets | 1,034 | 868 | 866 | 865 |
 | Zones for two of the nets, without a plane | 1,034 | 707 | 704 | 701 |
 
-The zones of these boards have a thermal gap and a thermal width of 0.3 mm. With larger values, more nets can be in the list.
+The zones of these boards have a thermal gap of 0.3 mm. With a larger value, more nets can be in the list. For zones without a hatch, this version has the margin of `961a1793` again.
+
+The next table has 60 of these boards, where the zones have a hatch with the default values of KiCad. It shows the cost of [no margin for a hatch](#zones-without-a-margin). The number of moved nets did not change.
+
+| Zones | Answers | Complete in `e21b8bd1` | Complete now | Moved nets before and now |
+| --- | --- | --- | --- | --- |
+| Ground plane with a hatch on the back | 622 | 611 | 611 | 3, 3 |
+| The same, and the ground net is in the call (15 boards) | 167 | 139 | 139 | 9, 9 |
+| Ground plane with a hatch, and a zone without one for one of the nets | 622 | 518 | 518 | 0, 0 |
+| Ground plane with a hatch, and a zone with a hatch for one of the nets | 622 | 518 | 516 | 0, 0 |
+| Zones with a hatch for two of the nets | 622 | 419 | 418 | 0, 0 |
+| Zones without a hatch for two of the nets | 622 | 419 | 421 | 0, 0 |
 
 A net with its own zone is often not complete when other nets are in the same call, because their new copper is near the zone. That was so before this rule too.
 
-We also put 417 faults into the first version of this code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. A reviewer found four of the others that a test must find, and these have a test now. The rest change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. We put 76 more faults into the rule for zones, the list `cut`, the limits and the UUIDs, and a test fails for 69. The other 7 change only the work or a reason, or need more than 512 readings or 8 changes. No test reaches these two numbers. A smaller `open_limit` tests the first one. A second reviewer found five of the others that a test must find, and these have a test now. Then we put 60 faults into the exact rule for the zones that can lose copper, and a test found 58. The margin replaced that rule. We put 54 faults into the new rule and the answers, and a test fails for 50. Two of the other 4 change only the work. One is for a text that the index refuses. The last one was for a class Default with a larger clearance than each net of the board, and it has a test now. We put 59 more faults into the code for arcs and into the margin with the thermal width. A test fails for 57. The other 2 have no effect: one changes an answer that is the same for an empty list of points, and one is for a text that the index refuses.
+We also put 417 faults into the first version of this code, one at a time: 385 of them by a script that changes operators, values and statements. A test fails for 342 of them. A reviewer found four of the others that a test must find, and these have a test now. The rest change only the work, an error text or a reason, or read one entry too many inside the same memory, or are in a path that cannot happen, or are a second protection. We put 76 more faults into the rule for zones, the list `cut`, the limits and the UUIDs, and a test fails for 69. The other 7 change only the work or a reason, or need more than 512 readings or 8 changes. No test reaches these two numbers. A smaller `open_limit` tests the first one. A second reviewer found five of the others that a test must find, and these have a test now. Then we put 60 faults into the exact rule for the zones that can lose copper, and a test found 58. The margin replaced that rule. We put 54 faults into the new rule and the answers, and a test fails for 50. Two of the other 4 change only the work. One is for a text that the index refuses. The last one was for a class Default with a larger clearance than each net of the board, and it has a test now. We put 59 more faults into the code for arcs and into the margin with the thermal width. A test fails for 57. The other 2 have no effect: one changes an answer that is the same for an empty list of points, and one is for a text that the index refuses. After the last review, we put 36 faults into the code for zones without a margin. A test fails for each of them.
