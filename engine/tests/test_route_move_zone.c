@@ -45,6 +45,11 @@ static const struct {
     /* A hatch is at all own copper on its layers. */
     {HATCH("f1", "A", FRONT, BOX("17", "1", "19", "2")), "zones: a hatch far away", false},
     {HATCH("f1", "A", BACK, ON), "zones: a hatch on another layer", true},
+    /* A very flat arc is at all own copper on its layers too. The first one has a radius of 2.5 m, and the second one of 5 mm. */
+    {ZONE("f1", "A", FRONT, "0.2", "(pts (arc (start 17 2) (mid 18 1.9998) (end 19 2)) (xy 19 3) (xy 17 3))", ""),
+     "zones: a flat arc far away", false},
+    {ZONE("f1", "A", FRONT, "0.2", "(pts (arc (start 17 2) (mid 18 1.9) (end 19 2)) (xy 19 3) (xy 17 3))", ""),
+     "zones: an arc far away", true},
     {HATCH("f1", "W", FRONT, BOX("17", "1", "19", "2")), "zones: a hatch of another net", true},
     {ZONE("f1", "A", FRONT " " BACK, "0.2", ON, ""), "zones: on two layers", false},
     {ZONE("f1", "W", BACK, "0.2", ON, FILL("B.Cu", ON)), "zones: another net", true},
@@ -398,8 +403,25 @@ static void test_hatch(void)
     }
 }
 
-/* KiCad keeps the center of an arc in 32 bits, and makes another outline when the center is farther away. Such a zone has no
- * margin. The chord is 10, and a height of 0.00583 gives a radius of about 2144. */
+/* A board of a review: the radius is 2250, and the center is at (165, -2100). In KiCad 10.0.9, the zone has a connection to
+ * its pad before the call, and none after it. */
+static void test_flat_radius(void)
+{
+    static const char body[] = PART("0 0", "(pad \"1\" thru_hole rect (at 165 149.655) (size 0.5 0.5) (drill 0.25) (layers \"*.Cu\") (net \"Z\"))"
+        "(pad \"2\" smd rect (at 165 162) (size 1 1) (layers \"B.Cu\") (net \"Z\"))") TRACK("165 149.655", "165 162", "0.25", "B.Cu", "Z", UUID("01"))
+        PART("0 0", "(pad \"1\" smd circle (at 161 149.075) (size 0.25 0.25) (layers \"F.Cu\") (net \"B\"))"
+             "(pad \"2\" smd circle (at 169 149.075) (size 0.25 0.25) (layers \"F.Cu\") (net \"B\"))")
+        ZONE("f1", "Z", FRONT, "0.5", "(pts (arc (start 315 144.994432) (mid 165 150) (end 15 144.994432)) (xy 15 145.294432)"
+             " (xy 89.938 150.2) (xy 240.062 150.2) (xy 315 145.294432))", "");
+    outline_corner = "330 210";
+    check(start_board(body), "flat radius: the board");
+    tasks[0] = front_task("B");
+    check(run_tasks(1U) && tasks[0].answer.state == CP_ROUTE_NET_COMPLETE && is_cut("Z"), "flat radius: the zone");
+    outline_corner = "20 16";
+}
+
+/* KiCad keeps the center and the radius of an arc in 32 bits, and makes another outline when one of them is larger. Such a
+ * zone has no margin. The chord is 10, and a height of 0.00583 gives a radius of about 2144. */
 static void test_flat_arcs(void)
 {
 #define FLAT(from, mid, to, rest) "(pts (arc (start " from ") (mid " mid ") (end " to ")) " rest ")"
@@ -419,11 +441,17 @@ static void test_flat_arcs(void)
         {LOWER("4.99417"), "flat arcs: beyond the largest y", 1U},
         {LOWER("5.00583"), "flat arcs: the smallest y", 0U},
         {LOWER("5.0058"), "flat arcs: beyond the smallest y", 1U},
+        /* The center is in the range, and the radius is not: 2149 and 2260. */
+        {SIDE("5.005817"), "flat arcs: the radius to the left", 1U},
+        {LOWER("5.005817"), "flat arcs: the radius to the top", 1U},
+        {FLAT("2 9", "5.503833 5.503833", "9 2", "(xy 2 2)"), true, "flat arcs: the radius on a diagonal", 1U},
         {SIDE("5"), "flat arcs: three points on a line", 1U},
         {"(pts (arc (start 2 5) (mid 4 5) (end 2 5)))", true, "flat arcs: a circle as one arc", 1U},
         /* The second arc is flat. Before this zone, there is one with an arc at another place. */
         {"(pts (arc (start 2 2) (mid 3 1) (end 4 2)) (arc (start 5 13) (mid 4.99417 8) (end 5 3)) (xy 3 3) (xy 3 13))", true,
          "flat arcs: the second arc", 1U},
+        {BOX("1", "1", "2", "2") ") (polygon (pts (arc (start 5 13) (mid 4.99417 8) (end 5 3)) (xy 3 3) (xy 3 13))", true,
+         "flat arcs: the second outline", 1U},
         {"(pts (arc (start 2 2) (mid 3 1) (end 4 2)) (arc (start 5 13) (mid 4.99416 8) (end 5 3)) (xy 3 3) (xy 3 13))", true,
          "flat arcs: no flat arc", 0U}
     };
@@ -992,6 +1020,7 @@ void test_move_answers(void)
     test_curved_zone();
     test_hatch_via();
     test_flat_arcs();
+    test_flat_radius();
     test_double_outline();
     test_steps();
     outline_corner = NULL;

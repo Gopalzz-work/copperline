@@ -45,9 +45,11 @@ enum {
     NO_MARGIN = -1
 };
 
-/* KiCad keeps the center of an arc in an int of 32 bits: CalcArcCenter in trigo.cpp of KiCad 10.0.9 limits x and y to
- * 100 nm less than the largest int. This is 0.5 mm less, for the rounding in both calculations. */
-static const double FAR_CENTER_NM = 2147000000.0;
+/* KiCad 10.0.9 keeps two values of an arc in an int of 32 bits: the center (CalcArcCenter in trigo.cpp limits x and y to
+ * 100 nm less than the largest int), and the radius (ConvertToPolyline in shape_arc.cpp gives it to GetArcToSegmentCount
+ * and CircleToEndSegmentDeltaRadius). It adds half of the width to the radius, but the arc of an outline has no width.
+ * This limit for both is 0.48 mm less than the largest int, for the rounding in both calculations. */
+static const double MOST_ARC_NM = 2147000000.0;
 
 /* ---- The values of a zone ------------------------------------------------------- */
 
@@ -115,7 +117,7 @@ static void add_facts(ZoneFacts *all, const ZoneFacts *one)
     all->known = all->known && one->known;
 }
 
-/* Is the center of the arc too far away for KiCad? This is also true for three points on a line. */
+/* Is the center of the arc too far away for KiCad, or the radius too large? This is also true for three points on a line. */
 static bool is_flat(const CpBoardPoint *from)
 {
     const double bx = (double)from[1].x - from[0].x;
@@ -125,8 +127,13 @@ static bool is_flat(const CpBoardPoint *from)
     const double turn = 2.0 * (bx * cy - by * cx);
     const double b = bx * bx + by * by;
     const double c = cx * cx + cy * cy;
-    return turn == 0.0 || fabs(from[0].x + (cy * b - by * c) / turn) > FAR_CENTER_NM
-        || fabs(from[0].y + (bx * c - cx * b) / turn) > FAR_CENTER_NM;
+    if (turn == 0.0) {
+        return true;
+    }
+    /* The center from the first point. */
+    const double x = (cy * b - by * c) / turn;
+    const double y = (bx * c - cx * b) / turn;
+    return fabs(from[0].x + x) > MOST_ARC_NM || fabs(from[0].y + y) > MOST_ARC_NM || hypot(x, y) > MOST_ARC_NM;
 }
 
 /* Does all copper on the layers of the zone count, at each distance? In a zone with a hatch, KiCad makes rings and spokes

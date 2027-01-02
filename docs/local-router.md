@@ -292,7 +292,7 @@ In these cases, all changed copper on a layer of the zone counts, at each distan
 
 - All zones, when the project has custom rules, or when a value cannot be read.
 - A zone with a hatch. KiCad makes a ring and spokes at a via of its net, also when the via is outside of the zone. They can be the only connection of the zone, and their reach has no simple limit. So own tracks and vias on a layer of such a zone also keep their net in its place, and not only those at the zone.
-- A zone with a very flat arc in its outline. KiCad keeps the center of an arc in 32 bits. When x or y of the center is more than about 2.147 m from the origin, KiCad calculates another outline, some millimetres away. The router uses 2.147 m, which is 0.5 mm less than the exact limit. Three points on a line, and a circle as one arc, count as such an arc too.
+- A zone with a very flat arc in its outline. KiCad keeps the center and the radius of an arc in 32 bits. When x or y of the center is more than about 2.147 m from the origin, or when the radius is more than about 2.147 m, KiCad calculates another outline. For a far center, it can be some millimetres away. For a large radius, a reviewer found up to 0.65 mm. The router uses 2.147 m for each of these values, which is 0.48 mm less than the largest value of 32 bits. Three points on a line, and a circle as one arc, count as such an arc too.
 
 Changed copper is:
 
@@ -564,6 +564,8 @@ The next review found two more faults: a spoke of a hatch at a via, and a very f
 | The 1,500 variations of the last table | 1,500 | 0 | 233 | 0 | 0 | 0 and 0 |
 
 On the 750 boards, `e21b8bd1` moved the net of the via each time, and 560 zones lost their connection. This version does not move this net, so these boards have no new copper, and the routed net stays open. Half of the 1,000 directed boards have the default values of KiCad. The others have other gaps, widths and sizes of the hatch. On the 673 random boards, which have their zones at the limit, 3,357 nets are complete, and 3,521 were complete in `e21b8bd1`. The moved nets are 51 and 52.
+
+The last review found one more case of the flat arc in `83ac1a35`: the center is in the range, and only the radius is too large. We compared 500 more boards, with radii from 2.0 to 3.0 m, chords from 100 to 300 mm and arcs in all directions. On 342 of them only the radius is too large, on 100 the center is too far away, and on 58 both are in the range. A zone lost its connection on 118 boards. In this version, all of these nets are in `cut` and none is complete. In `83ac1a35`, 89 of them were complete and not in `cut`. On the 58 boards in the range, no zone had a connection to its pad before the call, so they show nothing about lost connections.
 
 The comparison found one fault of this rule in its first form: with a custom rule `physical_clearance`, a new track cut a zone of its own net. The table is from the corrected version.
 
