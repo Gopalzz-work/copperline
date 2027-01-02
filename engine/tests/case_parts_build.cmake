@@ -289,9 +289,27 @@ if(count LESS 100 OR reserve LESS 0)
   message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most ${limit}.")
 endif()
 message(STATUS "The local preset has ${count} compile entries of ${limit}, reserve ${reserve}.")
-# This build has no command of a part.
-cp_step("the local build" out "${CMAKE_COMMAND}" --build "${base}/local" --target copperline)
-cp_step("the local help text" out "${base}/local/copperline${EXE_SUFFIX}" --help)
+# This build has no command of a part. The first build changes to the local preset, so
+# only the sources that the parts change are compiled again. Before, this compiled the
+# complete engine a second time. Both directories have the same compile commands, so the
+# result is the same.
+file(READ "${base}/local/compile_commands.json" fresh_commands)
+cp_step("the change to the local preset" out "${CMAKE_COMMAND}" -E chdir "${root}"
+  "${CMAKE_COMMAND}" -S "${root}" -B "${base}/build" --preset local ${options})
+file(READ "${base}/build/compile_commands.json" commands)
+foreach(list fresh_commands commands)
+  string(REPLACE "\\\\" "/" ${list} "${${list}}")
+  string(REPLACE "\\" "/" ${list} "${${list}}")
+endforeach()
+string(REPLACE "/parts-build/build" "/parts-build/local" commands "${commands}")
+if(NOT commands STREQUAL fresh_commands)
+  message(FATAL_ERROR "The build that changed to the local preset has other compile commands than a new one.")
+endif()
+cp_step("the local build" out "${CMAKE_COMMAND}" --build "${base}/build" --target copperline)
+if(NOT out MATCHES "main[.]c")
+  message(FATAL_ERROR "The change to the local preset did not compile main.c again:\n${out}")
+endif()
+cp_step("the local help text" out "${base}/build/copperline${EXE_SUFFIX}" --help)
 if(out MATCHES "zz-")
   message(FATAL_ERROR "The local preset has a command of a part:\n${out}")
 endif()

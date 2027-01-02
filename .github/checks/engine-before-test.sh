@@ -42,6 +42,16 @@ new_commit hotfix1
 # A name of a branch is data. It must never run.
 branch '$(touch${IFS}injected)' phase3
 new_commit odd1
+# A ticket of phase 2 that has the newest commit of main too, and the next phase.
+branch both ticket1
+merge main2 both1
+branch integration/phase-3 phase3
+new_commit next1
+branch next-ticket next1
+new_commit next2
+# These names are not the name of a phase.
+branch integration/phase-3-trial next2
+branch integration/other next2
 git -C "$origin" checkout --quiet --orphan alone
 new_commit alone1
 hash_of() { git -C "$origin" rev-parse "$1^{commit}"; }
@@ -85,6 +95,9 @@ expect merged-branch merged1 phase2
 expect branch-of-main hotfix1 main2
 expect main-itself main2 main1
 expect odd-name odd1 phase3
+expect branch-with-main both1 phase1
+expect branch-of-the-next-phase next2 next1
+expect the-next-phase next1 phase3
 [[ -z "$(find "$work" -name injected)" ]] || fail "the name of a branch ran as a command"
 without=integration/phase-2 expect without-phase-2 hotfix1 main2
 without=main expect without-main ticket2 phase1
@@ -96,7 +109,7 @@ refuse base-is-a-name ticket2 "not a commit hash" main
 refuse base-is-a-command ticket2 "not a commit hash" '$(touch injected)'
 [[ -z "$(find "$work" -name injected)" ]] || fail "the base ran as a command"
 refuse no-common-commit alone1 "no common commit"
-without="integration/phase-2 main" refuse no-branches ticket2 "no common commit"
+without="integration/phase-2 integration/phase-3 main" refuse no-branches ticket2 "no common commit"
 refuse first-commit root "has no parent"
 git clone --quiet --depth 1 --no-single-branch "file://$origin" "$work/shallow" 2> /dev/null
 if bash "$checks/engine-before.sh" "$work/shallow" > "$work/log" 2>&1; then fail "a short history is accepted"; fi

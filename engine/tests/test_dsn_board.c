@@ -934,12 +934,21 @@ static int32_t area_clearance_at(uint32_t layer, double x, double y) // NOLINT(b
     return found;
 }
 
+/* MV needs 0.5 mm, HV 1 mm, and copper without a net 0.2 mm. */
+#define TOUCH_PROJECT "{\"net_settings\":{\"meta\":{\"version\":5},\"classes\":[" \
+    "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.2,\"via_diameter\":0.8," \
+    "\"via_drill\":0.3,\"priority\":2147483647}," \
+    "{\"name\":\"HV\",\"clearance\":1.0,\"priority\":0}," \
+    "{\"name\":\"LV\",\"clearance\":0.1,\"priority\":2}," \
+    "{\"name\":\"MV\",\"clearance\":0.5,\"priority\":1}],\"netclass_patterns\":[" \
+    "{\"netclass\":\"LV\",\"pattern\":\"LV\"},{\"netclass\":\"HV\",\"pattern\":\"HV\"},{\"netclass\":\"MV\",\"pattern\":\"MV\"}]}}"
+#define DRAW(from, to, layer) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
+        " (type solid)) (layer \"" layer "\"))"
+
 /* KiCad gives a drawing without a net the net of the copper that it touches. A router must then keep
  * the clearance of that net to it. MV needs 0.5 mm, HV 1 mm, and copper without a net 0.2 mm. */
 static void test_touching_drawings(void)
 {
-#define DRAW(from, to, layer) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
-        " (type solid)) (layer \"" layer "\"))"
 #define UNUSED_VIA(ends) "(via (at 20 10) (size 2) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" \
         " (remove_unused_layers yes) (keep_end_layers " ends ") (net \"HV\"))"
 #define UNUSED_PAD PART("20 10", "(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.4)" \
@@ -950,13 +959,7 @@ static void test_touching_drawings(void)
         " (backdrill (size 1) (layers \"B.Cu\" \"In2.Cu\")) (layers \"*.Cu\") (net \"HV\"))")
 #define ON_PAD(net) PART("20 10", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"" net \
         "\"))")
-    static const char project[] = "{\"net_settings\":{\"meta\":{\"version\":5},\"classes\":["
-        "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.2,\"via_diameter\":0.8,"
-        "\"via_drill\":0.3,\"priority\":2147483647},"
-        "{\"name\":\"HV\",\"clearance\":1.0,\"priority\":0},"
-        "{\"name\":\"LV\",\"clearance\":0.1,\"priority\":2},"
-        "{\"name\":\"MV\",\"clearance\":0.5,\"priority\":1}],\"netclass_patterns\":["
-        "{\"netclass\":\"LV\",\"pattern\":\"LV\"},{\"netclass\":\"HV\",\"pattern\":\"HV\"},{\"netclass\":\"MV\",\"pattern\":\"MV\"}]}}";
+    static const char project[] = TOUCH_PROJECT;
     static const struct {
         const char *body;
         uint32_t layer;
@@ -1048,9 +1051,22 @@ static void test_touching_drawings(void)
                   " (layers \"F.Cu\" \"B.Cu\") (remove_unused_layers yes) (start_end_only yes) (net \"MV\"))")
           && area_clearance_at(1U, 23.0, 10.0) == MM(0.5), "touch: the clearance of the net, not of the hole");
     check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "touch: the project again");
-    /* Each circle has about 1,410 lines, and each line of HV is compared with each one without a net.
-     * Three circles for each are below the limit of the work, and seven are above it. Then the drawing at
-     * (23, 10) has the largest clearance, but it touches nothing. */
+    check(cp_dsn_rules_read(&rules, "", 0U, &error), "the values of a new project");
+#undef DRILLED_PAD
+#undef DRILLED_VIA
+#undef UNUSED_PAD
+#undef UNUSED_VIA
+#undef ON_PAD
+}
+
+/* Each circle has about 1,410 lines, and each line of HV is compared with each one without a net.
+ * Three circles for each are below the limit of the work, and seven are above it. Then the drawing at
+ * (23, 10) has the largest clearance, but it touches nothing. The limit is a fixed number of steps, so
+ * this needs most of the time of the program, and it is an own case. */
+static void test_touching_limit(void)
+{
+    static const char project[] = TOUCH_PROJECT;
+    check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "touch: the project of the limit");
     for (uint32_t i = 0U; i < 2U; ++i) {
         static char body[16384];
         CpText out;
@@ -1076,11 +1092,7 @@ static void test_touching_drawings(void)
         }
     }
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "the values of a new project");
-#undef DRILLED_PAD
-#undef DRILLED_VIA
-#undef UNUSED_PAD
-#undef UNUSED_VIA
-#undef ON_PAD
+#undef TOUCH_PROJECT
 #undef DRAW
 }
 
@@ -2515,8 +2527,10 @@ static void test_rows(void)
         const char *label;
     } rows[] = {
         {"(gr_curve (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)) (width 0.3))", 8, 8, 50U, "8 pads with a curve"},
-        {"(gr_circle (center 0 0) (end 1.6 0) (width 0.3) (fill no))", 80, 40, 1U, "80 pads with a circle"},
-        {"(gr_arc (start -1 0) (mid 0 1) (end 1 0) (width 0.3))", 290, 145, 1U, "290 pads with an arc"}
+        /* The work grows with the number of pads in rows. So 20 pads and a fifth of the limit are
+         * stricter than 80 pads and the limit, and 72 pads stricter than 290. */
+        {"(gr_circle (center 0 0) (end 1.6 0) (width 0.3) (fill no))", 20, 10, 5U, "20 pads with a circle"},
+        {"(gr_arc (start -1 0) (mid 0 1) (end 1 0) (width 0.3))", 72, 36, 5U, "72 pads with an arc"}
     };
     enum { USUAL_LIMIT = 1073741824 };
     static char body[TEXT_CAP];
@@ -2674,9 +2688,16 @@ static void test_file(void)
                                 " (clearance_class c17500))") != NULL), "the clearance classes");
 }
 
-int main(void)
+/* With the argument "limit", only the test that uses the complete limit of the work runs. */
+int main(int argc, char **argv)
 {
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "the values of a new project");
+    if (argc > 1) {
+        check((bool)(argc == 2 && strcmp(argv[1], "limit") == 0), "the argument");
+        test_touching_limit();
+        (void)printf("%s: %d failures, the limit of the work\n", failures == 0 ? "PASS" : "FAIL", failures);
+        return failures == 0 ? 0 : 1;
+    }
     test_outlines();
     test_padstacks();
     test_arcs();

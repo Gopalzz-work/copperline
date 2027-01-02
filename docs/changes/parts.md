@@ -28,7 +28,7 @@ This review is for the hooks in `engine/src/main.c` and the generated header `co
 | Usage error | The text is constant. `_Static_assert` stops the build if it does not fit into `CP_RECOVERY_CAP`. An error structure has the size of the first release. |
 | Stack | The parts do not make a path of the first release longer. `stack-use.sh` measures all functions and paths, also those of the parts, and has no exception. |
 | Errors | A failed write of the help text gives exit `1`. The handler checks its arguments and its writes, and its result is the exit code. |
-| Evidence | `unit_parts_data`, `installed_parts_build`, and `engine-static.sh`, which also checks the generated header. |
+| Evidence | `unit_parts_data`, `unit_parts_errors`, `installed_parts_build`, and `engine-static.sh`, which also checks the generated header. |
 
 ## Documents
 

@@ -3,10 +3,10 @@
 #   engine-before.sh <checkout-of-the-change> [<base-of-the-event>]
 # The checkout needs its complete history. The base is the commit that a pull request or
 # a merge group names. A manual run and a push have none. Then the earlier engine is:
-#   - for a branch: the last common commit with integration/phase-2, or with main if the
-#     branch has a later common commit with main;
-#   - for a commit that is already in that branch, such as integration/phase-2 itself:
-#     its first parent. The common commit would be the commit itself.
+#   - for a branch: the last common commit with a branch integration/phase-<n> or with main,
+#     and of these the latest one;
+#   - for a commit that is already in such a branch, such as the phase branch itself: its
+#     first parent. The common commit would be the commit itself.
 # The script never selects the commit of the change, and it stops if it finds no other.
 set -euo pipefail
 
@@ -31,20 +31,23 @@ if [[ -n "$base" ]]; then
 else
   before=""
   reason=""
-  for name in integration/phase-2 main; do
-    ref="refs/remotes/origin/$name"
-    run rev-parse --verify --quiet "${ref}^{commit}" > /dev/null || continue
+  refs="$(run for-each-ref --sort=-version:refname --format='%(refname)' \
+    'refs/remotes/origin/integration/phase-*' && run for-each-ref --format='%(refname)' \
+    refs/remotes/origin/main)"
+  while IFS= read -r ref; do
+    [[ "$ref" =~ ^refs/remotes/origin/(integration/phase-[0-9]+|main)$ ]] || continue
+    name="${BASH_REMATCH[1]}"
     common="$(run merge-base "$head" "$ref")" || continue
     # The later common commit is nearer to the change. If they are equal, or if no one
-    # contains the other, the first branch of the list stays.
+    # contains the other, the first branch of the list stays: the last phase.
     if [[ -z "$before" ]] || { [[ "$before" != "$common" ]] &&
         run merge-base --is-ancestor "$before" "$common"; }; then
       before="$common"
       reason="the last common commit with $name"
     fi
-  done
+  done <<< "$refs"
   [[ -n "$before" ]] ||
-    fail "no common commit with integration/phase-2 or main, so there is nothing to compare with"
+    fail "no common commit with a phase branch or main, so there is nothing to compare with"
   if [[ "$before" == "$head" ]]; then
     before="$(run rev-parse --verify --quiet 'HEAD^1^{commit}')" ||
       fail "$head has no parent, so there is nothing to compare with"

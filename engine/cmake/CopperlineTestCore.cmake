@@ -12,9 +12,16 @@ set(COPPERLINE_TEST_CORE "" CACHE FILEPATH "Only for tests: the core library of 
 set(COPPERLINE_TEST_CORE_FACTS "" CACHE FILEPATH "Only for tests: the facts of that library")
 set(_cp_profile_header "copperline_build_profile.h")
 
-# All that decides the content of the core library, but not the type of the build.
+# All that decides the content of the core library, but not the type of the build. The
+# definitions of the directory and the flags of each type get to the compiler too, but
+# they are no properties of the target.
 function(copperline_core_facts out_var)
   set(facts "")
+  get_directory_property(value COMPILE_DEFINITIONS)
+  string(APPEND facts "directory COMPILE_DEFINITIONS=${value}\n")
+  foreach(flags IN ITEMS "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
+    string(APPEND facts "CMAKE_C_FLAGS${flags}=${CMAKE_C_FLAGS${flags}}\n")
+  endforeach()
   foreach(property IN ITEMS SOURCES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FLAGS
       INCLUDE_DIRECTORIES LINK_LIBRARIES C_STANDARD C_EXTENSIONS)
     get_target_property(value copperline_core ${property})
@@ -44,8 +51,18 @@ endfunction()
 set(_cp_core_facts "${CMAKE_CURRENT_BINARY_DIR}/copperline-core-facts.txt")
 if(NOT COPPERLINE_TEST_CORE)
   # A library with a sanitizer or coverage needs the same options in the other build, and
-  # MSVC cannot mix the C runtimes of Debug and Release. There, the cases compile all.
-  if(BUILD_TESTING AND NOT MSVC AND "${CMAKE_C_FLAGS}" STREQUAL "")
+  # MSVC cannot mix the C runtimes of Debug and Release. There, the cases compile all. The
+  # same is true if the caller gives flags for one type, or a compiler with an argument.
+  set(_cp_plain TRUE)
+  foreach(_cp_type IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    string(STRIP "${CMAKE_C_FLAGS_${_cp_type}_INIT}" _cp_usual)
+    string(STRIP "$CACHE{CMAKE_C_FLAGS_${_cp_type}}" _cp_cached)
+    if(NOT _cp_cached STREQUAL _cp_usual)
+      set(_cp_plain FALSE)
+    endif()
+  endforeach()
+  if(BUILD_TESTING AND NOT MSVC AND _cp_plain AND "${CMAKE_C_FLAGS}" STREQUAL ""
+     AND "${CMAKE_C_COMPILER_ARG1}" STREQUAL "")
     copperline_core_facts(_cp_facts)
     file(WRITE "${_cp_core_facts}" "${_cp_facts}")
   else()

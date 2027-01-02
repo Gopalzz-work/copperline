@@ -16,7 +16,9 @@ endfunction()
 # The environment of the server and of the command line is the same. An empty
 # install directory name means that no KiCad installation is available. The host
 # can have one in a fixed directory, so KICAD_CLI then names a file that does not
-# exist.
+# exist. The report also names a KiCad in such a directory, so its start must not
+# come to the usual limit of 10 seconds on a slow computer: then the two programs
+# can report different states.
 function(mcp_environment out install)
   set(cli "${base}/missing-bin/kicad-cli${EXE_SUFFIX}")
   set(share "")
@@ -26,7 +28,7 @@ function(mcp_environment out install)
   endif()
   set(${out} "${CMAKE_COMMAND}" -E env "PATH=${base}/empty"
     "ProgramFiles=${base}/empty" "KICAD_CLI=${cli}" "KICAD_SHARE=${share}"
-    "COPPERLINE_KICAD_TIMEOUT_MS=" PARENT_SCOPE)
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000" PARENT_SCOPE)
 endfunction()
 
 # Send the text to one server process and close its input.
@@ -86,11 +88,14 @@ function(mcp_agent install tool text)
   set(session_out "${session_out}" PARENT_SCOPE)
 endfunction()
 
-# Send one call. Give the only answer in answer and its result in envelope.
+# Send one call. Give the only answer in answer and its result in envelope. The input
+# stays open until the answer is there, as with a usual client. After the end of its
+# input, the server gives the work only ten seconds, and a slow computer needs more.
+# case_mcp_session.cmake tests the end of the input.
 function(mcp_one install label tool arguments)
   mcp_call(line 1 "${tool}" "${arguments}")
-  mcp_session("${install}" "${line}\n")
-  cp_assert_eq("${session_result}" "0" "${label}: server exit (${session_err})")
+  mcp_held_session("${install}" 1 "${line}\n")
+  cp_assert_eq("${session_result}" "0;0" "${label}: client and server exit (${session_err})")
   cp_assert_empty_stderr("${session_err}" "${label}")
   cp_json_assert_eq("${session_out}" "1" "${label}: answer ID" id)
   string(JSON envelope ERROR_VARIABLE error GET "${session_out}" result

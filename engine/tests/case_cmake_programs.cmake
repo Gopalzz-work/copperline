@@ -96,6 +96,54 @@ if(nested_core)
       message(FATAL_ERROR "${expected}: configure gave ${core_result}: ${core_text}")
     endif()
   endforeach()
+  # Two faults that are only in a build without tests: a definition of the directory and
+  # other flags of one type. Neither of them is a property of the target.
+  foreach(proof IN ITEMS "nothing|The core library comes from another build"
+      "add_compile_definitions(COPPERLINE_OTHER=1)|has other sources, options"
+      "set(CMAKE_C_FLAGS_RELEASE \"-O1\")|has other sources, options")
+    string(REPLACE "|" ";" proof "${proof}")
+    list(GET proof 0 fault)
+    list(GET proof 1 expected)
+    string(REGEX REPLACE "^nothing$" "" fault "${fault}")
+    file(WRITE "${work}/fault.cmake" "if(NOT BUILD_TESTING)\n  ${fault}\nendif()\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/core"
+        -G Ninja -DBUILD_TESTING=OFF -DCOPPERLINE_REAL_KICAD_TESTS=OFF ${nested_options}
+        "-DCMAKE_PROJECT_copperline_INCLUDE=${work}/fault.cmake"
+      RESULT_VARIABLE core_result OUTPUT_VARIABLE core_text ERROR_VARIABLE core_error)
+    string(REGEX REPLACE "[ \n]+" " " core_text "${core_text}${core_error}")
+    if(NOT core_text MATCHES "${expected}"
+       OR (core_result EQUAL 0 AND NOT expected MATCHES "^The core"))
+      message(FATAL_ERROR "${fault}: configure gave ${core_result}: ${core_text}")
+    endif()
+  endforeach()
+endif()
+
+# A build with its own flags for one type, or with a compiler that has an argument, gives
+# no core library to the cases. A second build with other settings could not link it.
+if(NOT WIN32)
+  foreach(proof IN ITEMS "-DCMAKE_BUILD_TYPE=Release|TRUE"
+      "-DCMAKE_BUILD_TYPE=Release;-DCMAKE_C_FLAGS_RELEASE=-O1 -fwrapv|FALSE"
+      "-DCMAKE_C_COMPILER=/usr/bin/env;-DCMAKE_C_COMPILER_ARG1=${OUTER_COMPILER}|FALSE")
+    string(REGEX MATCH "^(.*)[|](.*)$" proof "${proof}")
+    set(arguments "${CMAKE_MATCH_1}")
+    set(expected "${CMAKE_MATCH_2}")
+    file(REMOVE_RECURSE "${work}/flags")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=CFLAGS "${CMAKE_COMMAND}"
+        -S "${SOURCE_DIR}" -B "${work}/flags" -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=OFF ${arguments}
+      RESULT_VARIABLE flags_result OUTPUT_VARIABLE flags_text ERROR_VARIABLE flags_text)
+    if(NOT flags_result EQUAL 0)
+      message(FATAL_ERROR "${arguments}: configure gave ${flags_result}: ${flags_text}")
+    endif()
+    cp_read_root("${work}/flags" flags_root)
+    cp_remove_root("${flags_root}")
+    set(given FALSE)
+    if(EXISTS "${work}/flags/copperline-core-facts.txt")
+      set(given TRUE)
+    endif()
+    if(NOT given STREQUAL expected)
+      message(FATAL_ERROR "${arguments}: the core library is given: ${given}")
+    endif()
+  endforeach()
 endif()
 file(REMOVE_RECURSE "${work}")
 message(STATUS "PASS unit_cmake_programs")

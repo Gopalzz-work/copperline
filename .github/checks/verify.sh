@@ -354,7 +354,7 @@ run_local_part() {
   echo "tests '${part}': $(grep -m 1 '^Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
-# Each run builds the same sources with the same flags, and two tests build them again.
+# Each run builds the same sources with the same flags.
 # The production build does not use this cache.
 source .github/checks/compile-cache.sh
 compile_cache_start
