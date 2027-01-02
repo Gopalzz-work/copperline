@@ -32,6 +32,7 @@ static void skip_flush(bool skip)
 }
 
 #ifdef fsync
+#include <fcntl.h>
 /* On Linux, CMakeLists.txt gives this name to each fsync of this program. A flush changes nothing
  * that another process reads, so a test can leave it out. */
 #undef fsync
@@ -40,7 +41,8 @@ int cp_test_fsync(int fd);
 
 int cp_test_fsync(int fd)
 {
-    return flush_skipped ? 0 : fsync(fd);
+    /* A flush of a descriptor that is not open is still an error. */
+    return flush_skipped ? (fcntl(fd, F_GETFD) < 0 ? -1 : 0) : fsync(fd);
 }
 #endif
 #endif

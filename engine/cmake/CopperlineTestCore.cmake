@@ -68,6 +68,17 @@ if(NOT COPPERLINE_TEST_CORE)
   else()
     file(REMOVE "${_cp_core_facts}")
   endif()
+  # With MSVC, each of these cases compiles the complete engine with all processors, but ctest
+  # counts one. Beside two of them, installed_mcp needed 96 of its 180 seconds (run 53289671076).
+  # So it never runs beside one of them, and they do not run beside each other.
+  if(BUILD_TESTING AND MSVC)
+    foreach(_build_case IN ITEMS unit_cmake_config unit_cmake_multi installed_qualification
+        installed_parts_build installed_mcp)
+      if(TEST ${_build_case})
+        set_tests_properties(${_build_case} PROPERTIES RESOURCE_LOCK compiler)
+      endif()
+    endforeach()
+  endif()
   return()
 endif()
 

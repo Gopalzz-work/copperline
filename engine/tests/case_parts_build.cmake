@@ -291,8 +291,9 @@ endif()
 message(STATUS "The local preset has ${count} compile entries of ${limit}, reserve ${reserve}.")
 # This build has no command of a part. The first build changes to the local preset, so
 # only the sources that the parts change are compiled again. Before, this compiled the
-# complete engine a second time. Both directories have the same compile commands, so the
-# result is the same.
+# complete engine a second time. Both directories must have the same compile commands and
+# the same generated headers. A header that is only in the changed directory is deleted, so
+# a source that reads it does not compile, as in a new directory.
 file(READ "${base}/local/compile_commands.json" fresh_commands)
 cp_step("the change to the local preset" out "${CMAKE_COMMAND}" -E chdir "${root}"
   "${CMAKE_COMMAND}" -S "${root}" -B "${base}/build" --preset local ${options})
@@ -305,6 +306,28 @@ string(REPLACE "/parts-build/build" "/parts-build/local" commands "${commands}")
 if(NOT commands STREQUAL fresh_commands)
   message(FATAL_ERROR "The build that changed to the local preset has other compile commands than a new one.")
 endif()
+foreach(tree IN ITEMS local build)
+  file(GLOB_RECURSE headers_${tree} RELATIVE "${base}/${tree}" "${base}/${tree}/generated/*")
+endforeach()
+if(NOT headers_local)
+  message(FATAL_ERROR "The local preset has no generated header.")
+endif()
+foreach(header IN LISTS headers_build)
+  if(NOT header IN_LIST headers_local)
+    message(STATUS "Only a build with the parts has ${header}.")
+    file(REMOVE "${base}/build/${header}")
+  endif()
+endforeach()
+foreach(header IN LISTS headers_local)
+  set(hash_build "no file")
+  file(SHA256 "${base}/local/${header}" hash_local)
+  if(EXISTS "${base}/build/${header}")
+    file(SHA256 "${base}/build/${header}" hash_build)
+  endif()
+  if(NOT hash_build STREQUAL hash_local)
+    message(FATAL_ERROR "The build that changed to the local preset has another ${header} than a new one.")
+  endif()
+endforeach()
 cp_step("the local build" out "${CMAKE_COMMAND}" --build "${base}/build" --target copperline)
 if(NOT out MATCHES "main[.]c")
   message(FATAL_ERROR "The change to the local preset did not compile main.c again:\n${out}")

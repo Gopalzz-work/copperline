@@ -1059,41 +1059,43 @@ static void test_touching_drawings(void)
 #undef ON_PAD
 }
 
-/* Each circle has about 1,410 lines. The work increases with the lines of HV multiplied by the lines
- * without a net. Three circles for each are below the limit. Eleven circles for each are below it too,
- * but not after the two circles before them, which use 43 of the 268 million steps. The engine then stops
- * before the comparison of the eleven circles, so the test does not need the time of the complete limit.
- * The drawing at (23, 10) then has the largest clearance, but it touches nothing. */
+/* The work is the number of points that are compared. Each circle has about 1,410 lines, and each line
+ * is an area. Three circles of HV and three without a net are below the limit. The second board has three
+ * areas of HV, and each one needs about 170 million steps. The limit is 268 million, so one area is below
+ * it, but not all three. This finds a limit that is two times larger, and steps that are not counted.
+ * These areas have many corners and no curve, so a step needs little time. Above the limit, the drawing
+ * at (23, 10) has the largest clearance, but it touches nothing. */
 static void test_touching_limit(void)
 {
-    /* The circles of HV, and of two drawings without a net. */
-    static const uint32_t circles[2][3] = {{3U, 0U, 3U}, {11U, 2U, 11U}};
+    enum { CIRCLES = 45, AREAS = 3, TRIANGLES = 889 };
     static const char project[] = TOUCH_PROJECT;
+    static char body[TEXT_CAP - 1024];
     check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "touch: the project of the limit");
     for (uint32_t i = 0U; i < 2U; ++i) {
-        static char body[16384];
+        const bool above = (bool)(i == 1U);
         CpText out;
         cp_text_init(&out, body, sizeof body);
         cp_text_add(&out, OUTLINE DRAW("22 10", "24 10", "F.Cu"));
-        for (uint32_t k = 0U; k < 3U; ++k) {
-            if (circles[i][k] == 0U) {
-                continue;
-            }
+        for (uint32_t k = 0U; k < (above ? (uint32_t)AREAS : 1U); ++k) {
             cp_text_add(&out, "(gr_poly (pts");
-            for (uint32_t c = 0U; c < circles[i][k]; ++c) {
-                cp_text_add(&out, k == 0U ? "(arc (start -200 -300) (mid 0 -500) (end 200 -300))"
-                    "(arc (start 200 -300) (mid 0 -100) (end -200 -300))"
-                    : "(arc (start -200 350) (mid 0 150) (end 200 350))"
-                      "(arc (start 200 350) (mid 0 550) (end -200 350))");
+            for (uint32_t c = 0U; c < (above ? (uint32_t)TRIANGLES : 3U); ++c) {
+                cp_text_add(&out, above ? "(xy 0 90)(xy 9 90)(xy 9 99)"
+                    : "(arc (start -200 -300) (mid 0 -500) (end 200 -300))"
+                      "(arc (start 200 -300) (mid 0 -100) (end -200 -300))");
             }
-            cp_text_add(&out, ") (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\")");
-            cp_text_add(&out, k == 0U ? " (net \"HV\"))" : ")");
+            cp_text_add(&out, ") (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\") (net \"HV\"))");
         }
+        cp_text_add(&out, "(gr_poly (pts");
+        for (uint32_t c = 0U; c < (above ? (uint32_t)CIRCLES : 3U); ++c) {
+            cp_text_add(&out, "(arc (start -200 350) (mid 0 150) (end 200 350))"
+                "(arc (start 200 350) (mid 0 550) (end -200 350))");
+        }
+        cp_text_add(&out, ") (stroke (width 0) (type solid)) (fill yes) (layer \"F.Cu\"))");
         const bool made = (bool)(!out.failed && make(body));
         const int32_t found = made ? area_clearance_at(0U, 23.0, 10.0) : -2;
-        check(found == (i == 0U ? MM(0.2) : MM(1.0)), i == 0U ? "touch: below the limit of the work"
-                                                              : "touch: above the limit of the work");
-        if (found != (i == 0U ? MM(0.2) : MM(1.0))) {
+        const bool right = (bool)(found == (above ? MM(1.0) : MM(0.2)));
+        check(right, above ? "touch: above the limit of the work" : "touch: below the limit of the work");
+        if (!right) {
             (void)printf("clearance %d %s\n", (int)found, made ? "" : error.reason);
         }
     }
