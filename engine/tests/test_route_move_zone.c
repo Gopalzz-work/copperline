@@ -328,7 +328,8 @@ static void test_curved_zone(void)
 
 /* In a zone with a hatch, KiCad makes a ring and four spokes at a via, also when the via is outside of the zone. They can
  * be the only connection of the zone. So an own via on a layer of such a zone keeps the net in its place. The first zone is
- * 0.786 from the own via, and the ring connects it. The second one is at a pad, and a spoke connects it at 1.31. */
+ * 0.786 from the own via, and the ring connects it. The second one is at a pad, and a spoke connects it at 1.31. The last one is
+ * on an inner layer, where the net has no track. */
 static void test_hatch_via(void)
 {
     static const char body[] = PART("0 0", SMD("1", "3 8", "1 1", "A") "(pad \"2\" smd rect (at 16 8) (size 1 1) (layers \"B.Cu\") (net \"A\"))")
@@ -337,9 +338,9 @@ static void test_hatch_via(void)
         TRACK("0.5 8", "3.15 8", "0.25", "B.Cu", "W", UUID("01")) TRACK("16.85 8", "19.5 8", "0.25", "B.Cu", "W", UUID("02"));
     /* The upper left corner of the zone from the via, and its size. */
     static const double places[2][4] = {{1.186, -0.3, 0.5, 0.6}, {1.4, 0.98, 0.6, 0.5}};
-    for (uint32_t i = 0U; i < 4U; ++i) {
+    for (uint32_t i = 0U; i < 5U; ++i) {
         const double *at = places[i % 2U];
-        const bool hatch = (bool)(i < 2U);
+        const bool hatch = (bool)(i < 2U || i == 4U);
         char text[1024];
         check(start_board(body), "hatch via: the board");
         tasks[0] = any_task("A");
@@ -350,10 +351,10 @@ static void test_hatch_via(void)
         (void)snprintf(text, sizeof text, PART("%.6f %.6f", "(pad \"1\" thru_hole rect (at 0 0) (size 1 1) (drill 0.5) (layers \"*.Cu\") (net \"A\"))")
             TRACK("3 8", "1.5 8", "0.25", "F.Cu", "A", UUID("03")) TRACK("1.5 8", "1.5 11.5", "0.25", "F.Cu", "A", UUID("04"))
             TRACK("1.5 11.5", "%.6f 11.5", "0.25", "F.Cu", "A", UUID("05")) TRACK("%.6f 11.5", "%.6f %.6f", "0.25", "F.Cu", "A", UUID("06"))
-            " (zone (net \"A\") (layer \"F.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (connect_pads (clearance 0.2))"
+            " (zone (net \"A\") (layer \"%s\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (connect_pads (clearance 0.2))"
             " (min_thickness 0.25) (fill yes %s(thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy %.6f %.6f)"
             " (xy %.6f %.6f) (xy %.6f %.6f) (xy %.6f %.6f))))", x + 1.4, y + 1.5, x + 1.4, x + 1.4, x + 1.4, y + 1.5,
-            hatch ? "(mode hatch) " : "", x + at[0], y + at[1], x + at[0] + at[2], y + at[1], x + at[0] + at[2], y + at[1] + at[3],
+            i == 4U ? "In1.Cu" : "F.Cu", hatch ? "(mode hatch) " : "", x + at[0], y + at[1], x + at[0] + at[2], y + at[1], x + at[0] + at[2], y + at[1] + at[3],
             x + at[0], y + at[1] + at[3]);
         check(add_text(text), "hatch via: the zone");
         keep_text();
@@ -377,6 +378,9 @@ static void test_hatch(void)
         {HATCH("f1", "Z", BACK, BOX("1", "1", "2", "2")), "hatch: another layer", 0U},
         {HATCH("f1", "Z", BACK " " FRONT, BOX("1", "1", "2", "2")), "hatch: two layers", 1U},
         {ZONE("f1", "Z", FRONT, "0.2", BOX("1", "1", "2", "2"), ""), "hatch: a solid zone", 0U},
+        {" (zone (net \"Z\") (layer \"F.Cu\") (uuid \"" UUID("f1") "\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)"
+         " (fill yes (mode polygon) (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon " BOX("1", "1", "2", "2") "))",
+         "hatch: a solid zone with its mode", 0U},
         {HATCH("f1", "B", FRONT, BOX("1", "1", "2", "2")), "hatch: the same net", 1U},
         {HATCH("f1", "B", BACK, BOX("1", "1", "2", "2")), "hatch: the same net on another layer", 0U},
         {HATCH("f1", "Z", BACK, BOX("1", "1", "2", "2")) ZONE("f2", "Y", FRONT " " BACK, "0.2", BOX("9", "5", "11", "6"), ""),
@@ -408,18 +412,26 @@ static void test_flat_arcs(void)
         uint32_t count;
     } rows[] = {
         {SIDE("4.99416"), "flat arcs: the largest x", 0U},
-        {SIDE("4.99418"), "flat arcs: beyond the largest x", 1U},
+        {SIDE("4.99417"), "flat arcs: beyond the largest x", 1U},
         {SIDE("5.00583"), "flat arcs: the smallest x", 0U},
         {SIDE("5.0058"), "flat arcs: beyond the smallest x", 1U},
         {LOWER("4.99416"), "flat arcs: the largest y", 0U},
-        {LOWER("4.99418"), "flat arcs: beyond the largest y", 1U},
+        {LOWER("4.99417"), "flat arcs: beyond the largest y", 1U},
         {LOWER("5.00583"), "flat arcs: the smallest y", 0U},
         {LOWER("5.0058"), "flat arcs: beyond the smallest y", 1U},
-        {SIDE("5"), "flat arcs: three points on a line", 1U}
+        {SIDE("5"), "flat arcs: three points on a line", 1U},
+        {"(pts (arc (start 2 5) (mid 4 5) (end 2 5)))", true, "flat arcs: a circle as one arc", 1U},
+        /* The second arc is flat. Before this zone, there is one with an arc at another place. */
+        {"(pts (arc (start 2 2) (mid 3 1) (end 4 2)) (arc (start 5 13) (mid 4.99417 8) (end 5 3)) (xy 3 3) (xy 3 13))", true,
+         "flat arcs: the second arc", 1U},
+        {"(pts (arc (start 2 2) (mid 3 1) (end 4 2)) (arc (start 5 13) (mid 4.99416 8) (end 5 3)) (xy 3 3) (xy 3 13))", true,
+         "flat arcs: no flat arc", 0U}
     };
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
-        char text[512];
-        (void)snprintf(text, sizeof text, ZONE("f1", "Z", FRONT, "0.2", "%s", ""), rows[i].outline);
+        char text[1024];
+        (void)snprintf(text, sizeof text, ZONE("f2", "Y", BACK, "0.2",
+            "(pts (xy 1 1) (xy 19 1) (arc (start 19 10) (mid 17.535534 13.535534) (end 14 15)) (xy 1 15))", "")
+            ZONE("f1", "Z", FRONT, "0.2", "%s", ""), rows[i].outline);
         check(start_board(rows[i].side ? PADS("RB", "B", "10 3", "10 13") : PADS("RB", "B", "4 12", "12 12")) && add_text(text), rows[i].label);
         tasks[0] = front_task("B");
         check(run_tasks(1U) && plan.cut_count == rows[i].count, rows[i].label);
