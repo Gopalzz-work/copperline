@@ -102,6 +102,8 @@ The interface is in [`board_batch_save.h`](../engine/src/board_batch_save.h).
 2. **Apply.** `copperline eval <project> --apply <digest>` or `cp_eval_run` applies the preview. The board file and the project file change together in one [transaction](transactions.md). An interruption leaves the old files, or files that `copperline tx` puts back.
 3. **Undo.** `copperline tx <project>` lists the checkpoint and puts the old bytes back after a confirmation.
 
+A caller in C can add one record that belongs to the board, such as [`<board>.routes.json`](local-router.md#the-record). It is in the same preview, digest and transaction as the board. `record` in `report.json` has its name. A preview without a record has no such member. `invalid_record` means that its name or its size is wrong. Copperline does not examine its content. `record_changed` means that the file is not the one that the caller read. On Windows, a file whose name has other letter cases, for example `P.routes.json` for the board `p.kicad_pcb`, also gives `record_changed`. The record counts as one of the 256 files of a project.
+
 The state is `needs_review` if `refill_needed` is true, and else `ready_for_confirmation`.
 
 The preview is refused if a file on the disk is not the file that the batch was made for:

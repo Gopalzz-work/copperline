@@ -115,8 +115,19 @@ static CpObjectText new_text(const Work *w, const char *name)
     } else if (batch->project_len > 0U && cp_text_is(name, w->save->project)) {
         text.data = batch->memory.data + batch->project_start;
         text.len = batch->project_len;
+    } else if (w->request->record != NULL && cp_text_is(name, w->request->record->name)) {
+        text.data = w->request->record->data;
+        text.len = w->request->record->len;
     }
     return text;
+}
+
+/* The record is a new file of the project. */
+static bool adds_record(const Work *w)
+{
+    const CpProjectFiles *files = &w->save->current;
+    return (bool)(w->request->record != NULL
+                  && cp_project_files_find(files, w->request->record->name) >= files->count);
 }
 
 static bool stage_file(const Work *w, const char *name)
@@ -141,27 +152,31 @@ static bool stage(const Work *w)
             return false;
         }
     }
+    if (adds_record(w) && !stage_file(w, w->request->record->name)) {
+        return false;
+    }
     return cp_project_files_read(save->staged, &save->merged, w->error);
 }
 
 /* The staged project has the files of the project, except for the new texts, and
- * the project did not change. */
+ * the project did not change. Each name is in a list one time, so the numbers of the files show that
+ * none is missing. */
 static bool check_staged(const Work *w)
 {
     static CpProjectFiles now; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const CpProjectFiles *old = &w->save->current;
     const CpProjectFiles *new = &w->save->merged;
-    bool good = (bool)(old->count == new->count);
-    for (size_t i = 0U; i < old->count && good; ++i) {
-        const CpObjectText text = new_text(w, old->names[i]);
-        good = cp_text_is(old->names[i], new->names[i]);
-        if (good && text.data != NULL) {
+    bool good = (bool)(new->count == old->count + (adds_record(w) ? 1U : 0U));
+    for (size_t i = 0U; i < new->count && good; ++i) {
+        const CpObjectText text = new_text(w, new->names[i]);
+        const size_t at = cp_project_files_find(old, new->names[i]);
+        if (text.data != NULL) {
             CpSha256 hash;
             cp_sha256_init(&hash);
             cp_sha256_update(&hash, text.data, text.len);
             good = cp_board_save_is_file(new, new->names[i], &hash);
-        } else if (good) {
-            good = cp_text_is(old->hashes[i], new->hashes[i]);
+        } else {
+            good = (bool)(at < old->count && cp_text_is(old->hashes[at], new->hashes[i]));
         }
     }
     if (!cp_project_files_read(w->save->directory, &now, w->error)) {

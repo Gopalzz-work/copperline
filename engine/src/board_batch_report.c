@@ -93,6 +93,10 @@ static bool write_report(const void *context, CpSink *sink)
     cp_json_write_text(&w, "project", save->binding.project);
     cp_json_write_text(&w, "board", save->board);
     cp_json_write_text(&w, "checkpoints", save->history);
+    /* The preview has one more new file then. */
+    if (report->request->record != NULL) {
+        cp_json_write_text(&w, "record", report->request->record->name);
+    }
     write_hash(&w, "base", batch->base, true);
     write_hash(&w, "result", batch->result, true);
     cp_json_write_bool(&w, "refill_needed", batch->refill_needed);

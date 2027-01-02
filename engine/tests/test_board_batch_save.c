@@ -342,6 +342,75 @@ static void test_refusals(void)
     refused("no_change");
 }
 
+static bool save_with(const char *name, const char *text, const char *base)
+{
+    const CpBoardSaveRecord record = {name, text, strlen(text), base};
+    request.record = &record;
+    const bool good = store();
+    request.record = NULL;
+    return good;
+}
+
+static void hash_text(const char *text, char out[CP_SHA256_CAP])
+{
+    CpSha256 hash;
+    cp_sha256_init(&hash);
+    cp_sha256_update(&hash, text, strlen(text));
+    cp_sha256_final(&hash, out);
+}
+
+/* A record beside the board goes into the same preview and the same transaction. */
+static void test_record(void)
+{
+    static char large[(size_t)CP_MAX_TREE_FILE_BYTES + 2U];
+    static const char *const place = "p/p.routes.json";
+    static const char *const names[] = {"p.json", "p.kicad_pcb", "p.kicad_pro", "../p.routes.json",
+                                        "/p.routes.json", "", "p.kicad_prl", "sub/deep/notes.txt"};
+    char first[CP_SHA256_CAP];
+    char digest[CP_SHA256_CAP];
+    char name[CP_TX_NAME_CAP];
+    start(board_text);
+    check(four_edits(), "four edits with a record");
+    hash_text("{1}\n", first);
+    check(store() && cp_copy(digest, sizeof digest, save.binding.request)
+              && strstr(get("p.copperline-preview/report.json"), "\"record\"") == NULL, "a preview without a record");
+    check(save_with("p.routes.json", "{1}\n", ""), "a new record");
+    check(strcmp(get("p.copperline-preview/project/p.routes.json"), "{1}\n") == 0
+              && save.merged.count == save.current.count + 1U, "the record is in the preview");
+    check(strstr(get("p.copperline-preview/report.json"), "\"record\":\"p.routes.json\"") != NULL,
+          "the report names the record");
+    check(strcmp(digest, save.binding.request) != 0, "the record is in the digest of the request");
+    check(cp_copy(digest, sizeof digest, save.binding.request) && save_with("p.routes.json", "{2}\n", "")
+              && strcmp(digest, save.binding.request) != 0, "the digest has the text of the record");
+    check(save_with("q.routes.json", "{1}\n", "") && strcmp(digest, save.binding.request) != 0,
+          "the digest has the name of the record");
+    check(save_with("p.routes.json", "{1}\n", "") && strcmp(digest, save.binding.request) == 0,
+          "the same record has the same digest");
+    char state[CP_PATH_CAP];
+    check(cp_path_join(state, root, place) && !exists(state), "the project has no record yet");
+    check(apply(name) && plan.count == 3U && strcmp(get(place), "{1}\n") == 0,
+          "the board, the project file and the record change together");
+    check(undo(name) && !exists(state) && strcmp(get("p/p.kicad_pcb"), board_text) == 0,
+          "the undo removes the record too");
+    put_text(place, "{1}\n");
+    check(save_with("p.routes.json", "{2}\n", first) && apply(name)
+              && strcmp(get(place), "{2}\n") == 0 && undo(name) && strcmp(get(place), "{1}\n") == 0,
+          "a changed record, and its undo");
+    check(!save_with("p.routes.json", "{2}\n", "") && strcmp(error.reason, "record_changed") == 0,
+          "a record that somebody made");
+    put_text(place, "{3}\n");
+    check(!save_with("p.routes.json", "{2}\n", first) && strcmp(error.reason, "record_changed") == 0,
+          "a record that somebody changed");
+    check(cp_preview_take(root, place, &error) && !save_with("p.routes.json", "{2}\n", first)
+              && strcmp(error.reason, "record_changed") == 0, "a record that somebody removed");
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        check(!save_with(names[i], "{}\n", "") && strcmp(error.reason, "invalid_record") == 0, names[i]);
+    }
+    (void)memset(large, 'x', sizeof large - 1U);
+    check(!save_with("p.routes.json", large, "") && strcmp(error.reason, "invalid_record") == 0,
+          "a record above the limit");
+}
+
 /* A project that changes while the preview is written. */
 static void test_source_changed(void)
 {
@@ -972,6 +1041,7 @@ int main(int argc, char **argv)
     test_preview();
     test_line_endings();
     test_refusals();
+    test_record();
     test_source_changed();
     test_state();
     test_difference();

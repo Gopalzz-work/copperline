@@ -101,6 +101,8 @@ static const Record unread_records[] = {
      * A stopped command leaves the last one of a pair. */
     {"*.obligations.jsonl", true},
     {"*.layout-profile.json", true},
+    /* The tracks and vias that the local router made. */
+    {"*.routes.json", true},
     {"*.requests/####.json", true},
     {"*.requests/####.new", true},
     /* A review and the history of its decisions, with their signatures. */

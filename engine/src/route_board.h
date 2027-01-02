@@ -39,7 +39,10 @@
  *
  * A complete net is still no proof for the board. Fill the zones, and then check the
  * routed board with the DRC of KiCad. It can report solder_mask_bridge or starved_thermal for a
- * complete net, and with through_zones, a new track can cut a plane of another net.
+ * complete net, and a new track can cut a zone of another net: with through_zones, and also where the zone
+ * has no filling in the file. These functions do not look for that. CpRouteNetFacts.cut is always false
+ * here, so a net can be complete although new copper cuts its zone. Only cp_route_plan_run finds
+ * these zones (route_move.h).
  *
  * Nothing here allocates memory. All arrays are in the memory of the caller. The
  * index, the job and this memory must stay the same until the edits are made. The scratch memory
@@ -127,6 +130,9 @@ typedef struct {
     uint32_t pads;
     /* Before the route, copper of the net touches copper or a hole of another net. */
     bool contact;
+    /* A zone of the net can lose copper, because of new or removed copper. Only cp_route_plan_run sets this.
+     * Without a plan it is always false, also for a zone without a filling. */
+    bool cut;
 } CpRouteNetFacts;
 
 /* scene and rule are those of the last cp_route_board_run. facts is the result of the last
@@ -220,7 +226,8 @@ bool cp_route_board_check(CpRouteBoard *work, const CpRouteMemory *scratch, CpEr
 typedef enum {
     /* Nothing is known, or only KiCad can say if the net is good. doubt has the reason. */
     CP_ROUTE_NOT_CHECKED = 0,
-    /* All copper of the net is connected, without a zone. */
+    /* All copper of the net is connected, without a zone. With a plan, also no zone of the net loses a
+     * connection to a pad because of the call (route_move.h). Without a plan, a zone can lose one. */
     CP_ROUTE_NET_COMPLETE = 1,
     /* The pads of the request are connected, without a zone. Other copper of the net is not. */
     CP_ROUTE_NET_JOINED = 2,
@@ -241,7 +248,8 @@ typedef enum {
     CP_ROUTE_DOUBT_RINGS = 4,
     /* The project has custom rules, or the caller did not look for them. */
     CP_ROUTE_DOUBT_RULES = 5,
-    /* Only a zone makes the connection. KiCad must fill the zones first. */
+    /* Only a zone makes the connection, or a zone of the net can lose copper in this call (CpRoutePlan.cut).
+     * KiCad must fill the zones first. */
     CP_ROUTE_DOUBT_ZONES = 6,
     /* Before the route, copper of the net possibly touches copper of another net. */
     CP_ROUTE_DOUBT_CONTACT = 7

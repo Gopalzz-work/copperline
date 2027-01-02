@@ -18,7 +18,7 @@ endforeach()
 # each one.
 set(records copperline-schematic.json copperline-pins.json copperline-toolchain.json
   copperline-upgrade.json copperline-constraints.json copperline-review
-  copperline-review/ .obligations.jsonl .layout-profile.json .requests .review.json
+  copperline-review/ .obligations.jsonl .layout-profile.json .routes.json .requests .review.json
   .decisions .copperline-stage)
 # A part of the name of such a record.
 set(parts .json .new .new- .sig .svg)

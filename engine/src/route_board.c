@@ -135,7 +135,7 @@ static bool reserve_all(CpRouteBoard *work, const CpRouteMemory *memory, CpGeomS
 static bool read_nets(CpRouteBoard *work, CpError *error)
 {
     const CpBoardIndex *index = work->source.index;
-    const CpRouteNetFacts empty = {CP_BOARD_NONE, CP_BOARD_NONE, 0, 0, 0U, false};
+    const CpRouteNetFacts empty = {CP_BOARD_NONE, CP_BOARD_NONE, 0, 0, 0U, false, false};
     char name[NAME_CAP] = "";
     CpDsnNetRule rule;
     uint64_t steps = (uint64_t)RULE_STEPS;
@@ -572,7 +572,7 @@ static void put_new(CpRouteBoard *work, const CpRouteNew *copper)
     work->copper_count++;
 }
 
-/* The new copper is complete. */
+/* All new copper is there. */
 static void close_items(CpRouteBoard *work)
 {
     work->board_items = work->item_count;
@@ -595,6 +595,21 @@ void cp_route_board_remove(CpRouteBoard *work, uint32_t net)
         work->nets[net].minimum = 0;
     }
     close_items(work);
+}
+
+bool cp_route_board_put(CpRouteBoard *work, const CpRouteNew *copper, int32_t minimum, CpError *error)
+{
+    if (copper->net >= work->source.index->net_count
+        || work->copper_count >= work->options.new_capacity) {
+        return cp_route_refuse(error, "limit_exceeded",
+                               "There is no space for the new tracks and vias.");
+    }
+    CpRouteNetFacts *facts = &work->nets[copper->net];
+    work->item_count = work->board_items;
+    put_new(work, copper);
+    facts->minimum = facts->minimum == 0 || minimum < facts->minimum ? minimum : facts->minimum;
+    close_items(work);
+    return true;
 }
 
 bool cp_route_board_keep(CpRouteBoard *work, const CpRouteResult *result, CpError *error)

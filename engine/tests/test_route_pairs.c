@@ -288,6 +288,9 @@ static const Pair pairs[] = {
      * measures to the complete circle, with its right side at x = 20. */
     {"an arc that is a circle for a track", ARC("19.9 14.8267949", "19.6 15", "19.9 15.1732051", "F.Cu", "(net \"B\")"),
      NEW_TRACK, 20.0, 0.3, LOW, LOW, EDGE, 0U, 15.0, 0.004},
+    /* This opening is 0.398 mm wide: 2 um too small. */
+    {"an arc with an opening that is a little too small", ARC("19.819975 14.801", "19.6 15", "19.819975 15.199",
+     "F.Cu", "(net \"B\")"), NEW_TRACK, 20.0, 0.3, LOW, LOW, EDGE, 0U, 15.0, 0.004},
     {"a track that is a circle for a track", "(arc (start 19.9 14.8267949) (mid 19.6 15) (end 19.9 15.1732051)"
      " (width 0.02) (layer \"In1.Cu\") (net \"B\") (uuid \"" UUID("02") "\"))", NEW_TRACK, 20.0, 0.3, LOW, LOW,
      EDGE, 1U, 15.0, 0.004},

@@ -585,7 +585,7 @@ static int save_batch(char **argv)
     CpError error;
     CpBoardWorkspace board;
     CpBatchRequest request = {&board, 0U, &info, edits, 0U, {project, 0U}};
-    CpBoardSaveRequest place = {argv[2], NULL, &toolchain, &board, &batch};
+    CpBoardSaveRequest place = {argv[2], NULL, &toolchain, &board, &batch, NULL};
     cp_error_clear(&error);
     (void)snprintf(path[0], CP_PATH_CAP, "%s/%s.kicad_pcb", argv[2], argv[3]);
     (void)snprintf(path[1], CP_PATH_CAP, "%s/%s.kicad_pro", argv[2], argv[3]);

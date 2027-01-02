@@ -401,7 +401,7 @@ static bool save(Command *c, CpBoardWorkspace *board)
     static CpBoardInfo after; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     CpBoardBatchStorage *w = c->work;
     const CpBoardSaveRequest place = {c->project_file, c->args.preview, &w->toolchain, board,
-                                      &w->batch};
+                                      &w->batch, NULL};
     return (bool)(!stopped(&c->result)
                   && cp_board_batch_apply(&w->batch, board, &after, &c->result.error)
                   && cp_board_save_preview(&place, &w->context, &w->save, &c->result.error));

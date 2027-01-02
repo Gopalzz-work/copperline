@@ -120,6 +120,9 @@ static void test_permitted_items(void)
     board.items[item].no_vias = false;
     CHECK(!measure_part(&track, 500 * UM) && measure_part(&via, 500 * UM),
           "an area without tracks");
+    /* The hole keeps its distance only to copper where no via can be. */
+    board.items[item].copper = true;
+    CHECK(measure_part(&via, 500 * UM), "copper that is an area without tracks");
 }
 
 /* The widths of a rule, on each layer: only a width below the minimum is a violation. */
