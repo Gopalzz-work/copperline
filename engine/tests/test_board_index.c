@@ -520,6 +520,43 @@ static void test_missing_sizes(void)
     cp_board_workspace_release(&board);
 }
 
+/* How the pads of a zone connect to it, and the gap of a thermal relief. */
+static void test_connections(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0) (zone_connect 0)\n"
+        "(pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu)) (pad 2 smd rect (at 0 0) (size 1 1) (layers F.Cu) (zone_connect 1))\n"
+        "(pad 3 smd rect (at 0 0) (size 1 1) (layers F.Cu) (zone_connect 2) (thermal_gap 0.4))\n"
+        "(pad 4 smd rect (at 0 0) (size 1 1) (layers F.Cu) (zone_connect 3)) (pad 5 smd rect (at 0 0) (size 1 1) (layers F.Cu) (zone_connect 7)))\n"
+        "(footprint b (layer F.Cu) (at 0 0) (pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu)))\n"
+        "(zone (net A) (layer F.Cu) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "(zone (net A) (layer F.Cu) (connect_pads yes (clearance 0.2)) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "(zone (net A) (layer F.Cu) (connect_pads no (clearance 0.2)) (fill (mode hatch) (thermal_gap 0)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "(zone (net A) (layer F.Cu) (connect_pads thru_hole_only (clearance 0.2)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n";
+    static const CpBoardConnect pads[] = {CP_BOARD_CONNECT_DEFAULT, CP_BOARD_CONNECT_RELIEF, CP_BOARD_CONNECT_SOLID,
+                                          CP_BOARD_CONNECT_HOLES, CP_BOARD_CONNECT_DEFAULT, CP_BOARD_CONNECT_DEFAULT};
+    static const CpBoardConnect zones[] = {CP_BOARD_CONNECT_RELIEF, CP_BOARD_CONNECT_SOLID, CP_BOARD_CONNECT_NONE,
+                                           CP_BOARD_CONNECT_HOLES};
+    static const uint16_t gaps[] = {508U, 300U, 0U, 508U}; /* In micrometres. */
+    bool good = open_body(body);
+    check(good, "open the board for the connections");
+    if (!good) {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof pads / sizeof pads[0]; ++i) {
+        good = (bool)(good && board_index.pads[i].connect == pads[i] && board_index.pads[i].thermal_gap == (i == 2U ? 400000 : 0));
+    }
+    check(good, "the connection of a pad");
+    check((bool)(board_index.footprints[0].connect == CP_BOARD_CONNECT_NONE
+                 && board_index.footprints[1].connect == CP_BOARD_CONNECT_DEFAULT), "the connection of a part");
+    good = true;
+    for (size_t i = 0U; i < sizeof zones / sizeof zones[0]; ++i) {
+        good = (bool)(good && board_index.zones[i].connect == zones[i] && board_index.zones[i].thermal_gap == gaps[i]);
+    }
+    check(good, "the connection of a zone");
+    cp_board_workspace_release(&board);
+}
+
 static void test_search(void)
 {
     static const char body[] =
@@ -1134,6 +1171,7 @@ int main(int argc, char **argv)
     test_nets();
     test_line_widths();
     test_missing_sizes();
+    test_connections();
     test_search();
     test_updates();
     test_rotation();

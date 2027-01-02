@@ -31,6 +31,9 @@ typedef struct {
     int32_t first_port;
     CpBoardPoint goals[CP_GEOM_MAX_PORTS];
     uint32_t goal_count;
+    bool last_known; /* The last point of to_goal and its distance. */
+    CpBoardPoint last;
+    double last_distance;
     bool full;
 } Search;
 
@@ -88,14 +91,25 @@ static double distance_to(CpBoardPoint from, CpBoardPoint to)
     return cp_geom_span(line);
 }
 
-static double to_goal(const Search *search, CpBoardPoint point)
+/* The search asks for this at each step, and it can have hundreds of goals. So it compares the exact
+ * squares and needs only one square root. It keeps the answer for the last point, because it looks in many
+ * directions from one root. */
+static double to_goal(Search *search, CpBoardPoint point)
 {
-    double best = no_cost;
-    for (uint32_t i = 0U; i < search->goal_count; ++i) {
-        double distance = distance_to(point, search->goals[i]);
-        best = distance < best ? distance : best;
+    if (search->last_known && point.x == search->last.x && point.y == search->last.y) {
+        return search->last_distance;
     }
-    return best;
+    int64_t best = INT64_MAX;
+    for (uint32_t i = 0U; i < search->goal_count; ++i) {
+        const int64_t x = (int64_t)search->goals[i].x - point.x;
+        const int64_t y = (int64_t)search->goals[i].y - point.y;
+        const int64_t square = x * x + y * y;
+        best = square < best ? square : best;
+    }
+    search->last_known = true;
+    search->last = point;
+    search->last_distance = search->goal_count > 0U ? sqrt((double)best) : no_cost;
+    return search->last_distance;
 }
 
 static void push(Search *search, const CpGeomStep *step)
@@ -293,7 +307,7 @@ static double through(const Window *window, CpBoardPoint root, CpBoardPoint goal
 }
 
 /* The lowest possible length of a path through the window. */
-static double lowest(const Search *search, const Root *root, const Window *window)
+static double lowest(Search *search, const Root *root, const Window *window)
 {
     if (search->goal_count > (uint32_t)EXACT_GOALS) {
         return to_goal(search, root->at);

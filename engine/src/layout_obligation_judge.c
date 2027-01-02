@@ -410,8 +410,10 @@ static CpOblReason unchecked_reason(const CpOblResult *result, bool inputs,
     if (m->ran && m->not_applicable && has_text(m->note)) {
         return CP_OBL_REASON_NOT_APPLICABLE;
     }
+    const bool old_fills = (bool)(m->ran && m->needs_fill);
     CpOblReason reason = limit_reason(result->choice.state);
-    if (reason != CP_OBL_REASON_NONE) {
+    /* The fills can give the height of the plane. */
+    if (reason != CP_OBL_REASON_NONE && !(old_fills && reason == CP_OBL_REASON_NO_PLANE_HEIGHT)) {
         return reason;
     }
     if (!inputs) {
@@ -419,6 +421,9 @@ static CpOblReason unchecked_reason(const CpOblResult *result, bool inputs,
     }
     if (!m->ran) {
         return CP_OBL_REASON_NO_MEASUREMENT;
+    }
+    if (old_fills) {
+        return CP_OBL_REASON_OLD_FILLS;
     }
     if (m->not_applicable || m->error < 0
         || (m->none_found && (m->has_value || m->absent))

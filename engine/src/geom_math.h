@@ -49,9 +49,7 @@ int32_t cp_geom_after(int32_t index);
 int32_t cp_geom_before(int32_t index);
 
 enum {
-    CP_GEOM_ROUND_MIN = 16,
-    /* Sufficient for CP_GEOM_MAX_RADIUS_NM. */
-    CP_GEOM_ROUND_MAX = 512
+    CP_GEOM_ROUND_MIN = 16
 };
 
 /* The number of sides for a full circle, so that no point of the circle is more

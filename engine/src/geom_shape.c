@@ -20,6 +20,22 @@ typedef struct {
     CpBoardPoint second;
 } Near;
 
+/* The small functions of geom_math.h that run for each pair of sides. A compiler can only put them
+ * in place of the call if they are in this file. */
+static int64_t along_of(CpGeomSide line, CpBoardPoint point)
+{
+    const int64_t dx = (int64_t)line.to.x - line.from.x;
+    const int64_t dy = (int64_t)line.to.y - line.from.y;
+    return dx * ((int64_t)point.x - line.from.x) + dy * ((int64_t)point.y - line.from.y);
+}
+
+static int64_t side_of(CpGeomSide line, CpBoardPoint point)
+{
+    const int64_t dx = (int64_t)line.to.x - line.from.x;
+    const int64_t dy = (int64_t)line.to.y - line.from.y;
+    return dx * ((int64_t)point.y - line.from.y) - dy * ((int64_t)point.x - line.from.x);
+}
+
 CpGeomStatus cp_geom_shape_check(const CpGeomShape *shape)
 {
     if (shape == NULL || shape->points == NULL || shape->count == 0U
@@ -71,19 +87,19 @@ int cp_geom_direction(const CpBoardPoint *points, uint32_t count)
 
 static Near nearest_on_side(CpBoardPoint point, CpGeomSide side)
 {
-    int64_t along = cp_geom_along(side, point);
-    int64_t square = cp_geom_square(side);
+    int64_t along = along_of(side, point);
+    int64_t square = along_of(side, side.to);
     Near near = {0.0, point, side.from};
     if (along > 0 && along >= square) {
         near.second = side.to;
     } else if (along > 0) {
-        int64_t area = cp_geom_side_of(side, point);
+        int64_t area = side_of(side, point);
         near.distance = fabs((double)area) / sqrt((double)square);
         near.second = cp_geom_at(side, (double)along / (double)square);
         return near;
     }
     CpGeomSide line = {point, near.second};
-    near.distance = cp_geom_span(line);
+    near.distance = sqrt((double)along_of(line, line.to));
     return near;
 }
 
@@ -100,10 +116,9 @@ static bool opposite(int64_t left, int64_t right)
 /* The point where two lines cross each other, not only touch. */
 static bool crossing(CpGeomSide a, CpGeomSide b, CpBoardPoint *point)
 {
-    int64_t start = cp_geom_side_of(b, a.from);
-    int64_t end = cp_geom_side_of(b, a.to);
-    if (!opposite(start, end)
-        || !opposite(cp_geom_side_of(a, b.from), cp_geom_side_of(a, b.to))) {
+    int64_t start = side_of(b, a.from);
+    int64_t end = side_of(b, a.to);
+    if (!opposite(start, end) || !opposite(side_of(a, b.from), side_of(a, b.to))) {
         return false;
     }
     *point = cp_geom_at(a, (double)start / ((double)start - (double)end));
@@ -148,16 +163,13 @@ static CpBoardBox side_box(CpGeomSide side)
     return box;
 }
 
-/* The boxes of the two lines show that the distance is at least limit. */
-static bool apart(CpGeomSide first, CpGeomSide second, double limit)
+/* The boxes show that the distance is at least limit. */
+static bool apart(const CpBoardBox *a, const CpBoardBox *b, double limit)
 {
-    CpBoardBox a = side_box(first);
-    CpBoardBox b = side_box(second);
-    const double space[4] = {
-        (double)((int64_t)b.min.x - a.max.x), (double)((int64_t)a.min.x - b.max.x),
-        (double)((int64_t)b.min.y - a.max.y), (double)((int64_t)a.min.y - b.max.y)
-    };
-    return (bool)(fmax(fmax(space[0], space[1]), fmax(space[2], space[3])) >= limit);
+    return (bool)((double)((int64_t)b->min.x - a->max.x) >= limit
+                  || (double)((int64_t)a->min.x - b->max.x) >= limit
+                  || (double)((int64_t)b->min.y - a->max.y) >= limit
+                  || (double)((int64_t)a->min.y - b->max.y) >= limit);
 }
 
 /* The number of times that a line from the point to the right crosses the
@@ -177,13 +189,33 @@ static bool inside(const CpGeomShape *shape, CpBoardPoint point)
     return odd;
 }
 
-/* The nearer one of best and the distance between a line and an outline. */
-static Near nearer(Near best, CpGeomSide side, const CpGeomShape *shape)
+/* The box of all points of a shape, without its radius. */
+static CpBoardBox points_box(const CpGeomShape *shape)
 {
-    uint32_t sides = cp_geom_side_count(shape);
+    CpBoardBox box = {shape->points[0], shape->points[0]};
+    for (uint32_t i = 1U; i < shape->count; ++i) {
+        const CpBoardPoint point = shape->points[i];
+        box.min.x = point.x < box.min.x ? point.x : box.min.x;
+        box.min.y = point.y < box.min.y ? point.y : box.min.y;
+        box.max.x = point.x > box.max.x ? point.x : box.max.x;
+        box.max.y = point.y > box.max.y ? point.y : box.max.y;
+    }
+    return box;
+}
+
+/* The nearer one of best and the distance between a line and an outline. all is the box of the outline:
+ * if the line is too far from it, it is too far from each side. */
+static Near nearer(Near best, CpGeomSide side, const CpGeomShape *shape, const CpBoardBox *all)
+{
+    const uint32_t sides = cp_geom_side_count(shape);
+    const CpBoardBox own = side_box(side);
+    if (apart(&own, all, best.distance)) {
+        return best;
+    }
     for (uint32_t i = 0U; i < sides; ++i) {
-        CpGeomSide other = cp_geom_shape_side(shape, i);
-        if (!apart(side, other, best.distance)) {
+        const CpGeomSide other = cp_geom_shape_side(shape, i);
+        const CpBoardBox box = side_box(other);
+        if (!apart(&own, &box, best.distance)) {
             Near near = between_sides(side, other);
             best = near.distance < best.distance ? near : best;
         }
@@ -202,9 +234,13 @@ static Near between_shapes(const CpGeomShape *first, const CpGeomShape *second)
         Near near = {0.0, first->points[0], first->points[0]};
         return near;
     }
-    uint32_t sides = cp_geom_side_count(first);
+    const uint32_t sides = cp_geom_side_count(first);
+    if (sides == 1U && cp_geom_side_count(second) == 1U) {
+        return best; /* The one pair of lines. */
+    }
+    const CpBoardBox all = points_box(second);
     for (uint32_t i = 0U; i < sides; ++i) {
-        best = nearer(best, cp_geom_shape_side(first, i), second);
+        best = nearer(best, cp_geom_shape_side(first, i), second, &all);
     }
     return best;
 }
@@ -247,6 +283,47 @@ CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *secon
     return CP_GEOM_OK;
 }
 
+/* The distance is a whole number of nanometres, because its line is parallel to an axis. */
+static bool is_exact(CpBoardPoint point, CpGeomSide side)
+{
+    const int64_t along = cp_geom_along(side, point);
+    if (along > 0 && along < cp_geom_square(side)) {
+        return (bool)(side.from.x == side.to.x || side.from.y == side.to.y);
+    }
+    const CpBoardPoint end = along > 0 ? side.to : side.from;
+    return (bool)(point.x == end.x || point.y == end.y);
+}
+
+/* No end of one of the sides is as near to the other side as this and at a distance that is not exact. */
+static bool are_exact(CpGeomSide a, CpGeomSide b, double distance)
+{
+    const CpBoardPoint points[4] = {a.from, a.to, b.from, b.to};
+    bool good = true;
+    for (uint32_t i = 0U; good && i < 4U; ++i) {
+        const CpGeomSide side = i < 2U ? b : a;
+        good = (bool)(nearest_on_side(points[i], side).distance > distance || is_exact(points[i], side));
+    }
+    return good;
+}
+
+bool cp_geom_exact(const CpGeomShape *first, const CpGeomShape *second, int64_t distance)
+{
+    /* The distance is a rounded number, so a slanted line that is up to half a nanometre longer can be the nearest one. The
+     * error of the calculation is much smaller than the rest. */
+    const double most = (double)distance + (double)first->radius + (double)second->radius + 0.501;
+    bool good = (bool)(distance > 0);
+    for (uint32_t i = 0U; good && i < cp_geom_side_count(first); ++i) {
+        const CpGeomSide side = cp_geom_shape_side(first, i);
+        const CpBoardBox own = side_box(side);
+        for (uint32_t k = 0U; good && k < cp_geom_side_count(second); ++k) {
+            const CpGeomSide other = cp_geom_shape_side(second, k);
+            const CpBoardBox box = side_box(other);
+            good = (bool)(apart(&own, &box, most) || are_exact(side, other, most));
+        }
+    }
+    return good;
+}
+
 CpGeomStatus cp_geom_depth(const CpGeomShape *shape, CpBoardPoint point,
                            int64_t *depth)
 {
@@ -273,15 +350,7 @@ CpGeomStatus cp_geom_box(const CpGeomShape *shape, CpBoardBox *box)
     if (status != CP_GEOM_OK || box == NULL) {
         return status != CP_GEOM_OK ? status : CP_GEOM_BAD_INPUT;
     }
-    box->min = shape->points[0];
-    box->max = shape->points[0];
-    for (uint32_t i = 1U; i < shape->count; ++i) {
-        CpBoardPoint point = shape->points[i];
-        box->min.x = point.x < box->min.x ? point.x : box->min.x;
-        box->min.y = point.y < box->min.y ? point.y : box->min.y;
-        box->max.x = point.x > box->max.x ? point.x : box->max.x;
-        box->max.y = point.y > box->max.y ? point.y : box->max.y;
-    }
+    *box = points_box(shape);
     box->min.x -= shape->radius;
     box->min.y -= shape->radius;
     box->max.x += shape->radius;

@@ -109,7 +109,7 @@ static bool read_part(CpBoardBuilder *builder, CpBoardFootprint *footprint)
 static void read_footprint_field(CpBoardBuilder *builder, CpBoardFootprint *footprint)
 {
     static const char *const names[] = {
-        "uuid", "tstamp", "path", "attr", "locked", "net_tie_pad_groups"
+        "uuid", "tstamp", "path", "attr", "locked", "net_tie_pad_groups", "zone_connect"
     };
     switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
     case 0U:
@@ -128,6 +128,9 @@ static void read_footprint_field(CpBoardBuilder *builder, CpBoardFootprint *foot
     case 5U:
         footprint->net_tie = true;
         cp_board_field_skip(builder);
+        break;
+    case 6U:
+        cp_board_field_connect(builder, &footprint->connect);
         break;
     default:
         cp_board_field_skip(builder);

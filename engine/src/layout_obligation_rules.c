@@ -506,7 +506,7 @@ static const char *const reasons[CP_OBL_REASON_COUNT] = {
     "other_basis", "object_missing", "nothing_examined", "incomplete",
     "estimate_only", "outside_model", "undecided", "no_value", "absent",
     "above_max", "below_min",
-    "kicad_violation", "not_applicable"
+    "kicad_violation", "not_applicable", "old_fills"
 };
 
 static const char *const blocks[CP_OBL_BLOCK_COUNT] = {

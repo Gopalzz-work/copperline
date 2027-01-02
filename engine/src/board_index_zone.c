@@ -3,7 +3,10 @@
 /* KiCad gives a zone without the field these values. */
 enum {
     DEFAULT_CLEARANCE = 500000,
-    DEFAULT_THICKNESS = 250000
+    DEFAULT_THICKNESS = 250000,
+    DEFAULT_GAP = 508, /* In micrometres, as thermal_gap. */
+    UM = 1000,
+    GAP_MAX = 65 * 1000 * 1000
 };
 
 /* The outline records of a zone come before its filled polygons. KiCad writes
@@ -83,19 +86,39 @@ static void read_keepout(CpBoardBuilder *builder, CpBoardZone *zone)
         if (name >= sizeof names / sizeof names[0]) {
             cp_board_field_skip(builder);
         } else if (cp_board_next_value(builder)) {
-            zone->keepout |= cp_board_token_is(builder, "not_allowed")
-                ? (uint32_t)1U << name : 0U;
+            const unsigned bit = cp_board_token_is(builder, "not_allowed") ? 1U << name : 0U;
+            zone->keepout = (uint8_t)(zone->keepout | bit);
             cp_board_field_skip(builder);
         }
     }
 }
 
-/* Read (connect_pads (clearance 0.5)). */
+/* Read (connect_pads yes (clearance 0.5)). Without a word, the pads have a relief. */
 static void read_connection(CpBoardBuilder *builder, CpBoardZone *zone)
 {
-    while (cp_board_next_list(builder)) {
-        if (cp_board_token_is(builder, "clearance")) {
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field != CP_BOARD_FIELD_LIST) {
+            zone->connect = cp_board_token_is(builder, "yes") ? (CpBoardConnect)CP_BOARD_CONNECT_SOLID : zone->connect;
+            zone->connect = cp_board_token_is(builder, "no") ? (CpBoardConnect)CP_BOARD_CONNECT_NONE : zone->connect;
+            zone->connect = cp_board_token_is(builder, "thru_hole_only") ? (CpBoardConnect)CP_BOARD_CONNECT_HOLES : zone->connect;
+        } else if (cp_board_token_is(builder, "clearance")) {
             cp_board_field_length(builder, &zone->clearance);
+        } else {
+            cp_board_field_skip(builder);
+        }
+        field = cp_board_field_next(builder);
+    }
+}
+
+/* Read (fill yes (thermal_gap 0.5)). */
+static void read_fill(CpBoardBuilder *builder, CpBoardZone *zone)
+{
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "thermal_gap")) {
+            int32_t gap = 0;
+            cp_board_field_length(builder, &gap);
+            zone->thermal_gap = gap > 0 && gap < GAP_MAX ? (uint16_t)((gap + UM - 1) / UM) : 0U;
         } else {
             cp_board_field_skip(builder);
         }
@@ -160,7 +183,7 @@ static bool read_zone_value(CpBoardBuilder *builder, CpBoardZone *zone)
 static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
 {
     static const char *const names[] = {
-        "filled_polygon", "polygon", "keepout", "connect_pads", "attr", "placement"
+        "filled_polygon", "polygon", "keepout", "connect_pads", "attr", "placement", "fill"
     };
     if (read_zone_value(builder, zone)) {
         return;
@@ -185,6 +208,9 @@ static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
         zone->rule_area = true;
         cp_board_field_skip(builder);
         break;
+    case 6U:
+        read_fill(builder, zone);
+        break;
     default:
         cp_board_field_skip(builder);
         break;
@@ -205,6 +231,8 @@ void cp_board_read_zone(CpBoardBuilder *builder, uint32_t footprint)
     zone.net = CP_BOARD_NONE;
     zone.clearance = DEFAULT_CLEARANCE;
     zone.min_thickness = DEFAULT_THICKNESS;
+    zone.thermal_gap = (uint16_t)DEFAULT_GAP;
+    zone.connect = CP_BOARD_CONNECT_RELIEF;
     zone.footprint = footprint;
     zone.first_polygon = builder->counts.polygons;
     zone.box = cp_board_box_empty();

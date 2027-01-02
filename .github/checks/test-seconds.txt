@@ -11,9 +11,17 @@
 # installed_fab_limits, installed_fab_limits_kicad, installed_fab_mutations_cuts,
 # installed_fab_mutations_moves and installed_fab_pieces have estimated times, from a local run and the tests near them.
 # The times of unit_dsn_board, unit_dsn_changes, unit_dsn_rules, unit_freerouting and unit_ses
-# are estimates from local runs with GCC, ASan and MSVC. The Linux times of unit_review are also from
+# are estimates from local runs with GCC, ASan and MSVC. So are those of unit_measure_necks,
+# unit_measure_touch, unit_measure_triangles and unit_measure_ways. The Linux times of unit_review are also from
 # local runs, with its directory in memory.
 # "production" is the time multiplied by the processors that ctest reserves.
+# The times of the layout measurements (unit_measure_ and installed_measure_) are from run
+# 51958373643. Each time is multiplied by the ratio that the other tests of its job have to
+# their times in this table. Some measurements are faster since then. Their times are
+# multiplied by the new processor time divided by the old one, both from one computer. The
+# groups far_1, far_2, hide_1 to hide_9, boards, kinds, planes_1, planes_2, left_out, holes and
+# doubts have no hosted run in this form yet. Their times come from the same computer. The same
+# is true for filled_1 to filled_3, zones, exact, series, sequence, kicad_fills and kicad_walls.
 # The times of the tests with "unit_route" are estimates from local runs with GCC, Clang, ASan,
 # TSan and MSVC. The times for macOS are not measured.
 test linux-Debug linux-Release linux-asan linux-tsan linux-coverage production macos-Debug macos-Release msvc-Debug msvc-Release
@@ -110,6 +118,14 @@ installed_k1_recorded_selection 1 1 1 1 1 2 1 1 1 1
 installed_limits 1 1 7 8 1 3 2 3 8 5
 installed_mcp 3 6 23 52 5 6 7 8 21 65
 installed_mcp_session 12 12 25 21 12 12 13 13 17 17
+installed_measure_kicad_fills - - - - - 20 - - - -
+installed_measure_kicad_fixtures - - - - - 8 - - - -
+installed_measure_kicad_pairs - - - - - 4 - - - -
+installed_measure_kicad_parts - - - - - 1 - - - -
+installed_measure_kicad_power - - - - - 3 - - - -
+installed_measure_kicad_routes - - - - - 17 - - - -
+installed_measure_kicad_sides - - - - - 6 - - - -
+installed_measure_kicad_walls - - - - - 9 - - - -
 installed_native 1 1 3 4 1 1 1 1 4 4
 installed_native_real_kicad - - - - - 35 - - - -
 installed_part_evidence 3 13 19 20 19 9 6 15 61 13
@@ -203,7 +219,8 @@ unit_board_workspace 1 1 2 7 1 1 1 1 1 1
 unit_calc 1 1 1 1 1 1 1 1 1 1
 unit_calc_copper 6 3 83 59 23 4 12 3 16 3
 unit_calc_copper_arms 5 2 41 33 6 3 6 3 9 3
-unit_calc_copper_bridges 13 4 102 97 10 6 15 7 21 5
+unit_calc_copper_bridges 7 2 58 55 6 3 9 4 12 3
+unit_calc_copper_bridges_slits 6 2 44 42 4 3 6 3 9 2
 unit_calc_copper_density 9 3 60 51 10 4 12 4 15 4
 unit_calc_copper_gaps 3 1 31 19 6 2 4 2 5 2
 unit_calc_copper_ladders 9 4 70 54 15 4 12 6 17 5
@@ -254,6 +271,100 @@ unit_kicad_readers 1 1 1 1 1 1 1 1 1 1
 unit_layout_obligation 3 1 30 21 5 2 5 1 7 3
 unit_mcp 1 1 1 1 1 1 1 1 1 1
 unit_mcp_server 1 1 1 1 1 1 1 1 1 1
+unit_measure_account 8 4 28 22 11 6 8 4 26 5
+unit_measure_base 1 1 1 1 1 1 1 1 1 1
+unit_measure_boards 2 1 6 5 2 1 2 1 5 1
+unit_measure_critical 5 2 19 17 6 3 5 1 11 5
+unit_measure_current 4 2 20 15 5 3 4 3 16 4
+unit_measure_current_random 7 2 30 30 7 2 7 3 27 4
+unit_measure_decoupling 1 1 4 4 1 1 1 1 3 1
+unit_measure_doubles 3 1 17 14 4 2 4 2 7 2
+unit_measure_doubts 1 1 2 2 3 1 1 1 1 1
+unit_measure_dropped 2 1 8 8 2 1 2 1 5 1
+unit_measure_edits 12 5 34 30 14 6 12 6 44 9
+unit_measure_edits_again 17 6 27 23 22 8 17 5 55 7
+unit_measure_edits_drop 7 3 32 25 9 4 7 4 12 4
+unit_measure_edits_fix 6 2 35 28 7 4 7 2 25 5
+unit_measure_edits_memory 6 2 49 34 9 2 6 2 31 3
+unit_measure_edits_more 11 4 30 27 15 4 10 4 52 5
+unit_measure_edits_stores 3 2 10 10 4 2 3 1 12 2
+unit_measure_empty 5 2 31 27 6 4 6 3 10 4
+unit_measure_empty_kinds 22 8 80 61 28 12 23 8 46 9
+unit_measure_exact 2 1 9 9 2 1 2 2 4 2
+unit_measure_far_1 16 6 32 29 30 7 15 5 56 9
+unit_measure_far_2 16 6 32 29 30 7 15 5 56 9
+unit_measure_feedback 12 4 43 34 14 4 10 3 44 7
+unit_measure_feedback_more 18 6 70 48 26 9 16 5 69 8
+unit_measure_filled_1 33 25 20 18 35 55 33 28 70 38
+unit_measure_filled_2 18 24 19 17 20 52 19 27 40 37
+unit_measure_filled_3 18 24 19 17 20 52 19 27 40 37
+unit_measure_fitted_1 19 12 45 41 23 20 18 14 52 18
+unit_measure_fitted_2 17 10 48 45 23 16 16 8 42 15
+unit_measure_fitted_3 17 10 49 46 20 14 17 11 51 15
+unit_measure_fitted_4 21 10 55 39 26 20 27 11 53 16
+unit_measure_fix 2 1 7 7 2 1 2 1 11 1
+unit_measure_general 2 1 5 5 2 1 2 1 4 1
+unit_measure_heat 1 1 6 5 2 1 1 1 4 1
+unit_measure_hide_1 33 22 56 43 45 48 35 28 70 33
+unit_measure_hide_2 34 32 57 43 46 68 36 40 71 47
+unit_measure_hide_3 21 35 35 27 28 75 22 44 43 51
+unit_measure_hide_4 19 27 32 24 26 58 20 34 40 40
+unit_measure_hide_5 19 22 31 24 25 48 19 28 39 33
+unit_measure_hide_6 29 30 49 37 39 65 30 38 61 44
+unit_measure_hide_7 28 20 47 35 38 42 29 25 58 29
+unit_measure_hide_8 21 26 35 27 28 56 22 33 43 39
+unit_measure_hide_9 28 25 47 36 38 53 29 31 59 36
+unit_measure_holes 1 1 2 2 2 1 1 1 1 1
+unit_measure_impedance 14 5 76 66 15 10 15 7 30 6
+unit_measure_isolation 2 1 11 8 2 2 2 1 13 2
+unit_measure_kinds 11 10 36 29 13 14 11 11 25 13
+unit_measure_known 2 1 8 7 2 1 2 1 4 1
+unit_measure_left_out 6 6 34 35 10 9 6 6 14 5
+unit_measure_less 16 4 49 45 21 7 17 4 41 5
+unit_measure_library 4 5 9 10 5 5 4 3 14 5
+unit_measure_loop 14 5 82 68 18 6 13 4 63 6
+unit_measure_matching 1 1 2 2 1 1 1 1 1 1
+unit_measure_mechanics 1 1 2 2 1 1 1 1 1 1
+unit_measure_missing 24 10 75 54 60 12 24 10 48 11
+unit_measure_missing_two_layers 16 6 106 79 16 9 17 7 30 6
+unit_measure_necks 1 1 1 1 1 1 1 1 4 1
+unit_measure_order 27 9 31 27 41 9 28 11 72 10
+unit_measure_oscillator 2 1 4 5 2 1 2 1 4 1
+unit_measure_own 11 3 58 50 14 4 12 3 29 5
+unit_measure_pair 7 2 45 34 8 3 8 3 11 3
+unit_measure_planes_1 27 18 57 41 37 29 27 21 53 17
+unit_measure_planes_2 8 10 5 6 12 16 8 11 19 10
+unit_measure_protection 6 5 23 24 6 5 5 3 17 5
+unit_measure_return 1 1 3 3 1 1 1 1 2 1
+unit_measure_same 13 4 121 91 18 7 15 6 25 5
+unit_measure_samples 13 8 47 40 18 11 11 7 36 12
+unit_measure_samples_more 21 11 71 68 28 13 18 8 79 15
+unit_measure_search 28 13 109 83 37 19 23 9 46 15
+unit_measure_sense 1 1 5 4 1 1 1 1 4 1
+unit_measure_sequence 29 14 68 55 33 25 16 18 32 21
+unit_measure_series 1 1 1 1 1 1 1 1 1 1
+unit_measure_shapes 8 13 18 17 10 25 7 9 29 18
+unit_measure_speed 6 5 28 27 7 10 5 7 19 9
+unit_measure_speed_nets 9 4 62 46 11 7 9 4 27 7
+unit_measure_stackup 1 1 1 1 1 1 1 1 1 1
+unit_measure_switching 1 1 1 1 1 1 1 1 1 1
+unit_measure_touch 24 8 28 24 36 8 24 10 62 9
+unit_measure_triangles 20 7 40 30 30 7 20 8 50 8
+unit_measure_unknown 5 1 32 28 6 2 5 1 10 2
+unit_measure_usual 2 1 12 9 2 2 2 1 12 2
+unit_measure_valid 8 3 23 20 10 4 6 2 22 4
+unit_measure_valid_drop 45 14 58 47 74 20 33 11 66 15
+unit_measure_valid_more 16 8 41 37 17 9 18 8 41 8
+unit_measure_valid_rest 8 3 31 21 9 5 8 3 27 7
+unit_measure_value 1 1 1 1 1 1 1 1 1 1
+unit_measure_voltage_branch 5 3 29 27 6 3 5 3 9 3
+unit_measure_voltage_drop 8 4 60 51 12 4 10 4 18 5
+unit_measure_voltage_nets 11 4 75 61 13 6 12 5 19 6
+unit_measure_voltage_none 2 1 10 8 3 2 2 1 5 1
+unit_measure_voltage_pour 7 3 43 32 9 4 8 4 10 3
+unit_measure_ways 15 5 40 35 20 5 15 6 36 6
+unit_measure_worst 3 1 20 20 4 1 3 1 10 2
+unit_measure_zones 1 1 2 2 1 1 1 1 1 1
 unit_net_members 1 1 3 6 1 1 1 1 2 1
 unit_net_property 2 1 7 7 2 1 1 1 3 1
 unit_part_import 1 1 1 1 1 1 1 1 1 1
