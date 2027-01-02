@@ -333,6 +333,11 @@ static void test_hole(void)
         "a hole is not the outer edge");
     CHECK(cp_geom_edge_distance(mesh, &slit, CP_GEOM_EDGE_ANY, &gap) == CP_GEOM_OK
         && gap.distance == 4 * MM, "the line to a hole is no edge");
+    static const uint8_t closed[1] = {1U};
+    CHECK(cp_geom_plane_edge(mesh, &via, NULL, &gap, &part) == CP_GEOM_OK && gap.distance == 0
+        && part == -1 && same(gap.from, 10 * MM, 5 * MM), "a shape above an open hole is at the edge");
+    CHECK(cp_geom_plane_edge(mesh, &via, closed, &gap, &part) == CP_GEOM_OK
+        && gap.distance == 4800 * UM && part == 0, "a closed hole counts as copper");
 }
 
 static void test_cover(void)

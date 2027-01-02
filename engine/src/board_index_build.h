@@ -72,6 +72,8 @@ void cp_board_field_position(CpBoardBuilder *builder, CpBoardPoint *point,
                              double *angle);
 void cp_board_field_number(CpBoardBuilder *builder, double *number);
 void cp_board_field_count(CpBoardBuilder *builder, uint32_t *number);
+/* (zone_connect 2) of a pad or a footprint. */
+void cp_board_field_connect(CpBoardBuilder *builder, CpBoardConnect *connect);
 void cp_board_field_text(CpBoardBuilder *builder, CpBoardText *text);
 /* A list without a value, such as "(locked)", is true. */
 void cp_board_field_flag(CpBoardBuilder *builder, bool *flag);

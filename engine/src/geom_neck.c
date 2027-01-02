@@ -47,18 +47,22 @@ static CpGeomTriangle *triangle_at(const Search *search, Spot spot)
 
 /* ---- Ports and links ---------------------------------------------------- */
 
-static void measure_ports(const Search *search, const CpGeomPort *ports,
-                          const int32_t *triangles, uint32_t count, CpGeomCircle *circles)
+/* A circle needs no more space than enough. Return the largest width of a circle. */
+static double measure_ports(const Search *search, double enough, const CpGeomPort *ports,
+                            const int32_t *triangles, uint32_t count, CpGeomCircle *circles)
 {
+    double most = 0.0;
     static const CpGeomCircle none = {.triangle = CP_GEOM_NONE};
     for (uint32_t i = 0U; i < count; ++i) {
         const CpGeomMesh *mesh = &search->net->layers[ports[i].layer];
         circles[i] = triangles[i] < 0
-            ? none : cp_geom_circle_at(mesh, triangles[i], ports[i].at, no_limit);
+            ? none : cp_geom_circle_at(mesh, triangles[i], ports[i].at, enough);
         if (ports[i].width > 0) {
             circles[i].width = fmin(circles[i].width, (double)ports[i].width);
         }
+        most = fmax(most, circles[i].width);
     }
+    return most;
 }
 
 /* Measure the copper at each link one time, and put the circles into the lists of
@@ -352,8 +356,12 @@ CpGeomStatus cp_geom_neck(CpGeomNet *net, const CpGeomEnds *ends, CpGeomNeck *ne
     search.heap = cp_geom_heap(net);
     search.from = net->layers[0].memory->circles[0];
     search.to = net->layers[0].memory->circles[1];
-    measure_ports(&search, ends->from, search.places.from, ends->from_count, search.from);
-    measure_ports(&search, ends->to, search.places.to, ends->to_count, search.to);
+    /* No way is wider than the widest place where it can start. With two times this width, a goal is never as
+     * narrow as the way. If two places of a way have about the same width, the search can give the other one of
+     * them, so the width can change by some micrometres. */
+    const double most = measure_ports(&search, no_limit, ends->from, search.places.from, ends->from_count,
+                                      search.from);
+    (void)measure_ports(&search, 2.0 * most, ends->to, search.places.to, ends->to_count, search.to);
     measure_links(net);
     forget_ways(net);
     mark_goals(&search);

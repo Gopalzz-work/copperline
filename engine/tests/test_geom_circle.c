@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "../src/geom_net.h"
 #include "geom_testing.h"
 
 enum {
@@ -194,9 +195,65 @@ static void test_known_stars(void)
     }
 }
 
+/* A triangle without an area has no inside, so a search can stop there. A point on an edge must divide the two
+ * triangles beside the edge. */
+static void check_mesh(void)
+{
+    const CpGeomMesh *mesh = &board.layers[0];
+    unsigned flat = 0U;
+    for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
+        const CpGeomTriangle *triangle = &mesh->triangles[i];
+        const CpBoardPoint a = mesh->vertices[triangle->vertex[0]].at;
+        const CpBoardPoint b = mesh->vertices[triangle->vertex[1]].at;
+        const CpBoardPoint c = mesh->vertices[triangle->vertex[2]].at;
+        flat += ((int64_t)b.x - a.x) * ((int64_t)c.y - a.y) - ((int64_t)b.y - a.y) * ((int64_t)c.x - a.x) > 0 ? 0U : 1U;
+    }
+    CHECK(flat == 0U, "each triangle has an area");
+}
+
+/* The circle around its center touches the nearest edge. */
+static double worst_circle(void)
+{
+    const CpGeomMesh *mesh = &board.layers[0];
+    double worst = 0.0;
+    for (int i = 0; i < 60; ++i) {
+        CpBoardPoint point;
+        int32_t part = 0;
+        if (!pick_point(&point) || cp_geom_part_at(mesh, point, &part) != CP_GEOM_OK || part <= 0) {
+            continue;
+        }
+        const CpGeomCircle circle = cp_geom_circle_at(mesh, mesh->last, point, 1e9);
+        const double room = room_at((double)circle.center.x, (double)circle.center.y);
+        worst = fmax(worst, 0.5 * circle.width - room);
+    }
+    return worst;
+}
+
+/* The mesh has the foot of a corner on an edge only if no end of the triangle is between them. More feet are more places
+ * at which a way starts or turns, and the circle on it can be too small. The number of the points is that of the correct
+ * mesh. A computer can round some feet in another way, so a small difference is permitted. */
+static void test_meshes(void)
+{
+    static const uint32_t expected = 5672U;
+    double worst = 0.0;
+    uint32_t points = 0U;
+    for (uint32_t area = 1U; area <= (uint32_t)AREAS; ++area) {
+        start_area(area);
+        check_mesh();
+        points += board.layers[0].vertex_count;
+        worst = fmax(worst, worst_circle());
+    }
+    CHECK(worst <= 2.0, "the circle is in the copper");
+    CHECK(points >= expected - expected / 100U && points <= expected + expected / 100U, "the number of points");
+    if (points != expected) {
+        printf("  %u points in place of %u\n", (unsigned)points, (unsigned)expected);
+    }
+}
+
 void test_moving_circle(void)
 {
     test_known_stars();
+    test_meshes();
     for (uint32_t area = 1U; area <= (uint32_t)AREAS; ++area) {
         start_area(area);
         for (int i = 0; i < QUERIES; ++i) {

@@ -150,6 +150,16 @@ static void test_wrong_mesh(void)
         && cp_geom_part_area(good, 0, &area) == CP_GEOM_BAD_INPUT
         && cp_geom_part_area(good, 2, &area) == CP_GEOM_BAD_INPUT
         && cp_geom_part_area(good, -1, &area) == CP_GEOM_BAD_INPUT, "wrong input for a mesh");
+    CHECK(cp_geom_plane_edge(&mesh, &inside, NULL, &gap, &part) == CP_GEOM_NOT_READY
+        && cp_geom_plane_edge(good, &bad, NULL, &gap, &part) == CP_GEOM_BAD_INPUT
+        && cp_geom_plane_edge(good, &inside, NULL, NULL, &part) == CP_GEOM_BAD_INPUT
+        && cp_geom_plane_edge(good, &inside, NULL, &gap, NULL) == CP_GEOM_BAD_INPUT,
+          "wrong input for the edge of a plane");
+    cover.openings = NULL;
+    CHECK(cp_geom_cover(good, line, 2U, &cover) == CP_GEOM_BAD_INPUT, "no place for the openings");
+    CHECK(board_layer(copper, 0U) == CP_GEOM_OK
+        && cp_geom_plane_edge(&board.layers[1], &inside, NULL, &gap, &part)
+               == CP_GEOM_NOT_CONNECTED, "a plane without copper");
     CHECK(cp_geom_mesh_distance(good, &inside, &gap) == CP_GEOM_OK && gap.distance == 0
         && gap.from.x == gap.to.x && gap.from.y == gap.to.y, "a shape on the copper");
     CHECK(cp_geom_mesh_finish(&board.layers[0]) == CP_GEOM_BAD_INPUT
@@ -179,6 +189,21 @@ static void test_wrong_net(void)
     CHECK(board_net() == CP_GEOM_OUT_OF_RANGE, "a link that is too far");
     board.links[0].at = plane_points[0];
     CHECK(board_net() == CP_GEOM_OK, "a good link");
+    CpGeomNet other = board.net;
+    CpGeomNet single;
+    CHECK(cp_geom_net_layer(&board.net, 1U, &single) == CP_GEOM_BAD_INPUT
+        && cp_geom_net_layer(&board.net, 0U, &single) == CP_GEOM_OK
+        && single.layer_count == 1U, "one layer of the net");
+    board.net.links = NULL;
+    CHECK(board_net() == CP_GEOM_BAD_INPUT, "links without an array");
+    board.net = other;
+    board.net.state = NULL;
+    CHECK(board_net() == CP_GEOM_BAD_INPUT, "links without their states");
+    board.net = other;
+    board.links[0].layers = 0U;
+    CHECK(board_net() == CP_GEOM_BAD_INPUT, "a link without a layer");
+    board.links[0].layers = 1U;
+    CHECK(board_net() == CP_GEOM_OK, "a good link again");
     ends.to = &ports[1];
     CHECK(cp_geom_neck(&board.net, &ends, &neck) == CP_GEOM_OUT_OF_RANGE, "a port too far");
     ends.to = NULL;

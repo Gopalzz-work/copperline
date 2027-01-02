@@ -127,7 +127,8 @@ typedef enum {
  * - The edge of a plane is its outer edge and the edge of a split, a slot or
  *   each other opening. The clearance hole or the thermal relief of one via or
  *   pin is no edge and no gap, and the via or pin in it is above the plane.
- *   Those that overlap are a slot. Exception: the overlapping holes of the two
+ *   Those that overlap are a slot. The exact definition of these holes is in
+ *   docs/layout-measurements.md, "Clearance hole". Exception: the overlapping holes of the two
  *   vias, or of two adjacent pins, of one pair are no slot and no edge for this
  *   pair.
  * - A plane layer has filled copper of all nets together on at least a quarter
@@ -1157,6 +1158,7 @@ typedef enum {
     CP_OBL_REASON_BELOW_MIN,
     CP_OBL_REASON_KICAD_VIOLATION,
     CP_OBL_REASON_NOT_APPLICABLE,
+    CP_OBL_REASON_OLD_FILLS,
     CP_OBL_REASON_COUNT
 } CpOblReason;
 
@@ -1211,6 +1213,14 @@ typedef struct {
  * fix is one JSON value: the edit that would help, ready to send, with its
  * predicted value. The caller keeps the texts and the places until the result
  * was written. A NULL text is absent. */
+/* The value for the copper that the file has now, when nobody knows that KiCad filled the zones of this board. It is no
+ * measured value: it has no error, and no state, no waiver and no release looks at it. */
+typedef struct {
+    bool found;
+    int64_t low;
+    int64_t high;
+} CpOblEstimate;
+
 typedef struct {
     bool ran;
     uint64_t board_hash;
@@ -1240,6 +1250,10 @@ typedef struct {
     int64_t low;
     int64_t high;
     int64_t error;
+    bool needs_fill;       /* Nobody said that KiCad filled the zones of this
+                            * board. Then no other value is there, only
+                            * old_fills. */
+    CpOblEstimate old_fills;
     CpOblProof kicad;
     const CpOblPlace *places;
     size_t place_count;

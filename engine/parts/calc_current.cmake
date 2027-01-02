@@ -87,6 +87,11 @@ copperline_part(calc_current
     TIMEOUT 60
   CASE unit_calc_copper_bridges
     RUN copperline-calc-copper-bridges-tests
+    ARGS "bridges"
+    TIMEOUT 60
+  CASE unit_calc_copper_bridges_slits
+    RUN copperline-calc-copper-bridges-tests
+    ARGS "slits"
     TIMEOUT 60
   CASE unit_calc_copper_density
     RUN copperline-calc-copper-density-tests

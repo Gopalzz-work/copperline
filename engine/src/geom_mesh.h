@@ -45,9 +45,12 @@ int32_t cp_geom_tri_corner(const CpGeomTriangle *triangle, int32_t vertex);
 
 /* A triangle that contains the point, also on its edge. */
 int32_t cp_geom_tri_find(const CpGeomMesh *mesh, CpBoardPoint point);
+/* The same with a start: a triangle that is near, or CP_GEOM_NONE. */
+int32_t cp_geom_tri_find_from(const CpGeomMesh *mesh, int32_t near, CpBoardPoint point);
 /* The same for a finished mesh. A triangle with copper wins against one without
  * copper, because a point on the edge is on the copper. */
 int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point);
+int32_t cp_geom_tri_best_from(const CpGeomMesh *mesh, int32_t near, CpBoardPoint point);
 /* The vertex at a point. Add it if necessary. CP_GEOM_NONE is a failure. */
 int32_t cp_geom_tri_point(CpGeomMesh *mesh, CpBoardPoint point);
 /* Add a second vertex at the place of this one. No triangle uses it. */

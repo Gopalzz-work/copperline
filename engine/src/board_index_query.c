@@ -287,37 +287,45 @@ CpBoardCopperState cp_board_copper_state(const CpBoardIndex *index, CpBoardRef r
                        cp_board_layer_has(pad->zone_layers, layer));
 }
 
-static bool touches(CpBoardBox left, CpBoardBox right)
+static bool touches(const CpBoardBox *left, const CpBoardBox *right)
 {
-    return (bool)(left.min.x <= right.max.x && right.min.x <= left.max.x
-                  && left.min.y <= right.max.y && right.min.y <= left.max.y);
+    return (bool)(left->min.x <= right->max.x && right->min.x <= left->max.x
+                  && left->min.y <= right->max.y && right->min.y <= left->max.y);
+}
+
+static bool is_on(CpBoardLayer layer, CpBoardLayerSet layers)
+{
+    CpBoardLayerSet own = {{0U, 0U}};
+    cp_board_layer_add(&own, layer);
+    return cp_board_layer_overlap(own, layers);
 }
 
 /* The box and the layers of a record for a search. The net and the source are
- * not necessary, so this does less than cp_board_facts. */
+ * not necessary, so this does less than cp_board_facts. Most records are in another place, so the
+ * box comes first. */
 static bool matches(const CpBoardIndex *index, const CpBoardSearch *search, CpBoardRef ref)
 {
-    CpBoardLayerSet layers = {{0U, 0U}};
-    CpBoardBox box = {{0, 0}, {0, 0}};
     if (ref.kind == CP_BOARD_KIND_PAD) {
-        layers = index->pads[ref.index].layers;
-        box = index->pads[ref.index].box;
-    } else if (ref.kind == CP_BOARD_KIND_TRACK) {
-        cp_board_layer_add(&layers, index->tracks[ref.index].layer);
-        box = index->tracks[ref.index].box;
-    } else if (ref.kind == CP_BOARD_KIND_VIA) {
-        layers = index->vias[ref.index].layers;
-        box = index->vias[ref.index].box;
-    } else if (ref.kind == CP_BOARD_KIND_ZONE) {
-        layers = index->zones[ref.index].layers;
-        box = index->zones[ref.index].box;
-    } else {
-        const CpBoardShape *shape = &index->shapes[ref.index];
-        cp_board_layer_add(&layers, shape->layer);
-        box = shape->box;
+        const CpBoardPad *pad = &index->pads[ref.index];
+        return (bool)(touches(&pad->box, &search->area)
+                      && cp_board_layer_overlap(pad->layers, search->layers));
     }
-    return (bool)(cp_board_layer_overlap(layers, search->layers)
-                  && touches(box, search->area));
+    if (ref.kind == CP_BOARD_KIND_TRACK) {
+        const CpBoardSegment *track = &index->tracks[ref.index];
+        return (bool)(touches(&track->box, &search->area) && is_on(track->layer, search->layers));
+    }
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        const CpBoardVia *via = &index->vias[ref.index];
+        return (bool)(touches(&via->box, &search->area)
+                      && cp_board_layer_overlap(via->layers, search->layers));
+    }
+    if (ref.kind == CP_BOARD_KIND_ZONE) {
+        const CpBoardZone *zone = &index->zones[ref.index];
+        return (bool)(touches(&zone->box, &search->area)
+                      && cp_board_layer_overlap(zone->layers, search->layers));
+    }
+    const CpBoardShape *shape = &index->shapes[ref.index];
+    return (bool)(touches(&shape->box, &search->area) && is_on(shape->layer, search->layers));
 }
 
 bool cp_board_search_next(const CpBoardIndex *index, const CpBoardSearch *search,

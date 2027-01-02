@@ -499,7 +499,7 @@ static void read_pad_field(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stac
 {
     static const char *const names[] = {
         "at", "drill", "layers", "net", "pinfunction", "pintype", "uuid", "tstamp",
-        "padstack"
+        "padstack", "zone_connect", "thermal_gap"
     };
     switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
     case 0U:
@@ -526,6 +526,12 @@ static void read_pad_field(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stac
         break;
     case 8U:
         read_stack(builder, stack, false);
+        break;
+    case 9U:
+        cp_board_field_connect(builder, &pad->connect);
+        break;
+    case 10U:
+        cp_board_field_length(builder, &pad->thermal_gap);
         break;
     default:
         if (!read_layer_field(builder, stack, &pad->zone_layers, false)) {

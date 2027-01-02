@@ -10,6 +10,7 @@ copperline_part(geom
     engine/src/geom_neck.c
     engine/src/geom_net.c
     engine/src/geom_path.c
+    engine/src/geom_rim.c
     engine/src/geom_room.c
     engine/src/geom_shape.c
 

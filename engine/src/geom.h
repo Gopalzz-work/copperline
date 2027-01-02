@@ -86,6 +86,8 @@ enum {
     /* The points of a line for a curve are on the curve. The line is at most
      * this far from it, on the side of the center. */
     CP_GEOM_ROUND_ERROR_NM = 1000,
+    /* The most sides for a full circle: sufficient for CP_GEOM_MAX_RADIUS_NM. */
+    CP_GEOM_ROUND_MAX = 512,
     /* The tolerance for the position of an edge in a mesh. Each point where
      * outlines cross is rounded, and very thin gaps between shapes that almost
      * touch are filled. */
@@ -153,6 +155,10 @@ typedef struct {
  * also. */
 CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *second,
                               CpGeomGap *gap);
+/* No part of the two shapes is nearer than this distance from cp_geom_distance, also not by less than a nanometre. This is
+ * so if each line of about this length goes along an axis from a corner to a side or to a corner: its length is then
+ * a whole number. False for 0. */
+bool cp_geom_exact(const CpGeomShape *first, const CpGeomShape *second, int64_t distance);
 
 /* How deep a point is in a shape: the distance to the edge, negative outside.
  * A via with radius r is completely in a pad when the depth is at least r. At the
@@ -250,6 +256,16 @@ typedef struct {
     int32_t next;
 } CpGeomCircle;
 
+/* The points of a circle with radius 1. */
+typedef struct {
+    double x;
+    double y;
+} CpGeomVector;
+typedef struct {
+    CpGeomVector points[CP_GEOM_ROUND_MAX];
+    uint32_t count;
+} CpGeomRound;
+
 /* The arrays of the caller. Start with a zeroed structure and set the arrays
  * and their capacities. The functions set the other fields. All meshes of a net
  * use one memory: a finished mesh keeps its part, and the next one starts after
@@ -268,8 +284,8 @@ typedef struct {
  *   lines      2 for each vertex of the largest mesh
  *   steps      for the search: 4 for each triangle of the net
  *
- * circles is for the ports of the two ends in cp_geom_neck. The structure has 25 KB, so
- * do not put it on the stack. */
+ * circles is for the ports of the two ends in cp_geom_neck, and round for the last shape with a
+ * radius. The structure has 33 KB, so do not put it on the stack. */
 typedef struct {
     CpGeomVertex *vertices;
     uint32_t vertex_capacity;
@@ -283,6 +299,7 @@ typedef struct {
     CpGeomStep *steps;
     uint32_t step_capacity;
     CpGeomCircle circles[2][CP_GEOM_MAX_PORTS];
+    CpGeomRound round;
     uint32_t stamp;
     bool building;
 } CpGeomMemory;
@@ -315,6 +332,10 @@ typedef struct {
     uint32_t hole_count;
     int64_t area;
     int32_t last;
+    int32_t recent; /* The last vertex of cp_geom_tri_point. */
+    int32_t hint;   /* This vertex can be the next one of cp_geom_tri_point. */
+    int32_t near;   /* This vertex is near to the next one. */
+    bool unsettled; /* cp_geom_tri_settle can have work. */
     uint32_t stamp;
     bool building;
     int32_t larger;
@@ -364,6 +385,15 @@ typedef enum {
  * above a hole: use cp_geom_cover to find it. */
 CpGeomStatus cp_geom_edge_distance(const CpGeomMesh *mesh, const CpGeomShape *shape,
                                    CpGeomEdgeKind kind, CpGeomGap *gap);
+
+/* The same for a shape above a plane in which some holes do not count, such as the
+ * clearance around one via. closed has one entry for each hole: that for the part -(i + 1)
+ * is closed[i], and it is not 0 if the hole counts as copper. NULL closes no hole.
+ * distance is 0 when a part of the shape is not above the plane. beside is the part on the
+ * other side of the edge, 0 or a hole, or the part at a shape without copper beneath it.
+ * Return CP_GEOM_NOT_CONNECTED for a mesh without copper. */
+CpGeomStatus cp_geom_plane_edge(const CpGeomMesh *mesh, const CpGeomShape *shape,
+                                const uint8_t *closed, CpGeomGap *gap, int32_t *beside);
 
 /* A part of a line without copper beneath it. part is 0 or a hole. */
 typedef struct {
@@ -443,6 +473,10 @@ typedef struct {
 /* Check the net and find the copper of each link. All layers must be finished
  * meshes in the same memory. */
 CpGeomStatus cp_geom_net_init(CpGeomNet *net);
+
+/* The copper of one layer of a net without its links, as a net with one layer. It uses the
+ * meshes of the net and is valid as long as the net. The net stays valid. */
+CpGeomStatus cp_geom_net_layer(const CpGeomNet *net, uint32_t layer, CpGeomNet *single);
 
 /* A point on one layer of the net. layer is the position in CpGeomNet.layers,
  * not the layer of the board. This applies to each layer in the results also.

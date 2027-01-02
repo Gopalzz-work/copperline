@@ -88,6 +88,24 @@ CpGeomStatus cp_geom_net_init(CpGeomNet *net)
     return CP_GEOM_OK;
 }
 
+/* The triangles still have the places of the links of the net. A search does not use them,
+ * because joints is 0. */
+CpGeomStatus cp_geom_net_layer(const CpGeomNet *net, uint32_t layer, CpGeomNet *single)
+{
+    const CpGeomNet empty = {.status = net->status};
+    *single = empty;
+    if (net->status == CP_GEOM_OK && layer >= net->layer_count) {
+        single->status = CP_GEOM_BAD_INPUT;
+    }
+    if (single->status == CP_GEOM_OK) {
+        single->layers = &net->layers[layer];
+        single->depth = &net->depth[layer];
+        single->layer_count = 1U;
+        single->stamp = net->stamp;
+    }
+    return single->status;
+}
+
 /* ---- Ports --------------------------------------------------------------- */
 
 typedef struct {
@@ -99,6 +117,7 @@ static CpGeomStatus find_ports(const CpGeomNet *net, PortList list,
                                int32_t triangles[CP_GEOM_MAX_PORTS], uint32_t *skipped)
 {
     uint32_t found = 0U;
+    int32_t near = CP_GEOM_NONE;
     if (list.ports == NULL || list.count == 0U
         || list.count > (uint32_t)CP_GEOM_MAX_PORTS) {
         return CP_GEOM_BAD_INPUT;
@@ -112,7 +131,10 @@ static CpGeomStatus find_ports(const CpGeomNet *net, PortList list,
             return CP_GEOM_OUT_OF_RANGE;
         }
         const CpGeomMesh *mesh = &net->layers[port->layer];
-        triangles[i] = cp_geom_tri_best(mesh, port->at);
+        /* The ports of one pad are near to each other. */
+        near = i > 0U && port->layer == list.ports[i - 1U].layer ? near : CP_GEOM_NONE;
+        near = cp_geom_tri_best_from(mesh, near, port->at);
+        triangles[i] = near;
         if (mesh->triangles[triangles[i]].part > 0) {
             found++;
         } else {

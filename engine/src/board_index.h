@@ -105,6 +105,17 @@ enum {
     CP_BOARD_FOOTPRINT_DNP = 32
 };
 
+/* How a zone connects to a pad of its net. For a pad or a footprint, DEFAULT is what the next larger object says. A zone
+ * always has another value. HOLES is a relief at a plated hole, and no relief at another pad. */
+enum {
+    CP_BOARD_CONNECT_DEFAULT = 0,
+    CP_BOARD_CONNECT_NONE = 1,
+    CP_BOARD_CONNECT_RELIEF = 2,
+    CP_BOARD_CONNECT_SOLID = 3,
+    CP_BOARD_CONNECT_HOLES = 4
+};
+typedef uint8_t CpBoardConnect; /* One byte, because a board can have many pads. */
+
 /* The pads, shapes, labels and zones of a footprint are the records from
  * first_* in their arrays. shape_count includes the primitives of its custom
  * pads. bottom is true for a footprint on the bottom side. path is the path of
@@ -130,6 +141,7 @@ typedef struct {
     bool bottom;
     bool locked;
     bool net_tie;
+    CpBoardConnect connect;
 } CpBoardFootprint;
 
 /* How KiCad removes the copper of a pad or via from layers without a
@@ -185,6 +197,8 @@ typedef struct {
     CpBoardPadType type;
     CpBoardUnused unused;
     CpBoardLayerSet zone_layers;
+    int32_t thermal_gap; /* 0 is the value of the zone. */
+    CpBoardConnect connect;
     bool drill_oval;
     CpBoardDrills drills;
     CpBoardBox box;
@@ -264,10 +278,12 @@ typedef struct {
     uint32_t first_polygon;
     uint32_t outline_count;
     uint32_t fill_count;
-    uint32_t keepout;
+    uint16_t thermal_gap; /* In micrometres, rounded up. */
+    uint8_t keepout;
     bool rule_area;
     bool teardrop;
     bool locked;
+    CpBoardConnect connect;
     CpBoardBox box;
 } CpBoardZone;
 

@@ -34,8 +34,10 @@ typedef struct {
     uint32_t point_count;
     /* Shapes with a hatch. The list has only their lines, not the hatch. */
     uint32_t hatched;
-    /* Zones on the layer without any filled copper. KiCad must fill them before
-     * a measurement of their copper can pass. */
+    /* Zones on the layer that have no filled copper on any layer. KiCad must fill
+     * them before a measurement of their copper can pass. KiCad fills all layers of a
+     * zone together, so one without copper on only this layer is complete: other
+     * copper takes its place, or it had only islands there. */
     uint32_t unfilled;
 } CpGeomShapes;
 
@@ -50,6 +52,12 @@ void cp_geom_shapes_clear(CpGeomShapes *list);
 CpGeomStatus cp_geom_board_shapes(const CpBoardIndex *index, CpBoardRef ref,
                                   CpBoardLayer layer, CpGeomShapes *list);
 
+/* Add the middle line of a graphic shape on any layer, without its width and its
+ * fill. An outline goes back to its start. KiCad measures the distance to the edge of
+ * the board from this line. */
+CpGeomStatus cp_geom_board_line(const CpBoardIndex *index, uint32_t shape,
+                                CpGeomShapes *list);
+
 /* Build the mesh with all copper of a net on one copper layer. The function clears
  * the list and uses it as work space for one object at a time. hatched and unfilled of
  * the mesh have the same meaning as in the list. When one of them is not 0, copper is
@@ -58,9 +66,13 @@ CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
                                 CpBoardLayer layer, CpGeomShapes *list,
                                 CpGeomMemory *memory, CpGeomMesh *mesh);
 
-/* The links of a net: each via and each pad with a plated hole. layers has no layer
- * of a back drill. width is the circumference of the hole. With CP_GEOM_CUT count
- * is correct, but the array has only the first capacity links. */
+/* The link of a via or of a pad with a plated hole. Return false for each other object,
+ * and for a hole without a plating on all layers. */
+bool cp_geom_board_link(const CpBoardIndex *index, CpBoardRef ref, CpGeomLink *link);
+
+/* The links of a net, in the order of its items: each via and each pad with a plated hole.
+ * layers has no layer of a back drill. width is the circumference of the hole. With CP_GEOM_CUT
+ * count is correct, but the array has only the first capacity links. */
 CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
                                  CpGeomLink *links, uint32_t capacity, uint32_t *count);
 
@@ -109,5 +121,66 @@ CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
 CpGeomStatus cp_geom_board_exits(const CpBoardIndex *index, CpBoardRef ref,
                                  const CpGeomMesh *meshes, CpGeomShapes *list,
                                  CpGeomPort *ports, uint32_t capacity, uint32_t *count);
+
+/* The same for one layer, whose mesh is mesh. The other meshes are not necessary. The caller sets
+ * ports and capacity. */
+typedef struct {
+    CpGeomPort *ports;
+    uint32_t capacity;
+    uint32_t count;
+} CpGeomPositions;
+CpGeomStatus cp_geom_board_layer_exits(const CpBoardIndex *index, CpBoardRef ref,
+                                       CpBoardLayer layer, const CpGeomMesh *mesh,
+                                       CpGeomShapes *list, CpGeomPositions *exits);
+
+/* The same for shapes that are not on the board, for example a new via. middle is the first
+ * position: a point in the shapes, on their layer. */
+CpGeomStatus cp_geom_shape_exits(const CpGeomShapes *shapes, CpGeomPort middle,
+                                 const CpGeomMesh *mesh, CpGeomPositions *exits);
+
+/* One contact of a pad or via with other copper on one layer: see cp_geom_board_exits.
+ * at is the middle of it. length is along the edge of the pad. width is 0 for a contact
+ * all around. */
+typedef struct {
+    CpBoardPoint at;
+    int32_t width;
+    int64_t length;
+} CpGeomContact;
+
+/* The contacts of a pad or via. mesh has the copper of the net on this layer. */
+typedef struct {
+    CpGeomContact *list;
+    uint32_t capacity;
+    uint32_t count;
+} CpGeomContacts;
+CpGeomStatus cp_geom_board_contacts(const CpBoardIndex *index, CpBoardRef ref,
+                                    CpBoardLayer layer, const CpGeomMesh *mesh,
+                                    CpGeomShapes *list, CpGeomContacts *contacts);
+
+/* Positions with copper on a line around a pad or via, on one layer. The line has this
+ * distance from the edge, for example a little more than the gap of a thermal relief.
+ * The copper is not always connected to the pad. */
+typedef struct {
+    CpGeomPort *ports;
+    uint32_t capacity;
+    uint32_t count;
+    int32_t distance;
+} CpGeomRing;
+CpGeomStatus cp_geom_board_ring(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer,
+                                const CpGeomMesh *mesh, CpGeomShapes *list, CpGeomRing *ring);
+
+/* Positions just inside the edge of a pad or via on one layer, for a path that starts
+ * at the edge and not in the middle. The caller sets ports and capacity. About half of
+ * the capacity is used. A path from the best position is longer than one from the edge
+ * by up to error. */
+typedef struct {
+    CpGeomPort *ports;
+    uint32_t capacity;
+    uint32_t count;
+    int64_t error;
+} CpGeomRim;
+
+CpGeomStatus cp_geom_board_rim(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer,
+                               CpGeomShapes *list, CpGeomRim *rim);
 
 #endif
