@@ -910,7 +910,8 @@ static void test_margin(void)
          " (layers \"*.Cu\") (net \"P\") (thermal_gap 0.7) (padstack (mode front_inner_back) (layer \"Inner\" (shape circle) (size 1 1)"
          " (thermal_gap 0.3)) (layer \"B.Cu\" (shape circle) (size 1 1))))"), "margin: the largest thermal gap of a pad", 985000, 5000},
         {VALUES("0.2", "0.25", THERMAL("0.1"), LEFT("9")) PADS("RH", "HV", "17 2", "17 14"), "margin: the clearance of a net", 1285000, 5000},
-        {VALUES("0.2", "0.25", THERMAL("yes"), LEFT("9")), "margin: a value that is not a length", -1, 5000},
+        /* The index refuses such a thermal gap, but it does not read the radius. */
+        {VALUES("0.2", "0.25", THERMAL("0.1") " (radius yes)", LEFT("9")), "margin: a value that is not a length", -1, 5000},
         {VALUES("0.2", "0.25", THERMAL("1100"), LEFT("9")), "margin: more than the limit", -1, 5000},
         {VALUES("0.2", "0.25", THERMAL("999.715"), LEFT("9")), "margin: at the limit", 1000000000, 5000}
     };
