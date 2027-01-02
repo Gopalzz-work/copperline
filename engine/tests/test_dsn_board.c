@@ -1059,12 +1059,15 @@ static void test_touching_drawings(void)
 #undef ON_PAD
 }
 
-/* Each circle has about 1,410 lines, and each line of HV is compared with each one without a net.
- * Three circles for each are below the limit of the work, and seven are above it. Then the drawing at
- * (23, 10) has the largest clearance, but it touches nothing. The limit is a fixed number of steps, so
- * this needs most of the time of the program, and it is an own case. */
+/* Each circle has about 1,410 lines. The work increases with the lines of HV multiplied by the lines
+ * without a net. Three circles for each are below the limit. Eleven circles for each are below it too,
+ * but not after the two circles before them, which use 43 of the 268 million steps. The engine then stops
+ * before the comparison of the eleven circles, so the test does not need the time of the complete limit.
+ * The drawing at (23, 10) then has the largest clearance, but it touches nothing. */
 static void test_touching_limit(void)
 {
+    /* The circles of HV, and of two drawings without a net. */
+    static const uint32_t circles[2][3] = {{3U, 0U, 3U}, {11U, 2U, 11U}};
     static const char project[] = TOUCH_PROJECT;
     check(cp_dsn_rules_read(&rules, project, sizeof project - 1U, &error), "touch: the project of the limit");
     for (uint32_t i = 0U; i < 2U; ++i) {
@@ -1072,9 +1075,12 @@ static void test_touching_limit(void)
         CpText out;
         cp_text_init(&out, body, sizeof body);
         cp_text_add(&out, OUTLINE DRAW("22 10", "24 10", "F.Cu"));
-        for (uint32_t k = 0U; k < 2U; ++k) {
+        for (uint32_t k = 0U; k < 3U; ++k) {
+            if (circles[i][k] == 0U) {
+                continue;
+            }
             cp_text_add(&out, "(gr_poly (pts");
-            for (uint32_t c = 0U; c < (i == 0U ? 3U : 7U); ++c) {
+            for (uint32_t c = 0U; c < circles[i][k]; ++c) {
                 cp_text_add(&out, k == 0U ? "(arc (start -200 -300) (mid 0 -500) (end 200 -300))"
                     "(arc (start 200 -300) (mid 0 -100) (end -200 -300))"
                     : "(arc (start -200 350) (mid 0 150) (end 200 350))"

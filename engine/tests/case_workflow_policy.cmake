@@ -356,8 +356,11 @@ set(workflow_checks
 # too, and GitHub does not see a difference between small and capital letters.
 function(cp_script_expression scripts out_var)
   string(TOLOWER "${scripts}" scripts)
+  # One character for the end of an expression makes the search simple and fast.
+  string(ASCII 1 end)
+  string(REPLACE "}}" "${end}" scripts "${scripts}")
   set(found "")
-  if(scripts MATCHES "[$]{{(([^}]|}[^}])*[^a-z0-9_}-])?(github|inputs|steps|needs|env|vars)[^a-z0-9_-]")
+  if(scripts MATCHES "[$]{{([^${end}]*[^a-z0-9_${end}-])?(github|inputs|steps|needs|env|vars)[^a-z0-9_-]")
     set(found "${CMAKE_MATCH_0}")
   endif()
   set(${out_var} "${found}" PARENT_SCOPE)
